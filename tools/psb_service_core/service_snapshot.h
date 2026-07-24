@@ -1,0 +1,88 @@
+#pragma once
+
+#include "topology_config.h"
+#include "types.h"
+
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace psb::svc {
+
+enum class BoardConnectionState {
+    Offline,
+    Connecting,
+    Online,
+};
+
+struct TopologyBoardSnapshot {
+    std::string busName;
+    std::string boardId;
+    std::string port;
+    int baudRate = 115200;
+    int slaveId = 1;
+    std::vector<std::string> channelNames;
+
+    std::string channelName(int channelIndex) const;
+};
+
+struct TopologyGroupChannelSnapshot {
+    std::string groupChannelId;
+    std::string alias;
+    std::string boardId;
+    int channelIndex = 0;
+};
+
+struct TopologyGroupSnapshot {
+    std::string groupId;
+    std::vector<TopologyGroupChannelSnapshot> channels;
+};
+
+struct TopologySnapshot {
+    uint64_t revision = 0;
+    std::vector<TopologyBoardSnapshot> boards;
+    std::vector<TopologyGroupSnapshot> groups;
+};
+
+struct ChannelSnapshot {
+    std::string boardId;
+    int channelIndex = 0;
+    std::string name;
+    uint16_t capabilityFlags = 0;
+    ChannelInfo live;
+    ChannelConfig config;
+    ChannelCalConfig calibration;
+    bool online = false;
+    std::chrono::system_clock::time_point updatedAt{};
+};
+
+struct BoardSnapshot {
+    std::string boardId;
+    std::string port;
+    int baudRate = 115200;
+    int slaveId = 1;
+    BoardConnectionState state = BoardConnectionState::Offline;
+    std::string lastError;
+    SystemInfo systemInfo;
+    SystemConfig systemConfig;
+    std::vector<ChannelSnapshot> channels;
+    std::chrono::system_clock::time_point updatedAt{};
+};
+
+struct ServiceSnapshot {
+    std::chrono::system_clock::time_point startedAt{};
+    std::string configPath;
+    std::string topologyPath;
+    uint64_t topologyRevision = 0;
+    uint64_t eventSequence = 0;
+    uint64_t oldestEventSequence = 0;
+    size_t eventRingCapacity = 0;
+    TopologySnapshot topology;
+    std::vector<BoardSnapshot> boards;
+};
+
+TopologySnapshot makeTopologySnapshot(const TopologyConfig& topology, uint64_t revision);
+
+} // namespace psb::svc

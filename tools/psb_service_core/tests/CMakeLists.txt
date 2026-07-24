@@ -1,6 +1,7 @@
 add_executable(psb_service_core_tests
     test_service_config.cpp
     test_service_event.cpp
+    test_service_snapshot.cpp
 )
 
 target_link_libraries(psb_service_core_tests PRIVATE
