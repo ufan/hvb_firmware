@@ -268,6 +268,11 @@ if raw_read 0 15; then
     protocol_major=$(u16 "${WORDS[0]}")
     protocol_minor=$(u16 "${WORDS[1]}")
     variant_id=$(u16 "${WORDS[2]}")
+    case "$variant_id" in
+        1) variant_name="jw_hvb" ;;
+        2) variant_name="jw_lvb" ;;
+        *) variant_name="" ;;
+    esac
     sys_caps=$(u16 "${WORDS[3]}")
     channel_count=$(u16 "${WORDS[4]}")
     fw_version="0x${WORDS[10]}${WORDS[11]}"
@@ -296,9 +301,15 @@ echo >> "$BODY"; echo "## System-level commands" >> "$BODY"
 info_ok=0
 for attempt in 1 2; do
     cli info
+    variant_ok=0
+    if grep -q "Variant ID:.*${variant_id}" <<<"$LAST_OUT"; then
+        variant_ok=1
+    elif [[ -n "$variant_name" ]] && grep -q "Variant:.*${variant_name}" <<<"$LAST_OUT"; then
+        variant_ok=1
+    fi
     if [[ $LAST_RC -eq 0 ]] \
        && grep -q "Protocol:.*${protocol_major}\.${protocol_minor}" <<<"$LAST_OUT" \
-       && grep -q "Variant ID:.*${variant_id}" <<<"$LAST_OUT" \
+       && [[ $variant_ok -eq 1 ]] \
        && grep -q "Channels:.*${channel_count} " <<<"$LAST_OUT"; then
         info_ok=1; break
     fi

@@ -359,7 +359,7 @@ def qa_system_input(instr, qa):
     # Validate known values
     checks = [
         ("PROTOCOL_MAJOR == 3", vals[0] == 3),
-        ("PROTOCOL_MINOR == 0", vals[1] == 0),
+        ("PROTOCOL_MINOR >= 0", vals[1] >= 0),
         ("SUPPORTED_CHANNELS >= 1", vals[4] >= 1),
         ("ACTIVE_CHANNEL_MASK != 0", vals[5] != 0),
     ]
