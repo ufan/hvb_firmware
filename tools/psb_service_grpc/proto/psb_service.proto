@@ -1,0 +1,134 @@
+syntax = "proto3";
+
+package psb.service.v1;
+
+service PsbService {
+  rpc Health(HealthRequest) returns (HealthResponse);
+  rpc GetTopology(GetTopologyRequest) returns (TopologySnapshot);
+  rpc GetSnapshot(GetSnapshotRequest) returns (ServiceSnapshot);
+  rpc GetBoard(GetBoardRequest) returns (BoardSnapshot);
+  rpc GetGroup(GetGroupRequest) returns (GroupSnapshot);
+  rpc SubscribeEvents(SubscribeEventsRequest) returns (stream ServiceEvent);
+}
+
+message HealthRequest {}
+message GetTopologyRequest {}
+message GetSnapshotRequest {}
+message GetBoardRequest { string board_id = 1; }
+message GetGroupRequest { string group_id = 1; }
+message SubscribeEventsRequest { uint64 after_sequence = 1; }
+
+message HealthResponse {
+  string status = 1;
+  uint64 event_sequence = 2;
+  uint64 topology_revision = 3;
+  uint32 board_count = 4;
+  uint32 online_board_count = 5;
+}
+
+message TopologySnapshot {
+  uint64 revision = 1;
+  repeated TopologyBoard boards = 2;
+  repeated TopologyGroup groups = 3;
+}
+
+message TopologyBoard {
+  string bus_name = 1;
+  string board_id = 2;
+  string port = 3;
+  int32 baud_rate = 4;
+  int32 slave_id = 5;
+  repeated string channel_names = 6;
+}
+
+message TopologyGroup {
+  string group_id = 1;
+  repeated TopologyGroupChannel channels = 2;
+}
+
+message TopologyGroupChannel {
+  string group_channel_id = 1;
+  string alias = 2;
+  string board_id = 3;
+  int32 channel_index = 4;
+}
+
+enum BoardConnectionState {
+  BOARD_CONNECTION_STATE_UNSPECIFIED = 0;
+  BOARD_CONNECTION_STATE_OFFLINE = 1;
+  BOARD_CONNECTION_STATE_CONNECTING = 2;
+  BOARD_CONNECTION_STATE_ONLINE = 3;
+}
+
+message BoardSnapshot {
+  string board_id = 1;
+  string port = 2;
+  int32 baud_rate = 3;
+  int32 slave_id = 4;
+  BoardConnectionState state = 5;
+  string last_error = 6;
+  int32 protocol_major = 7;
+  int32 protocol_minor = 8;
+  int32 variant_id = 9;
+  int32 hw_revision = 10;
+  uint32 firmware_version = 11;
+  repeated ChannelSnapshot channels = 12;
+}
+
+message ChannelSnapshot {
+  string board_id = 1;
+  int32 channel_index = 2;
+  string name = 3;
+  uint32 capability_flags = 4;
+  bool online = 5;
+  int32 measured_voltage_raw = 6;
+  int32 measured_current_raw = 7;
+  int32 target_voltage_raw = 8;
+  uint32 status_flags = 9;
+}
+
+message GroupSnapshot {
+  string group_id = 1;
+  repeated GroupChannelSnapshot channels = 2;
+}
+
+message GroupChannelSnapshot {
+  string group_channel_id = 1;
+  string alias = 2;
+  string board_id = 3;
+  int32 channel_index = 4;
+  bool backing_online = 5;
+  ChannelSnapshot projected_channel = 6;
+}
+
+message ServiceSnapshot {
+  string config_path = 1;
+  string topology_path = 2;
+  uint64 topology_revision = 3;
+  uint64 event_sequence = 4;
+  uint64 oldest_event_sequence = 5;
+  uint64 event_ring_capacity = 6;
+  TopologySnapshot topology = 7;
+  repeated BoardSnapshot boards = 8;
+  repeated GroupSnapshot groups = 9;
+}
+
+enum ServiceEventKind {
+  SERVICE_EVENT_KIND_UNSPECIFIED = 0;
+  SERVICE_EVENT_KIND_SERVICE_STARTED = 1;
+  SERVICE_EVENT_KIND_SERVICE_STOPPING = 2;
+  SERVICE_EVENT_KIND_TOPOLOGY_LOADED = 3;
+  SERVICE_EVENT_KIND_BOARD_CONNECTING = 4;
+  SERVICE_EVENT_KIND_BOARD_ONLINE = 5;
+  SERVICE_EVENT_KIND_BOARD_OFFLINE = 6;
+  SERVICE_EVENT_KIND_BOARD_SNAPSHOT_UPDATED = 7;
+  SERVICE_EVENT_KIND_GROUP_SNAPSHOT_UPDATED = 8;
+  SERVICE_EVENT_KIND_MESSAGE_RECORD = 9;
+}
+
+message ServiceEvent {
+  uint64 sequence = 1;
+  ServiceEventKind kind = 2;
+  string source = 3;
+  string text = 4;
+}

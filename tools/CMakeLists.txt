@@ -93,6 +93,11 @@ if(BUILD_GUI)
     find_package(Qt6 REQUIRED COMPONENTS Core SerialPort Quick QuickControls2 Charts PrintSupport)
 endif()
 
+if(BUILD_SERVICE)
+    find_package(Protobuf REQUIRED)
+    find_package(gRPC REQUIRED)
+endif()
+
 if(BUILD_FACTORY)
     # daniele77/cli — header-only Cisco-style REPL
     FetchContent_Declare(daniele77cli
@@ -122,6 +127,7 @@ include(${CMAKE_SOURCE_DIR}/cmake/tool_version.cmake)
 add_subdirectory(psb_modbus_core)
 if(BUILD_SERVICE)
     add_subdirectory(psb_service_core)
+    add_subdirectory(psb_service_grpc)
 endif()
 add_subdirectory(psb_demo_app)
 
