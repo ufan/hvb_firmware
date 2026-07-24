@@ -1,0 +1,78 @@
+#include "grpc_server.h"
+#include "service_config.h"
+#include "service_runtime.h"
+#include "tool_version.h"
+
+#include <CLI/CLI.hpp>
+
+#include <csignal>
+#include <filesystem>
+#include <iostream>
+#include <string>
+
+namespace {
+psb::svc::GrpcServer* g_server = nullptr;
+
+void handleSignal(int) {
+    if (g_server) {
+        g_server->stop();
+    }
+}
+} // namespace
+
+int main(int argc, char** argv) {
+    CLI::App app{"psb-svc headless board service"};
+    std::string configPath = "/etc/psb/psb-svc.toml";
+    std::string topologyOverride;
+    std::string socketOverride;
+
+    app.add_option("--config", configPath, "Service config TOML path");
+    app.add_option("--topology", topologyOverride, "Override topology TOML path");
+    app.add_option("--socket", socketOverride, "Override Unix socket path");
+    app.set_version_flag("--version", std::string("psb-svc ") + TOOL_VERSION_STRING);
+    CLI11_PARSE(app, argc, argv);
+
+    auto cfg = psb::svc::ServiceConfig::load(configPath);
+    if (!cfg.has_value()) {
+        std::cerr << "Error: failed to parse service config: " << configPath << "\n";
+        return 2;
+    }
+    if (!topologyOverride.empty()) {
+        cfg->topologyPath = topologyOverride;
+    }
+    if (!socketOverride.empty()) {
+        cfg->socketPath = socketOverride;
+    }
+
+    auto runtime = psb::svc::ServiceRuntime::create(*cfg);
+    if (!runtime.has_value()) {
+        std::cerr << "Error: failed to load topology: " << cfg->topologyPath << "\n";
+        return 2;
+    }
+
+    const auto socketParent = std::filesystem::path(cfg->socketPath).parent_path();
+    if (!socketParent.empty()) {
+        std::error_code ec;
+        std::filesystem::create_directories(socketParent, ec);
+        if (ec) {
+            std::cerr << "Error: failed to create socket directory: " << socketParent << ": "
+                      << ec.message() << "\n";
+            return 1;
+        }
+    }
+
+    psb::svc::GrpcServer server(**runtime, cfg->socketPath);
+    g_server = &server;
+    std::signal(SIGINT, handleSignal);
+    std::signal(SIGTERM, handleSignal);
+
+    if (!server.start()) {
+        std::cerr << "Error: failed to listen on " << cfg->socketPath << "\n";
+        return 1;
+    }
+
+    std::cout << "psb-svc " << TOOL_VERSION_STRING << " listening on " << cfg->socketPath << "\n";
+    server.wait();
+    std::cout << "psb-svc stopping\n";
+    return 0;
+}

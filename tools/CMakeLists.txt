@@ -128,6 +128,7 @@ add_subdirectory(psb_modbus_core)
 if(BUILD_SERVICE)
     add_subdirectory(psb_service_core)
     add_subdirectory(psb_service_grpc)
+    add_subdirectory(psb_svc)
 endif()
 add_subdirectory(psb_demo_app)
 

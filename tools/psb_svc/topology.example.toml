@@ -1,0 +1,8 @@
+[[bus]]
+name = "bench"
+port = "/dev/ttyACM2"
+baud_rate = 115200
+
+[[bus.board]]
+nickname = "board1"
+slave_id = 1
