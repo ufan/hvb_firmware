@@ -1,0 +1,67 @@
+#include "grpc_client.h"
+#include "tool_version.h"
+
+#include <CLI/CLI.hpp>
+
+#include <cstdint>
+#include <iostream>
+#include <stdexcept>
+#include <string>
+
+int main(int argc, char** argv) {
+    CLI::App app{"psb-svc client"};
+    std::string socketPath = "/run/psb/psb-svc.sock";
+    uint64_t after = 0;
+
+    app.add_option("--socket", socketPath, "psb-svc Unix socket path");
+    app.set_version_flag("--version", std::string("psbctl ") + TOOL_VERSION_STRING);
+
+    auto* health = app.add_subcommand("health", "Show daemon health");
+    auto* topology = app.add_subcommand("topology", "Show topology");
+    auto* status = app.add_subcommand("status", "Show service snapshot");
+    auto* watch = app.add_subcommand("watch", "Watch service events");
+    watch->add_option("--after", after, "Replay events after sequence");
+    app.require_subcommand(1);
+
+    CLI11_PARSE(app, argc, argv);
+
+    try {
+        psb::svc::GrpcClient client(socketPath);
+        if (*health) {
+            auto h = client.health();
+            std::cout << "status: " << h.status() << "\n";
+            std::cout << "boards: " << h.online_board_count() << "/" << h.board_count() << " online\n";
+            std::cout << "topology_revision: " << h.topology_revision() << "\n";
+            std::cout << "event_sequence: " << h.event_sequence() << "\n";
+            return 0;
+        }
+        if (*topology) {
+            auto t = client.topology();
+            std::cout << "topology revision " << t.revision() << "\n";
+            for (const auto& b : t.boards()) {
+                std::cout << "board " << b.board_id() << " " << b.port()
+                          << " slave=" << b.slave_id() << "\n";
+            }
+            for (const auto& g : t.groups()) {
+                std::cout << "group " << g.group_id() << "\n";
+            }
+            return 0;
+        }
+        if (*status) {
+            auto s = client.snapshot();
+            std::cout << "event_sequence: " << s.event_sequence() << "\n";
+            for (const auto& b : s.boards()) {
+                std::cout << "board " << b.board_id() << " state=" << b.state()
+                          << " error='" << b.last_error() << "'\n";
+            }
+            return 0;
+        }
+        if (*watch) {
+            return client.watch(after);
+        }
+        return 2;
+    } catch (const std::exception& e) {
+        std::cerr << "psbctl: " << e.what() << "\n";
+        return 1;
+    }
+}

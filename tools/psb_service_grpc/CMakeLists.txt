@@ -19,6 +19,7 @@ add_custom_command(
 )
 
 add_library(psb_service_grpc STATIC
+    grpc_client.cpp
     grpc_mapping.cpp
     grpc_server.cpp
     "${PSB_SERVICE_PROTO_GEN_DIR}/psb_service.pb.cc"

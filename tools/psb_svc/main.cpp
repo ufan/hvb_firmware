@@ -6,17 +6,17 @@
 #include <CLI/CLI.hpp>
 
 #include <csignal>
+#include <chrono>
 #include <filesystem>
 #include <iostream>
 #include <string>
+#include <thread>
 
 namespace {
-psb::svc::GrpcServer* g_server = nullptr;
+volatile std::sig_atomic_t g_stopRequested = 0;
 
 void handleSignal(int) {
-    if (g_server) {
-        g_server->stop();
-    }
+    g_stopRequested = 1;
 }
 } // namespace
 
@@ -62,7 +62,6 @@ int main(int argc, char** argv) {
     }
 
     psb::svc::GrpcServer server(**runtime, cfg->socketPath);
-    g_server = &server;
     std::signal(SIGINT, handleSignal);
     std::signal(SIGTERM, handleSignal);
 
@@ -72,7 +71,10 @@ int main(int argc, char** argv) {
     }
 
     std::cout << "psb-svc " << TOOL_VERSION_STRING << " listening on " << cfg->socketPath << "\n";
-    server.wait();
+    while (!g_stopRequested) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+    server.stop();
     std::cout << "psb-svc stopping\n";
     return 0;
 }
