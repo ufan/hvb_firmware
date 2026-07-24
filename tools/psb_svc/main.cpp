@@ -65,15 +65,13 @@ int main(int argc, char** argv) {
     std::signal(SIGINT, handleSignal);
     std::signal(SIGTERM, handleSignal);
 
-    (**runtime).start();
-
     if (!server.start()) {
-        (**runtime).stop();
         std::cerr << "Error: failed to listen on " << cfg->socketPath << "\n";
         return 1;
     }
 
     std::cout << "psb-svc " << TOOL_VERSION_STRING << " listening on " << cfg->socketPath << "\n";
+    (**runtime).start();
     while (!g_stopRequested) {
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }

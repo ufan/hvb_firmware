@@ -41,11 +41,13 @@ std::optional<std::unique_ptr<ServiceRuntime>> ServiceRuntime::create(const Serv
 }
 
 void ServiceRuntime::start() {
-    std::lock_guard<std::mutex> lock(m_mutex);
-    if (m_started) {
-        return;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (m_started) {
+            return;
+        }
+        m_started = true;
     }
-    m_started = true;
 
     for (auto& board : m_boards) {
         board->setEventSink([this](ServiceEventKind kind, const std::string& source, const std::string& text) {
