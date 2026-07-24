@@ -3,6 +3,7 @@ project(psb_tools LANGUAGES CXX)
 
 option(BUILD_GUI "Build Qt Quick GUIs (requires Qt 6.x)" OFF)
 option(BUILD_FACTORY "Build factory calibration tool" ON)
+option(BUILD_SERVICE "Build psb-svc headless service and psbctl" OFF)
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "Build shared libraries (default OFF → static ModbusLib)")
 
 include(FetchContent)
@@ -119,6 +120,9 @@ endif()
 include(${CMAKE_SOURCE_DIR}/cmake/tool_version.cmake)
 
 add_subdirectory(psb_modbus_core)
+if(BUILD_SERVICE)
+    add_subdirectory(psb_service_core)
+endif()
 add_subdirectory(psb_demo_app)
 
 if(BUILD_FACTORY)

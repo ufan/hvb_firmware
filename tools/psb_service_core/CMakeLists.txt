@@ -1,0 +1,17 @@
+add_library(psb_service_core STATIC
+    service_config.cpp
+)
+
+target_include_directories(psb_service_core
+    PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}
+)
+
+target_link_libraries(psb_service_core
+    PUBLIC psb_modbus_core
+    PUBLIC tomlplusplus::tomlplusplus
+)
+
+target_compile_features(psb_service_core PUBLIC cxx_std_17)
+target_compile_options(psb_service_core PRIVATE -Wall -Wextra)
+
+add_subdirectory(tests)

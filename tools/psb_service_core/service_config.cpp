@@ -1,0 +1,45 @@
+#include "service_config.h"
+
+#include <filesystem>
+#include <toml++/toml.hpp>
+
+namespace psb::svc {
+
+ServiceConfig ServiceConfig::defaults() {
+    return {};
+}
+
+std::optional<ServiceConfig> ServiceConfig::load(const std::string& path) {
+    ServiceConfig cfg = ServiceConfig::defaults();
+    cfg.configPath = path;
+
+    if (!std::filesystem::exists(path)) {
+        return cfg;
+    }
+
+    try {
+        auto tbl = toml::parse_file(path);
+        cfg.topologyPath = tbl["topology_path"].value_or(cfg.topologyPath);
+        cfg.socketPath = tbl["socket_path"].value_or(cfg.socketPath);
+        cfg.pollIntervalMs = tbl["poll_interval_ms"].value_or(cfg.pollIntervalMs);
+        cfg.connectTimeoutMs = tbl["connect_timeout_ms"].value_or(cfg.connectTimeoutMs);
+        cfg.eventRingCapacity = static_cast<size_t>(
+            tbl["event_ring_capacity"].value_or(static_cast<int64_t>(cfg.eventRingCapacity)));
+
+        if (cfg.pollIntervalMs < 100) {
+            cfg.pollIntervalMs = 100;
+        }
+        if (cfg.connectTimeoutMs < 100) {
+            cfg.connectTimeoutMs = 100;
+        }
+        if (cfg.eventRingCapacity < 1) {
+            cfg.eventRingCapacity = 1;
+        }
+
+        return cfg;
+    } catch (const toml::parse_error&) {
+        return std::nullopt;
+    }
+}
+
+} // namespace psb::svc
