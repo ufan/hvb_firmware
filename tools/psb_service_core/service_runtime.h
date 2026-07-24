@@ -16,7 +16,10 @@ namespace psb::svc {
 class ServiceRuntime {
 public:
     static std::optional<std::unique_ptr<ServiceRuntime>> create(const ServiceConfig& config);
+    ~ServiceRuntime();
 
+    void start();
+    void stop();
     ServiceSnapshot snapshot() const;
     EventRing& events();
     const EventRing& events() const;
@@ -31,6 +34,7 @@ private:
     std::vector<std::unique_ptr<BoardRuntime>> m_boards;
     EventRing m_events;
     mutable std::mutex m_mutex;
+    bool m_started = false;
 };
 
 } // namespace psb::svc

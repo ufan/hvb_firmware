@@ -12,6 +12,10 @@ ServiceRuntime::ServiceRuntime(ServiceConfig config)
       m_startedAt(std::chrono::system_clock::now()),
       m_events(m_config.eventRingCapacity) {}
 
+ServiceRuntime::~ServiceRuntime() {
+    stop();
+}
+
 std::optional<std::unique_ptr<ServiceRuntime>> ServiceRuntime::create(const ServiceConfig& config) {
     auto runtime = std::unique_ptr<ServiceRuntime>(new ServiceRuntime(config));
     TopologyConfig topology;
@@ -34,6 +38,42 @@ std::optional<std::unique_ptr<ServiceRuntime>> ServiceRuntime::create(const Serv
                              config.topologyPath,
                              std::to_string(runtime->m_topology.boards.size()) + " board(s)");
     return runtime;
+}
+
+void ServiceRuntime::start() {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (m_started) {
+        return;
+    }
+    m_started = true;
+
+    for (auto& board : m_boards) {
+        board->setEventSink([this](ServiceEventKind kind, const std::string& source, const std::string& text) {
+            m_events.append(kind, source, text);
+        });
+
+        const auto id = board->boardId();
+        m_events.append(ServiceEventKind::BoardConnecting, id, "connecting");
+        if (board->connect(m_config.connectTimeoutMs)) {
+            m_events.append(ServiceEventKind::BoardOnline, id, "online");
+            board->startPolling(m_config.pollIntervalMs);
+        } else {
+            auto snap = board->snapshot();
+            m_events.append(ServiceEventKind::BoardOffline, id, snap.lastError);
+        }
+    }
+}
+
+void ServiceRuntime::stop() {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (!m_started) {
+        return;
+    }
+    for (auto& board : m_boards) {
+        board->stop();
+    }
+    m_events.append(ServiceEventKind::ServiceStopping, "psb-svc", "service stopping");
+    m_started = false;
 }
 
 ServiceSnapshot ServiceRuntime::snapshot() const {

@@ -52,3 +52,27 @@ TEST_CASE("ServiceRuntime - valid topology creates offline board snapshots befor
     CHECK(snapshot.boards[0].boardId == "bench-hvb");
     CHECK(snapshot.boards[0].state == psb::svc::BoardConnectionState::Offline);
 }
+
+TEST_CASE("ServiceRuntime - auto-connect failure marks board offline and emits event", "[service_runtime]") {
+    psb::svc::ServiceConfig cfg = psb::svc::ServiceConfig::defaults();
+    cfg.topologyPath = tempPath("psb_svc_offline_topology.toml");
+    auto topo = psb::TopologyConfig::singleBoard("/dev/does-not-exist", 115200, 1, "missing-board");
+    REQUIRE(topo.save(cfg.topologyPath));
+
+    auto runtime = psb::svc::ServiceRuntime::create(cfg);
+    REQUIRE(runtime.has_value());
+    (*runtime)->start();
+
+    auto snapshot = (*runtime)->snapshot();
+    REQUIRE(snapshot.boards.size() == 1);
+    CHECK(snapshot.boards[0].state == psb::svc::BoardConnectionState::Offline);
+    CHECK_FALSE(snapshot.boards[0].lastError.empty());
+
+    auto replay = (*runtime)->events().replayAfter(0);
+    bool sawOffline = false;
+    for (const auto& event : replay.events) {
+        sawOffline = sawOffline || event.kind == psb::svc::ServiceEventKind::BoardOffline;
+    }
+    CHECK(sawOffline);
+    (*runtime)->stop();
+}
