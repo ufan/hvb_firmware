@@ -1,0 +1,36 @@
+#pragma once
+
+#include "board_runtime.h"
+#include "service_config.h"
+#include "service_event.h"
+#include "service_snapshot.h"
+
+#include <chrono>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <vector>
+
+namespace psb::svc {
+
+class ServiceRuntime {
+public:
+    static std::optional<std::unique_ptr<ServiceRuntime>> create(const ServiceConfig& config);
+
+    ServiceSnapshot snapshot() const;
+    EventRing& events();
+    const EventRing& events() const;
+
+private:
+    explicit ServiceRuntime(ServiceConfig config);
+
+    ServiceConfig m_config;
+    std::chrono::system_clock::time_point m_startedAt;
+    uint64_t m_topologyRevision = 1;
+    TopologySnapshot m_topology;
+    std::vector<std::unique_ptr<BoardRuntime>> m_boards;
+    EventRing m_events;
+    mutable std::mutex m_mutex;
+};
+
+} // namespace psb::svc

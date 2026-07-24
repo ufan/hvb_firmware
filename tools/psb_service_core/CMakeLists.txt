@@ -2,6 +2,8 @@ add_library(psb_service_core STATIC
     service_config.cpp
     service_event.cpp
     service_snapshot.cpp
+    board_runtime.cpp
+    service_runtime.cpp
 )
 
 target_include_directories(psb_service_core
