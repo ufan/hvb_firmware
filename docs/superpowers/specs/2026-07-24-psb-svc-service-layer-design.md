@@ -1,0 +1,420 @@
+# psb-svc Service Layer Design
+
+Date: 2026-07-24
+
+## Purpose
+
+`psb-svc` is a headless Linux service that owns configured PSB board Modbus
+connections and exposes a machine-oriented API over gRPC. It lets local
+automation and future UI clients monitor and control boards without racing
+the serial ports directly.
+
+The first milestone is deliberately read-only. It proves the daemon,
+runtime ownership, cached snapshots, gRPC API, Unix socket deployment, and
+event stream before adding mutating operations.
+
+## Decisions
+
+- Primary API: gRPC/protobuf.
+- v1 listener: Unix domain socket only, no TCP listener.
+- Daemon name: `psb-svc`.
+- Client name: `psbctl`.
+- Serial ownership: the daemon is the exclusive owner of all boards in its
+  loaded topology while it is running.
+- Configuration location:
+  - `/etc/psb/psb-svc.toml`
+  - `/etc/psb/topology.toml`
+  - `/run/psb/psb-svc.sock`
+- systemd unit: `psb-svc.service`, `Type=simple`, `Restart=on-failure`,
+  `RuntimeDirectory=psb`.
+- Startup behavior: load topology, create runtime entries for all boards,
+  auto-connect configured boards, and treat board connection failures as
+  per-board offline state rather than daemon startup failure.
+- Startup safety: observe-only. The daemon does not write to boards during
+  startup auto-connect.
+- Monitoring model: fixed poll loop per board, cached snapshots served to
+  clients, and server-side event stream for changes.
+- Persistence model: explicit persistence only. Runtime board commands do
+  not silently save firmware NVS.
+- Remote access: deferred. Remote reads/writes require a later secured TCP
+  listener or gateway.
+- v1 excludes raw Modbus, calibration mode, DAC sweep, self-calibration, and
+  instrumental calibration.
+
+## Architecture
+
+### `psb_modbus_core`
+
+The existing core remains the hardware/protocol foundation:
+
+- `PsbModbusClient` and `PsbBoardSession` for Modbus session operations.
+- `TopologyConfig` and topology rules for board/group configuration.
+- `MessageCenter` for action-scoped status/event messages.
+- Existing register/domain types for system, channel, config, and
+  calibration data.
+
+This layer must stay transport-free. It must not know about gRPC, systemd,
+or daemon deployment.
+
+### `psb_service_core`
+
+New transport-independent service runtime library.
+
+Responsibilities:
+
+- Load daemon settings from `/etc/psb/psb-svc.toml`.
+- Load topology from `/etc/psb/topology.toml`.
+- Own one runtime object per configured board.
+- Auto-connect configured boards on startup.
+- Run one poll loop per connected board.
+- Maintain cached board/channel/group/service snapshots.
+- Maintain a bounded service-wide event ring with monotonic sequence
+  numbers.
+- Serialize writes per board in later milestones.
+- Emit structured events for lifecycle, snapshot, topology, command, and
+  message changes.
+
+This library is the stable boundary that allows future transports such as
+HTTP/WebSocket or Zenoh without duplicating board runtime logic.
+
+### `psb_service_grpc`
+
+New gRPC/protobuf transport adapter.
+
+Responsibilities:
+
+- Define `psb_service.proto`.
+- Map protobuf request/response types to `psb_service_core` domain methods.
+- Serve gRPC on the Unix domain socket configured by `psb-svc`.
+- Enforce v1 read-only scope at the API layer.
+- Convert domain errors to gRPC status codes.
+
+### `psb-svc`
+
+Daemon executable.
+
+Responsibilities:
+
+- Parse daemon flags:
+  - `--config /etc/psb/psb-svc.toml`
+  - `--topology /etc/psb/topology.toml`
+  - `--socket /run/psb/psb-svc.sock`
+- Initialize `psb_service_core`.
+- Start the gRPC server.
+- Log service lifecycle and future mutating command summaries to stdout/stderr
+  for journald capture.
+- Shut down poll loops and serial sessions cleanly on SIGINT/SIGTERM.
+
+### `psbctl`
+
+Small local command-line client for the daemon.
+
+Milestone 1 commands:
+
+- `psbctl health`
+- `psbctl topology`
+- `psbctl status`
+- `psbctl watch`
+
+`psbctl` talks only to `psb-svc`; it does not open serial ports.
+
+## Snapshot Model
+
+Snapshots are domain-shaped, not raw-register-shaped.
+
+### `TopologySnapshot`
+
+Contains:
+
+- topology revision
+- buses
+- boards
+- groups
+- board nicknames
+- group names
+- channel aliases
+
+External IDs use current topology names:
+
+- board ID: board nickname
+- board channel ID: board nickname plus firmware channel index
+- group ID: group name
+- group channel ID: group name plus group-local alias
+
+Renaming a board, group, or group channel changes the external ID.
+
+### `BoardSnapshot`
+
+Contains:
+
+- board ID
+- endpoint: port, baud, slave ID
+- connection state: `offline`, `connecting`, `online`
+- last error, if any
+- firmware facts: protocol, variant, family, hardware revision, firmware
+  version, supported channel count
+- system live info/status
+- system config, if loaded
+- channel snapshots
+- freshness timestamp and age
+
+### `ChannelSnapshot`
+
+Contains:
+
+- board ID
+- canonical firmware channel index
+- optional board-view name/alias from topology
+- capability flags
+- live measured values and status flags
+- channel config cache
+- calibration config cache, read-only in v1
+- online/offline/freshness marker
+
+### `GroupSnapshot`
+
+Contains:
+
+- group ID
+- group channel aliases
+- backing board ID and channel index for each group channel
+- projected live state from the backing board/channel snapshot
+
+### `ServiceSnapshot`
+
+Contains:
+
+- daemon uptime
+- config paths
+- topology revision
+- event sequence watermark
+- event ring capacity/oldest retained sequence
+- all board and group snapshots
+
+## Event Model
+
+Every event has a service-wide monotonic `uint64 sequence`.
+
+Milestone 1 event kinds:
+
+- `ServiceStarted`
+- `ServiceStopping`
+- `TopologyLoaded`
+- `BoardConnecting`
+- `BoardOnline`
+- `BoardOffline`
+- `BoardSnapshotUpdated`
+- `GroupSnapshotUpdated`
+- `MessageRecord`
+
+Later mutating milestones add:
+
+- `CommandAccepted`
+- `CommandFinished`
+- `BoardRenamed`
+- `GroupRenamed`
+- `GroupChannelRenamed`
+- `TopologySnapshotUpdated`
+
+`SubscribeEvents(after_sequence)` behavior:
+
+- If `after_sequence` is retained, replay events after it and then stream
+  live events.
+- If `after_sequence` is too old, return `OUT_OF_RANGE`; client must fetch
+  snapshots and subscribe again without replay.
+- If omitted or zero, do not replay history; start streaming the next live
+  event after subscription registration.
+
+Snapshots include the sequence number that produced or last updated them so
+clients can correlate snapshots and events.
+
+## v1 gRPC Surface
+
+Milestone 1 read-only RPCs:
+
+```protobuf
+service PsbService {
+  rpc Health(HealthRequest) returns (HealthResponse);
+  rpc GetTopology(GetTopologyRequest) returns (TopologySnapshot);
+  rpc GetSnapshot(GetSnapshotRequest) returns (ServiceSnapshot);
+  rpc GetBoard(GetBoardRequest) returns (BoardSnapshot);
+  rpc GetGroup(GetGroupRequest) returns (GroupSnapshot);
+  rpc SubscribeEvents(SubscribeEventsRequest) returns (stream ServiceEvent);
+}
+```
+
+Milestone 2 operational write RPCs:
+
+- connect, disconnect, reconnect board
+- set operating mode
+- set channel target
+- send output action
+- clear faults
+- save/load/factory-reset normal system/channel config
+
+Milestone 3 topology write RPCs:
+
+- add/remove/rename board
+- add/remove/rename group
+- add/remove/rename group channel
+- save topology
+
+Raw Modbus and calibration RPCs are outside v1.
+
+## Concurrency
+
+Milestone 1:
+
+- Polling is per board.
+- Cached snapshot reads are non-blocking and do not perform Modbus I/O.
+- Events are appended by runtime workers and streamed to clients.
+
+Milestone 2:
+
+- Each board has a FIFO command queue.
+- Commands for different boards may run concurrently.
+- Commands for the same board execute in order.
+- A write publishes `CommandAccepted`, performs the Modbus operation, refreshes
+  the affected cache if appropriate, then publishes `CommandFinished`.
+- If a board is offline, queued writes fail fast until reconnect succeeds.
+
+## Error Handling
+
+- Board connection failure creates an offline board snapshot and event. It
+  does not fail daemon startup.
+- Missing topology file starts the daemon with an empty topology and a warning.
+  Malformed topology file is a daemon startup configuration error.
+- Poll failure marks the affected board or channel stale/offline according to
+  existing timeout policy.
+- gRPC `NOT_FOUND`: requested board/group/channel ID does not exist.
+- gRPC `FAILED_PRECONDITION`: target exists but is offline or not ready.
+- gRPC `PERMISSION_DENIED`: future write attempt from a read-only endpoint.
+- gRPC `OUT_OF_RANGE`: event replay requested before retained history.
+- gRPC `INVALID_ARGUMENT`: malformed request or topology rule violation.
+
+## Security
+
+v1 uses local Unix socket access only.
+
+- The socket lives at `/run/psb/psb-svc.sock`.
+- systemd creates `/run/psb` through `RuntimeDirectory=psb`.
+- File permissions and group membership control local access.
+- Remote TCP, TLS, token auth, and mTLS are deferred.
+
+Remote access must not be enabled without authentication. Even read-only
+remote access exposes board topology and live hardware state.
+
+## Logging and Audit
+
+v1 logs service lifecycle and board lifecycle events to stdout/stderr for
+journald capture.
+
+Later mutating milestones log every write command summary:
+
+- client identity, if obtainable from Unix socket credentials
+- command type
+- target IDs
+- requested values
+- result or error
+
+No custom persistent audit database is included in v1.
+
+## Deployment
+
+Milestone 1 deploy artifact:
+
+- script: `tools/deploy_psb_svc_linux.sh`
+- output: tarball under `tools/deploy/`
+
+Tarball contents:
+
+- `bin/psb-svc`
+- `bin/psbctl`
+- `share/psb/proto/psb_service.proto`
+- `etc/psb/psb-svc.example.toml`
+- `etc/psb/topology.example.toml`
+- `systemd/psb-svc.service`
+- `README.md`
+
+No Windows service package is required for v1.
+
+## Milestones
+
+### Milestone 1: Read-Only Local Daemon
+
+- Add `psb_service_core`.
+- Add `psb_service_grpc`.
+- Add `psb-svc`.
+- Add `psbctl`.
+- Add protobuf definitions.
+- Load `/etc/psb/topology.toml`.
+- Auto-connect boards.
+- Poll cached snapshots.
+- Expose read-only gRPC RPCs over Unix socket.
+- Provide systemd unit and Linux deploy tarball.
+
+### Milestone 2: Operational Writes
+
+- Add per-board command queues.
+- Add normal control/config write RPCs.
+- Add journald command audit summaries.
+- Add explicit save/load/factory-reset RPCs.
+
+### Milestone 3: Runtime Topology Editing
+
+- Add topology CRUD RPCs.
+- Apply topology transactions safely:
+  - validate new topology
+  - prepare new board runtime entries
+  - stop removed runtime entries
+  - publish new topology snapshot
+  - persist TOML
+- Add explicit rename events.
+
+### Milestone 4: Secured Remote Access
+
+- Add TCP listener only with authentication.
+- Support TLS token auth or mTLS.
+- Consider HTTP/WebSocket gateway for browser clients.
+- Consider Zenoh only if distributed pub/sub becomes a real deployment
+  requirement.
+
+## Testing Strategy
+
+Core tests:
+
+- missing topology starts with zero boards and warning status
+- malformed topology returns a startup configuration error
+- board runtime can transition offline to online with a virtual/mock client
+- poll loop updates cached snapshots without client-triggered Modbus reads
+- event ring replay and `OUT_OF_RANGE`
+- snapshot ID/name rules
+
+gRPC tests:
+
+- Unix socket server starts and answers `Health`
+- `GetTopology` and `GetSnapshot` map domain snapshots correctly
+- `SubscribeEvents` replays retained events and streams new events
+- error-code mapping for unknown IDs and out-of-range event replay
+
+Integration tests:
+
+- run `psb-svc` against a virtual board if available
+- run `psbctl health/status/watch` against the daemon
+- run live hardware smoke only when explicitly requested
+
+Deployment tests:
+
+- build `psb-svc` and `psbctl`
+- verify tarball contents
+- verify systemd unit syntax where available
+
+## Open Deferrals
+
+- Remote TCP API and authentication.
+- Browser/web gateway.
+- CLI/TUI `--service` mode.
+- Raw Modbus diagnostics.
+- Calibration and factory workflows through service.
+- Persistent audit database.
+- Configurable startup safety policy.
