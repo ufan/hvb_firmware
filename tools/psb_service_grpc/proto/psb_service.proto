@@ -27,6 +27,7 @@ service PsbService {
   rpc AddBoard(AddBoardRequest) returns (ServiceCommandResponse);
   rpc RemoveGroup(RemoveGroupRequest) returns (ServiceCommandResponse);
   rpc RemoveGroupChannel(RemoveGroupChannelRequest) returns (ServiceCommandResponse);
+  rpc SaveTopology(SaveTopologyRequest) returns (ServiceCommandResponse);
 }
 
 message HealthRequest {}
@@ -194,6 +195,8 @@ message RemoveGroupChannelRequest {
   string alias = 2;
   bool persist = 3;
 }
+
+message SaveTopologyRequest {}
 
 enum ServiceCommandStatus {
   SERVICE_COMMAND_STATUS_UNSPECIFIED = 0;

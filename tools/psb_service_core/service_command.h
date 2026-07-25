@@ -23,6 +23,7 @@ struct ServiceCommandAuditRecord {
     std::chrono::system_clock::time_point timestamp{};
     std::string command;
     std::string boardId;
+    std::string clientIdentity;
     ServiceCommandStatus status = ServiceCommandStatus::Failed;
     bool accepted = false;
     bool completed = false;

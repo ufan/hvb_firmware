@@ -119,6 +119,23 @@ TEST_CASE("ServiceRuntime command - audit sink records rejected and completed su
     CHECK(records[1].message == "board disconnected");
 }
 
+TEST_CASE("ServiceRuntime command - audit sink records client identity", "[service_command]") {
+    auto runtime = makeCommandRuntime();
+    std::vector<psb::svc::ServiceCommandAuditRecord> records;
+    runtime->setCommandAuditSink([&](const psb::svc::ServiceCommandAuditRecord& record) {
+        records.push_back(record);
+    });
+
+    auto request = localRequest();
+    request.clientIdentity = "unix:/tmp/psb-svc.sock";
+
+    const auto result = runtime->disconnectBoard(allowLocalWrites(), request, "bench");
+
+    CHECK(result.status == psb::svc::ServiceCommandStatus::Completed);
+    REQUIRE(records.size() == 1);
+    CHECK(records[0].clientIdentity == "unix:/tmp/psb-svc.sock");
+}
+
 TEST_CASE("ServiceRuntime command - connect board requires write policy grant", "[service_command]") {
     auto runtime = makeCommandRuntime();
     const psb::svc::ServiceAccessPolicy deniedPolicy;

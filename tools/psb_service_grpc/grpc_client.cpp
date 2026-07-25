@@ -418,6 +418,17 @@ psb::service::v1::ServiceCommandResponse GrpcClient::removeGroupChannel(const st
     return resp;
 }
 
+psb::service::v1::ServiceCommandResponse GrpcClient::saveTopology() {
+    grpc::ClientContext ctx;
+    psb::service::v1::SaveTopologyRequest req;
+    psb::service::v1::ServiceCommandResponse resp;
+    auto status = m_stub->SaveTopology(&ctx, req, &resp);
+    if (!status.ok()) {
+        throw std::runtime_error(status.error_message());
+    }
+    return resp;
+}
+
 int GrpcClient::watch(uint64_t afterSequence) {
     grpc::ClientContext ctx;
     psb::service::v1::SubscribeEventsRequest req;

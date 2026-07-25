@@ -312,7 +312,8 @@ Milestone 3 topology write RPCs:
 - add/remove/rename group (implemented as opt-in local Unix-socket commands)
 - add/remove/rename group channel (implemented as opt-in local Unix-socket
   commands)
-- save topology
+- save topology (implemented as an opt-in local Unix-socket command; persists
+  the current runtime topology without changing the topology revision)
 
 Raw Modbus is outside v1. Calibration RPCs are outside psb-svc entirely.
 
@@ -372,9 +373,11 @@ silently bypass deployment policy.
 v1 logs service lifecycle, board lifecycle events, and mutating command audit
 summaries to stdout/stderr for journald capture. Command audit summaries are
 emitted as stable `psb-svc-audit kind=command ...` key/value lines from the
-daemon process; no custom persistent audit database is included in v1.
+daemon process and include a `client=` field populated from the gRPC transport
+peer string when available. No custom persistent audit database is included in
+v1.
 
-- client identity, if obtainable from Unix socket credentials
+- client identity, if obtainable from the adapter transport context
 - command type
 - target IDs
 - requested values
@@ -442,6 +445,8 @@ No Windows service package is required for v1.
 - Add topology replacement and CRUD RPCs. Implemented for full replacement,
   board add/remove/rename, group add/remove/rename, and group-channel
   add/remove/rename.
+- Add explicit topology save. Implemented as `SaveTopology` /
+  `psbctl topology save`.
 - Apply topology transactions safely:
   - validate new topology (implemented for full replacement)
   - prepare new board runtime entries (implemented for full replacement)

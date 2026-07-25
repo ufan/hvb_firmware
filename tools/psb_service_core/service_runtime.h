@@ -111,6 +111,8 @@ public:
                                             const std::string& groupId,
                                             const std::string& alias,
                                             bool persist);
+    ServiceCommandResult saveTopology(const ServiceAccessPolicy& policy,
+                                      ServiceRequestContext request);
     ServiceSnapshot snapshot() const;
     EventRing& events();
     const EventRing& events() const;
@@ -142,10 +144,15 @@ private:
     ServiceCommandResult recordCommandAudit(std::string command,
                                             const std::string& boardId,
                                             ServiceCommandResult result);
+    ServiceCommandResult recordCommandAudit(std::string command,
+                                            const std::string& boardId,
+                                            ServiceCommandResult result,
+                                            const ServiceRequestContext& request);
     ServiceCommandResult applyTopologyChange(std::string command,
                                              const std::string& target,
                                              TopologyConfig topology,
                                              bool persist,
+                                             const ServiceRequestContext& request,
                                              std::optional<ServiceEventKind> eventKind,
                                              std::string eventText);
     static ServiceCommandResult authorizeCommand(const ServiceAccessPolicy& policy,

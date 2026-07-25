@@ -250,6 +250,14 @@ ServiceCommandResult ServiceRuntime::findAuthorizedBoard(const ServiceAccessPoli
 ServiceCommandResult ServiceRuntime::recordCommandAudit(std::string command,
                                                         const std::string& boardId,
                                                         ServiceCommandResult result) {
+    ServiceRequestContext request;
+    return recordCommandAudit(std::move(command), boardId, std::move(result), request);
+}
+
+ServiceCommandResult ServiceRuntime::recordCommandAudit(std::string command,
+                                                        const std::string& boardId,
+                                                        ServiceCommandResult result,
+                                                        const ServiceRequestContext& request) {
     ServiceCommandAuditSink sink;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
@@ -261,6 +269,7 @@ ServiceCommandResult ServiceRuntime::recordCommandAudit(std::string command,
         record.timestamp = std::chrono::system_clock::now();
         record.command = std::move(command);
         record.boardId = boardId;
+        record.clientIdentity = request.clientIdentity;
         record.status = result.status;
         record.accepted = result.accepted;
         record.completed = result.completed;
@@ -275,7 +284,7 @@ ServiceCommandResult ServiceRuntime::connectBoard(const ServiceAccessPolicy& pol
                                                   const std::string& boardId) {
     const auto auth = authorizeCommand(policy, request);
     if (!auth.accepted) {
-        return recordCommandAudit("connect", boardId, auth);
+        return recordCommandAudit("connect", boardId, auth, request);
     }
 
     BoardRuntime* target = nullptr;
@@ -288,7 +297,8 @@ ServiceCommandResult ServiceRuntime::connectBoard(const ServiceAccessPolicy& pol
 
     if (!target) {
         return recordCommandAudit("connect", boardId,
-                                  {ServiceCommandStatus::NotFound, false, false, "board not found"});
+                                  {ServiceCommandStatus::NotFound, false, false, "board not found"},
+                                  request);
     }
 
     return recordCommandAudit("connect", boardId,
@@ -296,7 +306,8 @@ ServiceCommandResult ServiceRuntime::connectBoard(const ServiceAccessPolicy& pol
                                                   boardId,
                                                   "connect accepted",
                                                   "board connected",
-                                                  serviceStarted));
+                                                  serviceStarted),
+                              request);
 }
 
 ServiceCommandResult ServiceRuntime::reconnectBoard(const ServiceAccessPolicy& policy,
@@ -304,7 +315,7 @@ ServiceCommandResult ServiceRuntime::reconnectBoard(const ServiceAccessPolicy& p
                                                     const std::string& boardId) {
     const auto auth = authorizeCommand(policy, request);
     if (!auth.accepted) {
-        return recordCommandAudit("reconnect", boardId, auth);
+        return recordCommandAudit("reconnect", boardId, auth, request);
     }
 
     BoardRuntime* target = nullptr;
@@ -317,7 +328,8 @@ ServiceCommandResult ServiceRuntime::reconnectBoard(const ServiceAccessPolicy& p
 
     if (!target) {
         return recordCommandAudit("reconnect", boardId,
-                                  {ServiceCommandStatus::NotFound, false, false, "board not found"});
+                                  {ServiceCommandStatus::NotFound, false, false, "board not found"},
+                                  request);
     }
 
     target->stop();
@@ -326,7 +338,8 @@ ServiceCommandResult ServiceRuntime::reconnectBoard(const ServiceAccessPolicy& p
                                                   boardId,
                                                   "reconnect accepted",
                                                   "board reconnected",
-                                                  serviceStarted));
+                                                  serviceStarted),
+                              request);
 }
 
 ServiceCommandResult ServiceRuntime::disconnectBoard(const ServiceAccessPolicy& policy,
@@ -334,7 +347,7 @@ ServiceCommandResult ServiceRuntime::disconnectBoard(const ServiceAccessPolicy& 
                                                      const std::string& boardId) {
     const auto auth = authorizeCommand(policy, request);
     if (!auth.accepted) {
-        return recordCommandAudit("disconnect", boardId, auth);
+        return recordCommandAudit("disconnect", boardId, auth, request);
     }
 
     BoardRuntime* target = nullptr;
@@ -344,15 +357,19 @@ ServiceCommandResult ServiceRuntime::disconnectBoard(const ServiceAccessPolicy& 
     }
 
     if (!target) {
-        return recordCommandAudit("disconnect", boardId,
-                                  {ServiceCommandStatus::NotFound, false, false, "board not found"});
+        return recordCommandAudit("disconnect",
+                                  boardId,
+                                  {ServiceCommandStatus::NotFound, false, false, "board not found"},
+                                  request);
     }
 
     m_events.append(ServiceEventKind::CommandAccepted, boardId, "disconnect accepted");
     target->stop();
     m_events.append(ServiceEventKind::CommandFinished, boardId, "board disconnected");
-    return recordCommandAudit("disconnect", boardId,
-                              {ServiceCommandStatus::Completed, true, true, "board disconnected"});
+    return recordCommandAudit("disconnect",
+                              boardId,
+                              {ServiceCommandStatus::Completed, true, true, "board disconnected"},
+                              request);
 }
 
 ServiceCommandResult ServiceRuntime::setOperatingMode(const ServiceAccessPolicy& policy,
@@ -361,13 +378,14 @@ ServiceCommandResult ServiceRuntime::setOperatingMode(const ServiceAccessPolicy&
                                                       psb::OpMode mode) {
     if (mode == psb::OpMode::Calibration) {
         return recordCommandAudit("set-operating-mode", boardId,
-                                  {ServiceCommandStatus::Rejected, false, false, "calibration is outside psb-svc"});
+                                  {ServiceCommandStatus::Rejected, false, false, "calibration is outside psb-svc"},
+                                  request);
     }
 
     BoardRuntime* target = nullptr;
     const auto found = findAuthorizedBoard(policy, request, boardId, target);
     if (!found.accepted || !target) {
-        return recordCommandAudit("set-operating-mode", boardId, found);
+        return recordCommandAudit("set-operating-mode", boardId, found, request);
     }
 
     m_events.append(ServiceEventKind::CommandAccepted, boardId, "set operating mode accepted");
@@ -376,13 +394,15 @@ ServiceCommandResult ServiceRuntime::setOperatingMode(const ServiceAccessPolicy&
         const auto message = error.empty() ? "set operating mode failed" : error;
         m_events.append(ServiceEventKind::CommandFinished, boardId, message);
         return recordCommandAudit("set-operating-mode", boardId,
-                                  {ServiceCommandStatus::Failed, true, false, message});
+                                  {ServiceCommandStatus::Failed, true, false, message},
+                                  request);
     }
 
     const std::string message = std::string("operating mode set to ") + psb::opModeName(mode);
     m_events.append(ServiceEventKind::CommandFinished, boardId, message);
     return recordCommandAudit("set-operating-mode", boardId,
-                              {ServiceCommandStatus::Completed, true, true, message});
+                              {ServiceCommandStatus::Completed, true, true, message},
+                              request);
 }
 
 ServiceCommandResult ServiceRuntime::setConfiguredTargetVoltage(const ServiceAccessPolicy& policy,
@@ -393,7 +413,7 @@ ServiceCommandResult ServiceRuntime::setConfiguredTargetVoltage(const ServiceAcc
     BoardRuntime* target = nullptr;
     const auto found = findAuthorizedBoard(policy, request, boardId, target);
     if (!found.accepted || !target) {
-        return recordCommandAudit("set-channel-target", boardId, found);
+        return recordCommandAudit("set-channel-target", boardId, found, request);
     }
 
     m_events.append(ServiceEventKind::CommandAccepted, boardId, "set channel target accepted");
@@ -402,13 +422,15 @@ ServiceCommandResult ServiceRuntime::setConfiguredTargetVoltage(const ServiceAcc
         const auto message = error.empty() ? "set channel target failed" : error;
         m_events.append(ServiceEventKind::CommandFinished, boardId, message);
         return recordCommandAudit("set-channel-target", boardId,
-                                  {ServiceCommandStatus::Failed, true, false, message});
+                                  {ServiceCommandStatus::Failed, true, false, message},
+                                  request);
     }
 
     const std::string message = "channel target set";
     m_events.append(ServiceEventKind::CommandFinished, boardId, message);
     return recordCommandAudit("set-channel-target", boardId,
-                              {ServiceCommandStatus::Completed, true, true, message});
+                              {ServiceCommandStatus::Completed, true, true, message},
+                              request);
 }
 
 ServiceCommandResult ServiceRuntime::sendOutputAction(const ServiceAccessPolicy& policy,
@@ -419,7 +441,7 @@ ServiceCommandResult ServiceRuntime::sendOutputAction(const ServiceAccessPolicy&
     BoardRuntime* target = nullptr;
     const auto found = findAuthorizedBoard(policy, request, boardId, target);
     if (!found.accepted || !target) {
-        return recordCommandAudit("send-output-action", boardId, found);
+        return recordCommandAudit("send-output-action", boardId, found, request);
     }
 
     m_events.append(ServiceEventKind::CommandAccepted, boardId, "send output action accepted");
@@ -428,13 +450,15 @@ ServiceCommandResult ServiceRuntime::sendOutputAction(const ServiceAccessPolicy&
         const auto message = error.empty() ? "send output action failed" : error;
         m_events.append(ServiceEventKind::CommandFinished, boardId, message);
         return recordCommandAudit("send-output-action", boardId,
-                                  {ServiceCommandStatus::Failed, true, false, message});
+                                  {ServiceCommandStatus::Failed, true, false, message},
+                                  request);
     }
 
     const std::string message = std::string("output action sent: ") + psb::outputActionName(action);
     m_events.append(ServiceEventKind::CommandFinished, boardId, message);
     return recordCommandAudit("send-output-action", boardId,
-                              {ServiceCommandStatus::Completed, true, true, message});
+                              {ServiceCommandStatus::Completed, true, true, message},
+                              request);
 }
 
 ServiceCommandResult ServiceRuntime::sendChannelFaultCommand(const ServiceAccessPolicy& policy,
@@ -445,7 +469,7 @@ ServiceCommandResult ServiceRuntime::sendChannelFaultCommand(const ServiceAccess
     BoardRuntime* target = nullptr;
     const auto found = findAuthorizedBoard(policy, request, boardId, target);
     if (!found.accepted || !target) {
-        return recordCommandAudit("send-channel-fault-command", boardId, found);
+        return recordCommandAudit("send-channel-fault-command", boardId, found, request);
     }
 
     m_events.append(ServiceEventKind::CommandAccepted, boardId, "send channel fault command accepted");
@@ -454,13 +478,15 @@ ServiceCommandResult ServiceRuntime::sendChannelFaultCommand(const ServiceAccess
         const auto message = error.empty() ? "send fault command failed" : error;
         m_events.append(ServiceEventKind::CommandFinished, boardId, message);
         return recordCommandAudit("send-channel-fault-command", boardId,
-                                  {ServiceCommandStatus::Failed, true, false, message});
+                                  {ServiceCommandStatus::Failed, true, false, message},
+                                  request);
     }
 
     const std::string message = std::string("channel fault command sent: ") + psb::faultCommandName(command);
     m_events.append(ServiceEventKind::CommandFinished, boardId, message);
     return recordCommandAudit("send-channel-fault-command", boardId,
-                              {ServiceCommandStatus::Completed, true, true, message});
+                              {ServiceCommandStatus::Completed, true, true, message},
+                              request);
 }
 
 ServiceCommandResult ServiceRuntime::sendParamAction(const ServiceAccessPolicy& policy,
@@ -471,7 +497,7 @@ ServiceCommandResult ServiceRuntime::sendParamAction(const ServiceAccessPolicy& 
     BoardRuntime* target = nullptr;
     const auto found = findAuthorizedBoard(policy, request, boardId, target);
     if (!found.accepted || !target) {
-        return recordCommandAudit("send-param-action", boardId, found);
+        return recordCommandAudit("send-param-action", boardId, found, request);
     }
 
     m_events.append(ServiceEventKind::CommandAccepted, boardId, "send param action accepted");
@@ -480,13 +506,15 @@ ServiceCommandResult ServiceRuntime::sendParamAction(const ServiceAccessPolicy& 
         const auto message = error.empty() ? "send param action failed" : error;
         m_events.append(ServiceEventKind::CommandFinished, boardId, message);
         return recordCommandAudit("send-param-action", boardId,
-                                  {ServiceCommandStatus::Failed, true, false, message});
+                                  {ServiceCommandStatus::Failed, true, false, message},
+                                  request);
     }
 
     const std::string message = std::string("param action sent: ") + psb::paramActionName(action);
     m_events.append(ServiceEventKind::CommandFinished, boardId, message);
     return recordCommandAudit("send-param-action", boardId,
-                              {ServiceCommandStatus::Completed, true, true, message});
+                              {ServiceCommandStatus::Completed, true, true, message},
+                              request);
 }
 
 ServiceCommandResult ServiceRuntime::replaceTopology(const ServiceAccessPolicy& policy,
@@ -496,13 +524,14 @@ ServiceCommandResult ServiceRuntime::replaceTopology(const ServiceAccessPolicy& 
     const std::string commandTarget = "topology";
     const auto auth = authorizeCommand(policy, request);
     if (!auth.accepted) {
-        return recordCommandAudit("replace-topology", commandTarget, auth);
+        return recordCommandAudit("replace-topology", commandTarget, auth, request);
     }
 
     return applyTopologyChange("replace-topology",
                                commandTarget,
                                std::move(topology),
                                persist,
+                               request,
                                std::nullopt,
                                "");
 }
@@ -514,7 +543,7 @@ ServiceCommandResult ServiceRuntime::renameBoard(const ServiceAccessPolicy& poli
                                                  bool persist) {
     const auto auth = authorizeCommand(policy, request);
     if (!auth.accepted) {
-        return recordCommandAudit("rename-board", previousBoardId, auth);
+        return recordCommandAudit("rename-board", previousBoardId, auth, request);
     }
 
     TopologyConfig topology;
@@ -527,13 +556,15 @@ ServiceCommandResult ServiceRuntime::renameBoard(const ServiceAccessPolicy& poli
     if (!error.empty()) {
         return recordCommandAudit("rename-board",
                                   previousBoardId,
-                                  {ServiceCommandStatus::Failed, false, false, error});
+                                  {ServiceCommandStatus::Failed, false, false, error},
+                                  request);
     }
 
     return applyTopologyChange("rename-board",
                                nextBoardId,
                                std::move(topology),
                                persist,
+                               request,
                                ServiceEventKind::BoardRenamed,
                                previousBoardId + " -> " + nextBoardId);
 }
@@ -545,7 +576,7 @@ ServiceCommandResult ServiceRuntime::renameGroup(const ServiceAccessPolicy& poli
                                                  bool persist) {
     const auto auth = authorizeCommand(policy, request);
     if (!auth.accepted) {
-        return recordCommandAudit("rename-group", previousGroupId, auth);
+        return recordCommandAudit("rename-group", previousGroupId, auth, request);
     }
 
     TopologyConfig topology;
@@ -565,13 +596,15 @@ ServiceCommandResult ServiceRuntime::renameGroup(const ServiceAccessPolicy& poli
     if (!error.empty()) {
         return recordCommandAudit("rename-group",
                                   previousGroupId,
-                                  {ServiceCommandStatus::Failed, false, false, error});
+                                  {ServiceCommandStatus::Failed, false, false, error},
+                                  request);
     }
 
     return applyTopologyChange("rename-group",
                                nextGroupId,
                                std::move(topology),
                                persist,
+                               request,
                                ServiceEventKind::GroupRenamed,
                                previousGroupId + " -> " + nextGroupId);
 }
@@ -585,7 +618,7 @@ ServiceCommandResult ServiceRuntime::renameGroupChannel(const ServiceAccessPolic
     const auto auth = authorizeCommand(policy, request);
     const auto commandTarget = groupId + "/" + previousAlias;
     if (!auth.accepted) {
-        return recordCommandAudit("rename-group-channel", commandTarget, auth);
+        return recordCommandAudit("rename-group-channel", commandTarget, auth, request);
     }
 
     TopologyConfig topology;
@@ -615,13 +648,15 @@ ServiceCommandResult ServiceRuntime::renameGroupChannel(const ServiceAccessPolic
     if (!error.empty()) {
         return recordCommandAudit("rename-group-channel",
                                   commandTarget,
-                                  {ServiceCommandStatus::Failed, false, false, error});
+                                  {ServiceCommandStatus::Failed, false, false, error},
+                                  request);
     }
 
     return applyTopologyChange("rename-group-channel",
                                groupId + "/" + nextAlias,
                                std::move(topology),
                                persist,
+                               request,
                                ServiceEventKind::GroupChannelRenamed,
                                groupId + "/" + previousAlias + " -> " + groupId + "/" + nextAlias);
 }
@@ -632,7 +667,7 @@ ServiceCommandResult ServiceRuntime::addGroup(const ServiceAccessPolicy& policy,
                                               bool persist) {
     const auto auth = authorizeCommand(policy, request);
     if (!auth.accepted) {
-        return recordCommandAudit("add-group", groupId, auth);
+        return recordCommandAudit("add-group", groupId, auth, request);
     }
 
     TopologyConfig topology;
@@ -645,13 +680,15 @@ ServiceCommandResult ServiceRuntime::addGroup(const ServiceAccessPolicy& policy,
     if (!error.empty()) {
         return recordCommandAudit("add-group",
                                   groupId,
-                                  {ServiceCommandStatus::Failed, false, false, error});
+                                  {ServiceCommandStatus::Failed, false, false, error},
+                                  request);
     }
 
     return applyTopologyChange("add-group",
                                groupId,
                                std::move(topology),
                                persist,
+                               request,
                                std::nullopt,
                                "");
 }
@@ -666,7 +703,7 @@ ServiceCommandResult ServiceRuntime::addGroupChannel(const ServiceAccessPolicy& 
     const auto auth = authorizeCommand(policy, request);
     const auto commandTarget = groupId + "/" + (alias.empty() ? psb::defaultChannelAlias(channelIndex) : alias);
     if (!auth.accepted) {
-        return recordCommandAudit("add-group-channel", commandTarget, auth);
+        return recordCommandAudit("add-group-channel", commandTarget, auth, request);
     }
 
     TopologyConfig topology;
@@ -686,13 +723,15 @@ ServiceCommandResult ServiceRuntime::addGroupChannel(const ServiceAccessPolicy& 
     if (!error.empty()) {
         return recordCommandAudit("add-group-channel",
                                   commandTarget,
-                                  {ServiceCommandStatus::Failed, false, false, error});
+                                  {ServiceCommandStatus::Failed, false, false, error},
+                                  request);
     }
 
     return applyTopologyChange("add-group-channel",
                                commandTarget,
                                std::move(topology),
                                persist,
+                               request,
                                std::nullopt,
                                "");
 }
@@ -703,7 +742,7 @@ ServiceCommandResult ServiceRuntime::removeBoard(const ServiceAccessPolicy& poli
                                                  bool persist) {
     const auto auth = authorizeCommand(policy, request);
     if (!auth.accepted) {
-        return recordCommandAudit("remove-board", boardId, auth);
+        return recordCommandAudit("remove-board", boardId, auth, request);
     }
 
     TopologyConfig topology;
@@ -730,7 +769,8 @@ ServiceCommandResult ServiceRuntime::removeBoard(const ServiceAccessPolicy& poli
     if (!error.empty()) {
         return recordCommandAudit("remove-board",
                                   boardId,
-                                  {ServiceCommandStatus::Failed, false, false, error});
+                                  {ServiceCommandStatus::Failed, false, false, error},
+                                  request);
     }
 
     for (auto& group : topology.groups) {
@@ -746,6 +786,7 @@ ServiceCommandResult ServiceRuntime::removeBoard(const ServiceAccessPolicy& poli
                                boardId,
                                std::move(topology),
                                persist,
+                               request,
                                std::nullopt,
                                "");
 }
@@ -760,7 +801,7 @@ ServiceCommandResult ServiceRuntime::addBoard(const ServiceAccessPolicy& policy,
                                               bool persist) {
     const auto auth = authorizeCommand(policy, request);
     if (!auth.accepted) {
-        return recordCommandAudit("add-board", boardId, auth);
+        return recordCommandAudit("add-board", boardId, auth, request);
     }
 
     TopologyConfig topology;
@@ -781,7 +822,8 @@ ServiceCommandResult ServiceRuntime::addBoard(const ServiceAccessPolicy& policy,
         if (!error.empty()) {
             return recordCommandAudit("add-board",
                                       boardId,
-                                      {ServiceCommandStatus::Failed, false, false, error});
+                                      {ServiceCommandStatus::Failed, false, false, error},
+                                      request);
         }
         busIdx = static_cast<int>(topology.buses.size()) - 1;
     } else if (topology.buses[busIdx].baudRate != baudRate) {
@@ -790,20 +832,23 @@ ServiceCommandResult ServiceRuntime::addBoard(const ServiceAccessPolicy& policy,
                                   {ServiceCommandStatus::Failed,
                                    false,
                                    false,
-                                   "port already exists with a different baud rate"});
+                                   "port already exists with a different baud rate"},
+                                  request);
     }
 
     const auto error = psb::addBoard(topology, busIdx, boardId, slaveId);
     if (!error.empty()) {
         return recordCommandAudit("add-board",
                                   boardId,
-                                  {ServiceCommandStatus::Failed, false, false, error});
+                                  {ServiceCommandStatus::Failed, false, false, error},
+                                  request);
     }
 
     return applyTopologyChange("add-board",
                                boardId,
                                std::move(topology),
                                persist,
+                               request,
                                std::nullopt,
                                "");
 }
@@ -814,7 +859,7 @@ ServiceCommandResult ServiceRuntime::removeGroup(const ServiceAccessPolicy& poli
                                                  bool persist) {
     const auto auth = authorizeCommand(policy, request);
     if (!auth.accepted) {
-        return recordCommandAudit("remove-group", groupId, auth);
+        return recordCommandAudit("remove-group", groupId, auth, request);
     }
 
     TopologyConfig topology;
@@ -834,13 +879,15 @@ ServiceCommandResult ServiceRuntime::removeGroup(const ServiceAccessPolicy& poli
     if (!error.empty()) {
         return recordCommandAudit("remove-group",
                                   groupId,
-                                  {ServiceCommandStatus::Failed, false, false, error});
+                                  {ServiceCommandStatus::Failed, false, false, error},
+                                  request);
     }
 
     return applyTopologyChange("remove-group",
                                groupId,
                                std::move(topology),
                                persist,
+                               request,
                                std::nullopt,
                                "");
 }
@@ -853,7 +900,7 @@ ServiceCommandResult ServiceRuntime::removeGroupChannel(const ServiceAccessPolic
     const auto auth = authorizeCommand(policy, request);
     const auto commandTarget = groupId + "/" + alias;
     if (!auth.accepted) {
-        return recordCommandAudit("remove-group-channel", commandTarget, auth);
+        return recordCommandAudit("remove-group-channel", commandTarget, auth, request);
     }
 
     TopologyConfig topology;
@@ -884,21 +931,56 @@ ServiceCommandResult ServiceRuntime::removeGroupChannel(const ServiceAccessPolic
     if (!error.empty()) {
         return recordCommandAudit("remove-group-channel",
                                   commandTarget,
-                                  {ServiceCommandStatus::Failed, false, false, error});
+                                  {ServiceCommandStatus::Failed, false, false, error},
+                                  request);
     }
 
     return applyTopologyChange("remove-group-channel",
                                commandTarget,
                                std::move(topology),
                                persist,
+                               request,
                                std::nullopt,
                                "");
+}
+
+ServiceCommandResult ServiceRuntime::saveTopology(const ServiceAccessPolicy& policy,
+                                                  ServiceRequestContext request) {
+    const std::string commandTarget = "topology";
+    const auto auth = authorizeCommand(policy, request);
+    if (!auth.accepted) {
+        return recordCommandAudit("save-topology", commandTarget, auth, request);
+    }
+
+    TopologyConfig topology;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        topology = m_topologyConfig;
+        m_events.append(ServiceEventKind::CommandAccepted, commandTarget, "save topology accepted");
+    }
+
+    if (!topology.save(m_config.topologyPath)) {
+        const ServiceCommandResult result{ServiceCommandStatus::Failed,
+                                          true,
+                                          false,
+                                          "topology save failed"};
+        m_events.append(ServiceEventKind::CommandFinished, commandTarget, result.message);
+        return recordCommandAudit("save-topology", commandTarget, result, request);
+    }
+
+    const ServiceCommandResult result{ServiceCommandStatus::Completed,
+                                      true,
+                                      true,
+                                      "topology saved"};
+    m_events.append(ServiceEventKind::CommandFinished, commandTarget, result.message);
+    return recordCommandAudit("save-topology", commandTarget, result, request);
 }
 
 ServiceCommandResult ServiceRuntime::applyTopologyChange(std::string command,
                                                          const std::string& target,
                                                          TopologyConfig topology,
                                                          bool persist,
+                                                         const ServiceRequestContext& request,
                                                          std::optional<ServiceEventKind> eventKind,
                                                          std::string eventText) {
     const std::string completedMessage = command == "replace-topology" ? "topology replaced" : "topology updated";
@@ -906,7 +988,8 @@ ServiceCommandResult ServiceRuntime::applyTopologyChange(std::string command,
     if (!validationError.empty()) {
         return recordCommandAudit(std::move(command),
                                   target,
-                                  {ServiceCommandStatus::Failed, false, false, validationError});
+                                  {ServiceCommandStatus::Failed, false, false, validationError},
+                                  request);
     }
 
     uint64_t nextRevision = 0;
@@ -920,7 +1003,8 @@ ServiceCommandResult ServiceRuntime::applyTopologyChange(std::string command,
     if (persist && !topology.save(m_config.topologyPath)) {
         return recordCommandAudit(std::move(command),
                                   target,
-                                  {ServiceCommandStatus::Failed, false, false, "topology save failed"});
+                                  {ServiceCommandStatus::Failed, false, false, "topology save failed"},
+                                  request);
     }
 
     std::vector<std::unique_ptr<BoardRuntime>> previousBoards;
@@ -969,7 +1053,8 @@ ServiceCommandResult ServiceRuntime::applyTopologyChange(std::string command,
 
     return recordCommandAudit(std::move(command),
                               target,
-                              {ServiceCommandStatus::Completed, true, true, completedMessage});
+                              {ServiceCommandStatus::Completed, true, true, completedMessage},
+                              request);
 }
 
 ServiceSnapshot ServiceRuntime::snapshot() const {

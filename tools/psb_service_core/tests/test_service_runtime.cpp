@@ -367,3 +367,26 @@ TEST_CASE("ServiceRuntime topology - remove group and group channel publish topo
     CHECK(snapshot.topologyRevision == 3);
     CHECK(snapshot.topology.groups.empty());
 }
+
+TEST_CASE("ServiceRuntime topology - save persists current runtime topology without revision bump", "[service_runtime]") {
+    psb::svc::ServiceConfig cfg = psb::svc::ServiceConfig::defaults();
+    cfg.topologyPath = tempPath("psb_svc_save_topology.toml");
+    auto topo = psb::TopologyConfig::singleBoard("/dev/does-not-exist", 115200, 1, "bench");
+    REQUIRE(topo.save(cfg.topologyPath));
+    auto runtime = psb::svc::ServiceRuntime::create(cfg);
+    REQUIRE(runtime.has_value());
+
+    const auto addResult = (*runtime)->addGroup(allowLocalWrites(), localRequest(), "load", false);
+    const auto saveResult = (*runtime)->saveTopology(allowLocalWrites(), localRequest());
+
+    CHECK(addResult.status == psb::svc::ServiceCommandStatus::Completed);
+    CHECK(saveResult.status == psb::svc::ServiceCommandStatus::Completed);
+    CHECK(saveResult.message == "topology saved");
+    auto snapshot = (*runtime)->snapshot();
+    CHECK(snapshot.topologyRevision == 2);
+
+    auto loaded = psb::TopologyConfig::load(cfg.topologyPath);
+    REQUIRE(loaded.has_value());
+    REQUIRE(loaded->groups.size() == 1);
+    CHECK(loaded->groups[0].name == "load");
+}

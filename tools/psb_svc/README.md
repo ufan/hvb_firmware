@@ -23,7 +23,7 @@ operator commands such as `psbctl connect <board>`,
 `psbctl fault <board> <channel> <active|history>`, and
 `psbctl config <board> <save|load|factory-reset> [--channel <index>]`, and
 `psbctl topology replace <file>`, `psbctl topology rename-*`, and
-`psbctl topology add-*`/`remove-board`, set:
+`psbctl topology add-*`/`remove-*`, and `psbctl topology save`, set:
 
     allow_local_mutating_operations = true
 
@@ -104,3 +104,12 @@ the transaction is validated and published.
 Use the `/etc/psb/topology.toml` copy for systemd deployments. It avoids
 surprises from service-user home directories and file ownership while still
 using the exact same topology schema as the TUI.
+
+If a topology command was applied with `--no-persist`, save the current runtime
+topology later with:
+
+    psbctl --socket /tmp/psb-svc.sock topology save
+
+Mutating commands emit `psb-svc-audit kind=command ...` lines on daemon stdout
+for journald capture. The audit line includes `client=` populated from the
+gRPC peer string when the adapter provides one.

@@ -68,6 +68,7 @@ public:
     psb::service::v1::ServiceCommandResponse removeGroupChannel(const std::string& groupId,
                                                                 const std::string& alias,
                                                                 bool persist);
+    psb::service::v1::ServiceCommandResponse saveTopology();
     int watch(uint64_t afterSequence);
 
 private:

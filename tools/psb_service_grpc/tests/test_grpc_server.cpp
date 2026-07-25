@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -173,6 +174,43 @@ TEST_CASE("gRPC server - replace topology persists and updates revision", "[serv
     REQUIRE(loaded->buses.size() == 1);
     REQUIRE(loaded->buses[0].boards.size() == 1);
     CHECK(loaded->buses[0].boards[0].nickname == "other");
+}
+
+TEST_CASE("gRPC server - save topology persists runtime-only topology changes", "[service_grpc]") {
+    psb::svc::ServiceAccessPolicy policy;
+    policy.allowLocalMutatingOperations = true;
+    auto running = startServer("psb_svc_grpc_save_topology", 500, policy);
+
+    psb::svc::GrpcClient client(running->config.socketPath);
+    const auto addResponse = client.addGroup("load", false);
+    const auto saveResponse = client.saveTopology();
+
+    CHECK(addResponse.status() == psb::service::v1::SERVICE_COMMAND_STATUS_COMPLETED);
+    CHECK(saveResponse.status() == psb::service::v1::SERVICE_COMMAND_STATUS_COMPLETED);
+    CHECK(saveResponse.message() == "topology saved");
+
+    auto loaded = psb::TopologyConfig::load(running->config.topologyPath);
+    REQUIRE(loaded.has_value());
+    REQUIRE(loaded->groups.size() == 1);
+    CHECK(loaded->groups[0].name == "load");
+}
+
+TEST_CASE("gRPC server - command audit records transport peer identity", "[service_grpc]") {
+    psb::svc::ServiceAccessPolicy policy;
+    policy.allowLocalMutatingOperations = true;
+    auto running = startServer("psb_svc_grpc_audit_peer", 500, policy);
+    std::vector<psb::svc::ServiceCommandAuditRecord> records;
+    running->runtime->setCommandAuditSink([&](const psb::svc::ServiceCommandAuditRecord& record) {
+        records.push_back(record);
+    });
+
+    psb::svc::GrpcClient client(running->config.socketPath);
+    const auto response = client.disconnectBoard("bench");
+
+    CHECK(response.status() == psb::service::v1::SERVICE_COMMAND_STATUS_COMPLETED);
+    REQUIRE(records.size() == 1);
+    CHECK(records[0].command == "disconnect");
+    CHECK_FALSE(records[0].clientIdentity.empty());
 }
 
 TEST_CASE("gRPC server - rename board updates topology", "[service_grpc]") {

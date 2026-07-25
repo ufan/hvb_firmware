@@ -77,6 +77,7 @@ int main(int argc, char** argv) {
     auto* topologyReplace = topology->add_subcommand("replace", "Replace daemon topology from a TOML file");
     topologyReplace->add_option("file", topologyReplacePath, "Topology TOML file")->required();
     topologyReplace->add_flag("--no-persist", topologyNoPersist, "Apply to runtime only; do not persist to daemon topology path");
+    auto* topologySave = topology->add_subcommand("save", "Persist current runtime topology to daemon topology path");
     std::string previousBoardId;
     std::string nextBoardId;
     bool renameBoardNoPersist = false;
@@ -211,6 +212,11 @@ int main(int argc, char** argv) {
                 throw std::runtime_error("failed to load topology file");
             }
             auto result = client.replaceTopology(*loaded, !topologyNoPersist);
+            std::cout << result.message() << "\n";
+            return result.completed() ? 0 : 1;
+        }
+        if (*topologySave) {
+            auto result = client.saveTopology();
             std::cout << result.message() << "\n";
             return result.completed() ? 0 : 1;
         }

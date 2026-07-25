@@ -97,6 +97,7 @@ int main(int argc, char** argv) {
         std::cout << "psb-svc-audit kind=command"
                   << " command=" << auditValue(record.command)
                   << " board=" << auditValue(record.boardId)
+                  << " client=" << auditValue(record.clientIdentity)
                   << " status=" << commandStatusName(record.status)
                   << " accepted=" << (record.accepted ? 1 : 0)
                   << " completed=" << (record.completed ? 1 : 0)
