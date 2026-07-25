@@ -28,6 +28,13 @@ TEST_CASE("Service core boundary - adapter can consume read-only runtime API", "
     CHECK(capabilities.transportIndependentCore);
     CHECK_FALSE(capabilities.calibrationOperations);
 
+    const psb::svc::ServiceAccessPolicy policy;
+    const psb::svc::ServiceRequestContext request{
+        psb::svc::ServiceClientLocation::Local,
+        psb::svc::ServiceOperationKind::MutatingCommand,
+    };
+    CHECK_FALSE(psb::svc::authorizeServiceOperation(policy, request).allowed);
+
     const auto snapshot = (*runtime)->snapshot();
     REQUIRE(snapshot.boards.size() == 1);
     CHECK(snapshot.boards[0].boardId == "bench");

@@ -2,6 +2,7 @@ add_library(psb_service_core STATIC
     service_api.cpp
     service_config.cpp
     service_event.cpp
+    service_policy.cpp
     service_snapshot.cpp
     board_runtime.cpp
     service_runtime.cpp
