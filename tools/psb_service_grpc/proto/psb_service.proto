@@ -9,6 +9,7 @@ service PsbService {
   rpc GetBoard(GetBoardRequest) returns (BoardSnapshot);
   rpc GetGroup(GetGroupRequest) returns (GroupSnapshot);
   rpc SubscribeEvents(SubscribeEventsRequest) returns (stream ServiceEvent);
+  rpc ConnectBoard(ConnectBoardRequest) returns (ServiceCommandResponse);
   rpc DisconnectBoard(DisconnectBoardRequest) returns (ServiceCommandResponse);
 }
 
@@ -18,6 +19,7 @@ message GetSnapshotRequest {}
 message GetBoardRequest { string board_id = 1; }
 message GetGroupRequest { string group_id = 1; }
 message SubscribeEventsRequest { uint64 after_sequence = 1; }
+message ConnectBoardRequest { string board_id = 1; }
 message DisconnectBoardRequest { string board_id = 1; }
 
 enum ServiceCommandStatus {

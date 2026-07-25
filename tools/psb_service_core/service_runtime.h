@@ -22,6 +22,9 @@ public:
 
     void start();
     void stop();
+    ServiceCommandResult connectBoard(const ServiceAccessPolicy& policy,
+                                      ServiceRequestContext request,
+                                      const std::string& boardId);
     ServiceCommandResult disconnectBoard(const ServiceAccessPolicy& policy,
                                          ServiceRequestContext request,
                                          const std::string& boardId);
@@ -40,6 +43,8 @@ private:
     EventRing m_events;
     mutable std::mutex m_mutex;
     bool m_started = false;
+
+    BoardRuntime* findBoardLocked(const std::string& boardId) const;
 };
 
 } // namespace psb::svc

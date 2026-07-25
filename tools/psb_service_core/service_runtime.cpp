@@ -100,6 +100,54 @@ void ServiceRuntime::stop() {
     m_started = false;
 }
 
+BoardRuntime* ServiceRuntime::findBoardLocked(const std::string& boardId) const {
+    for (const auto& board : m_boards) {
+        if (board->boardId() == boardId) {
+            return board.get();
+        }
+    }
+    return nullptr;
+}
+
+ServiceCommandResult ServiceRuntime::connectBoard(const ServiceAccessPolicy& policy,
+                                                  ServiceRequestContext request,
+                                                  const std::string& boardId) {
+    request.operation = ServiceOperationKind::MutatingCommand;
+    const auto decision = authorizeServiceOperation(policy, request);
+    if (!decision.allowed) {
+        return {ServiceCommandStatus::Rejected, false, false, decision.reason};
+    }
+
+    BoardRuntime* target = nullptr;
+    bool serviceStarted = false;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        target = findBoardLocked(boardId);
+        serviceStarted = m_started;
+    }
+
+    if (!target) {
+        return {ServiceCommandStatus::NotFound, false, false, "board not found"};
+    }
+
+    m_events.append(ServiceEventKind::CommandAccepted, boardId, "connect accepted");
+    m_events.append(ServiceEventKind::BoardConnecting, boardId, "connecting");
+    if (target->connect(m_config.connectTimeoutMs)) {
+        m_events.append(ServiceEventKind::BoardOnline, boardId, "online");
+        if (serviceStarted) {
+            target->startPolling(m_config.pollIntervalMs);
+        }
+        m_events.append(ServiceEventKind::CommandFinished, boardId, "board connected");
+        return {ServiceCommandStatus::Completed, true, true, "board connected"};
+    }
+
+    const auto snap = target->snapshot();
+    const auto message = snap.lastError.empty() ? "connect failed" : snap.lastError;
+    m_events.append(ServiceEventKind::BoardOffline, boardId, message);
+    m_events.append(ServiceEventKind::CommandFinished, boardId, message);
+    return {ServiceCommandStatus::Failed, true, false, message};
+}
+
 ServiceCommandResult ServiceRuntime::disconnectBoard(const ServiceAccessPolicy& policy,
                                                      ServiceRequestContext request,
                                                      const std::string& boardId) {
@@ -112,12 +160,7 @@ ServiceCommandResult ServiceRuntime::disconnectBoard(const ServiceAccessPolicy& 
     BoardRuntime* target = nullptr;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
-        for (auto& board : m_boards) {
-            if (board->boardId() == boardId) {
-                target = board.get();
-                break;
-            }
-        }
+        target = findBoardLocked(boardId);
     }
 
     if (!target) {

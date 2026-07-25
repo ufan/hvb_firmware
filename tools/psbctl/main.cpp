@@ -20,6 +20,9 @@ int main(int argc, char** argv) {
     auto* topology = app.add_subcommand("topology", "Show topology");
     auto* status = app.add_subcommand("status", "Show service snapshot");
     auto* watch = app.add_subcommand("watch", "Watch service events");
+    auto* connect = app.add_subcommand("connect", "Connect a board through psb-svc");
+    std::string connectBoardId;
+    connect->add_option("board", connectBoardId, "Board nickname")->required();
     auto* disconnect = app.add_subcommand("disconnect", "Disconnect a board through psb-svc");
     std::string disconnectBoardId;
     disconnect->add_option("board", disconnectBoardId, "Board nickname")->required();
@@ -61,6 +64,11 @@ int main(int argc, char** argv) {
         }
         if (*disconnect) {
             auto result = client.disconnectBoard(disconnectBoardId);
+            std::cout << result.message() << "\n";
+            return result.completed() ? 0 : 1;
+        }
+        if (*connect) {
+            auto result = client.connectBoard(connectBoardId);
             std::cout << result.message() << "\n";
             return result.completed() ? 0 : 1;
         }

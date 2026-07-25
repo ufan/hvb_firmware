@@ -15,6 +15,7 @@ public:
     psb::service::v1::HealthResponse health();
     psb::service::v1::TopologySnapshot topology();
     psb::service::v1::ServiceSnapshot snapshot();
+    psb::service::v1::ServiceCommandResponse connectBoard(const std::string& boardId);
     psb::service::v1::ServiceCommandResponse disconnectBoard(const std::string& boardId);
     int watch(uint64_t afterSequence);
 
