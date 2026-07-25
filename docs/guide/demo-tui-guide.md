@@ -358,6 +358,7 @@ Default paths:
 | `~/.psb_demo_app/topology.toml` | Default multi-board topology. |
 | `~/.psb_demo_app/last_single.toml` | Last single-board quick-connect settings. |
 | `~/.psb_demo_app/preferences.toml` | App runtime preferences such as timeout and poll interval. |
+| `/etc/psb/topology.toml` | Recommended installed topology path for `psb-svc` systemd deployments. It uses the same file format as the TUI topology. |
 
 Example topology:
 
@@ -420,6 +421,40 @@ Format rules:
 Malformed TOML, missing files, or files without a `[[bus]]` array fail to load.
 Use the topology and group wizards when possible; they apply the uniqueness and
 membership checks before writing the file.
+
+### Using a TUI topology with `psb-svc`
+
+`psb-svc`, `psb_demo_tui`, and `psb_demo_cli` share the same topology model and
+TOML parser from `psb_modbus_core`. The only intentional difference is the
+default path: the TUI writes user-owned files under `~/.psb_demo_app`, while
+the daemon defaults to `/etc/psb/topology.toml` for systemd-friendly ownership.
+
+Recommended daemon workflow:
+
+1. Create or edit the topology in the TUI.
+2. Install the same topology content for the daemon:
+
+   ```sh
+   sudo install -m 0644 ~/.psb_demo_app/topology.toml /etc/psb/topology.toml
+   ```
+
+3. Keep `/etc/psb/psb-svc.toml` pointed at that file:
+
+   ```toml
+   topology_path = "/etc/psb/topology.toml"
+   ```
+
+4. Restart the daemon and verify:
+
+   ```sh
+   sudo systemctl restart psb-svc
+   psbctl topology
+   psbctl health
+   ```
+
+For bench testing, `psb-svc --topology <path>` can point directly at any TUI
+topology file. For installed service use, prefer the `/etc/psb` copy so the
+daemon does not depend on an interactive user's home directory.
 
 ---
 
