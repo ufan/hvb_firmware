@@ -91,8 +91,11 @@ is published.
 
 The initial add/remove CRUD commands are:
 
+    psbctl --socket /tmp/psb-svc.sock topology add-board factory /dev/ttyACM2 1 supply
     psbctl --socket /tmp/psb-svc.sock topology add-group load
     psbctl --socket /tmp/psb-svc.sock topology add-channel load supply 0 main
+    psbctl --socket /tmp/psb-svc.sock topology remove-channel load main
+    psbctl --socket /tmp/psb-svc.sock topology remove-group load
     psbctl --socket /tmp/psb-svc.sock topology remove-board supply
 
 Removing a board also removes any group-channel references to that board before

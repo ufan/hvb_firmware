@@ -418,6 +418,54 @@ public:
         return writeCommandResponse(result, response);
     }
 
+    grpc::Status AddBoard(grpc::ServerContext*,
+                          const psb::service::v1::AddBoardRequest* request,
+                          psb::service::v1::ServiceCommandResponse* response) override {
+        const auto result = m_runtime.addBoard(m_policy,
+                                               {ServiceClientLocation::Local,
+                                                ServiceOperationKind::MutatingCommand},
+                                               request->bus_name(),
+                                               request->port(),
+                                               request->baud_rate(),
+                                               request->slave_id(),
+                                               request->board_id(),
+                                               request->persist());
+        if (result.status == ServiceCommandStatus::Failed && !result.accepted) {
+            return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, result.message);
+        }
+        return writeCommandResponse(result, response);
+    }
+
+    grpc::Status RemoveGroup(grpc::ServerContext*,
+                             const psb::service::v1::RemoveGroupRequest* request,
+                             psb::service::v1::ServiceCommandResponse* response) override {
+        const auto result = m_runtime.removeGroup(m_policy,
+                                                  {ServiceClientLocation::Local,
+                                                   ServiceOperationKind::MutatingCommand},
+                                                  request->group_id(),
+                                                  request->persist());
+        if (result.status == ServiceCommandStatus::Failed && !result.accepted) {
+            return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, result.message);
+        }
+        return writeCommandResponse(result, response);
+    }
+
+    grpc::Status RemoveGroupChannel(
+        grpc::ServerContext*,
+        const psb::service::v1::RemoveGroupChannelRequest* request,
+        psb::service::v1::ServiceCommandResponse* response) override {
+        const auto result = m_runtime.removeGroupChannel(m_policy,
+                                                         {ServiceClientLocation::Local,
+                                                          ServiceOperationKind::MutatingCommand},
+                                                         request->group_id(),
+                                                         request->alias(),
+                                                         request->persist());
+        if (result.status == ServiceCommandStatus::Failed && !result.accepted) {
+            return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, result.message);
+        }
+        return writeCommandResponse(result, response);
+    }
+
 private:
     ServiceRuntime& m_runtime;
     ServiceAccessPolicy m_policy;

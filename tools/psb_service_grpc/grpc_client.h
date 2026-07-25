@@ -57,6 +57,17 @@ public:
                                                              bool persist);
     psb::service::v1::ServiceCommandResponse removeBoard(const std::string& boardId,
                                                          bool persist);
+    psb::service::v1::ServiceCommandResponse addBoard(const std::string& busName,
+                                                      const std::string& port,
+                                                      int baudRate,
+                                                      int slaveId,
+                                                      const std::string& boardId,
+                                                      bool persist);
+    psb::service::v1::ServiceCommandResponse removeGroup(const std::string& groupId,
+                                                         bool persist);
+    psb::service::v1::ServiceCommandResponse removeGroupChannel(const std::string& groupId,
+                                                                const std::string& alias,
+                                                                bool persist);
     int watch(uint64_t afterSequence);
 
 private:

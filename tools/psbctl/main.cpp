@@ -121,6 +121,31 @@ int main(int argc, char** argv) {
     auto* topologyRemoveBoard = topology->add_subcommand("remove-board", "Remove a board from daemon topology");
     topologyRemoveBoard->add_option("board", removeBoardId, "Board nickname")->required();
     topologyRemoveBoard->add_flag("--no-persist", removeBoardNoPersist, "Apply to runtime only; do not persist to daemon topology path");
+    std::string addBoardBusName;
+    std::string addBoardPort;
+    int addBoardBaud = 115200;
+    int addBoardSlaveId = 1;
+    std::string addBoardId;
+    bool addBoardNoPersist = false;
+    auto* topologyAddBoard = topology->add_subcommand("add-board", "Add a board to daemon topology");
+    topologyAddBoard->add_option("bus", addBoardBusName, "Bus name; used when creating a new bus for the port")->required();
+    topologyAddBoard->add_option("port", addBoardPort, "Serial port")->required();
+    topologyAddBoard->add_option("slave", addBoardSlaveId, "Modbus slave ID")->required();
+    topologyAddBoard->add_option("board", addBoardId, "Board nickname")->required();
+    topologyAddBoard->add_option("--baud", addBoardBaud, "Serial baud rate");
+    topologyAddBoard->add_flag("--no-persist", addBoardNoPersist, "Apply to runtime only; do not persist to daemon topology path");
+    std::string removeGroupId;
+    bool removeGroupNoPersist = false;
+    auto* topologyRemoveGroup = topology->add_subcommand("remove-group", "Remove a group from daemon topology");
+    topologyRemoveGroup->add_option("group", removeGroupId, "Group name")->required();
+    topologyRemoveGroup->add_flag("--no-persist", removeGroupNoPersist, "Apply to runtime only; do not persist to daemon topology path");
+    std::string removeChannelGroupId;
+    std::string removeChannelAlias;
+    bool removeChannelNoPersist = false;
+    auto* topologyRemoveChannel = topology->add_subcommand("remove-channel", "Remove a group channel from daemon topology");
+    topologyRemoveChannel->add_option("group", removeChannelGroupId, "Group name")->required();
+    topologyRemoveChannel->add_option("alias", removeChannelAlias, "Group channel alias")->required();
+    topologyRemoveChannel->add_flag("--no-persist", removeChannelNoPersist, "Apply to runtime only; do not persist to daemon topology path");
     auto* status = app.add_subcommand("status", "Show service snapshot");
     auto* watch = app.add_subcommand("watch", "Watch service events");
     auto* connect = app.add_subcommand("connect", "Connect a board through psb-svc");
@@ -223,6 +248,26 @@ int main(int argc, char** argv) {
         }
         if (*topologyRemoveBoard) {
             auto result = client.removeBoard(removeBoardId, !removeBoardNoPersist);
+            std::cout << result.message() << "\n";
+            return result.completed() ? 0 : 1;
+        }
+        if (*topologyAddBoard) {
+            auto result = client.addBoard(addBoardBusName,
+                                         addBoardPort,
+                                         addBoardBaud,
+                                         addBoardSlaveId,
+                                         addBoardId,
+                                         !addBoardNoPersist);
+            std::cout << result.message() << "\n";
+            return result.completed() ? 0 : 1;
+        }
+        if (*topologyRemoveGroup) {
+            auto result = client.removeGroup(removeGroupId, !removeGroupNoPersist);
+            std::cout << result.message() << "\n";
+            return result.completed() ? 0 : 1;
+        }
+        if (*topologyRemoveChannel) {
+            auto result = client.removeGroupChannel(removeChannelGroupId, removeChannelAlias, !removeChannelNoPersist);
             std::cout << result.message() << "\n";
             return result.completed() ? 0 : 1;
         }

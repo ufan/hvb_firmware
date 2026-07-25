@@ -366,6 +366,58 @@ psb::service::v1::ServiceCommandResponse GrpcClient::removeBoard(const std::stri
     return resp;
 }
 
+psb::service::v1::ServiceCommandResponse GrpcClient::addBoard(const std::string& busName,
+                                                              const std::string& port,
+                                                              int baudRate,
+                                                              int slaveId,
+                                                              const std::string& boardId,
+                                                              bool persist) {
+    grpc::ClientContext ctx;
+    psb::service::v1::AddBoardRequest req;
+    req.set_bus_name(busName);
+    req.set_port(port);
+    req.set_baud_rate(baudRate);
+    req.set_slave_id(slaveId);
+    req.set_board_id(boardId);
+    req.set_persist(persist);
+    psb::service::v1::ServiceCommandResponse resp;
+    auto status = m_stub->AddBoard(&ctx, req, &resp);
+    if (!status.ok()) {
+        throw std::runtime_error(status.error_message());
+    }
+    return resp;
+}
+
+psb::service::v1::ServiceCommandResponse GrpcClient::removeGroup(const std::string& groupId,
+                                                                 bool persist) {
+    grpc::ClientContext ctx;
+    psb::service::v1::RemoveGroupRequest req;
+    req.set_group_id(groupId);
+    req.set_persist(persist);
+    psb::service::v1::ServiceCommandResponse resp;
+    auto status = m_stub->RemoveGroup(&ctx, req, &resp);
+    if (!status.ok()) {
+        throw std::runtime_error(status.error_message());
+    }
+    return resp;
+}
+
+psb::service::v1::ServiceCommandResponse GrpcClient::removeGroupChannel(const std::string& groupId,
+                                                                        const std::string& alias,
+                                                                        bool persist) {
+    grpc::ClientContext ctx;
+    psb::service::v1::RemoveGroupChannelRequest req;
+    req.set_group_id(groupId);
+    req.set_alias(alias);
+    req.set_persist(persist);
+    psb::service::v1::ServiceCommandResponse resp;
+    auto status = m_stub->RemoveGroupChannel(&ctx, req, &resp);
+    if (!status.ok()) {
+        throw std::runtime_error(status.error_message());
+    }
+    return resp;
+}
+
 int GrpcClient::watch(uint64_t afterSequence) {
     grpc::ClientContext ctx;
     psb::service::v1::SubscribeEventsRequest req;

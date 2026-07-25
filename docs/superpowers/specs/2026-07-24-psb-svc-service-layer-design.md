@@ -304,13 +304,14 @@ Milestone 3 topology write RPCs:
   board runtimes after the transaction)
 - rename board/group/group-channel external IDs (implemented as opt-in local
   Unix-socket commands)
-- remove board (implemented as an opt-in local Unix-socket command; group
+- add board and remove board (implemented as opt-in local Unix-socket commands; group
   channel references to the removed board are deleted during the transaction)
-- add/remove/rename board
+- add/remove/rename board (implemented as opt-in local Unix-socket commands)
 - add group and add group channel (implemented as opt-in local Unix-socket
   commands)
-- add/remove/rename group
-- add/remove/rename group channel
+- add/remove/rename group (implemented as opt-in local Unix-socket commands)
+- add/remove/rename group channel (implemented as opt-in local Unix-socket
+  commands)
 - save topology
 
 Raw Modbus is outside v1. Calibration RPCs are outside psb-svc entirely.
@@ -438,7 +439,9 @@ No Windows service package is required for v1.
 
 ### Milestone 3: Runtime Topology Editing
 
-- Add topology replacement and CRUD RPCs.
+- Add topology replacement and CRUD RPCs. Implemented for full replacement,
+  board add/remove/rename, group add/remove/rename, and group-channel
+  add/remove/rename.
 - Apply topology transactions safely:
   - validate new topology (implemented for full replacement)
   - prepare new board runtime entries (implemented for full replacement)

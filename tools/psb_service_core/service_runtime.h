@@ -94,6 +94,23 @@ public:
                                      ServiceRequestContext request,
                                      const std::string& boardId,
                                      bool persist);
+    ServiceCommandResult addBoard(const ServiceAccessPolicy& policy,
+                                  ServiceRequestContext request,
+                                  const std::string& busName,
+                                  const std::string& port,
+                                  int baudRate,
+                                  int slaveId,
+                                  const std::string& boardId,
+                                  bool persist);
+    ServiceCommandResult removeGroup(const ServiceAccessPolicy& policy,
+                                     ServiceRequestContext request,
+                                     const std::string& groupId,
+                                     bool persist);
+    ServiceCommandResult removeGroupChannel(const ServiceAccessPolicy& policy,
+                                            ServiceRequestContext request,
+                                            const std::string& groupId,
+                                            const std::string& alias,
+                                            bool persist);
     ServiceSnapshot snapshot() const;
     EventRing& events();
     const EventRing& events() const;

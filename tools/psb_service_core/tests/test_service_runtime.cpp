@@ -316,3 +316,54 @@ TEST_CASE("ServiceRuntime topology - remove board deletes group references to th
     REQUIRE(snapshot.topology.groups.size() == 1);
     CHECK(snapshot.topology.groups[0].channels.empty());
 }
+
+TEST_CASE("ServiceRuntime topology - add board creates runtime topology entry", "[service_runtime]") {
+    psb::svc::ServiceConfig cfg = psb::svc::ServiceConfig::defaults();
+    cfg.topologyPath = tempPath("psb_svc_add_board.toml");
+    psb::TopologyConfig topo;
+    REQUIRE(topo.save(cfg.topologyPath));
+    auto runtime = psb::svc::ServiceRuntime::create(cfg);
+    REQUIRE(runtime.has_value());
+
+    const auto result = (*runtime)->addBoard(allowLocalWrites(),
+                                             localRequest(),
+                                             "bus1",
+                                             "/dev/does-not-exist",
+                                             115200,
+                                             1,
+                                             "bench",
+                                             false);
+
+    CHECK(result.status == psb::svc::ServiceCommandStatus::Completed);
+    auto snapshot = (*runtime)->snapshot();
+    CHECK(snapshot.topologyRevision == 2);
+    REQUIRE(snapshot.topology.boards.size() == 1);
+    CHECK(snapshot.topology.boards[0].busName == "bus1");
+    CHECK(snapshot.topology.boards[0].boardId == "bench");
+    CHECK(snapshot.topology.boards[0].port == "/dev/does-not-exist");
+    REQUIRE(snapshot.boards.size() == 1);
+    CHECK(snapshot.boards[0].boardId == "bench");
+}
+
+TEST_CASE("ServiceRuntime topology - remove group and group channel publish topology", "[service_runtime]") {
+    psb::svc::ServiceConfig cfg = psb::svc::ServiceConfig::defaults();
+    cfg.topologyPath = tempPath("psb_svc_remove_group_channel.toml");
+    auto topo = psb::TopologyConfig::singleBoard("/dev/does-not-exist", 115200, 1, "bench");
+    topo.groups.push_back({"load", {{"bench", 0, "main"}, {"bench", 1, "aux"}}});
+    REQUIRE(topo.save(cfg.topologyPath));
+    auto runtime = psb::svc::ServiceRuntime::create(cfg);
+    REQUIRE(runtime.has_value());
+
+    const auto channelResult = (*runtime)->removeGroupChannel(allowLocalWrites(),
+                                                             localRequest(),
+                                                             "load",
+                                                             "main",
+                                                             false);
+    const auto groupResult = (*runtime)->removeGroup(allowLocalWrites(), localRequest(), "load", false);
+
+    CHECK(channelResult.status == psb::svc::ServiceCommandStatus::Completed);
+    CHECK(groupResult.status == psb::svc::ServiceCommandStatus::Completed);
+    auto snapshot = (*runtime)->snapshot();
+    CHECK(snapshot.topologyRevision == 3);
+    CHECK(snapshot.topology.groups.empty());
+}

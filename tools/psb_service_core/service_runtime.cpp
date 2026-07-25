@@ -750,6 +750,151 @@ ServiceCommandResult ServiceRuntime::removeBoard(const ServiceAccessPolicy& poli
                                "");
 }
 
+ServiceCommandResult ServiceRuntime::addBoard(const ServiceAccessPolicy& policy,
+                                              ServiceRequestContext request,
+                                              const std::string& busName,
+                                              const std::string& port,
+                                              int baudRate,
+                                              int slaveId,
+                                              const std::string& boardId,
+                                              bool persist) {
+    const auto auth = authorizeCommand(policy, request);
+    if (!auth.accepted) {
+        return recordCommandAudit("add-board", boardId, auth);
+    }
+
+    TopologyConfig topology;
+    int busIdx = -1;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        topology = m_topologyConfig;
+    }
+    for (int i = 0; i < static_cast<int>(topology.buses.size()); ++i) {
+        if (topology.buses[i].port == port) {
+            busIdx = i;
+            break;
+        }
+    }
+
+    if (busIdx < 0) {
+        const auto error = psb::addBus(topology, busName, port, baudRate);
+        if (!error.empty()) {
+            return recordCommandAudit("add-board",
+                                      boardId,
+                                      {ServiceCommandStatus::Failed, false, false, error});
+        }
+        busIdx = static_cast<int>(topology.buses.size()) - 1;
+    } else if (topology.buses[busIdx].baudRate != baudRate) {
+        return recordCommandAudit("add-board",
+                                  boardId,
+                                  {ServiceCommandStatus::Failed,
+                                   false,
+                                   false,
+                                   "port already exists with a different baud rate"});
+    }
+
+    const auto error = psb::addBoard(topology, busIdx, boardId, slaveId);
+    if (!error.empty()) {
+        return recordCommandAudit("add-board",
+                                  boardId,
+                                  {ServiceCommandStatus::Failed, false, false, error});
+    }
+
+    return applyTopologyChange("add-board",
+                               boardId,
+                               std::move(topology),
+                               persist,
+                               std::nullopt,
+                               "");
+}
+
+ServiceCommandResult ServiceRuntime::removeGroup(const ServiceAccessPolicy& policy,
+                                                 ServiceRequestContext request,
+                                                 const std::string& groupId,
+                                                 bool persist) {
+    const auto auth = authorizeCommand(policy, request);
+    if (!auth.accepted) {
+        return recordCommandAudit("remove-group", groupId, auth);
+    }
+
+    TopologyConfig topology;
+    int groupIdx = -1;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        topology = m_topologyConfig;
+    }
+    for (int i = 0; i < static_cast<int>(topology.groups.size()); ++i) {
+        if (topology.groups[i].name == groupId) {
+            groupIdx = i;
+            break;
+        }
+    }
+
+    const auto error = psb::removeGroup(topology, groupIdx);
+    if (!error.empty()) {
+        return recordCommandAudit("remove-group",
+                                  groupId,
+                                  {ServiceCommandStatus::Failed, false, false, error});
+    }
+
+    return applyTopologyChange("remove-group",
+                               groupId,
+                               std::move(topology),
+                               persist,
+                               std::nullopt,
+                               "");
+}
+
+ServiceCommandResult ServiceRuntime::removeGroupChannel(const ServiceAccessPolicy& policy,
+                                                        ServiceRequestContext request,
+                                                        const std::string& groupId,
+                                                        const std::string& alias,
+                                                        bool persist) {
+    const auto auth = authorizeCommand(policy, request);
+    const auto commandTarget = groupId + "/" + alias;
+    if (!auth.accepted) {
+        return recordCommandAudit("remove-group-channel", commandTarget, auth);
+    }
+
+    TopologyConfig topology;
+    int groupIdx = -1;
+    int channelIdx = -1;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        topology = m_topologyConfig;
+    }
+    for (int i = 0; i < static_cast<int>(topology.groups.size()); ++i) {
+        if (topology.groups[i].name != groupId) {
+            continue;
+        }
+        groupIdx = i;
+        for (int j = 0; j < static_cast<int>(topology.groups[i].channels.size()); ++j) {
+            const auto& channel = topology.groups[i].channels[j];
+            const auto currentAlias =
+                channel.alias.empty() ? psb::defaultChannelAlias(channel.channelIndex) : channel.alias;
+            if (currentAlias == alias) {
+                channelIdx = j;
+                break;
+            }
+        }
+        break;
+    }
+
+    const auto error = psb::removeChannelFromGroup(topology, groupIdx, channelIdx);
+    if (!error.empty()) {
+        return recordCommandAudit("remove-group-channel",
+                                  commandTarget,
+                                  {ServiceCommandStatus::Failed, false, false, error});
+    }
+
+    return applyTopologyChange("remove-group-channel",
+                               commandTarget,
+                               std::move(topology),
+                               persist,
+                               std::nullopt,
+                               "");
+}
+
 ServiceCommandResult ServiceRuntime::applyTopologyChange(std::string command,
                                                          const std::string& target,
                                                          TopologyConfig topology,
