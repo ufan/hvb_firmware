@@ -19,6 +19,8 @@ TEST_CASE("ServiceConfig - defaults match system service paths", "[service_confi
     CHECK(cfg.pollIntervalMs == 1000);
     CHECK(cfg.connectTimeoutMs == 3000);
     CHECK(cfg.eventRingCapacity == 500);
+    CHECK_FALSE(cfg.allowLocalMutatingOperations);
+    CHECK_FALSE(cfg.allowRemoteMutatingOperations);
 }
 
 TEST_CASE("ServiceConfig - missing config file uses defaults", "[service_config]") {
@@ -41,6 +43,8 @@ TEST_CASE("ServiceConfig - TOML overrides paths and timings", "[service_config]"
     out << "poll_interval_ms = 250\n";
     out << "connect_timeout_ms = 1200\n";
     out << "event_ring_capacity = 42\n";
+    out << "allow_local_mutating_operations = true\n";
+    out << "allow_remote_mutating_operations = false\n";
     out.close();
 
     auto loaded = psb::svc::ServiceConfig::load(path);
@@ -52,6 +56,8 @@ TEST_CASE("ServiceConfig - TOML overrides paths and timings", "[service_config]"
     CHECK(loaded->pollIntervalMs == 250);
     CHECK(loaded->connectTimeoutMs == 1200);
     CHECK(loaded->eventRingCapacity == 42);
+    CHECK(loaded->allowLocalMutatingOperations);
+    CHECK_FALSE(loaded->allowRemoteMutatingOperations);
 }
 
 TEST_CASE("ServiceConfig - malformed TOML returns nullopt", "[service_config]") {

@@ -6,10 +6,10 @@ TEST_CASE("Service API - version metadata is explicit and source-level", "[servi
     const auto version = psb::svc::serviceApiVersion();
 
     CHECK(version.major == 0);
-    CHECK(version.minor == 1);
+    CHECK(version.minor == 2);
     CHECK(version.patch == 0);
     CHECK(version.stability == psb::svc::ServiceApiStability::Experimental);
-    CHECK(psb::svc::formatServiceApiVersion() == "0.1.0-experimental");
+    CHECK(psb::svc::formatServiceApiVersion() == "0.2.0-experimental");
 }
 
 TEST_CASE("Service API - capability metadata documents adapter boundary", "[service_api]") {
@@ -18,6 +18,6 @@ TEST_CASE("Service API - capability metadata documents adapter boundary", "[serv
     CHECK(capabilities.readOnlySnapshotApi);
     CHECK(capabilities.unixDomainGrpcBaseline);
     CHECK(capabilities.transportIndependentCore);
-    CHECK_FALSE(capabilities.mutatingOperations);
+    CHECK(capabilities.mutatingOperations);
     CHECK_FALSE(capabilities.calibrationOperations);
 }

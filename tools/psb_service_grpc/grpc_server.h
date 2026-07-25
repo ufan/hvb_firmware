@@ -1,5 +1,6 @@
 #pragma once
 
+#include "service_policy.h"
 #include "service_runtime.h"
 
 #include <memory>
@@ -9,7 +10,9 @@ namespace psb::svc {
 
 class GrpcServer {
 public:
-    GrpcServer(ServiceRuntime& runtime, std::string socketPath);
+    GrpcServer(ServiceRuntime& runtime,
+               std::string socketPath,
+               ServiceAccessPolicy policy = {});
     ~GrpcServer();
 
     bool start();

@@ -25,6 +25,10 @@ std::optional<ServiceConfig> ServiceConfig::load(const std::string& path) {
         cfg.connectTimeoutMs = tbl["connect_timeout_ms"].value_or(cfg.connectTimeoutMs);
         cfg.eventRingCapacity = static_cast<size_t>(
             tbl["event_ring_capacity"].value_or(static_cast<int64_t>(cfg.eventRingCapacity)));
+        cfg.allowLocalMutatingOperations =
+            tbl["allow_local_mutating_operations"].value_or(cfg.allowLocalMutatingOperations);
+        cfg.allowRemoteMutatingOperations =
+            tbl["allow_remote_mutating_operations"].value_or(cfg.allowRemoteMutatingOperations);
 
         if (cfg.pollIntervalMs < 100) {
             cfg.pollIntervalMs = 100;

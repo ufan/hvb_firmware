@@ -61,7 +61,11 @@ int main(int argc, char** argv) {
         }
     }
 
-    psb::svc::GrpcServer server(**runtime, cfg->socketPath);
+    psb::svc::ServiceAccessPolicy policy;
+    policy.allowLocalMutatingOperations = cfg->allowLocalMutatingOperations;
+    policy.allowRemoteMutatingOperations = cfg->allowRemoteMutatingOperations;
+
+    psb::svc::GrpcServer server(**runtime, cfg->socketPath, policy);
     std::signal(SIGINT, handleSignal);
     std::signal(SIGTERM, handleSignal);
 

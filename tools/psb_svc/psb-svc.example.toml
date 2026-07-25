@@ -6,3 +6,5 @@ socket_path = "/run/psb/psb-svc.sock"
 poll_interval_ms = 1000
 connect_timeout_ms = 3000
 event_ring_capacity = 500
+allow_local_mutating_operations = false
+allow_remote_mutating_operations = false

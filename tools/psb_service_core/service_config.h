@@ -13,6 +13,8 @@ struct ServiceConfig {
     int pollIntervalMs = 1000;
     int connectTimeoutMs = 3000;
     size_t eventRingCapacity = 500;
+    bool allowLocalMutatingOperations = false;
+    bool allowRemoteMutatingOperations = false;
 
     static ServiceConfig defaults();
     static std::optional<ServiceConfig> load(const std::string& path);

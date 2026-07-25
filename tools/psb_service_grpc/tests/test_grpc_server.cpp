@@ -23,10 +23,11 @@ struct RunningServer {
 
     RunningServer(psb::svc::ServiceConfig cfg,
                   std::unique_ptr<psb::svc::ServiceRuntime> rt,
-                  std::string socketPath)
+                  std::string socketPath,
+                  psb::svc::ServiceAccessPolicy policy = {})
         : config(std::move(cfg)),
           runtime(std::move(rt)),
-          server(*runtime, std::move(socketPath)) {}
+          server(*runtime, std::move(socketPath), policy) {}
 
     ~RunningServer() {
         server.stop();
@@ -34,7 +35,8 @@ struct RunningServer {
 };
 
 std::unique_ptr<RunningServer> startServer(const std::string& testName,
-                                           size_t eventRingCapacity = 500) {
+                                           size_t eventRingCapacity = 500,
+                                           psb::svc::ServiceAccessPolicy policy = {}) {
     psb::svc::ServiceConfig cfg = psb::svc::ServiceConfig::defaults();
     cfg.topologyPath = tempPath(testName + "_topology.toml");
     cfg.socketPath = tempPath(testName + ".sock");
@@ -46,7 +48,7 @@ std::unique_ptr<RunningServer> startServer(const std::string& testName,
     auto created = psb::svc::ServiceRuntime::create(cfg);
     REQUIRE(created.has_value());
 
-    auto running = std::make_unique<RunningServer>(cfg, std::move(*created), cfg.socketPath);
+    auto running = std::make_unique<RunningServer>(cfg, std::move(*created), cfg.socketPath, policy);
     REQUIRE(running->server.start());
     return running;
 }
@@ -93,6 +95,36 @@ TEST_CASE("gRPC server - unknown board returns NOT_FOUND", "[service_grpc]") {
     CHECK_FALSE(status.ok());
     CHECK(status.error_code() == grpc::StatusCode::NOT_FOUND);
     CHECK(status.error_message() == "board not found");
+}
+
+TEST_CASE("gRPC server - disconnect board is denied by default", "[service_grpc]") {
+    auto running = startServer("psb_svc_grpc_disconnect_denied");
+    auto stub = makeStub(running->config.socketPath);
+
+    grpc::ClientContext ctx;
+    psb::service::v1::DisconnectBoardRequest request;
+    request.set_board_id("bench");
+    psb::service::v1::ServiceCommandResponse response;
+
+    const auto status = stub->DisconnectBoard(&ctx, request, &response);
+
+    CHECK_FALSE(status.ok());
+    CHECK(status.error_code() == grpc::StatusCode::PERMISSION_DENIED);
+    CHECK(status.error_message() == "mutating operations are disabled");
+}
+
+TEST_CASE("gRPC server - disconnect board completes when local writes are enabled", "[service_grpc]") {
+    psb::svc::ServiceAccessPolicy policy;
+    policy.allowLocalMutatingOperations = true;
+    auto running = startServer("psb_svc_grpc_disconnect_allowed", 500, policy);
+
+    psb::svc::GrpcClient client(running->config.socketPath);
+    const auto response = client.disconnectBoard("bench");
+
+    CHECK(response.status() == psb::service::v1::SERVICE_COMMAND_STATUS_COMPLETED);
+    CHECK(response.accepted());
+    CHECK(response.completed());
+    CHECK(response.message() == "board disconnected");
 }
 
 TEST_CASE("gRPC server - event stream replays retained events", "[service_grpc]") {

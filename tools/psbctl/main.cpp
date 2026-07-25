@@ -20,6 +20,9 @@ int main(int argc, char** argv) {
     auto* topology = app.add_subcommand("topology", "Show topology");
     auto* status = app.add_subcommand("status", "Show service snapshot");
     auto* watch = app.add_subcommand("watch", "Watch service events");
+    auto* disconnect = app.add_subcommand("disconnect", "Disconnect a board through psb-svc");
+    std::string disconnectBoardId;
+    disconnect->add_option("board", disconnectBoardId, "Board nickname")->required();
     watch->add_option("--after", after, "Replay events after sequence");
     app.require_subcommand(1);
 
@@ -55,6 +58,11 @@ int main(int argc, char** argv) {
                           << " error='" << b.last_error() << "'\n";
             }
             return 0;
+        }
+        if (*disconnect) {
+            auto result = client.disconnectBoard(disconnectBoardId);
+            std::cout << result.message() << "\n";
+            return result.completed() ? 0 : 1;
         }
         if (*watch) {
             return client.watch(after);

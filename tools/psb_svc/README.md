@@ -14,6 +14,14 @@ core is intended to stay transport-independent so future D-Bus, Zenoh, ZeroMQ,
 or secured remote adapters can reuse the same runtime ownership and policy
 logic.
 
+Mutating operations are disabled by default. To allow local Unix-socket
+operator commands such as `psbctl disconnect <board>`, set:
+
+    allow_local_mutating_operations = true
+
+Keep `allow_remote_mutating_operations = false` unless a future secured remote
+adapter defines explicit authentication and authorization.
+
 Install outline:
 
     sudo install -m 0755 bin/psb-svc /usr/local/bin/psb-svc

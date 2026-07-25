@@ -9,6 +9,7 @@ service PsbService {
   rpc GetBoard(GetBoardRequest) returns (BoardSnapshot);
   rpc GetGroup(GetGroupRequest) returns (GroupSnapshot);
   rpc SubscribeEvents(SubscribeEventsRequest) returns (stream ServiceEvent);
+  rpc DisconnectBoard(DisconnectBoardRequest) returns (ServiceCommandResponse);
 }
 
 message HealthRequest {}
@@ -17,6 +18,22 @@ message GetSnapshotRequest {}
 message GetBoardRequest { string board_id = 1; }
 message GetGroupRequest { string group_id = 1; }
 message SubscribeEventsRequest { uint64 after_sequence = 1; }
+message DisconnectBoardRequest { string board_id = 1; }
+
+enum ServiceCommandStatus {
+  SERVICE_COMMAND_STATUS_UNSPECIFIED = 0;
+  SERVICE_COMMAND_STATUS_COMPLETED = 1;
+  SERVICE_COMMAND_STATUS_REJECTED = 2;
+  SERVICE_COMMAND_STATUS_NOT_FOUND = 3;
+  SERVICE_COMMAND_STATUS_FAILED = 4;
+}
+
+message ServiceCommandResponse {
+  ServiceCommandStatus status = 1;
+  bool accepted = 2;
+  bool completed = 3;
+  string message = 4;
+}
 
 message HealthResponse {
   string status = 1;

@@ -148,6 +148,10 @@ Milestone 1 commands:
 - `psbctl status`
 - `psbctl watch`
 
+Milestone 2 commands:
+
+- `psbctl disconnect <board>`
+
 `psbctl` talks only to `psb-svc`; it does not open serial ports.
 
 ## Snapshot Model
@@ -277,7 +281,8 @@ service PsbService {
 
 Milestone 2 operational write RPCs:
 
-- connect, disconnect, reconnect board
+- connect, reconnect board
+- disconnect board (implemented as an opt-in local Unix-socket command)
 - set operating mode
 - set channel target
 - send output action

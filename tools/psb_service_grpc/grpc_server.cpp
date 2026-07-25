@@ -18,7 +18,8 @@ namespace {
 
 class PsbServiceImpl final : public psb::service::v1::PsbService::Service {
 public:
-    explicit PsbServiceImpl(ServiceRuntime& runtime) : m_runtime(runtime) {}
+    PsbServiceImpl(ServiceRuntime& runtime, ServiceAccessPolicy policy)
+        : m_runtime(runtime), m_policy(policy) {}
 
     grpc::Status Health(grpc::ServerContext*,
                         const psb::service::v1::HealthRequest*,
@@ -106,8 +107,33 @@ public:
         return grpc::Status::OK;
     }
 
+    grpc::Status DisconnectBoard(grpc::ServerContext*,
+                                 const psb::service::v1::DisconnectBoardRequest* request,
+                                 psb::service::v1::ServiceCommandResponse* response) override {
+        const auto result = m_runtime.disconnectBoard(m_policy,
+                                                      {ServiceClientLocation::Local,
+                                                       ServiceOperationKind::MutatingCommand},
+                                                      request->board_id());
+        switch (result.status) {
+        case ServiceCommandStatus::Completed:
+            response->set_status(psb::service::v1::SERVICE_COMMAND_STATUS_COMPLETED);
+            response->set_accepted(result.accepted);
+            response->set_completed(result.completed);
+            response->set_message(result.message);
+            return grpc::Status::OK;
+        case ServiceCommandStatus::Rejected:
+            return grpc::Status(grpc::StatusCode::PERMISSION_DENIED, result.message);
+        case ServiceCommandStatus::NotFound:
+            return grpc::Status(grpc::StatusCode::NOT_FOUND, result.message);
+        case ServiceCommandStatus::Failed:
+            return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION, result.message);
+        }
+        return grpc::Status(grpc::StatusCode::UNKNOWN, "unknown command status");
+    }
+
 private:
     ServiceRuntime& m_runtime;
+    ServiceAccessPolicy m_policy;
 };
 
 } // namespace
@@ -115,15 +141,19 @@ private:
 struct GrpcServer::Impl {
     ServiceRuntime& runtime;
     std::string socketPath;
+    ServiceAccessPolicy policy;
     PsbServiceImpl service;
     std::unique_ptr<grpc::Server> server;
 
-    Impl(ServiceRuntime& runtime_, std::string socketPath_)
-        : runtime(runtime_), socketPath(std::move(socketPath_)), service(runtime) {}
+    Impl(ServiceRuntime& runtime_, std::string socketPath_, ServiceAccessPolicy policy_)
+        : runtime(runtime_),
+          socketPath(std::move(socketPath_)),
+          policy(policy_),
+          service(runtime, policy) {}
 };
 
-GrpcServer::GrpcServer(ServiceRuntime& runtime, std::string socketPath)
-    : m_impl(std::make_unique<Impl>(runtime, std::move(socketPath))) {}
+GrpcServer::GrpcServer(ServiceRuntime& runtime, std::string socketPath, ServiceAccessPolicy policy)
+    : m_impl(std::make_unique<Impl>(runtime, std::move(socketPath), policy)) {}
 
 GrpcServer::~GrpcServer() = default;
 
