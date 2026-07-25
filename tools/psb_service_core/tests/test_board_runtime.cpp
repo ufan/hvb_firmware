@@ -2,8 +2,11 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <atomic>
+#include <chrono>
 #include <memory>
 #include <string>
+#include <thread>
 
 namespace {
 
@@ -75,12 +78,22 @@ public:
 
     bool sendOutputAction(int channelIndex, psb::OutputAction action, std::string& error) override {
         ++sendOutputActionCalls;
+        const int active = ++activeOutputActionCalls;
+        int observed = maxConcurrentOutputActionCalls.load();
+        while (active > observed &&
+               !maxConcurrentOutputActionCalls.compare_exchange_weak(observed, active)) {
+        }
+        if (sendOutputActionDelayMs > 0) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(sendOutputActionDelayMs));
+        }
         if (!sendOutputActionOk) {
+            --activeOutputActionCalls;
             error = sendOutputActionError;
             return false;
         }
         lastOutputActionChannel = channelIndex;
         lastOutputAction = action;
+        --activeOutputActionCalls;
         return true;
     }
 
@@ -127,12 +140,15 @@ public:
     int sendOutputActionCalls = 0;
     int sendFaultCommandCalls = 0;
     int sendParamActionCalls = 0;
+    std::atomic<int> activeOutputActionCalls{0};
+    std::atomic<int> maxConcurrentOutputActionCalls{0};
     int lastTargetChannel = -1;
     int lastOutputActionChannel = -1;
     int lastFaultCommandChannel = -1;
     int lastParamActionScope = -99;
     int16_t pollVoltage = 321;
     int16_t lastTargetVoltageRaw = 0;
+    int sendOutputActionDelayMs = 0;
     psb::OpMode lastMode = psb::OpMode::Normal;
     psb::OutputAction lastOutputAction = psb::OutputAction::None;
     psb::ChannelFaultCommand lastFaultCommand = psb::ChannelFaultCommand::None;
@@ -346,6 +362,34 @@ TEST_CASE("BoardRuntime - send output action failure is reported", "[board_runti
     CHECK_FALSE(runtime.sendOutputAction(0, psb::OutputAction::Enable, error));
 
     CHECK(error == "action denied");
+}
+
+TEST_CASE("BoardRuntime - commands against one board are serialized", "[board_runtime]") {
+    auto io = std::make_unique<FakeBoardRuntimeIo>();
+    auto* fake = io.get();
+    fake->sendOutputActionDelayMs = 50;
+    psb::svc::BoardRuntime runtime(testTopology(), std::move(io));
+    REQUIRE(runtime.connect(100));
+
+    bool firstOk = false;
+    bool secondOk = false;
+    std::thread first([&] {
+        std::string error;
+        firstOk = runtime.sendOutputAction(0, psb::OutputAction::Enable, error);
+    });
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    std::thread second([&] {
+        std::string error;
+        secondOk = runtime.sendOutputAction(1, psb::OutputAction::DisableGraceful, error);
+    });
+
+    first.join();
+    second.join();
+
+    CHECK(firstOk);
+    CHECK(secondOk);
+    CHECK(fake->sendOutputActionCalls == 2);
+    CHECK(fake->maxConcurrentOutputActionCalls.load() == 1);
 }
 
 TEST_CASE("BoardRuntime - send channel fault command writes IO", "[board_runtime]") {

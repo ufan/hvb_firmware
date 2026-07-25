@@ -221,6 +221,7 @@ void BoardRuntime::setEventSink(BoardEventSink sink) {
 }
 
 bool BoardRuntime::connect(int timeoutMs) {
+    std::lock_guard<std::mutex> commandLock(m_commandMutex);
     markConnecting();
 
     BoardSnapshot next;
@@ -298,6 +299,7 @@ void BoardRuntime::pollOnce() {
 }
 
 bool BoardRuntime::setOperatingMode(psb::OpMode mode, std::string& error) {
+    std::lock_guard<std::mutex> commandLock(m_commandMutex);
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         if (m_snapshot.state != BoardConnectionState::Online) {
@@ -320,6 +322,7 @@ bool BoardRuntime::setOperatingMode(psb::OpMode mode, std::string& error) {
 }
 
 bool BoardRuntime::setConfiguredTargetVoltage(int channelIndex, int16_t raw, std::string& error) {
+    std::lock_guard<std::mutex> commandLock(m_commandMutex);
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         if (m_snapshot.state != BoardConnectionState::Online) {
@@ -347,6 +350,7 @@ bool BoardRuntime::setConfiguredTargetVoltage(int channelIndex, int16_t raw, std
 }
 
 bool BoardRuntime::sendOutputAction(int channelIndex, psb::OutputAction action, std::string& error) {
+    std::lock_guard<std::mutex> commandLock(m_commandMutex);
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         if (m_snapshot.state != BoardConnectionState::Online) {
@@ -380,6 +384,7 @@ bool BoardRuntime::sendOutputAction(int channelIndex, psb::OutputAction action, 
 bool BoardRuntime::sendChannelFaultCommand(int channelIndex,
                                            psb::ChannelFaultCommand command,
                                            std::string& error) {
+    std::lock_guard<std::mutex> commandLock(m_commandMutex);
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         if (m_snapshot.state != BoardConnectionState::Online) {
@@ -408,6 +413,7 @@ bool BoardRuntime::sendChannelFaultCommand(int channelIndex,
 bool BoardRuntime::sendParamAction(std::optional<int> channelIndex,
                                    psb::ParamAction action,
                                    std::string& error) {
+    std::lock_guard<std::mutex> commandLock(m_commandMutex);
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         if (m_snapshot.state != BoardConnectionState::Online) {
@@ -443,6 +449,7 @@ bool BoardRuntime::sendParamAction(std::optional<int> channelIndex,
 }
 
 void BoardRuntime::stop() {
+    std::lock_guard<std::mutex> commandLock(m_commandMutex);
     m_polling = false;
     if (m_pollThread.joinable()) {
         m_pollThread.join();

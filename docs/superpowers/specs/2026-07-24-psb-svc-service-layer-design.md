@@ -418,7 +418,9 @@ No Windows service package is required for v1.
 
 ### Milestone 2: Operational Writes
 
-- Add per-board command queues.
+- Add per-board command queues. Implemented as a per-board command lane in
+  `BoardRuntime`: concurrent commands targeting the same board serialize before
+  reaching the board IO seam.
 - Add service-core write policy gate and adapter identity context.
 - Add normal control/config write RPCs.
 - Add journald command audit summaries.

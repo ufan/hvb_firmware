@@ -63,6 +63,7 @@ public:
 private:
     TopologyBoardSnapshot m_topology;
     std::unique_ptr<BoardRuntimeIo> m_io;
+    std::mutex m_commandMutex;
     mutable std::mutex m_mutex;
     BoardSnapshot m_snapshot;
     std::thread m_pollThread;
