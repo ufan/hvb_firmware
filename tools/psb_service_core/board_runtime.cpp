@@ -1,14 +1,19 @@
 #include "board_runtime.h"
 
-#include "psb_modbus_client.h"
+#include "psb_board_session.h"
+#include "psb_serial_bus.h"
 
 #include <chrono>
 #include <utility>
 
 namespace psb::svc {
 
-BoardRuntime::BoardRuntime(TopologyBoardSnapshot topology)
-    : m_topology(std::move(topology)) {
+BoardRuntime::BoardRuntime(TopologyBoardSnapshot topology,
+                           std::shared_ptr<psb::PsbSerialBus> bus,
+                           std::shared_ptr<std::mutex> busMutex)
+    : m_topology(std::move(topology)),
+      m_bus(std::move(bus)),
+      m_busMutex(std::move(busMutex)) {
     m_snapshot.boardId = m_topology.boardId;
     m_snapshot.port = m_topology.port;
     m_snapshot.baudRate = m_topology.baudRate;
@@ -63,31 +68,40 @@ bool BoardRuntime::connect(int timeoutMs) {
         slaveId = m_snapshot.slaveId;
     }
 
-    auto client = std::make_unique<psb::PsbModbusClient>();
-    if (!client->connect(port, baudRate, slaveId, timeoutMs)) {
-        const auto err = client->lastError();
-        markOffline(err.empty() ? "connect failed" : err);
-        return false;
-    }
+    auto session = std::make_unique<psb::PsbBoardSession>(m_bus, slaveId);
 
-    auto info = client->readSystemInfo();
+    SystemInfo info;
     {
+        std::lock_guard<std::mutex> busLock(*m_busMutex);
+        if (!m_bus->isConnected() && !m_bus->connect(port, baudRate, timeoutMs)) {
+            const auto err = m_bus->lastError();
+            markOffline(err.empty() ? "connect failed" : err);
+            return false;
+        }
+        if (!session->verifyProtocol(timeoutMs)) {
+            const auto err = session->lastError();
+            markOffline(err.empty() ? "verify protocol failed" : err);
+            return false;
+        }
+
+        info = session->readSystemInfo();
+
         std::lock_guard<std::mutex> lock(m_mutex);
-        m_client = std::move(client);
+        m_session = std::move(session);
         m_snapshot.state = BoardConnectionState::Online;
         m_snapshot.lastError.clear();
         m_snapshot.systemInfo = info;
-        m_snapshot.systemConfig = m_client->readSystemConfig();
+        m_snapshot.systemConfig = m_session->readSystemConfig();
         m_snapshot.channels.clear();
         for (int ch = 0; ch < info.supportedChannels; ++ch) {
             ChannelSnapshot channel;
             channel.boardId = m_snapshot.boardId;
             channel.channelIndex = ch;
             channel.name = m_topology.channelName(ch);
-            channel.live = m_client->readChannelInfo(ch);
+            channel.live = m_session->readChannelInfo(ch);
             channel.capabilityFlags = channel.live.chCapFlags;
-            channel.config = m_client->readChannelConfig(ch, channel.capabilityFlags);
-            channel.calibration = m_client->readChannelCalConfig(ch, channel.capabilityFlags);
+            channel.config = m_session->readChannelConfig(ch, channel.capabilityFlags);
+            channel.calibration = m_session->readChannelCalConfig(ch, channel.capabilityFlags);
             channel.online = true;
             channel.updatedAt = std::chrono::system_clock::now();
             m_snapshot.channels.push_back(channel);
@@ -120,22 +134,23 @@ void BoardRuntime::pollOnce() {
     std::string error;
 
     {
+        std::lock_guard<std::mutex> busLock(*m_busMutex);
         std::lock_guard<std::mutex> lock(m_mutex);
-        if (!m_client || m_snapshot.state != BoardConnectionState::Online) {
+        if (!m_session || m_snapshot.state != BoardConnectionState::Online) {
             return;
         }
 
         id = m_snapshot.boardId;
         sink = m_eventSink;
-        if (!m_client->readSystemStatus(m_snapshot.systemInfo, 300)) {
+        if (!m_session->readSystemStatus(m_snapshot.systemInfo, 300)) {
             m_snapshot.state = BoardConnectionState::Offline;
-            m_snapshot.lastError = m_client->lastError();
+            m_snapshot.lastError = m_session->lastError();
             m_snapshot.updatedAt = std::chrono::system_clock::now();
             wentOffline = true;
             error = m_snapshot.lastError;
         } else {
             for (auto& channel : m_snapshot.channels) {
-                if (m_client->readChannelStatus(channel.channelIndex, channel.capabilityFlags, channel.live, 300)) {
+                if (m_session->readChannelStatus(channel.channelIndex, channel.capabilityFlags, channel.live, 300)) {
                     channel.online = true;
                     channel.updatedAt = std::chrono::system_clock::now();
                 } else {
@@ -161,9 +176,9 @@ void BoardRuntime::stop() {
     }
 
     std::lock_guard<std::mutex> lock(m_mutex);
-    if (m_client) {
-        m_client->disconnect();
-        m_client.reset();
+    if (m_session) {
+        m_session->disconnect();
+        m_session.reset();
     }
     if (m_snapshot.state != BoardConnectionState::Offline) {
         m_snapshot.state = BoardConnectionState::Offline;

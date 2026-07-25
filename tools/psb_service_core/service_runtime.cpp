@@ -1,8 +1,12 @@
 #include "service_runtime.h"
 
+#include "psb_serial_bus.h"
 #include "topology_config.h"
 
 #include <filesystem>
+#include <map>
+#include <memory>
+#include <string>
 #include <utility>
 
 namespace psb::svc {
@@ -28,9 +32,21 @@ std::optional<std::unique_ptr<ServiceRuntime>> ServiceRuntime::create(const Serv
         topology = *loaded;
     }
 
+    struct SharedBus {
+        std::shared_ptr<psb::PsbSerialBus> bus;
+        std::shared_ptr<std::mutex> mutex;
+    };
+    std::map<std::string, SharedBus> buses;
+
     runtime->m_topology = makeTopologySnapshot(topology, runtime->m_topologyRevision);
     for (const auto& board : runtime->m_topology.boards) {
-        runtime->m_boards.push_back(std::make_unique<BoardRuntime>(board));
+        const auto key = board.port + "@" + std::to_string(board.baudRate);
+        auto& shared = buses[key];
+        if (!shared.bus) {
+            shared.bus = std::make_shared<psb::PsbSerialBus>();
+            shared.mutex = std::make_shared<std::mutex>();
+        }
+        runtime->m_boards.push_back(std::make_unique<BoardRuntime>(board, shared.bus, shared.mutex));
     }
 
     runtime->m_events.append(ServiceEventKind::ServiceStarted, "psb-svc", "service started");
@@ -49,6 +65,8 @@ void ServiceRuntime::start() {
         m_started = true;
     }
 
+    std::vector<BoardRuntime*> onlineBoards;
+
     for (auto& board : m_boards) {
         board->setEventSink([this](ServiceEventKind kind, const std::string& source, const std::string& text) {
             m_events.append(kind, source, text);
@@ -58,11 +76,15 @@ void ServiceRuntime::start() {
         m_events.append(ServiceEventKind::BoardConnecting, id, "connecting");
         if (board->connect(m_config.connectTimeoutMs)) {
             m_events.append(ServiceEventKind::BoardOnline, id, "online");
-            board->startPolling(m_config.pollIntervalMs);
+            onlineBoards.push_back(board.get());
         } else {
             auto snap = board->snapshot();
             m_events.append(ServiceEventKind::BoardOffline, id, snap.lastError);
         }
+    }
+
+    for (auto* board : onlineBoards) {
+        board->startPolling(m_config.pollIntervalMs);
     }
 }
 

@@ -11,7 +11,8 @@
 #include <thread>
 
 namespace psb {
-class PsbModbusClient;
+class PsbBoardSession;
+class PsbSerialBus;
 }
 
 namespace psb::svc {
@@ -20,7 +21,9 @@ using BoardEventSink = std::function<void(ServiceEventKind, const std::string&, 
 
 class BoardRuntime {
 public:
-    explicit BoardRuntime(TopologyBoardSnapshot topology);
+    BoardRuntime(TopologyBoardSnapshot topology,
+                 std::shared_ptr<psb::PsbSerialBus> bus,
+                 std::shared_ptr<std::mutex> busMutex);
     ~BoardRuntime();
 
     std::string boardId() const;
@@ -35,9 +38,11 @@ public:
 
 private:
     TopologyBoardSnapshot m_topology;
+    std::shared_ptr<psb::PsbSerialBus> m_bus;
+    std::shared_ptr<std::mutex> m_busMutex;
     mutable std::mutex m_mutex;
     BoardSnapshot m_snapshot;
-    std::unique_ptr<psb::PsbModbusClient> m_client;
+    std::unique_ptr<psb::PsbBoardSession> m_session;
     std::thread m_pollThread;
     std::atomic<bool> m_polling{false};
     BoardEventSink m_eventSink;
