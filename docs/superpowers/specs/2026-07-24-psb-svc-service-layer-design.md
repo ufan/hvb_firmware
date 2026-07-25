@@ -359,10 +359,10 @@ silently bypass deployment policy.
 
 ## Logging and Audit
 
-v1 logs service lifecycle and board lifecycle events to stdout/stderr for
-journald capture.
-
-Later mutating milestones log every write command summary:
+v1 logs service lifecycle, board lifecycle events, and mutating command audit
+summaries to stdout/stderr for journald capture. Command audit summaries are
+emitted as stable `psb-svc-audit kind=command ...` key/value lines from the
+daemon process; no custom persistent audit database is included in v1.
 
 - client identity, if obtainable from Unix socket credentials
 - command type
@@ -423,7 +423,8 @@ No Windows service package is required for v1.
   reaching the board IO seam.
 - Add service-core write policy gate and adapter identity context.
 - Add normal control/config write RPCs.
-- Add journald command audit summaries.
+- Add journald command audit summaries. Implemented via structured stdout
+  command-audit lines from `psb-svc`, backed by a service-core audit sink.
 - Add explicit save/load/factory-reset RPCs.
 
 ### Milestone 3: Runtime Topology Editing

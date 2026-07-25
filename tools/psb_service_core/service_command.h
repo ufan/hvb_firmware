@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <string>
 
 namespace psb::svc {
@@ -12,6 +13,16 @@ enum class ServiceCommandStatus {
 };
 
 struct ServiceCommandResult {
+    ServiceCommandStatus status = ServiceCommandStatus::Failed;
+    bool accepted = false;
+    bool completed = false;
+    std::string message;
+};
+
+struct ServiceCommandAuditRecord {
+    std::chrono::system_clock::time_point timestamp{};
+    std::string command;
+    std::string boardId;
     ServiceCommandStatus status = ServiceCommandStatus::Failed;
     bool accepted = false;
     bool completed = false;

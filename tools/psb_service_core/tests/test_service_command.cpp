@@ -2,6 +2,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <filesystem>
+#include <vector>
 
 namespace {
 
@@ -88,6 +89,34 @@ TEST_CASE("ServiceRuntime command - disconnect board reports unknown board", "[s
     CHECK_FALSE(result.accepted);
     CHECK_FALSE(result.completed);
     CHECK(result.message == "board not found");
+}
+
+TEST_CASE("ServiceRuntime command - audit sink records rejected and completed summaries", "[service_command]") {
+    auto runtime = makeCommandRuntime();
+    std::vector<psb::svc::ServiceCommandAuditRecord> records;
+    runtime->setCommandAuditSink([&](const psb::svc::ServiceCommandAuditRecord& record) {
+        records.push_back(record);
+    });
+
+    const psb::svc::ServiceAccessPolicy deniedPolicy;
+    const auto rejected = runtime->connectBoard(deniedPolicy, localRequest(), "bench");
+    const auto completed = runtime->disconnectBoard(allowLocalWrites(), localRequest(), "bench");
+
+    CHECK(rejected.status == psb::svc::ServiceCommandStatus::Rejected);
+    CHECK(completed.status == psb::svc::ServiceCommandStatus::Completed);
+    REQUIRE(records.size() == 2);
+    CHECK(records[0].command == "connect");
+    CHECK(records[0].boardId == "bench");
+    CHECK(records[0].status == psb::svc::ServiceCommandStatus::Rejected);
+    CHECK_FALSE(records[0].accepted);
+    CHECK_FALSE(records[0].completed);
+    CHECK(records[0].message == "mutating operations are disabled");
+    CHECK(records[1].command == "disconnect");
+    CHECK(records[1].boardId == "bench");
+    CHECK(records[1].status == psb::svc::ServiceCommandStatus::Completed);
+    CHECK(records[1].accepted);
+    CHECK(records[1].completed);
+    CHECK(records[1].message == "board disconnected");
 }
 
 TEST_CASE("ServiceRuntime command - connect board requires write policy grant", "[service_command]") {

@@ -9,6 +9,7 @@
 #include <chrono>
 #include <filesystem>
 #include <iostream>
+#include <sstream>
 #include <string>
 #include <thread>
 
@@ -17,6 +18,33 @@ volatile std::sig_atomic_t g_stopRequested = 0;
 
 void handleSignal(int) {
     g_stopRequested = 1;
+}
+
+const char* commandStatusName(psb::svc::ServiceCommandStatus status) {
+    switch (status) {
+    case psb::svc::ServiceCommandStatus::Completed:
+        return "completed";
+    case psb::svc::ServiceCommandStatus::Rejected:
+        return "rejected";
+    case psb::svc::ServiceCommandStatus::NotFound:
+        return "not_found";
+    case psb::svc::ServiceCommandStatus::Failed:
+        return "failed";
+    }
+    return "unknown";
+}
+
+std::string auditValue(const std::string& text) {
+    std::ostringstream out;
+    out << '"';
+    for (const char ch : text) {
+        if (ch == '\\' || ch == '"') {
+            out << '\\';
+        }
+        out << ch;
+    }
+    out << '"';
+    return out.str();
 }
 } // namespace
 
@@ -64,6 +92,17 @@ int main(int argc, char** argv) {
     psb::svc::ServiceAccessPolicy policy;
     policy.allowLocalMutatingOperations = cfg->allowLocalMutatingOperations;
     policy.allowRemoteMutatingOperations = cfg->allowRemoteMutatingOperations;
+
+    (**runtime).setCommandAuditSink([](const psb::svc::ServiceCommandAuditRecord& record) {
+        std::cout << "psb-svc-audit kind=command"
+                  << " command=" << auditValue(record.command)
+                  << " board=" << auditValue(record.boardId)
+                  << " status=" << commandStatusName(record.status)
+                  << " accepted=" << (record.accepted ? 1 : 0)
+                  << " completed=" << (record.completed ? 1 : 0)
+                  << " message=" << auditValue(record.message)
+                  << "\n";
+    });
 
     psb::svc::GrpcServer server(**runtime, cfg->socketPath, policy);
     std::signal(SIGINT, handleSignal);

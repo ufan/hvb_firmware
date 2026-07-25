@@ -8,6 +8,7 @@
 #include "service_snapshot.h"
 
 #include <chrono>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -15,11 +16,14 @@
 
 namespace psb::svc {
 
+using ServiceCommandAuditSink = std::function<void(const ServiceCommandAuditRecord&)>;
+
 class ServiceRuntime {
 public:
     static std::optional<std::unique_ptr<ServiceRuntime>> create(const ServiceConfig& config);
     ~ServiceRuntime();
 
+    void setCommandAuditSink(ServiceCommandAuditSink sink);
     void start();
     void stop();
     ServiceCommandResult connectBoard(const ServiceAccessPolicy& policy,
@@ -68,6 +72,7 @@ private:
     TopologySnapshot m_topology;
     std::vector<std::unique_ptr<BoardRuntime>> m_boards;
     EventRing m_events;
+    ServiceCommandAuditSink m_commandAuditSink;
     mutable std::mutex m_mutex;
     bool m_started = false;
 
@@ -81,6 +86,9 @@ private:
                                              ServiceRequestContext request,
                                              const std::string& boardId,
                                              BoardRuntime*& target) const;
+    ServiceCommandResult recordCommandAudit(std::string command,
+                                            const std::string& boardId,
+                                            ServiceCommandResult result);
     static ServiceCommandResult authorizeCommand(const ServiceAccessPolicy& policy,
                                                  ServiceRequestContext request);
 };

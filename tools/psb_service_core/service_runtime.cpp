@@ -20,6 +20,11 @@ ServiceRuntime::~ServiceRuntime() {
     stop();
 }
 
+void ServiceRuntime::setCommandAuditSink(ServiceCommandAuditSink sink) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_commandAuditSink = std::move(sink);
+}
+
 std::optional<std::unique_ptr<ServiceRuntime>> ServiceRuntime::create(const ServiceConfig& config) {
     auto runtime = std::unique_ptr<ServiceRuntime>(new ServiceRuntime(config));
     TopologyConfig topology;
@@ -159,12 +164,35 @@ ServiceCommandResult ServiceRuntime::findAuthorizedBoard(const ServiceAccessPoli
     return auth;
 }
 
+ServiceCommandResult ServiceRuntime::recordCommandAudit(std::string command,
+                                                        const std::string& boardId,
+                                                        ServiceCommandResult result) {
+    ServiceCommandAuditSink sink;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        sink = m_commandAuditSink;
+    }
+
+    if (sink) {
+        ServiceCommandAuditRecord record;
+        record.timestamp = std::chrono::system_clock::now();
+        record.command = std::move(command);
+        record.boardId = boardId;
+        record.status = result.status;
+        record.accepted = result.accepted;
+        record.completed = result.completed;
+        record.message = result.message;
+        sink(record);
+    }
+    return result;
+}
+
 ServiceCommandResult ServiceRuntime::connectBoard(const ServiceAccessPolicy& policy,
                                                   ServiceRequestContext request,
                                                   const std::string& boardId) {
     const auto auth = authorizeCommand(policy, request);
     if (!auth.accepted) {
-        return auth;
+        return recordCommandAudit("connect", boardId, auth);
     }
 
     BoardRuntime* target = nullptr;
@@ -176,10 +204,16 @@ ServiceCommandResult ServiceRuntime::connectBoard(const ServiceAccessPolicy& pol
     }
 
     if (!target) {
-        return {ServiceCommandStatus::NotFound, false, false, "board not found"};
+        return recordCommandAudit("connect", boardId,
+                                  {ServiceCommandStatus::NotFound, false, false, "board not found"});
     }
 
-    return connectBoardChecked(*target, boardId, "connect accepted", "board connected", serviceStarted);
+    return recordCommandAudit("connect", boardId,
+                              connectBoardChecked(*target,
+                                                  boardId,
+                                                  "connect accepted",
+                                                  "board connected",
+                                                  serviceStarted));
 }
 
 ServiceCommandResult ServiceRuntime::reconnectBoard(const ServiceAccessPolicy& policy,
@@ -187,7 +221,7 @@ ServiceCommandResult ServiceRuntime::reconnectBoard(const ServiceAccessPolicy& p
                                                     const std::string& boardId) {
     const auto auth = authorizeCommand(policy, request);
     if (!auth.accepted) {
-        return auth;
+        return recordCommandAudit("reconnect", boardId, auth);
     }
 
     BoardRuntime* target = nullptr;
@@ -199,11 +233,17 @@ ServiceCommandResult ServiceRuntime::reconnectBoard(const ServiceAccessPolicy& p
     }
 
     if (!target) {
-        return {ServiceCommandStatus::NotFound, false, false, "board not found"};
+        return recordCommandAudit("reconnect", boardId,
+                                  {ServiceCommandStatus::NotFound, false, false, "board not found"});
     }
 
     target->stop();
-    return connectBoardChecked(*target, boardId, "reconnect accepted", "board reconnected", serviceStarted);
+    return recordCommandAudit("reconnect", boardId,
+                              connectBoardChecked(*target,
+                                                  boardId,
+                                                  "reconnect accepted",
+                                                  "board reconnected",
+                                                  serviceStarted));
 }
 
 ServiceCommandResult ServiceRuntime::disconnectBoard(const ServiceAccessPolicy& policy,
@@ -211,7 +251,7 @@ ServiceCommandResult ServiceRuntime::disconnectBoard(const ServiceAccessPolicy& 
                                                      const std::string& boardId) {
     const auto auth = authorizeCommand(policy, request);
     if (!auth.accepted) {
-        return auth;
+        return recordCommandAudit("disconnect", boardId, auth);
     }
 
     BoardRuntime* target = nullptr;
@@ -221,13 +261,15 @@ ServiceCommandResult ServiceRuntime::disconnectBoard(const ServiceAccessPolicy& 
     }
 
     if (!target) {
-        return {ServiceCommandStatus::NotFound, false, false, "board not found"};
+        return recordCommandAudit("disconnect", boardId,
+                                  {ServiceCommandStatus::NotFound, false, false, "board not found"});
     }
 
     m_events.append(ServiceEventKind::CommandAccepted, boardId, "disconnect accepted");
     target->stop();
     m_events.append(ServiceEventKind::CommandFinished, boardId, "board disconnected");
-    return {ServiceCommandStatus::Completed, true, true, "board disconnected"};
+    return recordCommandAudit("disconnect", boardId,
+                              {ServiceCommandStatus::Completed, true, true, "board disconnected"});
 }
 
 ServiceCommandResult ServiceRuntime::setOperatingMode(const ServiceAccessPolicy& policy,
@@ -235,13 +277,14 @@ ServiceCommandResult ServiceRuntime::setOperatingMode(const ServiceAccessPolicy&
                                                       const std::string& boardId,
                                                       psb::OpMode mode) {
     if (mode == psb::OpMode::Calibration) {
-        return {ServiceCommandStatus::Rejected, false, false, "calibration is outside psb-svc"};
+        return recordCommandAudit("set-operating-mode", boardId,
+                                  {ServiceCommandStatus::Rejected, false, false, "calibration is outside psb-svc"});
     }
 
     BoardRuntime* target = nullptr;
     const auto found = findAuthorizedBoard(policy, request, boardId, target);
     if (!found.accepted || !target) {
-        return found;
+        return recordCommandAudit("set-operating-mode", boardId, found);
     }
 
     m_events.append(ServiceEventKind::CommandAccepted, boardId, "set operating mode accepted");
@@ -249,12 +292,14 @@ ServiceCommandResult ServiceRuntime::setOperatingMode(const ServiceAccessPolicy&
     if (!target->setOperatingMode(mode, error)) {
         const auto message = error.empty() ? "set operating mode failed" : error;
         m_events.append(ServiceEventKind::CommandFinished, boardId, message);
-        return {ServiceCommandStatus::Failed, true, false, message};
+        return recordCommandAudit("set-operating-mode", boardId,
+                                  {ServiceCommandStatus::Failed, true, false, message});
     }
 
     const std::string message = std::string("operating mode set to ") + psb::opModeName(mode);
     m_events.append(ServiceEventKind::CommandFinished, boardId, message);
-    return {ServiceCommandStatus::Completed, true, true, message};
+    return recordCommandAudit("set-operating-mode", boardId,
+                              {ServiceCommandStatus::Completed, true, true, message});
 }
 
 ServiceCommandResult ServiceRuntime::setConfiguredTargetVoltage(const ServiceAccessPolicy& policy,
@@ -265,7 +310,7 @@ ServiceCommandResult ServiceRuntime::setConfiguredTargetVoltage(const ServiceAcc
     BoardRuntime* target = nullptr;
     const auto found = findAuthorizedBoard(policy, request, boardId, target);
     if (!found.accepted || !target) {
-        return found;
+        return recordCommandAudit("set-channel-target", boardId, found);
     }
 
     m_events.append(ServiceEventKind::CommandAccepted, boardId, "set channel target accepted");
@@ -273,12 +318,14 @@ ServiceCommandResult ServiceRuntime::setConfiguredTargetVoltage(const ServiceAcc
     if (!target->setConfiguredTargetVoltage(channelIndex, raw, error)) {
         const auto message = error.empty() ? "set channel target failed" : error;
         m_events.append(ServiceEventKind::CommandFinished, boardId, message);
-        return {ServiceCommandStatus::Failed, true, false, message};
+        return recordCommandAudit("set-channel-target", boardId,
+                                  {ServiceCommandStatus::Failed, true, false, message});
     }
 
     const std::string message = "channel target set";
     m_events.append(ServiceEventKind::CommandFinished, boardId, message);
-    return {ServiceCommandStatus::Completed, true, true, message};
+    return recordCommandAudit("set-channel-target", boardId,
+                              {ServiceCommandStatus::Completed, true, true, message});
 }
 
 ServiceCommandResult ServiceRuntime::sendOutputAction(const ServiceAccessPolicy& policy,
@@ -289,7 +336,7 @@ ServiceCommandResult ServiceRuntime::sendOutputAction(const ServiceAccessPolicy&
     BoardRuntime* target = nullptr;
     const auto found = findAuthorizedBoard(policy, request, boardId, target);
     if (!found.accepted || !target) {
-        return found;
+        return recordCommandAudit("send-output-action", boardId, found);
     }
 
     m_events.append(ServiceEventKind::CommandAccepted, boardId, "send output action accepted");
@@ -297,12 +344,14 @@ ServiceCommandResult ServiceRuntime::sendOutputAction(const ServiceAccessPolicy&
     if (!target->sendOutputAction(channelIndex, action, error)) {
         const auto message = error.empty() ? "send output action failed" : error;
         m_events.append(ServiceEventKind::CommandFinished, boardId, message);
-        return {ServiceCommandStatus::Failed, true, false, message};
+        return recordCommandAudit("send-output-action", boardId,
+                                  {ServiceCommandStatus::Failed, true, false, message});
     }
 
     const std::string message = std::string("output action sent: ") + psb::outputActionName(action);
     m_events.append(ServiceEventKind::CommandFinished, boardId, message);
-    return {ServiceCommandStatus::Completed, true, true, message};
+    return recordCommandAudit("send-output-action", boardId,
+                              {ServiceCommandStatus::Completed, true, true, message});
 }
 
 ServiceCommandResult ServiceRuntime::sendChannelFaultCommand(const ServiceAccessPolicy& policy,
@@ -313,7 +362,7 @@ ServiceCommandResult ServiceRuntime::sendChannelFaultCommand(const ServiceAccess
     BoardRuntime* target = nullptr;
     const auto found = findAuthorizedBoard(policy, request, boardId, target);
     if (!found.accepted || !target) {
-        return found;
+        return recordCommandAudit("send-channel-fault-command", boardId, found);
     }
 
     m_events.append(ServiceEventKind::CommandAccepted, boardId, "send channel fault command accepted");
@@ -321,12 +370,14 @@ ServiceCommandResult ServiceRuntime::sendChannelFaultCommand(const ServiceAccess
     if (!target->sendChannelFaultCommand(channelIndex, command, error)) {
         const auto message = error.empty() ? "send fault command failed" : error;
         m_events.append(ServiceEventKind::CommandFinished, boardId, message);
-        return {ServiceCommandStatus::Failed, true, false, message};
+        return recordCommandAudit("send-channel-fault-command", boardId,
+                                  {ServiceCommandStatus::Failed, true, false, message});
     }
 
     const std::string message = std::string("channel fault command sent: ") + psb::faultCommandName(command);
     m_events.append(ServiceEventKind::CommandFinished, boardId, message);
-    return {ServiceCommandStatus::Completed, true, true, message};
+    return recordCommandAudit("send-channel-fault-command", boardId,
+                              {ServiceCommandStatus::Completed, true, true, message});
 }
 
 ServiceCommandResult ServiceRuntime::sendParamAction(const ServiceAccessPolicy& policy,
@@ -337,7 +388,7 @@ ServiceCommandResult ServiceRuntime::sendParamAction(const ServiceAccessPolicy& 
     BoardRuntime* target = nullptr;
     const auto found = findAuthorizedBoard(policy, request, boardId, target);
     if (!found.accepted || !target) {
-        return found;
+        return recordCommandAudit("send-param-action", boardId, found);
     }
 
     m_events.append(ServiceEventKind::CommandAccepted, boardId, "send param action accepted");
@@ -345,12 +396,14 @@ ServiceCommandResult ServiceRuntime::sendParamAction(const ServiceAccessPolicy& 
     if (!target->sendParamAction(channelIndex, action, error)) {
         const auto message = error.empty() ? "send param action failed" : error;
         m_events.append(ServiceEventKind::CommandFinished, boardId, message);
-        return {ServiceCommandStatus::Failed, true, false, message};
+        return recordCommandAudit("send-param-action", boardId,
+                                  {ServiceCommandStatus::Failed, true, false, message});
     }
 
     const std::string message = std::string("param action sent: ") + psb::paramActionName(action);
     m_events.append(ServiceEventKind::CommandFinished, boardId, message);
-    return {ServiceCommandStatus::Completed, true, true, message};
+    return recordCommandAudit("send-param-action", boardId,
+                              {ServiceCommandStatus::Completed, true, true, message});
 }
 
 ServiceSnapshot ServiceRuntime::snapshot() const {
