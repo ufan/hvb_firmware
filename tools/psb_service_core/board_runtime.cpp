@@ -101,6 +101,19 @@ public:
         return true;
     }
 
+    bool sendOutputAction(int channelIndex, psb::OutputAction action, std::string& error) override {
+        std::lock_guard<std::mutex> busLock(*m_busMutex);
+        if (!m_session) {
+            error = "not connected";
+            return false;
+        }
+        if (!m_session->sendOutputAction(channelIndex, action)) {
+            error = m_session->lastError().empty() ? "send output action failed" : m_session->lastError();
+            return false;
+        }
+        return true;
+    }
+
     void disconnect() override {
         if (m_session) {
             m_session->disconnect();
@@ -294,6 +307,37 @@ bool BoardRuntime::setConfiguredTargetVoltage(int channelIndex, int16_t raw, std
 
     std::lock_guard<std::mutex> lock(m_mutex);
     m_snapshot.channels[static_cast<size_t>(channelIndex)].config.configuredTargetVRaw = raw;
+    m_snapshot.channels[static_cast<size_t>(channelIndex)].updatedAt = std::chrono::system_clock::now();
+    m_snapshot.updatedAt = std::chrono::system_clock::now();
+    return true;
+}
+
+bool BoardRuntime::sendOutputAction(int channelIndex, psb::OutputAction action, std::string& error) {
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (m_snapshot.state != BoardConnectionState::Online) {
+            error = "board offline";
+            return false;
+        }
+        if (channelIndex < 0 || channelIndex >= static_cast<int>(m_snapshot.channels.size())) {
+            error = "channel not found";
+            return false;
+        }
+    }
+
+    if (!psb::isValidOutputAction(action, psb::ActionContext::Host)) {
+        error = "invalid output action for host context";
+        return false;
+    }
+
+    if (!m_io->sendOutputAction(channelIndex, action, error)) {
+        if (error.empty()) {
+            error = "send output action failed";
+        }
+        return false;
+    }
+
+    std::lock_guard<std::mutex> lock(m_mutex);
     m_snapshot.channels[static_cast<size_t>(channelIndex)].updatedAt = std::chrono::system_clock::now();
     m_snapshot.updatedAt = std::chrono::system_clock::now();
     return true;

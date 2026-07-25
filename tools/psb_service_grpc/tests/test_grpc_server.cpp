@@ -273,6 +273,54 @@ TEST_CASE("gRPC server - set channel target rejects raw values outside int16", "
     CHECK(status.error_message() == "target voltage raw must fit int16");
 }
 
+TEST_CASE("gRPC server - output action is denied by default", "[service_grpc]") {
+    auto running = startServer("psb_svc_grpc_output_denied");
+    auto stub = makeStub(running->config.socketPath);
+
+    grpc::ClientContext ctx;
+    psb::service::v1::SendOutputActionRequest request;
+    request.set_board_id("bench");
+    request.set_channel_index(0);
+    request.set_action(psb::service::v1::OUTPUT_ACTION_ENABLE);
+    psb::service::v1::ServiceCommandResponse response;
+
+    const auto status = stub->SendOutputAction(&ctx, request, &response);
+
+    CHECK_FALSE(status.ok());
+    CHECK(status.error_code() == grpc::StatusCode::PERMISSION_DENIED);
+    CHECK(status.error_message() == "mutating operations are disabled");
+}
+
+TEST_CASE("gRPC server - output action rejects protection-only action", "[service_grpc]") {
+    psb::svc::ServiceAccessPolicy policy;
+    policy.allowLocalMutatingOperations = true;
+    auto running = startServer("psb_svc_grpc_output_invalid", 500, policy);
+    auto stub = makeStub(running->config.socketPath);
+
+    grpc::ClientContext ctx;
+    psb::service::v1::SendOutputActionRequest request;
+    request.set_board_id("bench");
+    request.set_channel_index(0);
+    request.set_action(psb::service::v1::OUTPUT_ACTION_FORCE_OUTPUT_ZERO);
+    psb::service::v1::ServiceCommandResponse response;
+
+    const auto status = stub->SendOutputAction(&ctx, request, &response);
+
+    CHECK_FALSE(status.ok());
+    CHECK(status.error_code() == grpc::StatusCode::INVALID_ARGUMENT);
+    CHECK(status.error_message() == "invalid output action for host context");
+}
+
+TEST_CASE("gRPC server - output action reports failed precondition while offline", "[service_grpc]") {
+    psb::svc::ServiceAccessPolicy policy;
+    policy.allowLocalMutatingOperations = true;
+    auto running = startServer("psb_svc_grpc_output_offline", 500, policy);
+
+    psb::svc::GrpcClient client(running->config.socketPath);
+
+    CHECK_THROWS(client.sendOutputAction("bench", 0, psb::OutputAction::Enable));
+}
+
 TEST_CASE("gRPC server - event stream replays retained events", "[service_grpc]") {
     auto running = startServer("psb_svc_grpc_event_replay");
     auto stub = makeStub(running->config.socketPath);

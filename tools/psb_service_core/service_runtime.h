@@ -40,6 +40,11 @@ public:
                                                     const std::string& boardId,
                                                     int channelIndex,
                                                     int16_t raw);
+    ServiceCommandResult sendOutputAction(const ServiceAccessPolicy& policy,
+                                          ServiceRequestContext request,
+                                          const std::string& boardId,
+                                          int channelIndex,
+                                          psb::OutputAction action);
     ServiceSnapshot snapshot() const;
     EventRing& events();
     const EventRing& events() const;

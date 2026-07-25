@@ -22,6 +22,19 @@ psb::OpMode parseOperatingMode(const std::string& text) {
     throw std::runtime_error("mode must be normal or automatic");
 }
 
+psb::OutputAction parseOutputAction(const std::string& text) {
+    if (text == "enable" || text == "ENABLE" || text == "Enable") {
+        return psb::OutputAction::Enable;
+    }
+    if (text == "disable" || text == "DISABLE" || text == "Disable") {
+        return psb::OutputAction::DisableGraceful;
+    }
+    if (text == "kill" || text == "KILL" || text == "Kill") {
+        return psb::OutputAction::DisableImmediate;
+    }
+    throw std::runtime_error("action must be enable, disable, or kill");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -57,6 +70,13 @@ int main(int argc, char** argv) {
     target->add_option("board", targetBoardId, "Board nickname")->required();
     target->add_option("channel", targetChannel, "Firmware channel index")->required();
     target->add_option("raw", targetRaw, "Configured target voltage raw LSB")->required();
+    auto* output = app.add_subcommand("output", "Send channel output action through psb-svc");
+    std::string outputBoardId;
+    int outputChannel = 0;
+    std::string outputAction;
+    output->add_option("board", outputBoardId, "Board nickname")->required();
+    output->add_option("channel", outputChannel, "Firmware channel index")->required();
+    output->add_option("action", outputAction, "enable|disable|kill")->required();
     watch->add_option("--after", after, "Replay events after sequence");
     app.require_subcommand(1);
 
@@ -121,6 +141,13 @@ int main(int argc, char** argv) {
             auto result = client.setConfiguredTargetVoltage(targetBoardId,
                                                            targetChannel,
                                                            static_cast<int16_t>(targetRaw));
+            std::cout << result.message() << "\n";
+            return result.completed() ? 0 : 1;
+        }
+        if (*output) {
+            auto result = client.sendOutputAction(outputBoardId,
+                                                 outputChannel,
+                                                 parseOutputAction(outputAction));
             std::cout << result.message() << "\n";
             return result.completed() ? 0 : 1;
         }

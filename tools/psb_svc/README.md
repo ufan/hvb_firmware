@@ -18,7 +18,8 @@ Mutating operations are disabled by default. To allow local Unix-socket
 operator commands such as `psbctl connect <board>`,
 `psbctl reconnect <board>`, `psbctl disconnect <board>`, and
 `psbctl mode <board> <normal|automatic>`, and
-`psbctl target <board> <channel> <raw>`, set:
+`psbctl target <board> <channel> <raw>`, and
+`psbctl output <board> <channel> <enable|disable|kill>`, set:
 
     allow_local_mutating_operations = true
 

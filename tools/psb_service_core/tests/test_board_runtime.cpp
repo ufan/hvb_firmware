@@ -73,6 +73,17 @@ public:
         return true;
     }
 
+    bool sendOutputAction(int channelIndex, psb::OutputAction action, std::string& error) override {
+        ++sendOutputActionCalls;
+        if (!sendOutputActionOk) {
+            error = sendOutputActionError;
+            return false;
+        }
+        lastOutputActionChannel = channelIndex;
+        lastOutputAction = action;
+        return true;
+    }
+
     void disconnect() override {
         disconnected = true;
     }
@@ -81,19 +92,24 @@ public:
     bool pollOk = true;
     bool writeOperatingModeOk = true;
     bool writeTargetVoltageOk = true;
+    bool sendOutputActionOk = true;
     bool disconnected = false;
     size_t channelCount = 2;
     int pollCalls = 0;
     int writeOperatingModeCalls = 0;
     int writeTargetVoltageCalls = 0;
+    int sendOutputActionCalls = 0;
     int lastTargetChannel = -1;
+    int lastOutputActionChannel = -1;
     int16_t pollVoltage = 321;
     int16_t lastTargetVoltageRaw = 0;
     psb::OpMode lastMode = psb::OpMode::Normal;
+    psb::OutputAction lastOutputAction = psb::OutputAction::None;
     std::string connectError = "connect failed";
     std::string pollError = "poll failed";
     std::string writeOperatingModeError = "write mode failed";
     std::string writeTargetVoltageError = "write target failed";
+    std::string sendOutputActionError = "send action failed";
 };
 
 psb::svc::TopologyBoardSnapshot testTopology() {
@@ -242,4 +258,58 @@ TEST_CASE("BoardRuntime - set configured target voltage failure leaves cache unc
     CHECK(error == "denied");
     REQUIRE(runtime.snapshot().channels.size() == 2);
     CHECK(runtime.snapshot().channels[1].config.configuredTargetVRaw == 0);
+}
+
+TEST_CASE("BoardRuntime - send output action writes IO", "[board_runtime]") {
+    auto io = std::make_unique<FakeBoardRuntimeIo>();
+    auto* fake = io.get();
+    psb::svc::BoardRuntime runtime(testTopology(), std::move(io));
+    REQUIRE(runtime.connect(100));
+
+    std::string error;
+    REQUIRE(runtime.sendOutputAction(1, psb::OutputAction::Enable, error));
+
+    CHECK(fake->sendOutputActionCalls == 1);
+    CHECK(fake->lastOutputActionChannel == 1);
+    CHECK(fake->lastOutputAction == psb::OutputAction::Enable);
+}
+
+TEST_CASE("BoardRuntime - send output action rejects invalid channel", "[board_runtime]") {
+    auto io = std::make_unique<FakeBoardRuntimeIo>();
+    auto* fake = io.get();
+    psb::svc::BoardRuntime runtime(testTopology(), std::move(io));
+    REQUIRE(runtime.connect(100));
+
+    std::string error;
+    CHECK_FALSE(runtime.sendOutputAction(2, psb::OutputAction::Enable, error));
+
+    CHECK(error == "channel not found");
+    CHECK(fake->sendOutputActionCalls == 0);
+}
+
+TEST_CASE("BoardRuntime - send output action rejects protection-only actions", "[board_runtime]") {
+    auto io = std::make_unique<FakeBoardRuntimeIo>();
+    auto* fake = io.get();
+    psb::svc::BoardRuntime runtime(testTopology(), std::move(io));
+    REQUIRE(runtime.connect(100));
+
+    std::string error;
+    CHECK_FALSE(runtime.sendOutputAction(0, psb::OutputAction::ForceOutputZero, error));
+
+    CHECK(error == "invalid output action for host context");
+    CHECK(fake->sendOutputActionCalls == 0);
+}
+
+TEST_CASE("BoardRuntime - send output action failure is reported", "[board_runtime]") {
+    auto io = std::make_unique<FakeBoardRuntimeIo>();
+    auto* fake = io.get();
+    fake->sendOutputActionOk = false;
+    fake->sendOutputActionError = "action denied";
+    psb::svc::BoardRuntime runtime(testTopology(), std::move(io));
+    REQUIRE(runtime.connect(100));
+
+    std::string error;
+    CHECK_FALSE(runtime.sendOutputAction(0, psb::OutputAction::Enable, error));
+
+    CHECK(error == "action denied");
 }

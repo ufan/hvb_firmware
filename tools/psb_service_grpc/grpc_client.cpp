@@ -21,6 +21,22 @@ psb::service::v1::OperatingMode toProto(psb::OpMode mode) {
     return psb::service::v1::OPERATING_MODE_UNSPECIFIED;
 }
 
+psb::service::v1::OutputAction toProto(psb::OutputAction action) {
+    switch (action) {
+    case psb::OutputAction::None:
+        return psb::service::v1::OUTPUT_ACTION_UNSPECIFIED;
+    case psb::OutputAction::Enable:
+        return psb::service::v1::OUTPUT_ACTION_ENABLE;
+    case psb::OutputAction::DisableGraceful:
+        return psb::service::v1::OUTPUT_ACTION_DISABLE_GRACEFUL;
+    case psb::OutputAction::DisableImmediate:
+        return psb::service::v1::OUTPUT_ACTION_DISABLE_IMMEDIATE;
+    case psb::OutputAction::ForceOutputZero:
+        return psb::service::v1::OUTPUT_ACTION_FORCE_OUTPUT_ZERO;
+    }
+    return psb::service::v1::OUTPUT_ACTION_UNSPECIFIED;
+}
+
 } // namespace
 
 GrpcClient::GrpcClient(const std::string& socketPath) {
@@ -121,6 +137,22 @@ psb::service::v1::ServiceCommandResponse GrpcClient::setConfiguredTargetVoltage(
     req.set_target_voltage_raw(raw);
     psb::service::v1::ServiceCommandResponse resp;
     auto status = m_stub->SetConfiguredTargetVoltage(&ctx, req, &resp);
+    if (!status.ok()) {
+        throw std::runtime_error(status.error_message());
+    }
+    return resp;
+}
+
+psb::service::v1::ServiceCommandResponse GrpcClient::sendOutputAction(const std::string& boardId,
+                                                                      int channelIndex,
+                                                                      psb::OutputAction action) {
+    grpc::ClientContext ctx;
+    psb::service::v1::SendOutputActionRequest req;
+    req.set_board_id(boardId);
+    req.set_channel_index(channelIndex);
+    req.set_action(toProto(action));
+    psb::service::v1::ServiceCommandResponse resp;
+    auto status = m_stub->SendOutputAction(&ctx, req, &resp);
     if (!status.ok()) {
         throw std::runtime_error(status.error_message());
     }

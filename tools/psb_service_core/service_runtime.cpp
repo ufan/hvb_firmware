@@ -281,6 +281,30 @@ ServiceCommandResult ServiceRuntime::setConfiguredTargetVoltage(const ServiceAcc
     return {ServiceCommandStatus::Completed, true, true, message};
 }
 
+ServiceCommandResult ServiceRuntime::sendOutputAction(const ServiceAccessPolicy& policy,
+                                                      ServiceRequestContext request,
+                                                      const std::string& boardId,
+                                                      int channelIndex,
+                                                      psb::OutputAction action) {
+    BoardRuntime* target = nullptr;
+    const auto found = findAuthorizedBoard(policy, request, boardId, target);
+    if (!found.accepted || !target) {
+        return found;
+    }
+
+    m_events.append(ServiceEventKind::CommandAccepted, boardId, "send output action accepted");
+    std::string error;
+    if (!target->sendOutputAction(channelIndex, action, error)) {
+        const auto message = error.empty() ? "send output action failed" : error;
+        m_events.append(ServiceEventKind::CommandFinished, boardId, message);
+        return {ServiceCommandStatus::Failed, true, false, message};
+    }
+
+    const std::string message = std::string("output action sent: ") + psb::outputActionName(action);
+    m_events.append(ServiceEventKind::CommandFinished, boardId, message);
+    return {ServiceCommandStatus::Completed, true, true, message};
+}
+
 ServiceSnapshot ServiceRuntime::snapshot() const {
     std::lock_guard<std::mutex> lock(m_mutex);
 

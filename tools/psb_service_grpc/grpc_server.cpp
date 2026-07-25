@@ -32,6 +32,23 @@ psb::OpMode fromProto(psb::service::v1::OperatingMode mode) {
     }
 }
 
+psb::OutputAction fromProto(psb::service::v1::OutputAction action) {
+    switch (action) {
+    case psb::service::v1::OUTPUT_ACTION_ENABLE:
+        return psb::OutputAction::Enable;
+    case psb::service::v1::OUTPUT_ACTION_DISABLE_GRACEFUL:
+        return psb::OutputAction::DisableGraceful;
+    case psb::service::v1::OUTPUT_ACTION_DISABLE_IMMEDIATE:
+        return psb::OutputAction::DisableImmediate;
+    case psb::service::v1::OUTPUT_ACTION_FORCE_OUTPUT_ZERO:
+        return psb::OutputAction::ForceOutputZero;
+    case psb::service::v1::OUTPUT_ACTION_UNSPECIFIED:
+        return psb::OutputAction::None;
+    default:
+        return psb::OutputAction::None;
+    }
+}
+
 grpc::Status writeCommandResponse(const ServiceCommandResult& result,
                                   psb::service::v1::ServiceCommandResponse* response) {
     switch (result.status) {
@@ -198,6 +215,23 @@ public:
                                                                  request->board_id(),
                                                                  request->channel_index(),
                                                                  static_cast<int16_t>(request->target_voltage_raw()));
+        return writeCommandResponse(result, response);
+    }
+
+    grpc::Status SendOutputAction(grpc::ServerContext*,
+                                  const psb::service::v1::SendOutputActionRequest* request,
+                                  psb::service::v1::ServiceCommandResponse* response) override {
+        const auto action = fromProto(request->action());
+        if (!psb::isValidOutputAction(action, psb::ActionContext::Host)) {
+            return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
+                                "invalid output action for host context");
+        }
+        const auto result = m_runtime.sendOutputAction(m_policy,
+                                                       {ServiceClientLocation::Local,
+                                                        ServiceOperationKind::MutatingCommand},
+                                                       request->board_id(),
+                                                       request->channel_index(),
+                                                       action);
         return writeCommandResponse(result, response);
     }
 

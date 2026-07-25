@@ -24,6 +24,9 @@ public:
     psb::service::v1::ServiceCommandResponse setConfiguredTargetVoltage(const std::string& boardId,
                                                                          int channelIndex,
                                                                          int16_t raw);
+    psb::service::v1::ServiceCommandResponse sendOutputAction(const std::string& boardId,
+                                                              int channelIndex,
+                                                              psb::OutputAction action);
     int watch(uint64_t afterSequence);
 
 private:

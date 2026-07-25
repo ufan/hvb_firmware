@@ -252,3 +252,49 @@ TEST_CASE("ServiceRuntime command - set channel target fails while board is offl
     CHECK_FALSE(result.completed);
     CHECK(result.message == "board offline");
 }
+
+TEST_CASE("ServiceRuntime command - output action requires write policy grant", "[service_command]") {
+    auto runtime = makeCommandRuntime();
+    const psb::svc::ServiceAccessPolicy deniedPolicy;
+
+    const auto result = runtime->sendOutputAction(deniedPolicy,
+                                                 localRequest(),
+                                                 "bench",
+                                                 0,
+                                                 psb::OutputAction::Enable);
+
+    CHECK(result.status == psb::svc::ServiceCommandStatus::Rejected);
+    CHECK_FALSE(result.accepted);
+    CHECK_FALSE(result.completed);
+    CHECK(result.message == "mutating operations are disabled");
+}
+
+TEST_CASE("ServiceRuntime command - output action reports unknown board", "[service_command]") {
+    auto runtime = makeCommandRuntime();
+
+    const auto result = runtime->sendOutputAction(allowLocalWrites(),
+                                                 localRequest(),
+                                                 "missing",
+                                                 0,
+                                                 psb::OutputAction::Enable);
+
+    CHECK(result.status == psb::svc::ServiceCommandStatus::NotFound);
+    CHECK_FALSE(result.accepted);
+    CHECK_FALSE(result.completed);
+    CHECK(result.message == "board not found");
+}
+
+TEST_CASE("ServiceRuntime command - output action fails while board is offline", "[service_command]") {
+    auto runtime = makeCommandRuntime();
+
+    const auto result = runtime->sendOutputAction(allowLocalWrites(),
+                                                 localRequest(),
+                                                 "bench",
+                                                 0,
+                                                 psb::OutputAction::Enable);
+
+    CHECK(result.status == psb::svc::ServiceCommandStatus::Failed);
+    CHECK(result.accepted);
+    CHECK_FALSE(result.completed);
+    CHECK(result.message == "board offline");
+}
