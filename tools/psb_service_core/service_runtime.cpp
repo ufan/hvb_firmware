@@ -257,6 +257,30 @@ ServiceCommandResult ServiceRuntime::setOperatingMode(const ServiceAccessPolicy&
     return {ServiceCommandStatus::Completed, true, true, message};
 }
 
+ServiceCommandResult ServiceRuntime::setConfiguredTargetVoltage(const ServiceAccessPolicy& policy,
+                                                                ServiceRequestContext request,
+                                                                const std::string& boardId,
+                                                                int channelIndex,
+                                                                int16_t raw) {
+    BoardRuntime* target = nullptr;
+    const auto found = findAuthorizedBoard(policy, request, boardId, target);
+    if (!found.accepted || !target) {
+        return found;
+    }
+
+    m_events.append(ServiceEventKind::CommandAccepted, boardId, "set channel target accepted");
+    std::string error;
+    if (!target->setConfiguredTargetVoltage(channelIndex, raw, error)) {
+        const auto message = error.empty() ? "set channel target failed" : error;
+        m_events.append(ServiceEventKind::CommandFinished, boardId, message);
+        return {ServiceCommandStatus::Failed, true, false, message};
+    }
+
+    const std::string message = "channel target set";
+    m_events.append(ServiceEventKind::CommandFinished, boardId, message);
+    return {ServiceCommandStatus::Completed, true, true, message};
+}
+
 ServiceSnapshot ServiceRuntime::snapshot() const {
     std::lock_guard<std::mutex> lock(m_mutex);
 

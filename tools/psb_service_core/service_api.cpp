@@ -3,7 +3,7 @@
 namespace psb::svc {
 
 ServiceApiVersion serviceApiVersion() {
-    return {0, 5, 0, ServiceApiStability::Experimental};
+    return {0, 6, 0, ServiceApiStability::Experimental};
 }
 
 std::string formatServiceApiVersion() {

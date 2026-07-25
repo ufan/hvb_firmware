@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 #include <string>
 
@@ -49,6 +50,13 @@ int main(int argc, char** argv) {
     std::string modeName;
     mode->add_option("board", modeBoardId, "Board nickname")->required();
     mode->add_option("mode", modeName, "normal|automatic")->required();
+    auto* target = app.add_subcommand("target", "Set configured channel target voltage through psb-svc");
+    std::string targetBoardId;
+    int targetChannel = 0;
+    int targetRaw = 0;
+    target->add_option("board", targetBoardId, "Board nickname")->required();
+    target->add_option("channel", targetChannel, "Firmware channel index")->required();
+    target->add_option("raw", targetRaw, "Configured target voltage raw LSB")->required();
     watch->add_option("--after", after, "Replay events after sequence");
     app.require_subcommand(1);
 
@@ -102,6 +110,17 @@ int main(int argc, char** argv) {
         }
         if (*mode) {
             auto result = client.setOperatingMode(modeBoardId, parseOperatingMode(modeName));
+            std::cout << result.message() << "\n";
+            return result.completed() ? 0 : 1;
+        }
+        if (*target) {
+            if (targetRaw < std::numeric_limits<int16_t>::min() ||
+                targetRaw > std::numeric_limits<int16_t>::max()) {
+                throw std::runtime_error("raw target must fit int16");
+            }
+            auto result = client.setConfiguredTargetVoltage(targetBoardId,
+                                                           targetChannel,
+                                                           static_cast<int16_t>(targetRaw));
             std::cout << result.message() << "\n";
             return result.completed() ? 0 : 1;
         }

@@ -111,6 +111,22 @@ psb::service::v1::ServiceCommandResponse GrpcClient::setOperatingMode(const std:
     return resp;
 }
 
+psb::service::v1::ServiceCommandResponse GrpcClient::setConfiguredTargetVoltage(const std::string& boardId,
+                                                                                int channelIndex,
+                                                                                int16_t raw) {
+    grpc::ClientContext ctx;
+    psb::service::v1::SetConfiguredTargetVoltageRequest req;
+    req.set_board_id(boardId);
+    req.set_channel_index(channelIndex);
+    req.set_target_voltage_raw(raw);
+    psb::service::v1::ServiceCommandResponse resp;
+    auto status = m_stub->SetConfiguredTargetVoltage(&ctx, req, &resp);
+    if (!status.ok()) {
+        throw std::runtime_error(status.error_message());
+    }
+    return resp;
+}
+
 int GrpcClient::watch(uint64_t afterSequence) {
     grpc::ClientContext ctx;
     psb::service::v1::SubscribeEventsRequest req;

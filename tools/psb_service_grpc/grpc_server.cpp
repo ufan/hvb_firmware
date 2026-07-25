@@ -8,6 +8,7 @@
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <limits>
 #include <memory>
 #include <thread>
 #include <utility>
@@ -29,6 +30,25 @@ psb::OpMode fromProto(psb::service::v1::OperatingMode mode) {
     default:
         return psb::OpMode::Normal;
     }
+}
+
+grpc::Status writeCommandResponse(const ServiceCommandResult& result,
+                                  psb::service::v1::ServiceCommandResponse* response) {
+    switch (result.status) {
+    case ServiceCommandStatus::Completed:
+        response->set_status(psb::service::v1::SERVICE_COMMAND_STATUS_COMPLETED);
+        response->set_accepted(result.accepted);
+        response->set_completed(result.completed);
+        response->set_message(result.message);
+        return grpc::Status::OK;
+    case ServiceCommandStatus::Rejected:
+        return grpc::Status(grpc::StatusCode::PERMISSION_DENIED, result.message);
+    case ServiceCommandStatus::NotFound:
+        return grpc::Status(grpc::StatusCode::NOT_FOUND, result.message);
+    case ServiceCommandStatus::Failed:
+        return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION, result.message);
+    }
+    return grpc::Status(grpc::StatusCode::UNKNOWN, "unknown command status");
 }
 
 class PsbServiceImpl final : public psb::service::v1::PsbService::Service {
@@ -129,21 +149,7 @@ public:
                                                       {ServiceClientLocation::Local,
                                                        ServiceOperationKind::MutatingCommand},
                                                       request->board_id());
-        switch (result.status) {
-        case ServiceCommandStatus::Completed:
-            response->set_status(psb::service::v1::SERVICE_COMMAND_STATUS_COMPLETED);
-            response->set_accepted(result.accepted);
-            response->set_completed(result.completed);
-            response->set_message(result.message);
-            return grpc::Status::OK;
-        case ServiceCommandStatus::Rejected:
-            return grpc::Status(grpc::StatusCode::PERMISSION_DENIED, result.message);
-        case ServiceCommandStatus::NotFound:
-            return grpc::Status(grpc::StatusCode::NOT_FOUND, result.message);
-        case ServiceCommandStatus::Failed:
-            return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION, result.message);
-        }
-        return grpc::Status(grpc::StatusCode::UNKNOWN, "unknown command status");
+        return writeCommandResponse(result, response);
     }
 
     grpc::Status ConnectBoard(grpc::ServerContext*,
@@ -153,21 +159,7 @@ public:
                                                    {ServiceClientLocation::Local,
                                                     ServiceOperationKind::MutatingCommand},
                                                    request->board_id());
-        switch (result.status) {
-        case ServiceCommandStatus::Completed:
-            response->set_status(psb::service::v1::SERVICE_COMMAND_STATUS_COMPLETED);
-            response->set_accepted(result.accepted);
-            response->set_completed(result.completed);
-            response->set_message(result.message);
-            return grpc::Status::OK;
-        case ServiceCommandStatus::Rejected:
-            return grpc::Status(grpc::StatusCode::PERMISSION_DENIED, result.message);
-        case ServiceCommandStatus::NotFound:
-            return grpc::Status(grpc::StatusCode::NOT_FOUND, result.message);
-        case ServiceCommandStatus::Failed:
-            return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION, result.message);
-        }
-        return grpc::Status(grpc::StatusCode::UNKNOWN, "unknown command status");
+        return writeCommandResponse(result, response);
     }
 
     grpc::Status ReconnectBoard(grpc::ServerContext*,
@@ -177,21 +169,7 @@ public:
                                                      {ServiceClientLocation::Local,
                                                       ServiceOperationKind::MutatingCommand},
                                                      request->board_id());
-        switch (result.status) {
-        case ServiceCommandStatus::Completed:
-            response->set_status(psb::service::v1::SERVICE_COMMAND_STATUS_COMPLETED);
-            response->set_accepted(result.accepted);
-            response->set_completed(result.completed);
-            response->set_message(result.message);
-            return grpc::Status::OK;
-        case ServiceCommandStatus::Rejected:
-            return grpc::Status(grpc::StatusCode::PERMISSION_DENIED, result.message);
-        case ServiceCommandStatus::NotFound:
-            return grpc::Status(grpc::StatusCode::NOT_FOUND, result.message);
-        case ServiceCommandStatus::Failed:
-            return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION, result.message);
-        }
-        return grpc::Status(grpc::StatusCode::UNKNOWN, "unknown command status");
+        return writeCommandResponse(result, response);
     }
 
     grpc::Status SetOperatingMode(grpc::ServerContext*,
@@ -202,21 +180,25 @@ public:
                                                         ServiceOperationKind::MutatingCommand},
                                                        request->board_id(),
                                                        fromProto(request->mode()));
-        switch (result.status) {
-        case ServiceCommandStatus::Completed:
-            response->set_status(psb::service::v1::SERVICE_COMMAND_STATUS_COMPLETED);
-            response->set_accepted(result.accepted);
-            response->set_completed(result.completed);
-            response->set_message(result.message);
-            return grpc::Status::OK;
-        case ServiceCommandStatus::Rejected:
-            return grpc::Status(grpc::StatusCode::PERMISSION_DENIED, result.message);
-        case ServiceCommandStatus::NotFound:
-            return grpc::Status(grpc::StatusCode::NOT_FOUND, result.message);
-        case ServiceCommandStatus::Failed:
-            return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION, result.message);
+        return writeCommandResponse(result, response);
+    }
+
+    grpc::Status SetConfiguredTargetVoltage(
+        grpc::ServerContext*,
+        const psb::service::v1::SetConfiguredTargetVoltageRequest* request,
+        psb::service::v1::ServiceCommandResponse* response) override {
+        if (request->target_voltage_raw() < std::numeric_limits<int16_t>::min() ||
+            request->target_voltage_raw() > std::numeric_limits<int16_t>::max()) {
+            return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
+                                "target voltage raw must fit int16");
         }
-        return grpc::Status(grpc::StatusCode::UNKNOWN, "unknown command status");
+        const auto result = m_runtime.setConfiguredTargetVoltage(m_policy,
+                                                                 {ServiceClientLocation::Local,
+                                                                  ServiceOperationKind::MutatingCommand},
+                                                                 request->board_id(),
+                                                                 request->channel_index(),
+                                                                 static_cast<int16_t>(request->target_voltage_raw()));
+        return writeCommandResponse(result, response);
     }
 
 private:

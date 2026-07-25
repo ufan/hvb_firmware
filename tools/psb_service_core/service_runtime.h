@@ -35,6 +35,11 @@ public:
                                           ServiceRequestContext request,
                                           const std::string& boardId,
                                           psb::OpMode mode);
+    ServiceCommandResult setConfiguredTargetVoltage(const ServiceAccessPolicy& policy,
+                                                    ServiceRequestContext request,
+                                                    const std::string& boardId,
+                                                    int channelIndex,
+                                                    int16_t raw);
     ServiceSnapshot snapshot() const;
     EventRing& events();
     const EventRing& events() const;

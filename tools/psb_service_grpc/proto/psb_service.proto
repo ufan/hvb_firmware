@@ -13,6 +13,7 @@ service PsbService {
   rpc ReconnectBoard(ReconnectBoardRequest) returns (ServiceCommandResponse);
   rpc DisconnectBoard(DisconnectBoardRequest) returns (ServiceCommandResponse);
   rpc SetOperatingMode(SetOperatingModeRequest) returns (ServiceCommandResponse);
+  rpc SetConfiguredTargetVoltage(SetConfiguredTargetVoltageRequest) returns (ServiceCommandResponse);
 }
 
 message HealthRequest {}
@@ -35,6 +36,12 @@ enum OperatingMode {
 message SetOperatingModeRequest {
   string board_id = 1;
   OperatingMode mode = 2;
+}
+
+message SetConfiguredTargetVoltageRequest {
+  string board_id = 1;
+  int32 channel_index = 2;
+  int32 target_voltage_raw = 3;
 }
 
 enum ServiceCommandStatus {

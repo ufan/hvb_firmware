@@ -21,6 +21,9 @@ public:
     psb::service::v1::ServiceCommandResponse disconnectBoard(const std::string& boardId);
     psb::service::v1::ServiceCommandResponse setOperatingMode(const std::string& boardId,
                                                               psb::OpMode mode);
+    psb::service::v1::ServiceCommandResponse setConfiguredTargetVoltage(const std::string& boardId,
+                                                                         int channelIndex,
+                                                                         int16_t raw);
     int watch(uint64_t afterSequence);
 
 private:

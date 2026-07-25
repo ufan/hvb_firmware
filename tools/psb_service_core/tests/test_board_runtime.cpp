@@ -62,6 +62,17 @@ public:
         return true;
     }
 
+    bool writeConfiguredTargetVoltage(int channelIndex, int16_t raw, std::string& error) override {
+        ++writeTargetVoltageCalls;
+        if (!writeTargetVoltageOk) {
+            error = writeTargetVoltageError;
+            return false;
+        }
+        lastTargetChannel = channelIndex;
+        lastTargetVoltageRaw = raw;
+        return true;
+    }
+
     void disconnect() override {
         disconnected = true;
     }
@@ -69,15 +80,20 @@ public:
     bool connectOk = true;
     bool pollOk = true;
     bool writeOperatingModeOk = true;
+    bool writeTargetVoltageOk = true;
     bool disconnected = false;
     size_t channelCount = 2;
     int pollCalls = 0;
     int writeOperatingModeCalls = 0;
+    int writeTargetVoltageCalls = 0;
+    int lastTargetChannel = -1;
     int16_t pollVoltage = 321;
+    int16_t lastTargetVoltageRaw = 0;
     psb::OpMode lastMode = psb::OpMode::Normal;
     std::string connectError = "connect failed";
     std::string pollError = "poll failed";
     std::string writeOperatingModeError = "write mode failed";
+    std::string writeTargetVoltageError = "write target failed";
 };
 
 psb::svc::TopologyBoardSnapshot testTopology() {
@@ -181,4 +197,49 @@ TEST_CASE("BoardRuntime - set operating mode failure leaves cache unchanged", "[
     CHECK(fake->writeOperatingModeCalls == 1);
     CHECK(error == "denied");
     CHECK(runtime.snapshot().systemConfig.operatingMode == psb::OpMode::Normal);
+}
+
+TEST_CASE("BoardRuntime - set configured target voltage writes IO and updates cache", "[board_runtime]") {
+    auto io = std::make_unique<FakeBoardRuntimeIo>();
+    auto* fake = io.get();
+    psb::svc::BoardRuntime runtime(testTopology(), std::move(io));
+    REQUIRE(runtime.connect(100));
+
+    std::string error;
+    REQUIRE(runtime.setConfiguredTargetVoltage(1, 1234, error));
+
+    CHECK(fake->writeTargetVoltageCalls == 1);
+    CHECK(fake->lastTargetChannel == 1);
+    CHECK(fake->lastTargetVoltageRaw == 1234);
+    CHECK(error.empty());
+    REQUIRE(runtime.snapshot().channels.size() == 2);
+    CHECK(runtime.snapshot().channels[1].config.configuredTargetVRaw == 1234);
+}
+
+TEST_CASE("BoardRuntime - set configured target voltage rejects invalid channel", "[board_runtime]") {
+    auto io = std::make_unique<FakeBoardRuntimeIo>();
+    psb::svc::BoardRuntime runtime(testTopology(), std::move(io));
+    REQUIRE(runtime.connect(100));
+
+    std::string error;
+    CHECK_FALSE(runtime.setConfiguredTargetVoltage(2, 1234, error));
+
+    CHECK(error == "channel not found");
+}
+
+TEST_CASE("BoardRuntime - set configured target voltage failure leaves cache unchanged", "[board_runtime]") {
+    auto io = std::make_unique<FakeBoardRuntimeIo>();
+    auto* fake = io.get();
+    psb::svc::BoardRuntime runtime(testTopology(), std::move(io));
+    REQUIRE(runtime.connect(100));
+
+    fake->writeTargetVoltageOk = false;
+    fake->writeTargetVoltageError = "denied";
+    std::string error;
+
+    CHECK_FALSE(runtime.setConfiguredTargetVoltage(1, 1234, error));
+    CHECK(fake->writeTargetVoltageCalls == 1);
+    CHECK(error == "denied");
+    REQUIRE(runtime.snapshot().channels.size() == 2);
+    CHECK(runtime.snapshot().channels[1].config.configuredTargetVRaw == 0);
 }
