@@ -1,12 +1,13 @@
 #include "psb_modbus_client.h"
+#include "psb_serial_bus.h"
 
 #include <catch2/catch_test_macros.hpp>
 
-TEST_CASE("Connection — scanPorts returns only USB serial (ttyUSB/ttyACM)", "[connection]") {
+TEST_CASE("Connection — scanPorts returns discoverable serial ports", "[connection]") {
     auto ports = psb::PsbModbusClient::scanPorts();
     for (const auto& p : ports) {
         INFO("Port: " << p);
-        CHECK((p.rfind("/dev/ttyUSB", 0) == 0 || p.rfind("/dev/ttyACM", 0) == 0));
+        CHECK(psb::PsbSerialBus::isDiscoverablePort(p));
     }
 }
 

@@ -2,11 +2,21 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-TEST_CASE("PsbSerialBus — scanPorts returns only USB serial (ttyUSB/ttyACM)", "[serial_bus]") {
+TEST_CASE("PsbSerialBus — discoverable Linux serial ports include USB, ACM, and onboard ttyS", "[serial_bus]") {
+    CHECK(psb::PsbSerialBus::isDiscoverablePort("/dev/ttyUSB0"));
+    CHECK(psb::PsbSerialBus::isDiscoverablePort("/dev/ttyACM0"));
+    CHECK(psb::PsbSerialBus::isDiscoverablePort("/dev/ttyS4"));
+
+    CHECK_FALSE(psb::PsbSerialBus::isDiscoverablePort("/dev/tty"));
+    CHECK_FALSE(psb::PsbSerialBus::isDiscoverablePort("/dev/ttyFIQ0"));
+    CHECK_FALSE(psb::PsbSerialBus::isDiscoverablePort("/dev/pts/0"));
+}
+
+TEST_CASE("PsbSerialBus — scanPorts returns discoverable serial ports", "[serial_bus]") {
     auto ports = psb::PsbSerialBus::scanPorts();
     for (const auto& p : ports) {
         INFO("Port: " << p);
-        CHECK((p.rfind("/dev/ttyUSB", 0) == 0 || p.rfind("/dev/ttyACM", 0) == 0));
+        CHECK(psb::PsbSerialBus::isDiscoverablePort(p));
     }
 }
 

@@ -207,23 +207,27 @@ void PsbSerialBus::setFrameCallback(FrameCallback cb) {
     m_impl->frameCb = std::move(cb);
 }
 
+bool PsbSerialBus::isDiscoverablePort(const std::string& path) {
+#if defined(_WIN32)
+    return path.rfind("COM", 0) == 0;
+#else
+    // ttyUSB: USB-to-serial adapters (FTDI, CH340, etc.). ttyACM: USB
+    // CDC-ACM devices and some multi-port adapters. ttyS: onboard UARTs;
+    // on industrial Linux SBCs these can be wired through RS-232/RS-485
+    // transceivers, e.g. Firefly ROC-RK3568-PC-SE exposes RJ45 RS485 as
+    // /dev/ttyS4.
+    return path.rfind("/dev/ttyUSB", 0) == 0 ||
+           path.rfind("/dev/ttyACM", 0) == 0 ||
+           path.rfind("/dev/ttyS", 0) == 0;
+#endif
+}
+
 std::vector<std::string> PsbSerialBus::scanPorts() {
     std::vector<std::string> result;
     for (const auto& p : Modbus::availableSerialPorts()) {
         std::string path(p);
-#if defined(_WIN32)
-        if (path.rfind("COM", 0) == 0)
+        if (isDiscoverablePort(path))
             result.push_back(path);
-#else
-        // ttyUSB: USB-to-serial adapters (FTDI, CH340, etc.) using a
-        // separate UART chip. ttyACM: USB CDC-ACM devices — boards with
-        // native USB, and multi-port USB-serial adapters (e.g. WCH
-        // "Quad_Serial") that enumerate as ACM rather than USB. Both are
-        // real external serial links worth listing; ttyS* (onboard,
-        // non-USB serial) stays excluded.
-        if (path.rfind("/dev/ttyUSB", 0) == 0 || path.rfind("/dev/ttyACM", 0) == 0)
-            result.push_back(path);
-#endif
     }
     return result;
 }

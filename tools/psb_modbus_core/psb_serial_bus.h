@@ -46,6 +46,7 @@ public:
 
     void setFrameCallback(FrameCallback cb);
 
+    static bool isDiscoverablePort(const std::string& path);
     static std::vector<std::string> scanPorts();
     static std::vector<int> availableBaudRates();
 
