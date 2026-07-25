@@ -100,6 +100,36 @@ void ServiceRuntime::stop() {
     m_started = false;
 }
 
+ServiceCommandResult ServiceRuntime::disconnectBoard(const ServiceAccessPolicy& policy,
+                                                     ServiceRequestContext request,
+                                                     const std::string& boardId) {
+    request.operation = ServiceOperationKind::MutatingCommand;
+    const auto decision = authorizeServiceOperation(policy, request);
+    if (!decision.allowed) {
+        return {ServiceCommandStatus::Rejected, false, false, decision.reason};
+    }
+
+    BoardRuntime* target = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        for (auto& board : m_boards) {
+            if (board->boardId() == boardId) {
+                target = board.get();
+                break;
+            }
+        }
+    }
+
+    if (!target) {
+        return {ServiceCommandStatus::NotFound, false, false, "board not found"};
+    }
+
+    m_events.append(ServiceEventKind::CommandAccepted, boardId, "disconnect accepted");
+    target->stop();
+    m_events.append(ServiceEventKind::CommandFinished, boardId, "board disconnected");
+    return {ServiceCommandStatus::Completed, true, true, "board disconnected"};
+}
+
 ServiceSnapshot ServiceRuntime::snapshot() const {
     std::lock_guard<std::mutex> lock(m_mutex);
 

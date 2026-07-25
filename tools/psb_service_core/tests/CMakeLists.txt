@@ -3,6 +3,7 @@ add_executable(psb_service_core_tests
     test_service_api.cpp
     test_service_config.cpp
     test_service_core_boundary.cpp
+    test_service_command.cpp
     test_service_event.cpp
     test_service_policy.cpp
     test_service_snapshot.cpp

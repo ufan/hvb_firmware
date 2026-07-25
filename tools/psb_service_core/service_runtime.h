@@ -1,8 +1,10 @@
 #pragma once
 
 #include "board_runtime.h"
+#include "service_command.h"
 #include "service_config.h"
 #include "service_event.h"
+#include "service_policy.h"
 #include "service_snapshot.h"
 
 #include <chrono>
@@ -20,6 +22,9 @@ public:
 
     void start();
     void stop();
+    ServiceCommandResult disconnectBoard(const ServiceAccessPolicy& policy,
+                                         ServiceRequestContext request,
+                                         const std::string& boardId);
     ServiceSnapshot snapshot() const;
     EventRing& events();
     const EventRing& events() const;

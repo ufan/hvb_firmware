@@ -1,0 +1,90 @@
+#include "service_core.h"
+
+#include <catch2/catch_test_macros.hpp>
+#include <filesystem>
+
+namespace {
+
+std::string tempPath(const std::string& name) {
+    return (std::filesystem::temp_directory_path() / name).string();
+}
+
+std::unique_ptr<psb::svc::ServiceRuntime> makeCommandRuntime() {
+    psb::svc::ServiceConfig cfg = psb::svc::ServiceConfig::defaults();
+    cfg.topologyPath = tempPath("psb_svc_command_topology.toml");
+
+    auto topo = psb::TopologyConfig::singleBoard("/dev/does-not-exist", 115200, 1, "bench");
+    REQUIRE(topo.save(cfg.topologyPath));
+
+    auto runtime = psb::svc::ServiceRuntime::create(cfg);
+    REQUIRE(runtime.has_value());
+    return std::move(*runtime);
+}
+
+psb::svc::ServiceAccessPolicy allowLocalWrites() {
+    psb::svc::ServiceAccessPolicy policy;
+    policy.allowLocalMutatingOperations = true;
+    return policy;
+}
+
+psb::svc::ServiceRequestContext localRequest() {
+    return {
+        psb::svc::ServiceClientLocation::Local,
+        psb::svc::ServiceOperationKind::MutatingCommand,
+    };
+}
+
+bool hasEvent(const psb::svc::EventReplay& replay, psb::svc::ServiceEventKind kind) {
+    for (const auto& event : replay.events) {
+        if (event.kind == kind) {
+            return true;
+        }
+    }
+    return false;
+}
+
+} // namespace
+
+TEST_CASE("ServiceRuntime command - disconnect board emits command lifecycle events", "[service_command]") {
+    auto runtime = makeCommandRuntime();
+
+    const auto result = runtime->disconnectBoard(allowLocalWrites(), localRequest(), "bench");
+
+    CHECK(result.status == psb::svc::ServiceCommandStatus::Completed);
+    CHECK(result.accepted);
+    CHECK(result.completed);
+    CHECK(result.message == "board disconnected");
+    REQUIRE(runtime->snapshot().boards.size() == 1);
+    CHECK(runtime->snapshot().boards[0].state == psb::svc::BoardConnectionState::Offline);
+
+    const auto replay = runtime->events().replayAfter(0);
+    CHECK(hasEvent(replay, psb::svc::ServiceEventKind::CommandAccepted));
+    CHECK(hasEvent(replay, psb::svc::ServiceEventKind::CommandFinished));
+}
+
+TEST_CASE("ServiceRuntime command - disconnect board requires write policy grant", "[service_command]") {
+    auto runtime = makeCommandRuntime();
+    const psb::svc::ServiceAccessPolicy deniedPolicy;
+
+    const auto result = runtime->disconnectBoard(deniedPolicy, localRequest(), "bench");
+
+    CHECK(result.status == psb::svc::ServiceCommandStatus::Rejected);
+    CHECK_FALSE(result.accepted);
+    CHECK_FALSE(result.completed);
+    CHECK(result.message == "mutating operations are disabled");
+
+    const auto replay = runtime->events().replayAfter(0);
+    CHECK_FALSE(hasEvent(replay, psb::svc::ServiceEventKind::CommandAccepted));
+    CHECK_FALSE(hasEvent(replay, psb::svc::ServiceEventKind::CommandFinished));
+}
+
+TEST_CASE("ServiceRuntime command - disconnect board reports unknown board", "[service_command]") {
+    auto runtime = makeCommandRuntime();
+
+    const auto result = runtime->disconnectBoard(allowLocalWrites(), localRequest(), "missing");
+
+    CHECK(result.status == psb::svc::ServiceCommandStatus::NotFound);
+    CHECK_FALSE(result.accepted);
+    CHECK_FALSE(result.completed);
+    CHECK(result.message == "board not found");
+}

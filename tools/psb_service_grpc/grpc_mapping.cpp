@@ -22,6 +22,10 @@ psb::service::v1::ServiceEventKind toProto(ServiceEventKind kind) {
         return psb::service::v1::SERVICE_EVENT_KIND_GROUP_SNAPSHOT_UPDATED;
     case ServiceEventKind::MessageRecord:
         return psb::service::v1::SERVICE_EVENT_KIND_MESSAGE_RECORD;
+    case ServiceEventKind::CommandAccepted:
+        return psb::service::v1::SERVICE_EVENT_KIND_COMMAND_ACCEPTED;
+    case ServiceEventKind::CommandFinished:
+        return psb::service::v1::SERVICE_EVENT_KIND_COMMAND_FINISHED;
     }
     return psb::service::v1::SERVICE_EVENT_KIND_UNSPECIFIED;
 }
