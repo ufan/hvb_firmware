@@ -1,21 +1,28 @@
-# HVB Firmware
+# Jianwei Power Supply System
 
-Zephyr RTOS firmware workspace for Jianwei high-voltage board products and bring-up demos.
+Firmware, host tools, and service-layer workspace for Jianwei power supply
+systems built from the voltage-control board family.
 
-This repository is the west manifest/application repository in a Zephyr T2-style workspace. Zephyr and imported modules are managed by `west.yml`; product applications, demos, board definitions, devicetree bindings, custom drivers, and shared firmware libraries live in this repository.
+This repository started as the Zephyr west manifest/application repository for
+Jianwei voltage-control boards. It now covers the larger power supply system:
+embedded firmware, board definitions, host-side Modbus tools, factory tooling,
+and the `psb-svc` headless service layer used by higher-level software. Zephyr
+and imported firmware modules are managed by `west.yml`; host-side tools and
+services live under `tools/`.
 
 ## Layout
 
 ```text
-applications/   Product-level firmware applications
-demos/          Temporary bring-up and development applications
+applications/   Product-level Zephyr firmware applications
+demos/          Temporary firmware bring-up and development applications
 boards/         Shared out-of-tree Zephyr board definitions
 dts/bindings/   Shared custom devicetree bindings
-drivers/        Shared custom Zephyr drivers
+drivers/        Shared Zephyr drivers
 include/        Public headers for shared firmware code
 lib/            Shared firmware libraries
+tools/          Host tools, factory tools, Modbus core, and psb-svc
 scripts/        Development and flashing helpers
-doc/            Datasheets, schematics, and generated design documents
+docs/           Guides, specs, plans, and generated design documents
 ref/            Human-maintained design references and interface notes
 zephyr/         Zephyr module metadata for this repository
 ```
@@ -30,6 +37,8 @@ west update
 ```
 
 ## Builds
+
+### Firmware
 
 Build the product firmware skeleton (board-agnostic — works for any
 `jianwei,vc-controller`-based board, e.g. `jw_hvb` or `jw_lvb`):
@@ -81,3 +90,23 @@ change needs a new overlay vs. a new board name vs. a new
 See [`docs/guide/flashing-and-debug-guide.md`](docs/guide/flashing-and-debug-guide.md)
 for `west flash`/`west debug` with either a J-Link (default) or a
 CMSIS-DAP probe such as the Raspberry Pi Debug Probe (`-r openocd`).
+
+### Host Tools and Service
+
+Build host-side tools from the `tools/` CMake project:
+
+```sh
+cmake -S tools -B tools/build
+cmake --build tools/build --target psb_demo_cli psb_demo_tui psb_tests -j
+```
+
+Build the headless Power Supply Service and local client:
+
+```sh
+cmake -S tools -B tools/build-service -DBUILD_SERVICE=ON
+cmake --build tools/build-service --target psb-svc psbctl -j
+```
+
+See [`docs/guide/build-tools.md`](docs/guide/build-tools.md) and
+[`tools/psb_svc/README.md`](tools/psb_svc/README.md) for packaging and service
+deployment details.

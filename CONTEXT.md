@@ -1,6 +1,6 @@
-# Jianwei Voltage-Control Firmware
+# Jianwei Power Supply System
 
-This context defines the shared language for Jianwei voltage-control board firmware. It covers high-voltage and low-voltage board variants, single-channel and multi-channel boards, and protocol adapters such as Modbus.
+This context defines the shared language for the Jianwei Power Supply System. It covers high-voltage and low-voltage board variants, single-channel and multi-channel boards, host tools, service adapters, and firmware protocol adapters such as Modbus.
 
 ## Language
 

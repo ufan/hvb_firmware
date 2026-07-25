@@ -1,6 +1,11 @@
 # Project Status
 
-This ledger is the current navigation map for project state. Historical implementation plans may contain unchecked `- [ ]` steps even when later commits implemented the work. Treat old checkboxes as evidence to inspect, not as authoritative backlog.
+This ledger is the current navigation map for project state. The repository now
+covers the broader Jianwei Power Supply System: embedded firmware, host tools,
+factory tooling, and the `psb-svc` service layer. Historical implementation
+plans may contain unchecked `- [ ]` steps even when later commits implemented
+the work. Treat old checkboxes as evidence to inspect, not as authoritative
+backlog.
 
 ## Status Labels
 

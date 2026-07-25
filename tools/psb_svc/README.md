@@ -1,11 +1,18 @@
 # psb-svc
 
-`psb-svc` is a local gRPC Unix-socket daemon for PSB board monitoring.
+`psb-svc` is the headless Power Supply Service daemon. It owns configured PSB
+board connections and exposes a machine-oriented service abstraction for local
+automation, middleware, and future system-level applications.
 
 `psb-svc`, `psb_demo_tui`, and `psb_demo_cli` all use the same topology TOML
 schema from `psb_modbus_core`. The daemon keeps a daemon-friendly default path
 (`/etc/psb/topology.toml`) instead of using the interactive app's default
 (`~/.psb_demo_app/topology.toml`), but the file contents are interchangeable.
+
+The current packaged adapter is gRPC over a Unix domain socket. The service
+core is intended to stay transport-independent so future D-Bus, Zenoh, ZeroMQ,
+or secured remote adapters can reuse the same runtime ownership and policy
+logic.
 
 Install outline:
 

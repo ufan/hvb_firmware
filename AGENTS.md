@@ -1,10 +1,16 @@
 # AGENTS.md
 
-Zephyr RTOS firmware for Jianwei Voltage Board Family. This repo is a west manifest/application repository in a T2-style workspace.
+Jianwei Power Supply System repository: Zephyr RTOS firmware for the voltage
+board family plus host-side tools, factory tooling, and the `psb-svc` service
+layer. This repo is also a west manifest/application repository in a T2-style
+workspace for the embedded firmware portion.
 
 ## Guide
 - The firmware is to be deployed to resource constraint embedded system, keep this in mind when choosing implementation technology.
 - Except for `tools/`, treat this repository as Zephyr-based firmware: code, build structure, board integration, and project composition should follow Zephyr conventions.
+- Treat `tools/` as host-side system software: Modbus client core, demo
+  CLI/TUI/GUI, factory tooling, packaging, and `psb-svc` service adapters.
+  Keep service-core logic transport-independent where specs require it.
 - Prefer Zephyr-standard APIs, services, data structures, devicetree, Kconfig, device model, kernel primitives, settings, shell, and protocol facilities where they fit.
 - Use devicetree and Kconfig for board variants, feature selection, and build-time composition instead of hard-coded product assumptions.
 - Prefer Zephyr static build-time composition over runtime wiring. Move runtime coordination problems into devicetree, Kconfig, static kernel objects, device instances, iterable sections, and linker-defined collections when that keeps the solution simpler and safer.
@@ -60,5 +66,5 @@ include/          Public headers for shared code
 ref/              Authoritative reference behavior and external design inputs
 tests/
 docs/
-tools/
+tools/            Host tools, factory tools, Modbus core, service layer, deploy packaging
 ```
