@@ -119,3 +119,15 @@ _Avoid_: Domain snapshot when the data has not yet been interpreted by product p
 **Domain Snapshot**:
 The host-visible product read model produced by the Domain Runtime Library after applying calibration, freshness, protection, recovery, and status policy.
 _Avoid_: Raw measurement snapshot
+
+**Power Supply Service**:
+A host-side service abstraction that owns configured board connections and exposes the integrated power supply domain to larger systems, middleware, applications, or system orchestration.
+_Avoid_: Treating gRPC as the service boundary, direct Modbus access from system integrators
+
+**Service Communication Adapter**:
+A host-side transport binding, such as Unix-domain gRPC, D-Bus, Zenoh, ZeroMQ, or a future secured remote gateway, that exposes the Power Supply Service API without owning board runtime policy.
+_Avoid_: Duplicating board runtime logic in each transport, confusing this with firmware Frontend Adapter
+
+**Service Write Policy Gate**:
+The host-side authorization and policy boundary that every mutating Power Supply Service operation must pass before touching hardware.
+_Avoid_: Per-adapter write permission as the final authority

@@ -2,9 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Build Milestone 1 from `docs/superpowers/specs/2026-07-24-psb-svc-service-layer-design.md`: a read-only local `psb-svc` daemon with cached snapshots, event stream, gRPC Unix socket API, `psbctl`, systemd unit, and Linux deploy tarball.
+**Goal:** Build Milestone 1 from `docs/superpowers/specs/2026-07-24-psb-svc-service-layer-design.md`: a read-only local `psb-svc` daemon with cached snapshots, event stream, baseline gRPC Unix socket adapter, `psbctl`, systemd unit, and Linux deploy tarball.
 
-**Architecture:** Add a transport-independent `psb_service_core` library that owns daemon config, topology loading, board runtime snapshots, and event ring. Add a `psb_service_grpc` adapter plus two executables, `psb-svc` and `psbctl`, without changing existing direct-serial CLI/TUI/factory tools. Keep v1 read-only: no raw Modbus, no calibration, no board writes, no topology mutation.
+**Architecture:** Add a transport-independent `psb_service_core` library that owns daemon config, topology loading, board runtime snapshots, and event ring. Add `psb_service_grpc` as the baseline service communication adapter plus two executables, `psb-svc` and `psbctl`, without changing existing direct-serial CLI/TUI/factory tools. Keep v1 read-only: no raw Modbus, no calibration, no board writes, no topology mutation.
 
 **Tech Stack:** C++17, CMake/Ninja, Catch2, CLI11, toml++, gRPC/protobuf, existing `psb_modbus_core`.
 
@@ -30,6 +30,65 @@ Excluded:
 - calibration/factory flows
 - TCP/TLS/auth
 - adapting existing `psb_demo_cli` or `psb_demo_tui` to service mode
+
+## Current Status and Design Update
+
+Milestone 1 has been implemented on `main` and live-tested with multiple boards
+on one serial bus. The design has since been clarified:
+
+- `psb_service_core` is the stable Power Supply Service API boundary for
+  service adapters and in-process integrators.
+- gRPC over Unix domain socket is the required baseline communication adapter,
+  not the only architectural path.
+- Future adapters, such as D-Bus, Zenoh, ZeroMQ, TCP/gRPC, or HTTP/WebSocket,
+  must reuse `psb_service_core`.
+- Calibration remains outside psb-svc entirely. It is local direct tooling
+  only, not a local psb-svc API and never a remote API.
+- Future write operations must pass through a service-core policy gate before
+  touching hardware.
+
+Use the task list below as the historical Milestone 1 build record. The next
+work should be a Milestone 1.5 hardening plan, not a second implementation of
+the read-only daemon.
+
+## Milestone 1.5 Follow-Up Plan
+
+**Goal:** Harden the implemented daemon into a reliable adapter-facing service
+core before adding operational writes.
+
+**Files:**
+- Modify: `tools/psb_service_core/*`
+- Modify: `tools/psb_service_grpc/*`
+- Modify: `docs/superpowers/specs/2026-07-24-psb-svc-service-layer-design.md`
+- Test: `tools/psb_service_core/tests/*`
+- Test: new `tools/psb_service_grpc/tests/*`
+
+- [ ] **Task A: Service-core API version metadata**
+  - Add source-level service-core API version constants or metadata.
+  - Expose them without depending on gRPC/protobuf.
+  - Add tests that assert the expected version string/major/minor values.
+
+- [ ] **Task B: Adapter-facing service-core boundary tests**
+  - Add tests that exercise read-only service-core APIs without transport code.
+  - Confirm snapshots and event replay can be consumed by an adapter facade.
+  - Confirm no calibration operations are exposed by service-core APIs.
+
+- [ ] **Task C: gRPC adapter integration tests**
+  - Start the Unix-socket server in a test process/thread.
+  - Verify `Health`, `GetTopology`, `GetSnapshot`, unknown board/group errors,
+    and `SubscribeEvents` replay/out-of-range behavior.
+
+- [ ] **Task D: Mock board runtime tests**
+  - Introduce a fake or virtual board/session seam for service-core tests.
+  - Verify online connect, polling cache refresh, poll failure, and
+    stale/offline transition without real hardware.
+
+- [ ] **Task E: Write-policy design before Milestone 2**
+  - Define the service-core authorization/policy context used by all future
+    mutating APIs.
+  - Keep adapter identity mapping transport-specific, but make the final allow
+    or deny decision core-owned.
+  - Add denial tests before adding any operational write command.
 
 ## File Structure
 

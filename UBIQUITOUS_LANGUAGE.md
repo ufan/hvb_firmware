@@ -27,6 +27,14 @@
 | **Register Handle** | A static descriptor reference used by a Register View to access a known Semantic Register without repeating an ID lookup. | Runtime registration or a copied register value |
 | **Presentation Snapshot** | An aggregate assembled on demand for display or compatibility. It is not canonical storage and does not promise one generation across all fields. | A periodically copied read model |
 
+## Host service integration
+
+| Term | Definition | Aliases to avoid |
+| --- | --- | --- |
+| **Power Supply Service** | A host-side service abstraction that owns configured board connections and exposes the integrated power supply domain to larger systems, middleware, applications, or system orchestration. | Treating gRPC as the service boundary, direct Modbus access from system integrators |
+| **Service Communication Adapter** | A host-side transport binding, such as Unix-domain gRPC, D-Bus, Zenoh, ZeroMQ, or a future secured remote gateway, that exposes the Power Supply Service API without owning board runtime policy. | Duplicating board runtime logic in each transport, confusing this with firmware Frontend Adapter |
+| **Service Write Policy Gate** | The host-side authorization and policy boundary that every mutating Power Supply Service operation must pass before touching hardware. | Per-adapter write permission as the final authority |
+
 ## Voltage control state
 
 | Term | Definition | Aliases to avoid |
@@ -87,6 +95,7 @@
 - Semantic Register module IDs identify the canonical state owner. Voltage-control module-wide registers use the global instance; channel registers use instances 0 through 15.
 - Register Views keep static **Register Handles**. Generic Semantic Register ID lookup is reserved for diagnostics and infrequent dynamic access.
 - A **Runtime Config Snapshot** is published as a complete versioned intent, not as partial field updates.
+- A **Service Communication Adapter** exposes the host-side **Power Supply Service** and must not duplicate board runtime ownership or bypass the **Service Write Policy Gate**.
 
 ## Host topology and grouping
 

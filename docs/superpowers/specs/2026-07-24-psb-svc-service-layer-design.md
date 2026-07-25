@@ -5,18 +5,27 @@ Date: 2026-07-24
 ## Purpose
 
 `psb-svc` is a headless Linux service that owns configured PSB board Modbus
-connections and exposes a machine-oriented API over gRPC. It lets local
-automation and future UI clients monitor and control boards without racing
-the serial ports directly.
+connections and exposes a machine-oriented Power Supply Service abstraction.
+It is meant to be an integrated building block of a larger system: local
+automation, middleware, supervisory applications, or system-level orchestration
+can monitor and control the power supply domain without racing the serial ports
+directly or depending on board-specific Modbus details.
 
 The first milestone is deliberately read-only. It proves the daemon,
-runtime ownership, cached snapshots, gRPC API, Unix socket deployment, and
+runtime ownership, cached snapshots, baseline Unix-domain gRPC adapter, and
 event stream before adding mutating operations.
 
 ## Decisions
 
-- Primary API: gRPC/protobuf.
-- v1 listener: Unix domain socket only, no TCP listener.
+- Primary integration API: `psb_service_core`, a transport-independent,
+  version-managed C++ source API for service adapters and in-process
+  integrators. It does not promise C++ binary ABI stability.
+- Baseline communication adapter: gRPC/protobuf over a Unix domain socket.
+- v1 listener: Unix domain gRPC only, no TCP listener.
+- Optional future adapters: D-Bus for local Linux integration, plus Zenoh,
+  ZeroMQ, TCP/gRPC, HTTP/WebSocket, or integrator-provided adapters when a
+  deployment requires them. These adapters must reuse `psb_service_core` rather
+  than duplicating board runtime logic.
 - Daemon name: `psb-svc`.
 - Client name: `psbctl`.
 - Serial ownership: the daemon is the exclusive owner of all boards in its
@@ -36,10 +45,16 @@ event stream before adding mutating operations.
   clients, and server-side event stream for changes.
 - Persistence model: explicit persistence only. Runtime board commands do
   not silently save firmware NVS.
-- Remote access: deferred. Remote reads/writes require a later secured TCP
-  listener or gateway.
-- v1 excludes raw Modbus, calibration mode, DAC sweep, self-calibration, and
-  instrumental calibration.
+- Write-control model: all mutating service operations must pass through a
+  core-level authorization/policy gate before touching hardware. Adapters map
+  local credentials, remote identity, roles, or deployment policy into that
+  core gate.
+- Remote access: deferred. Remote reads/writes require a later secured adapter
+  or gateway.
+- Calibration boundary: calibration mode, DAC sweep, self-calibration, and
+  instrumental calibration are never exposed through psb-svc, including local
+  Unix-socket APIs. Calibration remains local direct tooling only, such as
+  factory/local TUI, GUI, or CLI flows.
 
 ## Architecture
 
@@ -58,7 +73,7 @@ or daemon deployment.
 
 ### `psb_service_core`
 
-New transport-independent service runtime library.
+Transport-independent Power Supply Service runtime library.
 
 Responsibilities:
 
@@ -70,24 +85,40 @@ Responsibilities:
 - Maintain cached board/channel/group/service snapshots.
 - Maintain a bounded service-wide event ring with monotonic sequence
   numbers.
+- Expose the stable service API used by all adapters. Compatible releases keep
+  source-level compatibility for this API; wire adapters publish their own
+  explicit protocol versions.
 - Serialize writes per board in later milestones.
+- Enforce the shared mutating-operation policy gate in later milestones.
 - Emit structured events for lifecycle, snapshot, topology, command, and
   message changes.
 
 This library is the stable boundary that allows future transports such as
-HTTP/WebSocket or Zenoh without duplicating board runtime logic.
+D-Bus, Zenoh, ZeroMQ, TCP/gRPC, or HTTP/WebSocket without duplicating board
+runtime logic.
 
-### `psb_service_grpc`
+### Service communication adapters
 
-New gRPC/protobuf transport adapter.
+Communication adapters bind `psb_service_core` to a concrete transport. They
+translate transport-specific authentication, identity, and error semantics into
+service-core requests and results. They must not own hardware sessions or
+product policy.
 
-Responsibilities:
+The baseline adapter is `psb_service_grpc`:
 
-- Define `psb_service.proto`.
-- Map protobuf request/response types to `psb_service_core` domain methods.
-- Serve gRPC on the Unix domain socket configured by `psb-svc`.
-- Enforce v1 read-only scope at the API layer.
-- Convert domain errors to gRPC status codes.
+- Defines versioned `psb_service.proto`.
+- Maps protobuf request/response types to `psb_service_core` methods.
+- Serves gRPC on the Unix domain socket configured by `psb-svc`.
+- Enforces v1 read-only scope at the adapter surface while relying on the
+  service core as the final mutation gate in later milestones.
+- Converts service-core errors to gRPC status codes.
+
+Optional later adapters:
+
+- D-Bus for local Linux desktop/system integration.
+- Zenoh or ZeroMQ for deployment environments that standardize on those buses.
+- Secured TCP/gRPC or HTTP/WebSocket gateway for remote clients.
+- Integrator-provided adapters linked against `psb_service_core`.
 
 ### `psb-svc`
 
@@ -100,7 +131,8 @@ Responsibilities:
   - `--topology /etc/psb/topology.toml`
   - `--socket /run/psb/psb-svc.sock`
 - Initialize `psb_service_core`.
-- Start the gRPC server.
+- Start configured service communication adapters. v1 starts the baseline
+  Unix-domain gRPC adapter only.
 - Log service lifecycle and future mutating command summaries to stdout/stderr
   for journald capture.
 - Shut down poll loops and serial sessions cleanly on SIGINT/SIGTERM.
@@ -228,7 +260,7 @@ Later mutating milestones add:
 Snapshots include the sequence number that produced or last updated them so
 clients can correlate snapshots and events.
 
-## v1 gRPC Surface
+## v1 Baseline gRPC Surface
 
 Milestone 1 read-only RPCs:
 
@@ -259,7 +291,7 @@ Milestone 3 topology write RPCs:
 - add/remove/rename group channel
 - save topology
 
-Raw Modbus and calibration RPCs are outside v1.
+Raw Modbus is outside v1. Calibration RPCs are outside psb-svc entirely.
 
 ## Concurrency
 
@@ -274,6 +306,8 @@ Milestone 2:
 - Each board has a FIFO command queue.
 - Commands for different boards may run concurrently.
 - Commands for the same board execute in order.
+- Every mutating command is checked by the service-core policy gate before it
+  is accepted by a board queue.
 - A write publishes `CommandAccepted`, performs the Modbus operation, refreshes
   the affected cache if appropriate, then publishes `CommandFinished`.
 - If a board is offline, queued writes fail fast until reconnect succeeds.
@@ -288,7 +322,8 @@ Milestone 2:
   existing timeout policy.
 - gRPC `NOT_FOUND`: requested board/group/channel ID does not exist.
 - gRPC `FAILED_PRECONDITION`: target exists but is offline or not ready.
-- gRPC `PERMISSION_DENIED`: future write attempt from a read-only endpoint.
+- gRPC `PERMISSION_DENIED`: write rejected by read-only adapter scope or by
+  the service-core write policy gate.
 - gRPC `OUT_OF_RANGE`: event replay requested before retained history.
 - gRPC `INVALID_ARGUMENT`: malformed request or topology rule violation.
 
@@ -303,6 +338,11 @@ v1 uses local Unix socket access only.
 
 Remote access must not be enabled without authentication. Even read-only
 remote access exposes board topology and live hardware state.
+
+Final-product write access is stricter than read access. Remote and local
+adapters may accept multiple clients, but all mutating operations must be
+mediated by the service-core policy gate so transport-specific adapters cannot
+silently bypass deployment policy.
 
 ## Logging and Audit
 
@@ -353,9 +393,20 @@ No Windows service package is required for v1.
 - Expose read-only gRPC RPCs over Unix socket.
 - Provide systemd unit and Linux deploy tarball.
 
+### Milestone 1.5: Service-Core API Hardening
+
+- Document `psb_service_core` as the stable adapter-facing API.
+- Add source-level API version constants or metadata.
+- Add adapter-boundary tests for gRPC mapping, Unix socket behavior, event
+  replay, and service errors.
+- Add mock/virtual board runtime tests for online polling and stale/offline
+  transitions.
+- Keep calibration out of the service-core API.
+
 ### Milestone 2: Operational Writes
 
 - Add per-board command queues.
+- Add service-core write policy gate and adapter identity context.
 - Add normal control/config write RPCs.
 - Add journald command audit summaries.
 - Add explicit save/load/factory-reset RPCs.
@@ -378,6 +429,13 @@ No Windows service package is required for v1.
 - Consider HTTP/WebSocket gateway for browser clients.
 - Consider Zenoh only if distributed pub/sub becomes a real deployment
   requirement.
+- Consider ZeroMQ when an integrator requires that transport.
+
+### Milestone 5: Optional Local System Adapters
+
+- Consider D-Bus as a local Linux integration adapter.
+- Keep D-Bus read/write policy delegated to the same service-core policy gate.
+- Do not expose calibration over D-Bus.
 
 ## Testing Strategy
 
@@ -397,6 +455,13 @@ gRPC tests:
 - `SubscribeEvents` replays retained events and streams new events
 - error-code mapping for unknown IDs and out-of-range event replay
 
+Service-core API tests:
+
+- API version metadata reports the expected service-core version.
+- Adapters can call read APIs without transport-specific dependencies.
+- Mutating calls are denied when the policy gate is read-only or unauthorised.
+- Calibration operations are absent from service-core and adapter APIs.
+
 Integration tests:
 
 - run `psb-svc` against a virtual board if available
@@ -413,8 +478,9 @@ Deployment tests:
 
 - Remote TCP API and authentication.
 - Browser/web gateway.
+- Optional D-Bus local adapter.
+- Zenoh or ZeroMQ integration adapters.
 - CLI/TUI `--service` mode.
 - Raw Modbus diagnostics.
-- Calibration and factory workflows through service.
 - Persistent audit database.
 - Configurable startup safety policy.
