@@ -95,7 +95,20 @@ endif()
 
 if(BUILD_SERVICE)
     find_package(Protobuf REQUIRED)
-    find_package(gRPC REQUIRED)
+    find_package(gRPC QUIET)
+    if(NOT gRPC_FOUND)
+        find_package(PkgConfig REQUIRED)
+        pkg_check_modules(GRPCPP REQUIRED IMPORTED_TARGET grpc++)
+        find_program(GRPC_CPP_PLUGIN grpc_cpp_plugin REQUIRED)
+
+        add_library(gRPC::grpc++ INTERFACE IMPORTED)
+        target_link_libraries(gRPC::grpc++ INTERFACE PkgConfig::GRPCPP)
+
+        add_executable(gRPC::grpc_cpp_plugin IMPORTED)
+        set_target_properties(gRPC::grpc_cpp_plugin PROPERTIES
+            IMPORTED_LOCATION "${GRPC_CPP_PLUGIN}"
+        )
+    endif()
 endif()
 
 if(BUILD_FACTORY)
