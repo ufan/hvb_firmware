@@ -1,6 +1,7 @@
 #pragma once
 
 #include "psb_service.grpc.pb.h"
+#include "topology_config.h"
 #include "types.h"
 
 #include <cstdint>
@@ -35,6 +36,8 @@ public:
     psb::service::v1::ServiceCommandResponse sendParamAction(const std::string& boardId,
                                                              std::optional<int> channelIndex,
                                                              psb::ParamAction action);
+    psb::service::v1::ServiceCommandResponse replaceTopology(const TopologyConfig& topology,
+                                                             bool persist);
     int watch(uint64_t afterSequence);
 
 private:

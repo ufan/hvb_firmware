@@ -65,6 +65,35 @@ psb::service::v1::ParamAction toProto(psb::ParamAction action) {
     return psb::service::v1::PARAM_ACTION_UNSPECIFIED;
 }
 
+psb::service::v1::TopologyConfigInput toProto(const TopologyConfig& topology) {
+    psb::service::v1::TopologyConfigInput out;
+    for (const auto& bus : topology.buses) {
+        auto* busOut = out.add_buses();
+        busOut->set_name(bus.name);
+        busOut->set_port(bus.port);
+        busOut->set_baud_rate(bus.baudRate);
+        for (const auto& board : bus.boards) {
+            auto* boardOut = busOut->add_boards();
+            boardOut->set_nickname(board.nickname);
+            boardOut->set_slave_id(board.slaveId);
+            for (const auto& alias : board.channelAliases) {
+                boardOut->add_channel_aliases(alias);
+            }
+        }
+    }
+    for (const auto& group : topology.groups) {
+        auto* groupOut = out.add_groups();
+        groupOut->set_name(group.name);
+        for (const auto& channel : group.channels) {
+            auto* channelOut = groupOut->add_channels();
+            channelOut->set_board(channel.boardNickname);
+            channelOut->set_channel(channel.channelIndex);
+            channelOut->set_alias(channel.alias);
+        }
+    }
+    return out;
+}
+
 } // namespace
 
 GrpcClient::GrpcClient(const std::string& socketPath) {
@@ -219,6 +248,20 @@ psb::service::v1::ServiceCommandResponse GrpcClient::sendParamAction(const std::
     }
     psb::service::v1::ServiceCommandResponse resp;
     auto status = m_stub->SendParamAction(&ctx, req, &resp);
+    if (!status.ok()) {
+        throw std::runtime_error(status.error_message());
+    }
+    return resp;
+}
+
+psb::service::v1::ServiceCommandResponse GrpcClient::replaceTopology(const TopologyConfig& topology,
+                                                                     bool persist) {
+    grpc::ClientContext ctx;
+    psb::service::v1::ReplaceTopologyRequest req;
+    *req.mutable_topology() = toProto(topology);
+    req.set_persist(persist);
+    psb::service::v1::ServiceCommandResponse resp;
+    auto status = m_stub->ReplaceTopology(&ctx, req, &resp);
     if (!status.ok()) {
         throw std::runtime_error(status.error_message());
     }

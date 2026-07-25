@@ -1,5 +1,7 @@
 #include "grpc_mapping.h"
 
+#include <utility>
+
 namespace psb::svc::grpcmap {
 
 psb::service::v1::ServiceEventKind toProto(ServiceEventKind kind) {
@@ -152,6 +154,39 @@ psb::service::v1::ServiceEvent toProto(const ServiceEvent& event) {
     out.set_kind(toProto(event.kind));
     out.set_source(event.source);
     out.set_text(event.text);
+    return out;
+}
+
+TopologyConfig fromProto(const psb::service::v1::TopologyConfigInput& input) {
+    TopologyConfig out;
+    for (const auto& busIn : input.buses()) {
+        BusConfig bus;
+        bus.name = busIn.name();
+        bus.port = busIn.port();
+        bus.baudRate = busIn.baud_rate() == 0 ? 115200 : busIn.baud_rate();
+        for (const auto& boardIn : busIn.boards()) {
+            BoardConfig board;
+            board.nickname = boardIn.nickname();
+            board.slaveId = boardIn.slave_id() == 0 ? 1 : boardIn.slave_id();
+            for (const auto& alias : boardIn.channel_aliases()) {
+                board.channelAliases.push_back(alias);
+            }
+            bus.boards.push_back(std::move(board));
+        }
+        out.buses.push_back(std::move(bus));
+    }
+    for (const auto& groupIn : input.groups()) {
+        GroupConfig group;
+        group.name = groupIn.name();
+        for (const auto& channelIn : groupIn.channels()) {
+            GroupChannelRef ref;
+            ref.boardNickname = channelIn.board();
+            ref.channelIndex = channelIn.channel();
+            ref.alias = channelIn.alias();
+            group.channels.push_back(std::move(ref));
+        }
+        out.groups.push_back(std::move(group));
+    }
     return out;
 }
 

@@ -2,14 +2,109 @@
 
 #include "psb_serial_bus.h"
 #include "topology_config.h"
+#include "topology_rules.h"
 
 #include <filesystem>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <utility>
 
 namespace psb::svc {
+
+namespace {
+
+struct SharedBus {
+    std::shared_ptr<psb::PsbSerialBus> bus;
+    std::shared_ptr<std::mutex> mutex;
+};
+
+std::vector<std::unique_ptr<BoardRuntime>> makeBoardRuntimes(const TopologySnapshot& topology) {
+    std::map<std::string, SharedBus> buses;
+    std::vector<std::unique_ptr<BoardRuntime>> boards;
+
+    for (const auto& board : topology.boards) {
+        const auto key = board.port + "@" + std::to_string(board.baudRate);
+        auto& shared = buses[key];
+        if (!shared.bus) {
+            shared.bus = std::make_shared<psb::PsbSerialBus>();
+            shared.mutex = std::make_shared<std::mutex>();
+        }
+        boards.push_back(std::make_unique<BoardRuntime>(board, shared.bus, shared.mutex));
+    }
+
+    return boards;
+}
+
+std::string validateTopologyForService(TopologyConfig& topology) {
+    std::set<std::string> busPorts;
+    std::set<std::string> boardNicknames;
+    std::set<std::string> boardChannels;
+
+    for (auto& bus : topology.buses) {
+        if (bus.port.empty()) {
+            return "port required";
+        }
+        if (!busPorts.insert(bus.port).second) {
+            return "port already in use by bus";
+        }
+
+        std::set<int> slaveIds;
+        for (const auto& board : bus.boards) {
+            if (board.nickname.empty()) {
+                return "nickname required";
+            }
+            if (!boardNicknames.insert(board.nickname).second) {
+                return "nickname \"" + board.nickname + "\" already in use";
+            }
+            if (board.slaveId < 0 || board.slaveId > 247) {
+                return "slave ID must be 0-247";
+            }
+            if (!slaveIds.insert(board.slaveId).second) {
+                return "slave ID " + std::to_string(board.slaveId) + " already used on this bus";
+            }
+        }
+    }
+
+    std::set<std::string> groupNames;
+    for (auto& group : topology.groups) {
+        if (group.name.empty()) {
+            return "group name required";
+        }
+        if (!groupNames.insert(group.name).second) {
+            return "group name \"" + group.name + "\" already in use";
+        }
+
+        std::set<std::string> groupAliases;
+        for (auto& channel : group.channels) {
+            if (channel.boardNickname.empty()) {
+                return "board required";
+            }
+            if (boardNicknames.find(channel.boardNickname) == boardNicknames.end()) {
+                return "board \"" + channel.boardNickname + "\" not found";
+            }
+            if (channel.channelIndex < 0) {
+                return "invalid channel index";
+            }
+            if (channel.alias.empty()) {
+                channel.alias = psb::defaultChannelAlias(channel.channelIndex);
+            }
+            if (!groupAliases.insert(channel.alias).second) {
+                return "alias \"" + channel.alias + "\" already in use in group " + group.name;
+            }
+            const auto boardChannel = channel.boardNickname + "/" + std::to_string(channel.channelIndex);
+            if (!boardChannels.insert(boardChannel).second) {
+                return psb::boardChannelId(channel.boardNickname, channel.channelIndex) +
+                       " already assigned to another group";
+            }
+        }
+    }
+
+    return "";
+}
+
+} // namespace
 
 ServiceRuntime::ServiceRuntime(ServiceConfig config)
     : m_config(std::move(config)),
@@ -37,22 +132,9 @@ std::optional<std::unique_ptr<ServiceRuntime>> ServiceRuntime::create(const Serv
         topology = *loaded;
     }
 
-    struct SharedBus {
-        std::shared_ptr<psb::PsbSerialBus> bus;
-        std::shared_ptr<std::mutex> mutex;
-    };
-    std::map<std::string, SharedBus> buses;
-
+    runtime->m_topologyConfig = topology;
     runtime->m_topology = makeTopologySnapshot(topology, runtime->m_topologyRevision);
-    for (const auto& board : runtime->m_topology.boards) {
-        const auto key = board.port + "@" + std::to_string(board.baudRate);
-        auto& shared = buses[key];
-        if (!shared.bus) {
-            shared.bus = std::make_shared<psb::PsbSerialBus>();
-            shared.mutex = std::make_shared<std::mutex>();
-        }
-        runtime->m_boards.push_back(std::make_unique<BoardRuntime>(board, shared.bus, shared.mutex));
-    }
+    runtime->m_boards = makeBoardRuntimes(runtime->m_topology);
 
     runtime->m_events.append(ServiceEventKind::ServiceStarted, "psb-svc", "service started");
     runtime->m_events.append(ServiceEventKind::TopologyLoaded,
@@ -404,6 +486,83 @@ ServiceCommandResult ServiceRuntime::sendParamAction(const ServiceAccessPolicy& 
     m_events.append(ServiceEventKind::CommandFinished, boardId, message);
     return recordCommandAudit("send-param-action", boardId,
                               {ServiceCommandStatus::Completed, true, true, message});
+}
+
+ServiceCommandResult ServiceRuntime::replaceTopology(const ServiceAccessPolicy& policy,
+                                                     ServiceRequestContext request,
+                                                     TopologyConfig topology,
+                                                     bool persist) {
+    const std::string commandTarget = "topology";
+    const auto auth = authorizeCommand(policy, request);
+    if (!auth.accepted) {
+        return recordCommandAudit("replace-topology", commandTarget, auth);
+    }
+
+    const auto validationError = validateTopologyForService(topology);
+    if (!validationError.empty()) {
+        return recordCommandAudit("replace-topology",
+                                  commandTarget,
+                                  {ServiceCommandStatus::Failed, false, false, validationError});
+    }
+
+    uint64_t nextRevision = 0;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        nextRevision = m_topologyRevision + 1;
+    }
+    auto nextSnapshot = makeTopologySnapshot(topology, nextRevision);
+    auto nextBoards = makeBoardRuntimes(nextSnapshot);
+
+    if (persist && !topology.save(m_config.topologyPath)) {
+        return recordCommandAudit("replace-topology",
+                                  commandTarget,
+                                  {ServiceCommandStatus::Failed, false, false, "topology save failed"});
+    }
+
+    std::vector<std::unique_ptr<BoardRuntime>> previousBoards;
+    std::vector<BoardRuntime*> replacementBoards;
+    bool serviceStarted = false;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_events.append(ServiceEventKind::CommandAccepted, commandTarget, "replace topology accepted");
+        serviceStarted = m_started;
+        previousBoards = std::move(m_boards);
+        m_topologyConfig = std::move(topology);
+        m_topologyRevision = nextRevision;
+        m_topology = std::move(nextSnapshot);
+        m_boards = std::move(nextBoards);
+        if (serviceStarted) {
+            for (auto& board : m_boards) {
+                board->setEventSink([this](ServiceEventKind kind, const std::string& source, const std::string& text) {
+                    m_events.append(kind, source, text);
+                });
+                replacementBoards.push_back(board.get());
+            }
+        }
+        m_events.append(ServiceEventKind::TopologyLoaded,
+                        m_config.topologyPath,
+                        std::to_string(m_topology.boards.size()) + " board(s)");
+        m_events.append(ServiceEventKind::CommandFinished, commandTarget, "topology replaced");
+    }
+
+    for (auto& board : previousBoards) {
+        board->stop();
+    }
+    for (auto* board : replacementBoards) {
+        const auto id = board->boardId();
+        m_events.append(ServiceEventKind::BoardConnecting, id, "connecting");
+        if (board->connect(m_config.connectTimeoutMs)) {
+            m_events.append(ServiceEventKind::BoardOnline, id, "online");
+            board->startPolling(m_config.pollIntervalMs);
+        } else {
+            const auto snap = board->snapshot();
+            m_events.append(ServiceEventKind::BoardOffline, id, snap.lastError);
+        }
+    }
+
+    return recordCommandAudit("replace-topology",
+                              commandTarget,
+                              {ServiceCommandStatus::Completed, true, true, "topology replaced"});
 }
 
 ServiceSnapshot ServiceRuntime::snapshot() const {

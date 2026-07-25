@@ -59,6 +59,10 @@ public:
                                          const std::string& boardId,
                                          std::optional<int> channelIndex,
                                          psb::ParamAction action);
+    ServiceCommandResult replaceTopology(const ServiceAccessPolicy& policy,
+                                         ServiceRequestContext request,
+                                         TopologyConfig topology,
+                                         bool persist);
     ServiceSnapshot snapshot() const;
     EventRing& events();
     const EventRing& events() const;
@@ -69,6 +73,7 @@ private:
     ServiceConfig m_config;
     std::chrono::system_clock::time_point m_startedAt;
     uint64_t m_topologyRevision = 1;
+    TopologyConfig m_topologyConfig;
     TopologySnapshot m_topology;
     std::vector<std::unique_ptr<BoardRuntime>> m_boards;
     EventRing m_events;

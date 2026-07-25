@@ -72,6 +72,11 @@ int main(int argc, char** argv) {
 
     auto* health = app.add_subcommand("health", "Show daemon health");
     auto* topology = app.add_subcommand("topology", "Show topology");
+    std::string topologyReplacePath;
+    bool topologyNoPersist = false;
+    auto* topologyReplace = topology->add_subcommand("replace", "Replace daemon topology from a TOML file");
+    topologyReplace->add_option("file", topologyReplacePath, "Topology TOML file")->required();
+    topologyReplace->add_flag("--no-persist", topologyNoPersist, "Apply to runtime only; do not persist to daemon topology path");
     auto* status = app.add_subcommand("status", "Show service snapshot");
     auto* watch = app.add_subcommand("watch", "Watch service events");
     auto* connect = app.add_subcommand("connect", "Connect a board through psb-svc");
@@ -130,6 +135,15 @@ int main(int argc, char** argv) {
             std::cout << "topology_revision: " << h.topology_revision() << "\n";
             std::cout << "event_sequence: " << h.event_sequence() << "\n";
             return 0;
+        }
+        if (*topologyReplace) {
+            auto loaded = psb::TopologyConfig::load(topologyReplacePath);
+            if (!loaded.has_value()) {
+                throw std::runtime_error("failed to load topology file");
+            }
+            auto result = client.replaceTopology(*loaded, !topologyNoPersist);
+            std::cout << result.message() << "\n";
+            return result.completed() ? 0 : 1;
         }
         if (*topology) {
             auto t = client.topology();

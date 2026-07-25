@@ -8,6 +8,28 @@ namespace {
 std::string tempPath(const std::string& name) {
     return (std::filesystem::temp_directory_path() / name).string();
 }
+
+psb::svc::ServiceAccessPolicy allowLocalWrites() {
+    psb::svc::ServiceAccessPolicy policy;
+    policy.allowLocalMutatingOperations = true;
+    return policy;
+}
+
+psb::svc::ServiceRequestContext localRequest() {
+    return {
+        psb::svc::ServiceClientLocation::Local,
+        psb::svc::ServiceOperationKind::MutatingCommand,
+    };
+}
+
+bool hasEvent(const psb::svc::EventReplay& replay, psb::svc::ServiceEventKind kind) {
+    for (const auto& event : replay.events) {
+        if (event.kind == kind) {
+            return true;
+        }
+    }
+    return false;
+}
 } // namespace
 
 TEST_CASE("ServiceRuntime - missing topology starts with empty topology and warning event", "[service_runtime]") {
@@ -74,5 +96,112 @@ TEST_CASE("ServiceRuntime - auto-connect failure marks board offline and emits e
         sawOffline = sawOffline || event.kind == psb::svc::ServiceEventKind::BoardOffline;
     }
     CHECK(sawOffline);
+    (*runtime)->stop();
+}
+
+TEST_CASE("ServiceRuntime topology - replace requires write policy grant", "[service_runtime]") {
+    psb::svc::ServiceConfig cfg = psb::svc::ServiceConfig::defaults();
+    cfg.topologyPath = tempPath("psb_svc_replace_denied.toml");
+    auto topo = psb::TopologyConfig::singleBoard("/dev/does-not-exist", 115200, 1, "bench");
+    REQUIRE(topo.save(cfg.topologyPath));
+    auto runtime = psb::svc::ServiceRuntime::create(cfg);
+    REQUIRE(runtime.has_value());
+
+    auto replacement = psb::TopologyConfig::singleBoard("/dev/other", 115200, 2, "other");
+    const psb::svc::ServiceAccessPolicy deniedPolicy;
+    const auto result = (*runtime)->replaceTopology(deniedPolicy, localRequest(), replacement, false);
+
+    CHECK(result.status == psb::svc::ServiceCommandStatus::Rejected);
+    CHECK_FALSE(result.accepted);
+    CHECK_FALSE(result.completed);
+    auto snapshot = (*runtime)->snapshot();
+    CHECK(snapshot.topologyRevision == 1);
+    REQUIRE(snapshot.topology.boards.size() == 1);
+    CHECK(snapshot.topology.boards[0].boardId == "bench");
+}
+
+TEST_CASE("ServiceRuntime topology - replace validates duplicate board nicknames", "[service_runtime]") {
+    psb::svc::ServiceConfig cfg = psb::svc::ServiceConfig::defaults();
+    cfg.topologyPath = tempPath("psb_svc_replace_invalid.toml");
+    auto topo = psb::TopologyConfig::singleBoard("/dev/does-not-exist", 115200, 1, "bench");
+    REQUIRE(topo.save(cfg.topologyPath));
+    auto runtime = psb::svc::ServiceRuntime::create(cfg);
+    REQUIRE(runtime.has_value());
+
+    psb::TopologyConfig replacement;
+    psb::BusConfig bus;
+    bus.name = "bus1";
+    bus.port = "/dev/does-not-exist";
+    bus.boards.push_back({"dup", 1, {}});
+    bus.boards.push_back({"dup", 2, {}});
+    replacement.buses.push_back(bus);
+
+    const auto result = (*runtime)->replaceTopology(allowLocalWrites(), localRequest(), replacement, false);
+
+    CHECK(result.status == psb::svc::ServiceCommandStatus::Failed);
+    CHECK_FALSE(result.accepted);
+    CHECK_FALSE(result.completed);
+    CHECK(result.message == "nickname \"dup\" already in use");
+    auto snapshot = (*runtime)->snapshot();
+    CHECK(snapshot.topologyRevision == 1);
+    REQUIRE(snapshot.topology.boards.size() == 1);
+    CHECK(snapshot.topology.boards[0].boardId == "bench");
+}
+
+TEST_CASE("ServiceRuntime topology - replace persists topology and increments revision", "[service_runtime]") {
+    psb::svc::ServiceConfig cfg = psb::svc::ServiceConfig::defaults();
+    cfg.topologyPath = tempPath("psb_svc_replace_persist.toml");
+    auto topo = psb::TopologyConfig::singleBoard("/dev/does-not-exist", 115200, 1, "bench");
+    REQUIRE(topo.save(cfg.topologyPath));
+    auto runtime = psb::svc::ServiceRuntime::create(cfg);
+    REQUIRE(runtime.has_value());
+
+    auto replacement = psb::TopologyConfig::singleBoard("/dev/other", 115200, 2, "other");
+    const auto result = (*runtime)->replaceTopology(allowLocalWrites(), localRequest(), replacement, true);
+
+    CHECK(result.status == psb::svc::ServiceCommandStatus::Completed);
+    CHECK(result.accepted);
+    CHECK(result.completed);
+    CHECK(result.message == "topology replaced");
+    auto snapshot = (*runtime)->snapshot();
+    CHECK(snapshot.topologyRevision == 2);
+    REQUIRE(snapshot.topology.boards.size() == 1);
+    CHECK(snapshot.topology.boards[0].boardId == "other");
+
+    auto loaded = psb::TopologyConfig::load(cfg.topologyPath);
+    REQUIRE(loaded.has_value());
+    REQUIRE(loaded->buses.size() == 1);
+    REQUIRE(loaded->buses[0].boards.size() == 1);
+    CHECK(loaded->buses[0].boards[0].nickname == "other");
+
+    const auto replay = (*runtime)->events().replayAfter(0);
+    CHECK(hasEvent(replay, psb::svc::ServiceEventKind::CommandAccepted));
+    CHECK(hasEvent(replay, psb::svc::ServiceEventKind::TopologyLoaded));
+    CHECK(hasEvent(replay, psb::svc::ServiceEventKind::CommandFinished));
+}
+
+TEST_CASE("ServiceRuntime topology - replace attempts to connect new boards when service is running", "[service_runtime]") {
+    psb::svc::ServiceConfig cfg = psb::svc::ServiceConfig::defaults();
+    cfg.topologyPath = tempPath("psb_svc_replace_started.toml");
+    cfg.connectTimeoutMs = 1;
+    auto topo = psb::TopologyConfig::singleBoard("/dev/does-not-exist", 115200, 1, "bench");
+    REQUIRE(topo.save(cfg.topologyPath));
+    auto runtime = psb::svc::ServiceRuntime::create(cfg);
+    REQUIRE(runtime.has_value());
+    (*runtime)->start();
+
+    auto replacement = psb::TopologyConfig::singleBoard("/dev/does-not-exist", 115200, 2, "other");
+    const auto result = (*runtime)->replaceTopology(allowLocalWrites(), localRequest(), replacement, false);
+
+    CHECK(result.status == psb::svc::ServiceCommandStatus::Completed);
+    auto snapshot = (*runtime)->snapshot();
+    REQUIRE(snapshot.boards.size() == 1);
+    CHECK(snapshot.boards[0].boardId == "other");
+    CHECK(snapshot.boards[0].state == psb::svc::BoardConnectionState::Offline);
+    CHECK_FALSE(snapshot.boards[0].lastError.empty());
+
+    const auto replay = (*runtime)->events().replayAfter(0);
+    CHECK(hasEvent(replay, psb::svc::ServiceEventKind::BoardConnecting));
+    CHECK(hasEvent(replay, psb::svc::ServiceEventKind::BoardOffline));
     (*runtime)->stop();
 }

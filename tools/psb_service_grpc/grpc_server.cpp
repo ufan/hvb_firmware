@@ -312,6 +312,20 @@ public:
         return writeCommandResponse(result, response);
     }
 
+    grpc::Status ReplaceTopology(grpc::ServerContext*,
+                                 const psb::service::v1::ReplaceTopologyRequest* request,
+                                 psb::service::v1::ServiceCommandResponse* response) override {
+        const auto result = m_runtime.replaceTopology(m_policy,
+                                                      {ServiceClientLocation::Local,
+                                                       ServiceOperationKind::MutatingCommand},
+                                                      grpcmap::fromProto(request->topology()),
+                                                      request->persist());
+        if (result.status == ServiceCommandStatus::Failed && !result.accepted) {
+            return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, result.message);
+        }
+        return writeCommandResponse(result, response);
+    }
+
 private:
     ServiceRuntime& m_runtime;
     ServiceAccessPolicy m_policy;

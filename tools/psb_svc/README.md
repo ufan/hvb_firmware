@@ -21,7 +21,8 @@ operator commands such as `psbctl connect <board>`,
 `psbctl target <board> <channel> <raw>`, and
 `psbctl output <board> <channel> <enable|disable|kill>`, and
 `psbctl fault <board> <channel> <active|history>`, and
-`psbctl config <board> <save|load|factory-reset> [--channel <index>]`, set:
+`psbctl config <board> <save|load|factory-reset> [--channel <index>]`, and
+`psbctl topology replace <file>`, set:
 
     allow_local_mutating_operations = true
 
@@ -65,6 +66,17 @@ directly at any topology file:
 
     psb-svc --topology ~/.psb_demo_app/topology.toml --socket /tmp/psb-svc.sock
     psbctl --socket /tmp/psb-svc.sock topology
+
+With local mutating operations enabled, a running daemon can atomically replace
+its topology from the same TOML schema:
+
+    psbctl --socket /tmp/psb-svc.sock topology replace ~/.psb_demo_app/topology.toml
+
+The replacement is validated before it is applied. On success the daemon
+increments the topology revision, stops removed board runtimes, creates the new
+runtime entries, reconnects boards when the service is already running, and
+persists the new topology to the daemon's configured `topology_path`. Use
+`--no-persist` to test a runtime-only replacement.
 
 Use the `/etc/psb/topology.toml` copy for systemd deployments. It avoids
 surprises from service-user home directories and file ownership while still

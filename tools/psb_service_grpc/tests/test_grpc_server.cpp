@@ -113,6 +113,68 @@ TEST_CASE("gRPC server - disconnect board is denied by default", "[service_grpc]
     CHECK(status.error_message() == "mutating operations are disabled");
 }
 
+TEST_CASE("gRPC server - replace topology is denied by default", "[service_grpc]") {
+    auto running = startServer("psb_svc_grpc_replace_topology_denied");
+    auto stub = makeStub(running->config.socketPath);
+
+    grpc::ClientContext ctx;
+    psb::service::v1::ReplaceTopologyRequest request;
+    auto* bus = request.mutable_topology()->add_buses();
+    bus->set_name("bus1");
+    bus->set_port("/dev/other");
+    bus->set_baud_rate(115200);
+    auto* board = bus->add_boards();
+    board->set_nickname("other");
+    board->set_slave_id(2);
+    psb::service::v1::ServiceCommandResponse response;
+
+    const auto status = stub->ReplaceTopology(&ctx, request, &response);
+
+    CHECK_FALSE(status.ok());
+    CHECK(status.error_code() == grpc::StatusCode::PERMISSION_DENIED);
+    CHECK(status.error_message() == "mutating operations are disabled");
+}
+
+TEST_CASE("gRPC server - replace topology persists and updates revision", "[service_grpc]") {
+    psb::svc::ServiceAccessPolicy policy;
+    policy.allowLocalMutatingOperations = true;
+    auto running = startServer("psb_svc_grpc_replace_topology_allowed", 500, policy);
+    auto stub = makeStub(running->config.socketPath);
+
+    grpc::ClientContext ctx;
+    psb::service::v1::ReplaceTopologyRequest request;
+    request.set_persist(true);
+    auto* bus = request.mutable_topology()->add_buses();
+    bus->set_name("bus1");
+    bus->set_port("/dev/other");
+    bus->set_baud_rate(115200);
+    auto* board = bus->add_boards();
+    board->set_nickname("other");
+    board->set_slave_id(2);
+    psb::service::v1::ServiceCommandResponse response;
+
+    const auto status = stub->ReplaceTopology(&ctx, request, &response);
+
+    REQUIRE(status.ok());
+    CHECK(response.status() == psb::service::v1::SERVICE_COMMAND_STATUS_COMPLETED);
+    CHECK(response.accepted());
+    CHECK(response.completed());
+    CHECK(response.message() == "topology replaced");
+
+    psb::service::v1::HealthRequest healthRequest;
+    psb::service::v1::HealthResponse healthResponse;
+    grpc::ClientContext healthCtx;
+    REQUIRE(stub->Health(&healthCtx, healthRequest, &healthResponse).ok());
+    CHECK(healthResponse.topology_revision() == 2);
+    CHECK(healthResponse.board_count() == 1);
+
+    auto loaded = psb::TopologyConfig::load(running->config.topologyPath);
+    REQUIRE(loaded.has_value());
+    REQUIRE(loaded->buses.size() == 1);
+    REQUIRE(loaded->buses[0].boards.size() == 1);
+    CHECK(loaded->buses[0].boards[0].nickname == "other");
+}
+
 TEST_CASE("gRPC server - disconnect board completes when local writes are enabled", "[service_grpc]") {
     psb::svc::ServiceAccessPolicy policy;
     policy.allowLocalMutatingOperations = true;
