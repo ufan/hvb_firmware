@@ -25,6 +25,9 @@ public:
     ServiceCommandResult connectBoard(const ServiceAccessPolicy& policy,
                                       ServiceRequestContext request,
                                       const std::string& boardId);
+    ServiceCommandResult reconnectBoard(const ServiceAccessPolicy& policy,
+                                        ServiceRequestContext request,
+                                        const std::string& boardId);
     ServiceCommandResult disconnectBoard(const ServiceAccessPolicy& policy,
                                          ServiceRequestContext request,
                                          const std::string& boardId);
@@ -45,6 +48,13 @@ private:
     bool m_started = false;
 
     BoardRuntime* findBoardLocked(const std::string& boardId) const;
+    ServiceCommandResult connectBoardChecked(BoardRuntime& board,
+                                             const std::string& boardId,
+                                             std::string acceptedMessage,
+                                             std::string completedMessage,
+                                             bool serviceStarted);
+    static ServiceCommandResult authorizeCommand(const ServiceAccessPolicy& policy,
+                                                 ServiceRequestContext request);
 };
 
 } // namespace psb::svc

@@ -131,3 +131,45 @@ TEST_CASE("ServiceRuntime command - connect failure emits lifecycle events", "[s
     CHECK(hasEvent(replay, psb::svc::ServiceEventKind::BoardOffline));
     CHECK(hasEvent(replay, psb::svc::ServiceEventKind::CommandFinished));
 }
+
+TEST_CASE("ServiceRuntime command - reconnect board requires write policy grant", "[service_command]") {
+    auto runtime = makeCommandRuntime();
+    const psb::svc::ServiceAccessPolicy deniedPolicy;
+
+    const auto result = runtime->reconnectBoard(deniedPolicy, localRequest(), "bench");
+
+    CHECK(result.status == psb::svc::ServiceCommandStatus::Rejected);
+    CHECK_FALSE(result.accepted);
+    CHECK_FALSE(result.completed);
+    CHECK(result.message == "mutating operations are disabled");
+}
+
+TEST_CASE("ServiceRuntime command - reconnect board reports unknown board", "[service_command]") {
+    auto runtime = makeCommandRuntime();
+
+    const auto result = runtime->reconnectBoard(allowLocalWrites(), localRequest(), "missing");
+
+    CHECK(result.status == psb::svc::ServiceCommandStatus::NotFound);
+    CHECK_FALSE(result.accepted);
+    CHECK_FALSE(result.completed);
+    CHECK(result.message == "board not found");
+}
+
+TEST_CASE("ServiceRuntime command - reconnect stops then attempts connect", "[service_command]") {
+    auto runtime = makeCommandRuntime();
+
+    const auto result = runtime->reconnectBoard(allowLocalWrites(), localRequest(), "bench");
+
+    CHECK(result.status == psb::svc::ServiceCommandStatus::Failed);
+    CHECK(result.accepted);
+    CHECK_FALSE(result.completed);
+    CHECK_FALSE(result.message.empty());
+    REQUIRE(runtime->snapshot().boards.size() == 1);
+    CHECK(runtime->snapshot().boards[0].state == psb::svc::BoardConnectionState::Offline);
+
+    const auto replay = runtime->events().replayAfter(0);
+    CHECK(hasEvent(replay, psb::svc::ServiceEventKind::CommandAccepted));
+    CHECK(hasEvent(replay, psb::svc::ServiceEventKind::BoardConnecting));
+    CHECK(hasEvent(replay, psb::svc::ServiceEventKind::BoardOffline));
+    CHECK(hasEvent(replay, psb::svc::ServiceEventKind::CommandFinished));
+}

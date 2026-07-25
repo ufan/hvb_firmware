@@ -69,6 +69,18 @@ psb::service::v1::ServiceCommandResponse GrpcClient::connectBoard(const std::str
     return resp;
 }
 
+psb::service::v1::ServiceCommandResponse GrpcClient::reconnectBoard(const std::string& boardId) {
+    grpc::ClientContext ctx;
+    psb::service::v1::ReconnectBoardRequest req;
+    req.set_board_id(boardId);
+    psb::service::v1::ServiceCommandResponse resp;
+    auto status = m_stub->ReconnectBoard(&ctx, req, &resp);
+    if (!status.ok()) {
+        throw std::runtime_error(status.error_message());
+    }
+    return resp;
+}
+
 int GrpcClient::watch(uint64_t afterSequence) {
     grpc::ClientContext ctx;
     psb::service::v1::SubscribeEventsRequest req;

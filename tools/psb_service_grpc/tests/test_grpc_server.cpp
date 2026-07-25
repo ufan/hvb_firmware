@@ -153,6 +153,32 @@ TEST_CASE("gRPC server - connect board reports failed precondition on connection
     CHECK_THROWS(client.connectBoard("bench"));
 }
 
+TEST_CASE("gRPC server - reconnect board is denied by default", "[service_grpc]") {
+    auto running = startServer("psb_svc_grpc_reconnect_denied");
+    auto stub = makeStub(running->config.socketPath);
+
+    grpc::ClientContext ctx;
+    psb::service::v1::ReconnectBoardRequest request;
+    request.set_board_id("bench");
+    psb::service::v1::ServiceCommandResponse response;
+
+    const auto status = stub->ReconnectBoard(&ctx, request, &response);
+
+    CHECK_FALSE(status.ok());
+    CHECK(status.error_code() == grpc::StatusCode::PERMISSION_DENIED);
+    CHECK(status.error_message() == "mutating operations are disabled");
+}
+
+TEST_CASE("gRPC server - reconnect board reports failed precondition on connection failure", "[service_grpc]") {
+    psb::svc::ServiceAccessPolicy policy;
+    policy.allowLocalMutatingOperations = true;
+    auto running = startServer("psb_svc_grpc_reconnect_failed", 500, policy);
+
+    psb::svc::GrpcClient client(running->config.socketPath);
+
+    CHECK_THROWS(client.reconnectBoard("bench"));
+}
+
 TEST_CASE("gRPC server - event stream replays retained events", "[service_grpc]") {
     auto running = startServer("psb_svc_grpc_event_replay");
     auto stub = makeStub(running->config.socketPath);

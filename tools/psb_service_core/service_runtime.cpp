@@ -109,13 +109,45 @@ BoardRuntime* ServiceRuntime::findBoardLocked(const std::string& boardId) const 
     return nullptr;
 }
 
-ServiceCommandResult ServiceRuntime::connectBoard(const ServiceAccessPolicy& policy,
-                                                  ServiceRequestContext request,
-                                                  const std::string& boardId) {
+ServiceCommandResult ServiceRuntime::authorizeCommand(const ServiceAccessPolicy& policy,
+                                                      ServiceRequestContext request) {
     request.operation = ServiceOperationKind::MutatingCommand;
     const auto decision = authorizeServiceOperation(policy, request);
     if (!decision.allowed) {
         return {ServiceCommandStatus::Rejected, false, false, decision.reason};
+    }
+    return {ServiceCommandStatus::Completed, true, false, ""};
+}
+
+ServiceCommandResult ServiceRuntime::connectBoardChecked(BoardRuntime& board,
+                                                         const std::string& boardId,
+                                                         std::string acceptedMessage,
+                                                         std::string completedMessage,
+                                                         bool serviceStarted) {
+    m_events.append(ServiceEventKind::CommandAccepted, boardId, std::move(acceptedMessage));
+    m_events.append(ServiceEventKind::BoardConnecting, boardId, "connecting");
+    if (board.connect(m_config.connectTimeoutMs)) {
+        m_events.append(ServiceEventKind::BoardOnline, boardId, "online");
+        if (serviceStarted) {
+            board.startPolling(m_config.pollIntervalMs);
+        }
+        m_events.append(ServiceEventKind::CommandFinished, boardId, completedMessage);
+        return {ServiceCommandStatus::Completed, true, true, completedMessage};
+    }
+
+    const auto snap = board.snapshot();
+    const auto message = snap.lastError.empty() ? "connect failed" : snap.lastError;
+    m_events.append(ServiceEventKind::BoardOffline, boardId, message);
+    m_events.append(ServiceEventKind::CommandFinished, boardId, message);
+    return {ServiceCommandStatus::Failed, true, false, message};
+}
+
+ServiceCommandResult ServiceRuntime::connectBoard(const ServiceAccessPolicy& policy,
+                                                  ServiceRequestContext request,
+                                                  const std::string& boardId) {
+    const auto auth = authorizeCommand(policy, request);
+    if (!auth.accepted) {
+        return auth;
     }
 
     BoardRuntime* target = nullptr;
@@ -130,31 +162,39 @@ ServiceCommandResult ServiceRuntime::connectBoard(const ServiceAccessPolicy& pol
         return {ServiceCommandStatus::NotFound, false, false, "board not found"};
     }
 
-    m_events.append(ServiceEventKind::CommandAccepted, boardId, "connect accepted");
-    m_events.append(ServiceEventKind::BoardConnecting, boardId, "connecting");
-    if (target->connect(m_config.connectTimeoutMs)) {
-        m_events.append(ServiceEventKind::BoardOnline, boardId, "online");
-        if (serviceStarted) {
-            target->startPolling(m_config.pollIntervalMs);
-        }
-        m_events.append(ServiceEventKind::CommandFinished, boardId, "board connected");
-        return {ServiceCommandStatus::Completed, true, true, "board connected"};
+    return connectBoardChecked(*target, boardId, "connect accepted", "board connected", serviceStarted);
+}
+
+ServiceCommandResult ServiceRuntime::reconnectBoard(const ServiceAccessPolicy& policy,
+                                                    ServiceRequestContext request,
+                                                    const std::string& boardId) {
+    const auto auth = authorizeCommand(policy, request);
+    if (!auth.accepted) {
+        return auth;
     }
 
-    const auto snap = target->snapshot();
-    const auto message = snap.lastError.empty() ? "connect failed" : snap.lastError;
-    m_events.append(ServiceEventKind::BoardOffline, boardId, message);
-    m_events.append(ServiceEventKind::CommandFinished, boardId, message);
-    return {ServiceCommandStatus::Failed, true, false, message};
+    BoardRuntime* target = nullptr;
+    bool serviceStarted = false;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        target = findBoardLocked(boardId);
+        serviceStarted = m_started;
+    }
+
+    if (!target) {
+        return {ServiceCommandStatus::NotFound, false, false, "board not found"};
+    }
+
+    target->stop();
+    return connectBoardChecked(*target, boardId, "reconnect accepted", "board reconnected", serviceStarted);
 }
 
 ServiceCommandResult ServiceRuntime::disconnectBoard(const ServiceAccessPolicy& policy,
                                                      ServiceRequestContext request,
                                                      const std::string& boardId) {
-    request.operation = ServiceOperationKind::MutatingCommand;
-    const auto decision = authorizeServiceOperation(policy, request);
-    if (!decision.allowed) {
-        return {ServiceCommandStatus::Rejected, false, false, decision.reason};
+    const auto auth = authorizeCommand(policy, request);
+    if (!auth.accepted) {
+        return auth;
     }
 
     BoardRuntime* target = nullptr;

@@ -23,6 +23,9 @@ int main(int argc, char** argv) {
     auto* connect = app.add_subcommand("connect", "Connect a board through psb-svc");
     std::string connectBoardId;
     connect->add_option("board", connectBoardId, "Board nickname")->required();
+    auto* reconnect = app.add_subcommand("reconnect", "Reconnect a board through psb-svc");
+    std::string reconnectBoardId;
+    reconnect->add_option("board", reconnectBoardId, "Board nickname")->required();
     auto* disconnect = app.add_subcommand("disconnect", "Disconnect a board through psb-svc");
     std::string disconnectBoardId;
     disconnect->add_option("board", disconnectBoardId, "Board nickname")->required();
@@ -69,6 +72,11 @@ int main(int argc, char** argv) {
         }
         if (*connect) {
             auto result = client.connectBoard(connectBoardId);
+            std::cout << result.message() << "\n";
+            return result.completed() ? 0 : 1;
+        }
+        if (*reconnect) {
+            auto result = client.reconnectBoard(reconnectBoardId);
             std::cout << result.message() << "\n";
             return result.completed() ? 0 : 1;
         }
