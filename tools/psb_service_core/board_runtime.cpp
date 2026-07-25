@@ -114,6 +114,21 @@ public:
         return true;
     }
 
+    bool sendChannelFaultCommand(int channelIndex,
+                                 psb::ChannelFaultCommand command,
+                                 std::string& error) override {
+        std::lock_guard<std::mutex> busLock(*m_busMutex);
+        if (!m_session) {
+            error = "not connected";
+            return false;
+        }
+        if (!m_session->sendChannelFaultCommand(channelIndex, command)) {
+            error = m_session->lastError().empty() ? "send fault command failed" : m_session->lastError();
+            return false;
+        }
+        return true;
+    }
+
     void disconnect() override {
         if (m_session) {
             m_session->disconnect();
@@ -333,6 +348,34 @@ bool BoardRuntime::sendOutputAction(int channelIndex, psb::OutputAction action, 
     if (!m_io->sendOutputAction(channelIndex, action, error)) {
         if (error.empty()) {
             error = "send output action failed";
+        }
+        return false;
+    }
+
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_snapshot.channels[static_cast<size_t>(channelIndex)].updatedAt = std::chrono::system_clock::now();
+    m_snapshot.updatedAt = std::chrono::system_clock::now();
+    return true;
+}
+
+bool BoardRuntime::sendChannelFaultCommand(int channelIndex,
+                                           psb::ChannelFaultCommand command,
+                                           std::string& error) {
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (m_snapshot.state != BoardConnectionState::Online) {
+            error = "board offline";
+            return false;
+        }
+        if (channelIndex < 0 || channelIndex >= static_cast<int>(m_snapshot.channels.size())) {
+            error = "channel not found";
+            return false;
+        }
+    }
+
+    if (!m_io->sendChannelFaultCommand(channelIndex, command, error)) {
+        if (error.empty()) {
+            error = "send fault command failed";
         }
         return false;
     }

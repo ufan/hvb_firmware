@@ -31,6 +31,7 @@ public:
     virtual bool writeOperatingMode(psb::OpMode mode, std::string& error) = 0;
     virtual bool writeConfiguredTargetVoltage(int channelIndex, int16_t raw, std::string& error) = 0;
     virtual bool sendOutputAction(int channelIndex, psb::OutputAction action, std::string& error) = 0;
+    virtual bool sendChannelFaultCommand(int channelIndex, psb::ChannelFaultCommand command, std::string& error) = 0;
     virtual void disconnect() = 0;
 };
 
@@ -53,6 +54,7 @@ public:
     bool setOperatingMode(psb::OpMode mode, std::string& error);
     bool setConfiguredTargetVoltage(int channelIndex, int16_t raw, std::string& error);
     bool sendOutputAction(int channelIndex, psb::OutputAction action, std::string& error);
+    bool sendChannelFaultCommand(int channelIndex, psb::ChannelFaultCommand command, std::string& error);
     void stop();
 
 private:

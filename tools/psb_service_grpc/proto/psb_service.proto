@@ -15,6 +15,7 @@ service PsbService {
   rpc SetOperatingMode(SetOperatingModeRequest) returns (ServiceCommandResponse);
   rpc SetConfiguredTargetVoltage(SetConfiguredTargetVoltageRequest) returns (ServiceCommandResponse);
   rpc SendOutputAction(SendOutputActionRequest) returns (ServiceCommandResponse);
+  rpc SendChannelFaultCommand(SendChannelFaultCommandRequest) returns (ServiceCommandResponse);
 }
 
 message HealthRequest {}
@@ -57,6 +58,18 @@ message SendOutputActionRequest {
   string board_id = 1;
   int32 channel_index = 2;
   OutputAction action = 3;
+}
+
+enum ChannelFaultCommand {
+  CHANNEL_FAULT_COMMAND_UNSPECIFIED = 0;
+  CHANNEL_FAULT_COMMAND_CLEAR_ACTIVE = 1;
+  CHANNEL_FAULT_COMMAND_CLEAR_HISTORY = 2;
+}
+
+message SendChannelFaultCommandRequest {
+  string board_id = 1;
+  int32 channel_index = 2;
+  ChannelFaultCommand command = 3;
 }
 
 enum ServiceCommandStatus {

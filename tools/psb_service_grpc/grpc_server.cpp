@@ -49,6 +49,19 @@ psb::OutputAction fromProto(psb::service::v1::OutputAction action) {
     }
 }
 
+psb::ChannelFaultCommand fromProto(psb::service::v1::ChannelFaultCommand command) {
+    switch (command) {
+    case psb::service::v1::CHANNEL_FAULT_COMMAND_CLEAR_ACTIVE:
+        return psb::ChannelFaultCommand::ClearActiveFaultBlock;
+    case psb::service::v1::CHANNEL_FAULT_COMMAND_CLEAR_HISTORY:
+        return psb::ChannelFaultCommand::ClearFaultHistory;
+    case psb::service::v1::CHANNEL_FAULT_COMMAND_UNSPECIFIED:
+        return psb::ChannelFaultCommand::None;
+    default:
+        return psb::ChannelFaultCommand::None;
+    }
+}
+
 grpc::Status writeCommandResponse(const ServiceCommandResult& result,
                                   psb::service::v1::ServiceCommandResponse* response) {
     switch (result.status) {
@@ -232,6 +245,24 @@ public:
                                                        request->board_id(),
                                                        request->channel_index(),
                                                        action);
+        return writeCommandResponse(result, response);
+    }
+
+    grpc::Status SendChannelFaultCommand(
+        grpc::ServerContext*,
+        const psb::service::v1::SendChannelFaultCommandRequest* request,
+        psb::service::v1::ServiceCommandResponse* response) override {
+        const auto command = fromProto(request->command());
+        if (command == psb::ChannelFaultCommand::None) {
+            return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
+                                "fault command must be active or history");
+        }
+        const auto result = m_runtime.sendChannelFaultCommand(m_policy,
+                                                              {ServiceClientLocation::Local,
+                                                               ServiceOperationKind::MutatingCommand},
+                                                              request->board_id(),
+                                                              request->channel_index(),
+                                                              command);
         return writeCommandResponse(result, response);
     }
 

@@ -35,6 +35,16 @@ psb::OutputAction parseOutputAction(const std::string& text) {
     throw std::runtime_error("action must be enable, disable, or kill");
 }
 
+psb::ChannelFaultCommand parseFaultCommand(const std::string& text) {
+    if (text == "active" || text == "ACTIVE" || text == "Active") {
+        return psb::ChannelFaultCommand::ClearActiveFaultBlock;
+    }
+    if (text == "history" || text == "HISTORY" || text == "History") {
+        return psb::ChannelFaultCommand::ClearFaultHistory;
+    }
+    throw std::runtime_error("fault command must be active or history");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -77,6 +87,13 @@ int main(int argc, char** argv) {
     output->add_option("board", outputBoardId, "Board nickname")->required();
     output->add_option("channel", outputChannel, "Firmware channel index")->required();
     output->add_option("action", outputAction, "enable|disable|kill")->required();
+    auto* fault = app.add_subcommand("fault", "Send channel fault command through psb-svc");
+    std::string faultBoardId;
+    int faultChannel = 0;
+    std::string faultCommand;
+    fault->add_option("board", faultBoardId, "Board nickname")->required();
+    fault->add_option("channel", faultChannel, "Firmware channel index")->required();
+    fault->add_option("command", faultCommand, "active|history")->required();
     watch->add_option("--after", after, "Replay events after sequence");
     app.require_subcommand(1);
 
@@ -148,6 +165,13 @@ int main(int argc, char** argv) {
             auto result = client.sendOutputAction(outputBoardId,
                                                  outputChannel,
                                                  parseOutputAction(outputAction));
+            std::cout << result.message() << "\n";
+            return result.completed() ? 0 : 1;
+        }
+        if (*fault) {
+            auto result = client.sendChannelFaultCommand(faultBoardId,
+                                                        faultChannel,
+                                                        parseFaultCommand(faultCommand));
             std::cout << result.message() << "\n";
             return result.completed() ? 0 : 1;
         }

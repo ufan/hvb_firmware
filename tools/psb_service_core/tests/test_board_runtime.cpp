@@ -84,6 +84,19 @@ public:
         return true;
     }
 
+    bool sendChannelFaultCommand(int channelIndex,
+                                 psb::ChannelFaultCommand command,
+                                 std::string& error) override {
+        ++sendFaultCommandCalls;
+        if (!sendFaultCommandOk) {
+            error = sendFaultCommandError;
+            return false;
+        }
+        lastFaultCommandChannel = channelIndex;
+        lastFaultCommand = command;
+        return true;
+    }
+
     void disconnect() override {
         disconnected = true;
     }
@@ -93,23 +106,28 @@ public:
     bool writeOperatingModeOk = true;
     bool writeTargetVoltageOk = true;
     bool sendOutputActionOk = true;
+    bool sendFaultCommandOk = true;
     bool disconnected = false;
     size_t channelCount = 2;
     int pollCalls = 0;
     int writeOperatingModeCalls = 0;
     int writeTargetVoltageCalls = 0;
     int sendOutputActionCalls = 0;
+    int sendFaultCommandCalls = 0;
     int lastTargetChannel = -1;
     int lastOutputActionChannel = -1;
+    int lastFaultCommandChannel = -1;
     int16_t pollVoltage = 321;
     int16_t lastTargetVoltageRaw = 0;
     psb::OpMode lastMode = psb::OpMode::Normal;
     psb::OutputAction lastOutputAction = psb::OutputAction::None;
+    psb::ChannelFaultCommand lastFaultCommand = psb::ChannelFaultCommand::None;
     std::string connectError = "connect failed";
     std::string pollError = "poll failed";
     std::string writeOperatingModeError = "write mode failed";
     std::string writeTargetVoltageError = "write target failed";
     std::string sendOutputActionError = "send action failed";
+    std::string sendFaultCommandError = "send fault command failed";
 };
 
 psb::svc::TopologyBoardSnapshot testTopology() {
@@ -312,4 +330,45 @@ TEST_CASE("BoardRuntime - send output action failure is reported", "[board_runti
     CHECK_FALSE(runtime.sendOutputAction(0, psb::OutputAction::Enable, error));
 
     CHECK(error == "action denied");
+}
+
+TEST_CASE("BoardRuntime - send channel fault command writes IO", "[board_runtime]") {
+    auto io = std::make_unique<FakeBoardRuntimeIo>();
+    auto* fake = io.get();
+    psb::svc::BoardRuntime runtime(testTopology(), std::move(io));
+    REQUIRE(runtime.connect(100));
+
+    std::string error;
+    REQUIRE(runtime.sendChannelFaultCommand(1, psb::ChannelFaultCommand::ClearActiveFaultBlock, error));
+
+    CHECK(fake->sendFaultCommandCalls == 1);
+    CHECK(fake->lastFaultCommandChannel == 1);
+    CHECK(fake->lastFaultCommand == psb::ChannelFaultCommand::ClearActiveFaultBlock);
+}
+
+TEST_CASE("BoardRuntime - send channel fault command rejects invalid channel", "[board_runtime]") {
+    auto io = std::make_unique<FakeBoardRuntimeIo>();
+    auto* fake = io.get();
+    psb::svc::BoardRuntime runtime(testTopology(), std::move(io));
+    REQUIRE(runtime.connect(100));
+
+    std::string error;
+    CHECK_FALSE(runtime.sendChannelFaultCommand(2, psb::ChannelFaultCommand::ClearActiveFaultBlock, error));
+
+    CHECK(error == "channel not found");
+    CHECK(fake->sendFaultCommandCalls == 0);
+}
+
+TEST_CASE("BoardRuntime - send channel fault command failure is reported", "[board_runtime]") {
+    auto io = std::make_unique<FakeBoardRuntimeIo>();
+    auto* fake = io.get();
+    fake->sendFaultCommandOk = false;
+    fake->sendFaultCommandError = "fault command denied";
+    psb::svc::BoardRuntime runtime(testTopology(), std::move(io));
+    REQUIRE(runtime.connect(100));
+
+    std::string error;
+    CHECK_FALSE(runtime.sendChannelFaultCommand(0, psb::ChannelFaultCommand::ClearFaultHistory, error));
+
+    CHECK(error == "fault command denied");
 }

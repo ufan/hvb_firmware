@@ -27,6 +27,10 @@ public:
     psb::service::v1::ServiceCommandResponse sendOutputAction(const std::string& boardId,
                                                               int channelIndex,
                                                               psb::OutputAction action);
+    psb::service::v1::ServiceCommandResponse sendChannelFaultCommand(
+        const std::string& boardId,
+        int channelIndex,
+        psb::ChannelFaultCommand command);
     int watch(uint64_t afterSequence);
 
 private:

@@ -37,6 +37,18 @@ psb::service::v1::OutputAction toProto(psb::OutputAction action) {
     return psb::service::v1::OUTPUT_ACTION_UNSPECIFIED;
 }
 
+psb::service::v1::ChannelFaultCommand toProto(psb::ChannelFaultCommand command) {
+    switch (command) {
+    case psb::ChannelFaultCommand::None:
+        return psb::service::v1::CHANNEL_FAULT_COMMAND_UNSPECIFIED;
+    case psb::ChannelFaultCommand::ClearActiveFaultBlock:
+        return psb::service::v1::CHANNEL_FAULT_COMMAND_CLEAR_ACTIVE;
+    case psb::ChannelFaultCommand::ClearFaultHistory:
+        return psb::service::v1::CHANNEL_FAULT_COMMAND_CLEAR_HISTORY;
+    }
+    return psb::service::v1::CHANNEL_FAULT_COMMAND_UNSPECIFIED;
+}
+
 } // namespace
 
 GrpcClient::GrpcClient(const std::string& socketPath) {
@@ -153,6 +165,23 @@ psb::service::v1::ServiceCommandResponse GrpcClient::sendOutputAction(const std:
     req.set_action(toProto(action));
     psb::service::v1::ServiceCommandResponse resp;
     auto status = m_stub->SendOutputAction(&ctx, req, &resp);
+    if (!status.ok()) {
+        throw std::runtime_error(status.error_message());
+    }
+    return resp;
+}
+
+psb::service::v1::ServiceCommandResponse GrpcClient::sendChannelFaultCommand(
+    const std::string& boardId,
+    int channelIndex,
+    psb::ChannelFaultCommand command) {
+    grpc::ClientContext ctx;
+    psb::service::v1::SendChannelFaultCommandRequest req;
+    req.set_board_id(boardId);
+    req.set_channel_index(channelIndex);
+    req.set_command(toProto(command));
+    psb::service::v1::ServiceCommandResponse resp;
+    auto status = m_stub->SendChannelFaultCommand(&ctx, req, &resp);
     if (!status.ok()) {
         throw std::runtime_error(status.error_message());
     }

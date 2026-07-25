@@ -19,7 +19,8 @@ operator commands such as `psbctl connect <board>`,
 `psbctl reconnect <board>`, `psbctl disconnect <board>`, and
 `psbctl mode <board> <normal|automatic>`, and
 `psbctl target <board> <channel> <raw>`, and
-`psbctl output <board> <channel> <enable|disable|kill>`, set:
+`psbctl output <board> <channel> <enable|disable|kill>`, and
+`psbctl fault <board> <channel> <active|history>`, set:
 
     allow_local_mutating_operations = true
 

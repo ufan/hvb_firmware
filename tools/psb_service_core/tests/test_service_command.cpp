@@ -298,3 +298,49 @@ TEST_CASE("ServiceRuntime command - output action fails while board is offline",
     CHECK_FALSE(result.completed);
     CHECK(result.message == "board offline");
 }
+
+TEST_CASE("ServiceRuntime command - channel fault command requires write policy grant", "[service_command]") {
+    auto runtime = makeCommandRuntime();
+    const psb::svc::ServiceAccessPolicy deniedPolicy;
+
+    const auto result = runtime->sendChannelFaultCommand(deniedPolicy,
+                                                        localRequest(),
+                                                        "bench",
+                                                        0,
+                                                        psb::ChannelFaultCommand::ClearActiveFaultBlock);
+
+    CHECK(result.status == psb::svc::ServiceCommandStatus::Rejected);
+    CHECK_FALSE(result.accepted);
+    CHECK_FALSE(result.completed);
+    CHECK(result.message == "mutating operations are disabled");
+}
+
+TEST_CASE("ServiceRuntime command - channel fault command reports unknown board", "[service_command]") {
+    auto runtime = makeCommandRuntime();
+
+    const auto result = runtime->sendChannelFaultCommand(allowLocalWrites(),
+                                                        localRequest(),
+                                                        "missing",
+                                                        0,
+                                                        psb::ChannelFaultCommand::ClearActiveFaultBlock);
+
+    CHECK(result.status == psb::svc::ServiceCommandStatus::NotFound);
+    CHECK_FALSE(result.accepted);
+    CHECK_FALSE(result.completed);
+    CHECK(result.message == "board not found");
+}
+
+TEST_CASE("ServiceRuntime command - channel fault command fails while board is offline", "[service_command]") {
+    auto runtime = makeCommandRuntime();
+
+    const auto result = runtime->sendChannelFaultCommand(allowLocalWrites(),
+                                                        localRequest(),
+                                                        "bench",
+                                                        0,
+                                                        psb::ChannelFaultCommand::ClearFaultHistory);
+
+    CHECK(result.status == psb::svc::ServiceCommandStatus::Failed);
+    CHECK(result.accepted);
+    CHECK_FALSE(result.completed);
+    CHECK(result.message == "board offline");
+}
