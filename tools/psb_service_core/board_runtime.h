@@ -28,6 +28,7 @@ public:
                          BoardSnapshot& snapshot,
                          std::string& error) = 0;
     virtual bool poll(BoardSnapshot& snapshot, std::string& error) = 0;
+    virtual bool writeOperatingMode(psb::OpMode mode, std::string& error) = 0;
     virtual void disconnect() = 0;
 };
 
@@ -47,6 +48,7 @@ public:
     void setEventSink(BoardEventSink sink);
     void startPolling(int pollIntervalMs);
     void pollOnce();
+    bool setOperatingMode(psb::OpMode mode, std::string& error);
     void stop();
 
 private:

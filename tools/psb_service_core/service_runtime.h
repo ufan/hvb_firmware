@@ -31,6 +31,10 @@ public:
     ServiceCommandResult disconnectBoard(const ServiceAccessPolicy& policy,
                                          ServiceRequestContext request,
                                          const std::string& boardId);
+    ServiceCommandResult setOperatingMode(const ServiceAccessPolicy& policy,
+                                          ServiceRequestContext request,
+                                          const std::string& boardId,
+                                          psb::OpMode mode);
     ServiceSnapshot snapshot() const;
     EventRing& events();
     const EventRing& events() const;
@@ -53,6 +57,10 @@ private:
                                              std::string acceptedMessage,
                                              std::string completedMessage,
                                              bool serviceStarted);
+    ServiceCommandResult findAuthorizedBoard(const ServiceAccessPolicy& policy,
+                                             ServiceRequestContext request,
+                                             const std::string& boardId,
+                                             BoardRuntime*& target) const;
     static ServiceCommandResult authorizeCommand(const ServiceAccessPolicy& policy,
                                                  ServiceRequestContext request);
 };

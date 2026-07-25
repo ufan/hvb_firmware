@@ -75,6 +75,19 @@ public:
         return true;
     }
 
+    bool writeOperatingMode(psb::OpMode mode, std::string& error) override {
+        std::lock_guard<std::mutex> busLock(*m_busMutex);
+        if (!m_session) {
+            error = "not connected";
+            return false;
+        }
+        if (!m_session->writeOperatingMode(mode)) {
+            error = m_session->lastError().empty() ? "write operating mode failed" : m_session->lastError();
+            return false;
+        }
+        return true;
+    }
+
     void disconnect() override {
         if (m_session) {
             m_session->disconnect();
@@ -222,6 +235,28 @@ void BoardRuntime::pollOnce() {
     } else if (sink && updated) {
         sink(ServiceEventKind::BoardSnapshotUpdated, id, "snapshot updated");
     }
+}
+
+bool BoardRuntime::setOperatingMode(psb::OpMode mode, std::string& error) {
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (m_snapshot.state != BoardConnectionState::Online) {
+            error = "board offline";
+            return false;
+        }
+    }
+
+    if (!m_io->writeOperatingMode(mode, error)) {
+        if (error.empty()) {
+            error = "write operating mode failed";
+        }
+        return false;
+    }
+
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_snapshot.systemConfig.operatingMode = mode;
+    m_snapshot.updatedAt = std::chrono::system_clock::now();
+    return true;
 }
 
 void BoardRuntime::stop() {

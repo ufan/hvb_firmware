@@ -8,6 +8,21 @@
 #include <stdexcept>
 #include <string>
 
+namespace {
+
+psb::OpMode parseOperatingMode(const std::string& text) {
+    if (text == "normal" || text == "NORMAL" || text == "Normal") {
+        return psb::OpMode::Normal;
+    }
+    if (text == "automatic" || text == "AUTOMATIC" || text == "Automatic" ||
+        text == "auto" || text == "AUTO" || text == "Auto") {
+        return psb::OpMode::Automatic;
+    }
+    throw std::runtime_error("mode must be normal or automatic");
+}
+
+} // namespace
+
 int main(int argc, char** argv) {
     CLI::App app{"psb-svc client"};
     std::string socketPath = "/run/psb/psb-svc.sock";
@@ -29,6 +44,11 @@ int main(int argc, char** argv) {
     auto* disconnect = app.add_subcommand("disconnect", "Disconnect a board through psb-svc");
     std::string disconnectBoardId;
     disconnect->add_option("board", disconnectBoardId, "Board nickname")->required();
+    auto* mode = app.add_subcommand("mode", "Set board operating mode through psb-svc");
+    std::string modeBoardId;
+    std::string modeName;
+    mode->add_option("board", modeBoardId, "Board nickname")->required();
+    mode->add_option("mode", modeName, "normal|automatic")->required();
     watch->add_option("--after", after, "Replay events after sequence");
     app.require_subcommand(1);
 
@@ -77,6 +97,11 @@ int main(int argc, char** argv) {
         }
         if (*reconnect) {
             auto result = client.reconnectBoard(reconnectBoardId);
+            std::cout << result.message() << "\n";
+            return result.completed() ? 0 : 1;
+        }
+        if (*mode) {
+            auto result = client.setOperatingMode(modeBoardId, parseOperatingMode(modeName));
             std::cout << result.message() << "\n";
             return result.completed() ? 0 : 1;
         }

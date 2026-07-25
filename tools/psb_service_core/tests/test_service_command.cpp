@@ -173,3 +173,48 @@ TEST_CASE("ServiceRuntime command - reconnect stops then attempts connect", "[se
     CHECK(hasEvent(replay, psb::svc::ServiceEventKind::BoardOffline));
     CHECK(hasEvent(replay, psb::svc::ServiceEventKind::CommandFinished));
 }
+
+TEST_CASE("ServiceRuntime command - set operating mode requires write policy grant", "[service_command]") {
+    auto runtime = makeCommandRuntime();
+    const psb::svc::ServiceAccessPolicy deniedPolicy;
+
+    const auto result = runtime->setOperatingMode(deniedPolicy, localRequest(), "bench", psb::OpMode::Normal);
+
+    CHECK(result.status == psb::svc::ServiceCommandStatus::Rejected);
+    CHECK_FALSE(result.accepted);
+    CHECK_FALSE(result.completed);
+    CHECK(result.message == "mutating operations are disabled");
+}
+
+TEST_CASE("ServiceRuntime command - set operating mode reports unknown board", "[service_command]") {
+    auto runtime = makeCommandRuntime();
+
+    const auto result = runtime->setOperatingMode(allowLocalWrites(), localRequest(), "missing", psb::OpMode::Normal);
+
+    CHECK(result.status == psb::svc::ServiceCommandStatus::NotFound);
+    CHECK_FALSE(result.accepted);
+    CHECK_FALSE(result.completed);
+    CHECK(result.message == "board not found");
+}
+
+TEST_CASE("ServiceRuntime command - set operating mode rejects calibration mode", "[service_command]") {
+    auto runtime = makeCommandRuntime();
+
+    const auto result = runtime->setOperatingMode(allowLocalWrites(), localRequest(), "bench", psb::OpMode::Calibration);
+
+    CHECK(result.status == psb::svc::ServiceCommandStatus::Rejected);
+    CHECK_FALSE(result.accepted);
+    CHECK_FALSE(result.completed);
+    CHECK(result.message == "calibration is outside psb-svc");
+}
+
+TEST_CASE("ServiceRuntime command - set operating mode fails while board is offline", "[service_command]") {
+    auto runtime = makeCommandRuntime();
+
+    const auto result = runtime->setOperatingMode(allowLocalWrites(), localRequest(), "bench", psb::OpMode::Normal);
+
+    CHECK(result.status == psb::svc::ServiceCommandStatus::Failed);
+    CHECK(result.accepted);
+    CHECK_FALSE(result.completed);
+    CHECK(result.message == "board offline");
+}

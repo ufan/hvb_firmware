@@ -142,6 +142,23 @@ ServiceCommandResult ServiceRuntime::connectBoardChecked(BoardRuntime& board,
     return {ServiceCommandStatus::Failed, true, false, message};
 }
 
+ServiceCommandResult ServiceRuntime::findAuthorizedBoard(const ServiceAccessPolicy& policy,
+                                                         ServiceRequestContext request,
+                                                         const std::string& boardId,
+                                                         BoardRuntime*& target) const {
+    const auto auth = authorizeCommand(policy, request);
+    if (!auth.accepted) {
+        return auth;
+    }
+
+    std::lock_guard<std::mutex> lock(m_mutex);
+    target = findBoardLocked(boardId);
+    if (!target) {
+        return {ServiceCommandStatus::NotFound, false, false, "board not found"};
+    }
+    return auth;
+}
+
 ServiceCommandResult ServiceRuntime::connectBoard(const ServiceAccessPolicy& policy,
                                                   ServiceRequestContext request,
                                                   const std::string& boardId) {
@@ -211,6 +228,33 @@ ServiceCommandResult ServiceRuntime::disconnectBoard(const ServiceAccessPolicy& 
     target->stop();
     m_events.append(ServiceEventKind::CommandFinished, boardId, "board disconnected");
     return {ServiceCommandStatus::Completed, true, true, "board disconnected"};
+}
+
+ServiceCommandResult ServiceRuntime::setOperatingMode(const ServiceAccessPolicy& policy,
+                                                      ServiceRequestContext request,
+                                                      const std::string& boardId,
+                                                      psb::OpMode mode) {
+    if (mode == psb::OpMode::Calibration) {
+        return {ServiceCommandStatus::Rejected, false, false, "calibration is outside psb-svc"};
+    }
+
+    BoardRuntime* target = nullptr;
+    const auto found = findAuthorizedBoard(policy, request, boardId, target);
+    if (!found.accepted || !target) {
+        return found;
+    }
+
+    m_events.append(ServiceEventKind::CommandAccepted, boardId, "set operating mode accepted");
+    std::string error;
+    if (!target->setOperatingMode(mode, error)) {
+        const auto message = error.empty() ? "set operating mode failed" : error;
+        m_events.append(ServiceEventKind::CommandFinished, boardId, message);
+        return {ServiceCommandStatus::Failed, true, false, message};
+    }
+
+    const std::string message = std::string("operating mode set to ") + psb::opModeName(mode);
+    m_events.append(ServiceEventKind::CommandFinished, boardId, message);
+    return {ServiceCommandStatus::Completed, true, true, message};
 }
 
 ServiceSnapshot ServiceRuntime::snapshot() const {

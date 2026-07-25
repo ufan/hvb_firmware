@@ -1,6 +1,7 @@
 #pragma once
 
 #include "psb_service.grpc.pb.h"
+#include "types.h"
 
 #include <cstdint>
 #include <memory>
@@ -18,6 +19,8 @@ public:
     psb::service::v1::ServiceCommandResponse connectBoard(const std::string& boardId);
     psb::service::v1::ServiceCommandResponse reconnectBoard(const std::string& boardId);
     psb::service::v1::ServiceCommandResponse disconnectBoard(const std::string& boardId);
+    psb::service::v1::ServiceCommandResponse setOperatingMode(const std::string& boardId,
+                                                              psb::OpMode mode);
     int watch(uint64_t afterSequence);
 
 private:

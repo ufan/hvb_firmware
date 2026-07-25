@@ -153,6 +153,7 @@ Milestone 2 commands:
 - `psbctl connect <board>`
 - `psbctl reconnect <board>`
 - `psbctl disconnect <board>`
+- `psbctl mode <board> <normal|automatic>`
 
 `psbctl` talks only to `psb-svc`; it does not open serial ports.
 
@@ -286,7 +287,7 @@ Milestone 2 operational write RPCs:
 - connect board (implemented as an opt-in local Unix-socket command)
 - reconnect board (implemented as an opt-in local Unix-socket command)
 - disconnect board (implemented as an opt-in local Unix-socket command)
-- set operating mode
+- set operating mode (implemented as an opt-in local Unix-socket command; calibration mode remains excluded)
 - set channel target
 - send output action
 - clear faults

@@ -52,18 +52,32 @@ public:
         return true;
     }
 
+    bool writeOperatingMode(psb::OpMode mode, std::string& error) override {
+        ++writeOperatingModeCalls;
+        if (!writeOperatingModeOk) {
+            error = writeOperatingModeError;
+            return false;
+        }
+        lastMode = mode;
+        return true;
+    }
+
     void disconnect() override {
         disconnected = true;
     }
 
     bool connectOk = true;
     bool pollOk = true;
+    bool writeOperatingModeOk = true;
     bool disconnected = false;
     size_t channelCount = 2;
     int pollCalls = 0;
+    int writeOperatingModeCalls = 0;
     int16_t pollVoltage = 321;
+    psb::OpMode lastMode = psb::OpMode::Normal;
     std::string connectError = "connect failed";
     std::string pollError = "poll failed";
+    std::string writeOperatingModeError = "write mode failed";
 };
 
 psb::svc::TopologyBoardSnapshot testTopology() {
@@ -136,4 +150,35 @@ TEST_CASE("BoardRuntime - stop disconnects fake IO and marks offline", "[board_r
 
     CHECK(fake->disconnected);
     CHECK(runtime.snapshot().state == psb::svc::BoardConnectionState::Offline);
+}
+
+TEST_CASE("BoardRuntime - set operating mode writes IO and updates cache", "[board_runtime]") {
+    auto io = std::make_unique<FakeBoardRuntimeIo>();
+    auto* fake = io.get();
+    psb::svc::BoardRuntime runtime(testTopology(), std::move(io));
+    REQUIRE(runtime.connect(100));
+
+    std::string error;
+    REQUIRE(runtime.setOperatingMode(psb::OpMode::Automatic, error));
+
+    CHECK(fake->writeOperatingModeCalls == 1);
+    CHECK(fake->lastMode == psb::OpMode::Automatic);
+    CHECK(error.empty());
+    CHECK(runtime.snapshot().systemConfig.operatingMode == psb::OpMode::Automatic);
+}
+
+TEST_CASE("BoardRuntime - set operating mode failure leaves cache unchanged", "[board_runtime]") {
+    auto io = std::make_unique<FakeBoardRuntimeIo>();
+    auto* fake = io.get();
+    psb::svc::BoardRuntime runtime(testTopology(), std::move(io));
+    REQUIRE(runtime.connect(100));
+
+    fake->writeOperatingModeOk = false;
+    fake->writeOperatingModeError = "denied";
+    std::string error;
+
+    CHECK_FALSE(runtime.setOperatingMode(psb::OpMode::Automatic, error));
+    CHECK(fake->writeOperatingModeCalls == 1);
+    CHECK(error == "denied");
+    CHECK(runtime.snapshot().systemConfig.operatingMode == psb::OpMode::Normal);
 }

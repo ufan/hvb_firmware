@@ -7,6 +7,22 @@
 
 namespace psb::svc {
 
+namespace {
+
+psb::service::v1::OperatingMode toProto(psb::OpMode mode) {
+    switch (mode) {
+    case psb::OpMode::Normal:
+        return psb::service::v1::OPERATING_MODE_NORMAL;
+    case psb::OpMode::Automatic:
+        return psb::service::v1::OPERATING_MODE_AUTOMATIC;
+    case psb::OpMode::Calibration:
+        return psb::service::v1::OPERATING_MODE_CALIBRATION;
+    }
+    return psb::service::v1::OPERATING_MODE_UNSPECIFIED;
+}
+
+} // namespace
+
 GrpcClient::GrpcClient(const std::string& socketPath) {
     auto channel = grpc::CreateChannel("unix:" + socketPath, grpc::InsecureChannelCredentials());
     m_stub = psb::service::v1::PsbService::NewStub(channel);
@@ -75,6 +91,20 @@ psb::service::v1::ServiceCommandResponse GrpcClient::reconnectBoard(const std::s
     req.set_board_id(boardId);
     psb::service::v1::ServiceCommandResponse resp;
     auto status = m_stub->ReconnectBoard(&ctx, req, &resp);
+    if (!status.ok()) {
+        throw std::runtime_error(status.error_message());
+    }
+    return resp;
+}
+
+psb::service::v1::ServiceCommandResponse GrpcClient::setOperatingMode(const std::string& boardId,
+                                                                      psb::OpMode mode) {
+    grpc::ClientContext ctx;
+    psb::service::v1::SetOperatingModeRequest req;
+    req.set_board_id(boardId);
+    req.set_mode(toProto(mode));
+    psb::service::v1::ServiceCommandResponse resp;
+    auto status = m_stub->SetOperatingMode(&ctx, req, &resp);
     if (!status.ok()) {
         throw std::runtime_error(status.error_message());
     }

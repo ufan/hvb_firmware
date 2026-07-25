@@ -179,6 +179,52 @@ TEST_CASE("gRPC server - reconnect board reports failed precondition on connecti
     CHECK_THROWS(client.reconnectBoard("bench"));
 }
 
+TEST_CASE("gRPC server - set operating mode is denied by default", "[service_grpc]") {
+    auto running = startServer("psb_svc_grpc_mode_denied");
+    auto stub = makeStub(running->config.socketPath);
+
+    grpc::ClientContext ctx;
+    psb::service::v1::SetOperatingModeRequest request;
+    request.set_board_id("bench");
+    request.set_mode(psb::service::v1::OPERATING_MODE_NORMAL);
+    psb::service::v1::ServiceCommandResponse response;
+
+    const auto status = stub->SetOperatingMode(&ctx, request, &response);
+
+    CHECK_FALSE(status.ok());
+    CHECK(status.error_code() == grpc::StatusCode::PERMISSION_DENIED);
+    CHECK(status.error_message() == "mutating operations are disabled");
+}
+
+TEST_CASE("gRPC server - set operating mode rejects calibration", "[service_grpc]") {
+    psb::svc::ServiceAccessPolicy policy;
+    policy.allowLocalMutatingOperations = true;
+    auto running = startServer("psb_svc_grpc_mode_calibration", 500, policy);
+    auto stub = makeStub(running->config.socketPath);
+
+    grpc::ClientContext ctx;
+    psb::service::v1::SetOperatingModeRequest request;
+    request.set_board_id("bench");
+    request.set_mode(psb::service::v1::OPERATING_MODE_CALIBRATION);
+    psb::service::v1::ServiceCommandResponse response;
+
+    const auto status = stub->SetOperatingMode(&ctx, request, &response);
+
+    CHECK_FALSE(status.ok());
+    CHECK(status.error_code() == grpc::StatusCode::PERMISSION_DENIED);
+    CHECK(status.error_message() == "calibration is outside psb-svc");
+}
+
+TEST_CASE("gRPC server - set operating mode reports failed precondition while offline", "[service_grpc]") {
+    psb::svc::ServiceAccessPolicy policy;
+    policy.allowLocalMutatingOperations = true;
+    auto running = startServer("psb_svc_grpc_mode_offline", 500, policy);
+
+    psb::svc::GrpcClient client(running->config.socketPath);
+
+    CHECK_THROWS(client.setOperatingMode("bench", psb::OpMode::Normal));
+}
+
 TEST_CASE("gRPC server - event stream replays retained events", "[service_grpc]") {
     auto running = startServer("psb_svc_grpc_event_replay");
     auto stub = makeStub(running->config.socketPath);

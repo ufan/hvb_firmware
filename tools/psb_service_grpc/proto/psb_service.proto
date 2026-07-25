@@ -12,6 +12,7 @@ service PsbService {
   rpc ConnectBoard(ConnectBoardRequest) returns (ServiceCommandResponse);
   rpc ReconnectBoard(ReconnectBoardRequest) returns (ServiceCommandResponse);
   rpc DisconnectBoard(DisconnectBoardRequest) returns (ServiceCommandResponse);
+  rpc SetOperatingMode(SetOperatingModeRequest) returns (ServiceCommandResponse);
 }
 
 message HealthRequest {}
@@ -23,6 +24,18 @@ message SubscribeEventsRequest { uint64 after_sequence = 1; }
 message ConnectBoardRequest { string board_id = 1; }
 message ReconnectBoardRequest { string board_id = 1; }
 message DisconnectBoardRequest { string board_id = 1; }
+
+enum OperatingMode {
+  OPERATING_MODE_UNSPECIFIED = 0;
+  OPERATING_MODE_NORMAL = 1;
+  OPERATING_MODE_AUTOMATIC = 2;
+  OPERATING_MODE_CALIBRATION = 3;
+}
+
+message SetOperatingModeRequest {
+  string board_id = 1;
+  OperatingMode mode = 2;
+}
 
 enum ServiceCommandStatus {
   SERVICE_COMMAND_STATUS_UNSPECIFIED = 0;

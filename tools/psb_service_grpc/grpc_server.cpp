@@ -16,6 +16,21 @@ namespace psb::svc {
 
 namespace {
 
+psb::OpMode fromProto(psb::service::v1::OperatingMode mode) {
+    switch (mode) {
+    case psb::service::v1::OPERATING_MODE_NORMAL:
+        return psb::OpMode::Normal;
+    case psb::service::v1::OPERATING_MODE_AUTOMATIC:
+        return psb::OpMode::Automatic;
+    case psb::service::v1::OPERATING_MODE_CALIBRATION:
+        return psb::OpMode::Calibration;
+    case psb::service::v1::OPERATING_MODE_UNSPECIFIED:
+        return psb::OpMode::Normal;
+    default:
+        return psb::OpMode::Normal;
+    }
+}
+
 class PsbServiceImpl final : public psb::service::v1::PsbService::Service {
 public:
     PsbServiceImpl(ServiceRuntime& runtime, ServiceAccessPolicy policy)
@@ -162,6 +177,31 @@ public:
                                                      {ServiceClientLocation::Local,
                                                       ServiceOperationKind::MutatingCommand},
                                                      request->board_id());
+        switch (result.status) {
+        case ServiceCommandStatus::Completed:
+            response->set_status(psb::service::v1::SERVICE_COMMAND_STATUS_COMPLETED);
+            response->set_accepted(result.accepted);
+            response->set_completed(result.completed);
+            response->set_message(result.message);
+            return grpc::Status::OK;
+        case ServiceCommandStatus::Rejected:
+            return grpc::Status(grpc::StatusCode::PERMISSION_DENIED, result.message);
+        case ServiceCommandStatus::NotFound:
+            return grpc::Status(grpc::StatusCode::NOT_FOUND, result.message);
+        case ServiceCommandStatus::Failed:
+            return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION, result.message);
+        }
+        return grpc::Status(grpc::StatusCode::UNKNOWN, "unknown command status");
+    }
+
+    grpc::Status SetOperatingMode(grpc::ServerContext*,
+                                  const psb::service::v1::SetOperatingModeRequest* request,
+                                  psb::service::v1::ServiceCommandResponse* response) override {
+        const auto result = m_runtime.setOperatingMode(m_policy,
+                                                       {ServiceClientLocation::Local,
+                                                        ServiceOperationKind::MutatingCommand},
+                                                       request->board_id(),
+                                                       fromProto(request->mode()));
         switch (result.status) {
         case ServiceCommandStatus::Completed:
             response->set_status(psb::service::v1::SERVICE_COMMAND_STATUS_COMPLETED);

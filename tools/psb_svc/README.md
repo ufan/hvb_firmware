@@ -16,7 +16,8 @@ logic.
 
 Mutating operations are disabled by default. To allow local Unix-socket
 operator commands such as `psbctl connect <board>`,
-`psbctl reconnect <board>`, and `psbctl disconnect <board>`, set:
+`psbctl reconnect <board>`, `psbctl disconnect <board>`, and
+`psbctl mode <board> <normal|automatic>`, set:
 
     allow_local_mutating_operations = true
 
