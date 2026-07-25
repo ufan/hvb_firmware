@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.20)
+cmake_minimum_required(VERSION 3.21)
 project(psb_tools LANGUAGES CXX)
 
 option(BUILD_GUI "Build Qt Quick GUIs (requires Qt 6.x)" OFF)
