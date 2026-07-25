@@ -63,27 +63,27 @@ core before adding operational writes.
 - Test: `tools/psb_service_core/tests/*`
 - Test: new `tools/psb_service_grpc/tests/*`
 
-- [ ] **Task A: Service-core API version metadata**
+- [x] **Task A: Service-core API version metadata**
   - Add source-level service-core API version constants or metadata.
   - Expose them without depending on gRPC/protobuf.
   - Add tests that assert the expected version string/major/minor values.
 
-- [ ] **Task B: Adapter-facing service-core boundary tests**
+- [x] **Task B: Adapter-facing service-core boundary tests**
   - Add tests that exercise read-only service-core APIs without transport code.
   - Confirm snapshots and event replay can be consumed by an adapter facade.
   - Confirm no calibration operations are exposed by service-core APIs.
 
-- [ ] **Task C: gRPC adapter integration tests**
+- [x] **Task C: gRPC adapter integration tests**
   - Start the Unix-socket server in a test process/thread.
   - Verify `Health`, `GetTopology`, `GetSnapshot`, unknown board/group errors,
     and `SubscribeEvents` replay/out-of-range behavior.
 
-- [ ] **Task D: Mock board runtime tests**
+- [x] **Task D: Mock board runtime tests**
   - Introduce a fake or virtual board/session seam for service-core tests.
   - Verify online connect, polling cache refresh, poll failure, and
     stale/offline transition without real hardware.
 
-- [ ] **Task E: Write-policy design before Milestone 2**
+- [x] **Task E: Write-policy design before Milestone 2**
   - Define the service-core authorization/policy context used by all future
     mutating APIs.
   - Keep adapter identity mapping transport-specific, but make the final allow

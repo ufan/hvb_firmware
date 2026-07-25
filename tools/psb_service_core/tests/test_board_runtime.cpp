@@ -1,0 +1,139 @@
+#include "board_runtime.h"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <memory>
+#include <string>
+
+namespace {
+
+class FakeBoardRuntimeIo : public psb::svc::BoardRuntimeIo {
+public:
+    bool connect(const psb::svc::TopologyBoardSnapshot& topology,
+                 int,
+                 psb::svc::BoardSnapshot& snapshot,
+                 std::string& error) override {
+        if (!connectOk) {
+            error = connectError;
+            return false;
+        }
+
+        snapshot.systemInfo.supportedChannels = static_cast<int>(channelCount);
+        snapshot.systemInfo.protoMajor = 3;
+        snapshot.systemInfo.protoMinor = 3;
+        snapshot.systemConfig.slaveAddr = snapshot.slaveId;
+        snapshot.channels.clear();
+        for (int ch = 0; ch < snapshot.systemInfo.supportedChannels; ++ch) {
+            psb::svc::ChannelSnapshot channel;
+            channel.boardId = topology.boardId;
+            channel.channelIndex = ch;
+            channel.name = topology.channelName(ch);
+            channel.online = true;
+            channel.live.voltageRaw = static_cast<int16_t>(100 + ch);
+            channel.live.currentRaw = static_cast<int16_t>(200 + ch);
+            channel.capabilityFlags = 0x55;
+            channel.live.chCapFlags = channel.capabilityFlags;
+            snapshot.channels.push_back(channel);
+        }
+        return true;
+    }
+
+    bool poll(psb::svc::BoardSnapshot& snapshot, std::string& error) override {
+        ++pollCalls;
+        if (!pollOk) {
+            error = pollError;
+            return false;
+        }
+
+        for (auto& channel : snapshot.channels) {
+            channel.live.voltageRaw = pollVoltage;
+            channel.online = true;
+        }
+        return true;
+    }
+
+    void disconnect() override {
+        disconnected = true;
+    }
+
+    bool connectOk = true;
+    bool pollOk = true;
+    bool disconnected = false;
+    size_t channelCount = 2;
+    int pollCalls = 0;
+    int16_t pollVoltage = 321;
+    std::string connectError = "connect failed";
+    std::string pollError = "poll failed";
+};
+
+psb::svc::TopologyBoardSnapshot testTopology() {
+    psb::svc::TopologyBoardSnapshot topology;
+    topology.boardId = "bench";
+    topology.port = "/dev/test";
+    topology.baudRate = 115200;
+    topology.slaveId = 3;
+    topology.channelNames = {"bias", "anode"};
+    return topology;
+}
+
+} // namespace
+
+TEST_CASE("BoardRuntime - fake IO connect populates online snapshot", "[board_runtime]") {
+    auto io = std::make_unique<FakeBoardRuntimeIo>();
+    auto* fake = io.get();
+    psb::svc::BoardRuntime runtime(testTopology(), std::move(io));
+
+    REQUIRE(runtime.connect(100));
+
+    const auto snapshot = runtime.snapshot();
+    CHECK(snapshot.state == psb::svc::BoardConnectionState::Online);
+    CHECK(snapshot.lastError.empty());
+    REQUIRE(snapshot.channels.size() == fake->channelCount);
+    CHECK(snapshot.channels[0].name == "bias");
+    CHECK(snapshot.channels[1].name == "anode");
+    CHECK(snapshot.channels[0].online);
+}
+
+TEST_CASE("BoardRuntime - fake IO poll refreshes cached channel values", "[board_runtime]") {
+    auto io = std::make_unique<FakeBoardRuntimeIo>();
+    auto* fake = io.get();
+    psb::svc::BoardRuntime runtime(testTopology(), std::move(io));
+    REQUIRE(runtime.connect(100));
+
+    fake->pollVoltage = 777;
+    runtime.pollOnce();
+
+    const auto snapshot = runtime.snapshot();
+    CHECK(fake->pollCalls == 1);
+    REQUIRE(snapshot.channels.size() == 2);
+    CHECK(snapshot.channels[0].live.voltageRaw == 777);
+    CHECK(snapshot.channels[1].live.voltageRaw == 777);
+    CHECK(snapshot.state == psb::svc::BoardConnectionState::Online);
+}
+
+TEST_CASE("BoardRuntime - fake IO poll failure marks board offline", "[board_runtime]") {
+    auto io = std::make_unique<FakeBoardRuntimeIo>();
+    auto* fake = io.get();
+    psb::svc::BoardRuntime runtime(testTopology(), std::move(io));
+    REQUIRE(runtime.connect(100));
+
+    fake->pollOk = false;
+    fake->pollError = "timeout";
+    runtime.pollOnce();
+
+    const auto snapshot = runtime.snapshot();
+    CHECK(snapshot.state == psb::svc::BoardConnectionState::Offline);
+    CHECK(snapshot.lastError == "timeout");
+}
+
+TEST_CASE("BoardRuntime - stop disconnects fake IO and marks offline", "[board_runtime]") {
+    auto io = std::make_unique<FakeBoardRuntimeIo>();
+    auto* fake = io.get();
+    psb::svc::BoardRuntime runtime(testTopology(), std::move(io));
+    REQUIRE(runtime.connect(100));
+
+    runtime.stop();
+
+    CHECK(fake->disconnected);
+    CHECK(runtime.snapshot().state == psb::svc::BoardConnectionState::Offline);
+}

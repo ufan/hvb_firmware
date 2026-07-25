@@ -1,4 +1,5 @@
 add_executable(psb_service_core_tests
+    test_board_runtime.cpp
     test_service_api.cpp
     test_service_config.cpp
     test_service_core_boundary.cpp

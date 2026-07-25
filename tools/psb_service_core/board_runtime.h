@@ -19,11 +19,24 @@ namespace psb::svc {
 
 using BoardEventSink = std::function<void(ServiceEventKind, const std::string&, const std::string&)>;
 
+class BoardRuntimeIo {
+public:
+    virtual ~BoardRuntimeIo() = default;
+
+    virtual bool connect(const TopologyBoardSnapshot& topology,
+                         int timeoutMs,
+                         BoardSnapshot& snapshot,
+                         std::string& error) = 0;
+    virtual bool poll(BoardSnapshot& snapshot, std::string& error) = 0;
+    virtual void disconnect() = 0;
+};
+
 class BoardRuntime {
 public:
     BoardRuntime(TopologyBoardSnapshot topology,
                  std::shared_ptr<psb::PsbSerialBus> bus,
                  std::shared_ptr<std::mutex> busMutex);
+    BoardRuntime(TopologyBoardSnapshot topology, std::unique_ptr<BoardRuntimeIo> io);
     ~BoardRuntime();
 
     std::string boardId() const;
@@ -38,11 +51,9 @@ public:
 
 private:
     TopologyBoardSnapshot m_topology;
-    std::shared_ptr<psb::PsbSerialBus> m_bus;
-    std::shared_ptr<std::mutex> m_busMutex;
+    std::unique_ptr<BoardRuntimeIo> m_io;
     mutable std::mutex m_mutex;
     BoardSnapshot m_snapshot;
-    std::unique_ptr<psb::PsbBoardSession> m_session;
     std::thread m_pollThread;
     std::atomic<bool> m_polling{false};
     BoardEventSink m_eventSink;
