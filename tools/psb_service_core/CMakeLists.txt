@@ -1,4 +1,5 @@
 add_library(psb_service_core STATIC
+    service_api.cpp
     service_config.cpp
     service_event.cpp
     service_snapshot.cpp
