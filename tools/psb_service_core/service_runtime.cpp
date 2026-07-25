@@ -329,6 +329,30 @@ ServiceCommandResult ServiceRuntime::sendChannelFaultCommand(const ServiceAccess
     return {ServiceCommandStatus::Completed, true, true, message};
 }
 
+ServiceCommandResult ServiceRuntime::sendParamAction(const ServiceAccessPolicy& policy,
+                                                     ServiceRequestContext request,
+                                                     const std::string& boardId,
+                                                     std::optional<int> channelIndex,
+                                                     psb::ParamAction action) {
+    BoardRuntime* target = nullptr;
+    const auto found = findAuthorizedBoard(policy, request, boardId, target);
+    if (!found.accepted || !target) {
+        return found;
+    }
+
+    m_events.append(ServiceEventKind::CommandAccepted, boardId, "send param action accepted");
+    std::string error;
+    if (!target->sendParamAction(channelIndex, action, error)) {
+        const auto message = error.empty() ? "send param action failed" : error;
+        m_events.append(ServiceEventKind::CommandFinished, boardId, message);
+        return {ServiceCommandStatus::Failed, true, false, message};
+    }
+
+    const std::string message = std::string("param action sent: ") + psb::paramActionName(action);
+    m_events.append(ServiceEventKind::CommandFinished, boardId, message);
+    return {ServiceCommandStatus::Completed, true, true, message};
+}
+
 ServiceSnapshot ServiceRuntime::snapshot() const {
     std::lock_guard<std::mutex> lock(m_mutex);
 

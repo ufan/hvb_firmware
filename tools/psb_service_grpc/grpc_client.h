@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 
 namespace psb::svc {
@@ -31,6 +32,9 @@ public:
         const std::string& boardId,
         int channelIndex,
         psb::ChannelFaultCommand command);
+    psb::service::v1::ServiceCommandResponse sendParamAction(const std::string& boardId,
+                                                             std::optional<int> channelIndex,
+                                                             psb::ParamAction action);
     int watch(uint64_t afterSequence);
 
 private:

@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <iostream>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 #include <string>
 
@@ -43,6 +44,20 @@ psb::ChannelFaultCommand parseFaultCommand(const std::string& text) {
         return psb::ChannelFaultCommand::ClearFaultHistory;
     }
     throw std::runtime_error("fault command must be active or history");
+}
+
+psb::ParamAction parseParamAction(const std::string& text) {
+    if (text == "save" || text == "SAVE" || text == "Save") {
+        return psb::ParamAction::Save;
+    }
+    if (text == "load" || text == "LOAD" || text == "Load") {
+        return psb::ParamAction::Load;
+    }
+    if (text == "factory-reset" || text == "FACTORY-RESET" ||
+        text == "Factory-Reset" || text == "factory" || text == "Factory") {
+        return psb::ParamAction::FactoryReset;
+    }
+    throw std::runtime_error("param action must be save, load, or factory-reset");
 }
 
 } // namespace
@@ -94,6 +109,13 @@ int main(int argc, char** argv) {
     fault->add_option("board", faultBoardId, "Board nickname")->required();
     fault->add_option("channel", faultChannel, "Firmware channel index")->required();
     fault->add_option("command", faultCommand, "active|history")->required();
+    auto* config = app.add_subcommand("config", "Send config save/load/factory-reset through psb-svc");
+    std::string configBoardId;
+    std::string configAction;
+    int configChannel = -1;
+    config->add_option("board", configBoardId, "Board nickname")->required();
+    config->add_option("action", configAction, "save|load|factory-reset")->required();
+    config->add_option("--channel", configChannel, "Firmware channel index; omitted for system config");
     watch->add_option("--after", after, "Replay events after sequence");
     app.require_subcommand(1);
 
@@ -172,6 +194,20 @@ int main(int argc, char** argv) {
             auto result = client.sendChannelFaultCommand(faultBoardId,
                                                         faultChannel,
                                                         parseFaultCommand(faultCommand));
+            std::cout << result.message() << "\n";
+            return result.completed() ? 0 : 1;
+        }
+        if (*config) {
+            std::optional<int> channelIndex;
+            if (configChannel < -1) {
+                throw std::runtime_error("channel must be non-negative");
+            }
+            if (configChannel >= 0) {
+                channelIndex = configChannel;
+            }
+            auto result = client.sendParamAction(configBoardId,
+                                                channelIndex,
+                                                parseParamAction(configAction));
             std::cout << result.message() << "\n";
             return result.completed() ? 0 : 1;
         }

@@ -371,6 +371,74 @@ TEST_CASE("gRPC server - channel fault command reports failed precondition while
                                                psb::ChannelFaultCommand::ClearActiveFaultBlock));
 }
 
+TEST_CASE("gRPC server - param action is denied by default", "[service_grpc]") {
+    auto running = startServer("psb_svc_grpc_param_denied");
+    auto stub = makeStub(running->config.socketPath);
+
+    grpc::ClientContext ctx;
+    psb::service::v1::SendParamActionRequest request;
+    request.set_board_id("bench");
+    request.set_scope(psb::service::v1::PARAM_SCOPE_SYSTEM);
+    request.set_action(psb::service::v1::PARAM_ACTION_SAVE);
+    psb::service::v1::ServiceCommandResponse response;
+
+    const auto status = stub->SendParamAction(&ctx, request, &response);
+
+    CHECK_FALSE(status.ok());
+    CHECK(status.error_code() == grpc::StatusCode::PERMISSION_DENIED);
+    CHECK(status.error_message() == "mutating operations are disabled");
+}
+
+TEST_CASE("gRPC server - param action rejects software reset", "[service_grpc]") {
+    psb::svc::ServiceAccessPolicy policy;
+    policy.allowLocalMutatingOperations = true;
+    auto running = startServer("psb_svc_grpc_param_invalid_action", 500, policy);
+    auto stub = makeStub(running->config.socketPath);
+
+    grpc::ClientContext ctx;
+    psb::service::v1::SendParamActionRequest request;
+    request.set_board_id("bench");
+    request.set_scope(psb::service::v1::PARAM_SCOPE_SYSTEM);
+    request.set_action(psb::service::v1::PARAM_ACTION_SOFTWARE_RESET);
+    psb::service::v1::ServiceCommandResponse response;
+
+    const auto status = stub->SendParamAction(&ctx, request, &response);
+
+    CHECK_FALSE(status.ok());
+    CHECK(status.error_code() == grpc::StatusCode::INVALID_ARGUMENT);
+    CHECK(status.error_message() == "param action must be save, load, or factory-reset");
+}
+
+TEST_CASE("gRPC server - param action rejects unspecified scope", "[service_grpc]") {
+    psb::svc::ServiceAccessPolicy policy;
+    policy.allowLocalMutatingOperations = true;
+    auto running = startServer("psb_svc_grpc_param_invalid_scope", 500, policy);
+    auto stub = makeStub(running->config.socketPath);
+
+    grpc::ClientContext ctx;
+    psb::service::v1::SendParamActionRequest request;
+    request.set_board_id("bench");
+    request.set_scope(psb::service::v1::PARAM_SCOPE_UNSPECIFIED);
+    request.set_action(psb::service::v1::PARAM_ACTION_SAVE);
+    psb::service::v1::ServiceCommandResponse response;
+
+    const auto status = stub->SendParamAction(&ctx, request, &response);
+
+    CHECK_FALSE(status.ok());
+    CHECK(status.error_code() == grpc::StatusCode::INVALID_ARGUMENT);
+    CHECK(status.error_message() == "param scope must be system or channel");
+}
+
+TEST_CASE("gRPC server - param action reports failed precondition while offline", "[service_grpc]") {
+    psb::svc::ServiceAccessPolicy policy;
+    policy.allowLocalMutatingOperations = true;
+    auto running = startServer("psb_svc_grpc_param_offline", 500, policy);
+
+    psb::svc::GrpcClient client(running->config.socketPath);
+
+    CHECK_THROWS(client.sendParamAction("bench", std::nullopt, psb::ParamAction::Save));
+}
+
 TEST_CASE("gRPC server - event stream replays retained events", "[service_grpc]") {
     auto running = startServer("psb_svc_grpc_event_replay");
     auto stub = makeStub(running->config.socketPath);

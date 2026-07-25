@@ -11,6 +11,12 @@ namespace psb::svc {
 
 namespace {
 
+bool isNormalParamAction(psb::ParamAction action) {
+    return action == psb::ParamAction::Save ||
+           action == psb::ParamAction::Load ||
+           action == psb::ParamAction::FactoryReset;
+}
+
 class ModbusBoardRuntimeIo final : public BoardRuntimeIo {
 public:
     ModbusBoardRuntimeIo(std::shared_ptr<psb::PsbSerialBus> bus, std::shared_ptr<std::mutex> busMutex)
@@ -124,6 +130,19 @@ public:
         }
         if (!m_session->sendChannelFaultCommand(channelIndex, command)) {
             error = m_session->lastError().empty() ? "send fault command failed" : m_session->lastError();
+            return false;
+        }
+        return true;
+    }
+
+    bool sendParamAction(int channelScope, psb::ParamAction action, std::string& error) override {
+        std::lock_guard<std::mutex> busLock(*m_busMutex);
+        if (!m_session) {
+            error = "not connected";
+            return false;
+        }
+        if (!m_session->sendParamAction(channelScope, action)) {
+            error = m_session->lastError().empty() ? "send param action failed" : m_session->lastError();
             return false;
         }
         return true;
@@ -382,6 +401,43 @@ bool BoardRuntime::sendChannelFaultCommand(int channelIndex,
 
     std::lock_guard<std::mutex> lock(m_mutex);
     m_snapshot.channels[static_cast<size_t>(channelIndex)].updatedAt = std::chrono::system_clock::now();
+    m_snapshot.updatedAt = std::chrono::system_clock::now();
+    return true;
+}
+
+bool BoardRuntime::sendParamAction(std::optional<int> channelIndex,
+                                   psb::ParamAction action,
+                                   std::string& error) {
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (m_snapshot.state != BoardConnectionState::Online) {
+            error = "board offline";
+            return false;
+        }
+        if (channelIndex.has_value() &&
+            (*channelIndex < 0 || *channelIndex >= static_cast<int>(m_snapshot.channels.size()))) {
+            error = "channel not found";
+            return false;
+        }
+    }
+
+    if (!isNormalParamAction(action)) {
+        error = "param action must be save, load, or factory-reset";
+        return false;
+    }
+
+    const int channelScope = channelIndex.has_value() ? *channelIndex : -1;
+    if (!m_io->sendParamAction(channelScope, action, error)) {
+        if (error.empty()) {
+            error = "send param action failed";
+        }
+        return false;
+    }
+
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (channelIndex.has_value()) {
+        m_snapshot.channels[static_cast<size_t>(*channelIndex)].updatedAt = std::chrono::system_clock::now();
+    }
     m_snapshot.updatedAt = std::chrono::system_clock::now();
     return true;
 }

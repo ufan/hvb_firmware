@@ -97,6 +97,17 @@ public:
         return true;
     }
 
+    bool sendParamAction(int channelScope, psb::ParamAction action, std::string& error) override {
+        ++sendParamActionCalls;
+        if (!sendParamActionOk) {
+            error = sendParamActionError;
+            return false;
+        }
+        lastParamActionScope = channelScope;
+        lastParamAction = action;
+        return true;
+    }
+
     void disconnect() override {
         disconnected = true;
     }
@@ -107,6 +118,7 @@ public:
     bool writeTargetVoltageOk = true;
     bool sendOutputActionOk = true;
     bool sendFaultCommandOk = true;
+    bool sendParamActionOk = true;
     bool disconnected = false;
     size_t channelCount = 2;
     int pollCalls = 0;
@@ -114,20 +126,24 @@ public:
     int writeTargetVoltageCalls = 0;
     int sendOutputActionCalls = 0;
     int sendFaultCommandCalls = 0;
+    int sendParamActionCalls = 0;
     int lastTargetChannel = -1;
     int lastOutputActionChannel = -1;
     int lastFaultCommandChannel = -1;
+    int lastParamActionScope = -99;
     int16_t pollVoltage = 321;
     int16_t lastTargetVoltageRaw = 0;
     psb::OpMode lastMode = psb::OpMode::Normal;
     psb::OutputAction lastOutputAction = psb::OutputAction::None;
     psb::ChannelFaultCommand lastFaultCommand = psb::ChannelFaultCommand::None;
+    psb::ParamAction lastParamAction = psb::ParamAction::None;
     std::string connectError = "connect failed";
     std::string pollError = "poll failed";
     std::string writeOperatingModeError = "write mode failed";
     std::string writeTargetVoltageError = "write target failed";
     std::string sendOutputActionError = "send action failed";
     std::string sendFaultCommandError = "send fault command failed";
+    std::string sendParamActionError = "send param action failed";
 };
 
 psb::svc::TopologyBoardSnapshot testTopology() {
@@ -371,4 +387,72 @@ TEST_CASE("BoardRuntime - send channel fault command failure is reported", "[boa
     CHECK_FALSE(runtime.sendChannelFaultCommand(0, psb::ChannelFaultCommand::ClearFaultHistory, error));
 
     CHECK(error == "fault command denied");
+}
+
+TEST_CASE("BoardRuntime - send system param action writes IO", "[board_runtime]") {
+    auto io = std::make_unique<FakeBoardRuntimeIo>();
+    auto* fake = io.get();
+    psb::svc::BoardRuntime runtime(testTopology(), std::move(io));
+    REQUIRE(runtime.connect(100));
+
+    std::string error;
+    REQUIRE(runtime.sendParamAction(std::nullopt, psb::ParamAction::Save, error));
+
+    CHECK(fake->sendParamActionCalls == 1);
+    CHECK(fake->lastParamActionScope == -1);
+    CHECK(fake->lastParamAction == psb::ParamAction::Save);
+}
+
+TEST_CASE("BoardRuntime - send channel param action writes IO", "[board_runtime]") {
+    auto io = std::make_unique<FakeBoardRuntimeIo>();
+    auto* fake = io.get();
+    psb::svc::BoardRuntime runtime(testTopology(), std::move(io));
+    REQUIRE(runtime.connect(100));
+
+    std::string error;
+    REQUIRE(runtime.sendParamAction(1, psb::ParamAction::Load, error));
+
+    CHECK(fake->sendParamActionCalls == 1);
+    CHECK(fake->lastParamActionScope == 1);
+    CHECK(fake->lastParamAction == psb::ParamAction::Load);
+}
+
+TEST_CASE("BoardRuntime - send channel param action rejects invalid channel", "[board_runtime]") {
+    auto io = std::make_unique<FakeBoardRuntimeIo>();
+    auto* fake = io.get();
+    psb::svc::BoardRuntime runtime(testTopology(), std::move(io));
+    REQUIRE(runtime.connect(100));
+
+    std::string error;
+    CHECK_FALSE(runtime.sendParamAction(2, psb::ParamAction::Save, error));
+
+    CHECK(error == "channel not found");
+    CHECK(fake->sendParamActionCalls == 0);
+}
+
+TEST_CASE("BoardRuntime - send param action rejects software reset", "[board_runtime]") {
+    auto io = std::make_unique<FakeBoardRuntimeIo>();
+    auto* fake = io.get();
+    psb::svc::BoardRuntime runtime(testTopology(), std::move(io));
+    REQUIRE(runtime.connect(100));
+
+    std::string error;
+    CHECK_FALSE(runtime.sendParamAction(std::nullopt, psb::ParamAction::SoftwareReset, error));
+
+    CHECK(error == "param action must be save, load, or factory-reset");
+    CHECK(fake->sendParamActionCalls == 0);
+}
+
+TEST_CASE("BoardRuntime - send param action failure is reported", "[board_runtime]") {
+    auto io = std::make_unique<FakeBoardRuntimeIo>();
+    auto* fake = io.get();
+    fake->sendParamActionOk = false;
+    fake->sendParamActionError = "param action denied";
+    psb::svc::BoardRuntime runtime(testTopology(), std::move(io));
+    REQUIRE(runtime.connect(100));
+
+    std::string error;
+    CHECK_FALSE(runtime.sendParamAction(std::nullopt, psb::ParamAction::FactoryReset, error));
+
+    CHECK(error == "param action denied");
 }

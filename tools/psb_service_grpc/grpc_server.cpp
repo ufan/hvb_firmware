@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <thread>
 #include <utility>
 
@@ -59,6 +60,23 @@ psb::ChannelFaultCommand fromProto(psb::service::v1::ChannelFaultCommand command
         return psb::ChannelFaultCommand::None;
     default:
         return psb::ChannelFaultCommand::None;
+    }
+}
+
+psb::ParamAction fromProto(psb::service::v1::ParamAction action) {
+    switch (action) {
+    case psb::service::v1::PARAM_ACTION_SAVE:
+        return psb::ParamAction::Save;
+    case psb::service::v1::PARAM_ACTION_LOAD:
+        return psb::ParamAction::Load;
+    case psb::service::v1::PARAM_ACTION_FACTORY_RESET:
+        return psb::ParamAction::FactoryReset;
+    case psb::service::v1::PARAM_ACTION_SOFTWARE_RESET:
+        return psb::ParamAction::SoftwareReset;
+    case psb::service::v1::PARAM_ACTION_UNSPECIFIED:
+        return psb::ParamAction::None;
+    default:
+        return psb::ParamAction::None;
     }
 }
 
@@ -263,6 +281,34 @@ public:
                                                               request->board_id(),
                                                               request->channel_index(),
                                                               command);
+        return writeCommandResponse(result, response);
+    }
+
+    grpc::Status SendParamAction(grpc::ServerContext*,
+                                 const psb::service::v1::SendParamActionRequest* request,
+                                 psb::service::v1::ServiceCommandResponse* response) override {
+        const auto action = fromProto(request->action());
+        if (action != psb::ParamAction::Save &&
+            action != psb::ParamAction::Load &&
+            action != psb::ParamAction::FactoryReset) {
+            return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
+                                "param action must be save, load, or factory-reset");
+        }
+
+        std::optional<int> channelIndex;
+        if (request->scope() == psb::service::v1::PARAM_SCOPE_CHANNEL) {
+            channelIndex = request->channel_index();
+        } else if (request->scope() != psb::service::v1::PARAM_SCOPE_SYSTEM) {
+            return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
+                                "param scope must be system or channel");
+        }
+
+        const auto result = m_runtime.sendParamAction(m_policy,
+                                                      {ServiceClientLocation::Local,
+                                                       ServiceOperationKind::MutatingCommand},
+                                                      request->board_id(),
+                                                      channelIndex,
+                                                      action);
         return writeCommandResponse(result, response);
     }
 

@@ -50,6 +50,11 @@ public:
                                                  const std::string& boardId,
                                                  int channelIndex,
                                                  psb::ChannelFaultCommand command);
+    ServiceCommandResult sendParamAction(const ServiceAccessPolicy& policy,
+                                         ServiceRequestContext request,
+                                         const std::string& boardId,
+                                         std::optional<int> channelIndex,
+                                         psb::ParamAction action);
     ServiceSnapshot snapshot() const;
     EventRing& events();
     const EventRing& events() const;

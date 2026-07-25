@@ -49,6 +49,22 @@ psb::service::v1::ChannelFaultCommand toProto(psb::ChannelFaultCommand command) 
     return psb::service::v1::CHANNEL_FAULT_COMMAND_UNSPECIFIED;
 }
 
+psb::service::v1::ParamAction toProto(psb::ParamAction action) {
+    switch (action) {
+    case psb::ParamAction::None:
+        return psb::service::v1::PARAM_ACTION_UNSPECIFIED;
+    case psb::ParamAction::Save:
+        return psb::service::v1::PARAM_ACTION_SAVE;
+    case psb::ParamAction::Load:
+        return psb::service::v1::PARAM_ACTION_LOAD;
+    case psb::ParamAction::FactoryReset:
+        return psb::service::v1::PARAM_ACTION_FACTORY_RESET;
+    case psb::ParamAction::SoftwareReset:
+        return psb::service::v1::PARAM_ACTION_SOFTWARE_RESET;
+    }
+    return psb::service::v1::PARAM_ACTION_UNSPECIFIED;
+}
+
 } // namespace
 
 GrpcClient::GrpcClient(const std::string& socketPath) {
@@ -182,6 +198,27 @@ psb::service::v1::ServiceCommandResponse GrpcClient::sendChannelFaultCommand(
     req.set_command(toProto(command));
     psb::service::v1::ServiceCommandResponse resp;
     auto status = m_stub->SendChannelFaultCommand(&ctx, req, &resp);
+    if (!status.ok()) {
+        throw std::runtime_error(status.error_message());
+    }
+    return resp;
+}
+
+psb::service::v1::ServiceCommandResponse GrpcClient::sendParamAction(const std::string& boardId,
+                                                                     std::optional<int> channelIndex,
+                                                                     psb::ParamAction action) {
+    grpc::ClientContext ctx;
+    psb::service::v1::SendParamActionRequest req;
+    req.set_board_id(boardId);
+    req.set_action(toProto(action));
+    if (channelIndex.has_value()) {
+        req.set_scope(psb::service::v1::PARAM_SCOPE_CHANNEL);
+        req.set_channel_index(*channelIndex);
+    } else {
+        req.set_scope(psb::service::v1::PARAM_SCOPE_SYSTEM);
+    }
+    psb::service::v1::ServiceCommandResponse resp;
+    auto status = m_stub->SendParamAction(&ctx, req, &resp);
     if (!status.ok()) {
         throw std::runtime_error(status.error_message());
     }

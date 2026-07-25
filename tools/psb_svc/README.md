@@ -20,7 +20,8 @@ operator commands such as `psbctl connect <board>`,
 `psbctl mode <board> <normal|automatic>`, and
 `psbctl target <board> <channel> <raw>`, and
 `psbctl output <board> <channel> <enable|disable|kill>`, and
-`psbctl fault <board> <channel> <active|history>`, set:
+`psbctl fault <board> <channel> <active|history>`, and
+`psbctl config <board> <save|load|factory-reset> [--channel <index>]`, set:
 
     allow_local_mutating_operations = true
 

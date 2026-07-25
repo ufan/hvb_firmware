@@ -344,3 +344,49 @@ TEST_CASE("ServiceRuntime command - channel fault command fails while board is o
     CHECK_FALSE(result.completed);
     CHECK(result.message == "board offline");
 }
+
+TEST_CASE("ServiceRuntime command - param action requires write policy grant", "[service_command]") {
+    auto runtime = makeCommandRuntime();
+    const psb::svc::ServiceAccessPolicy deniedPolicy;
+
+    const auto result = runtime->sendParamAction(deniedPolicy,
+                                                localRequest(),
+                                                "bench",
+                                                std::nullopt,
+                                                psb::ParamAction::Save);
+
+    CHECK(result.status == psb::svc::ServiceCommandStatus::Rejected);
+    CHECK_FALSE(result.accepted);
+    CHECK_FALSE(result.completed);
+    CHECK(result.message == "mutating operations are disabled");
+}
+
+TEST_CASE("ServiceRuntime command - param action reports unknown board", "[service_command]") {
+    auto runtime = makeCommandRuntime();
+
+    const auto result = runtime->sendParamAction(allowLocalWrites(),
+                                                localRequest(),
+                                                "missing",
+                                                std::nullopt,
+                                                psb::ParamAction::Save);
+
+    CHECK(result.status == psb::svc::ServiceCommandStatus::NotFound);
+    CHECK_FALSE(result.accepted);
+    CHECK_FALSE(result.completed);
+    CHECK(result.message == "board not found");
+}
+
+TEST_CASE("ServiceRuntime command - param action fails while board is offline", "[service_command]") {
+    auto runtime = makeCommandRuntime();
+
+    const auto result = runtime->sendParamAction(allowLocalWrites(),
+                                                localRequest(),
+                                                "bench",
+                                                0,
+                                                psb::ParamAction::FactoryReset);
+
+    CHECK(result.status == psb::svc::ServiceCommandStatus::Failed);
+    CHECK(result.accepted);
+    CHECK_FALSE(result.completed);
+    CHECK(result.message == "board offline");
+}

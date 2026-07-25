@@ -157,6 +157,7 @@ Milestone 2 commands:
 - `psbctl target <board> <channel> <raw>`
 - `psbctl output <board> <channel> <enable|disable|kill>`
 - `psbctl fault <board> <channel> <active|history>`
+- `psbctl config <board> <save|load|factory-reset> [--channel <index>]`
 
 `psbctl` talks only to `psb-svc`; it does not open serial ports.
 
@@ -294,7 +295,7 @@ Milestone 2 operational write RPCs:
 - set channel target (implemented as an opt-in local Unix-socket command)
 - send output action (implemented as an opt-in local Unix-socket command)
 - clear faults (implemented as an opt-in local Unix-socket command)
-- save/load/factory-reset normal system/channel config
+- save/load/factory-reset normal system/channel config (implemented as an opt-in local Unix-socket command)
 
 Milestone 3 topology write RPCs:
 
