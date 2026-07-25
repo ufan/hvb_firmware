@@ -39,3 +39,5 @@ target_link_libraries(psb_service_grpc
 
 target_compile_features(psb_service_grpc PUBLIC cxx_std_17)
 target_compile_options(psb_service_grpc PRIVATE -Wall -Wextra)
+
+add_subdirectory(tests)

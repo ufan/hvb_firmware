@@ -1,0 +1,131 @@
+#include "grpc_client.h"
+#include "grpc_server.h"
+#include "psb_service.grpc.pb.h"
+#include "service_core.h"
+
+#include <catch2/catch_test_macros.hpp>
+#include <grpcpp/grpcpp.h>
+
+#include <filesystem>
+#include <memory>
+#include <string>
+
+namespace {
+
+std::string tempPath(const std::string& name) {
+    return (std::filesystem::temp_directory_path() / name).string();
+}
+
+struct RunningServer {
+    psb::svc::ServiceConfig config;
+    std::unique_ptr<psb::svc::ServiceRuntime> runtime;
+    psb::svc::GrpcServer server;
+
+    RunningServer(psb::svc::ServiceConfig cfg,
+                  std::unique_ptr<psb::svc::ServiceRuntime> rt,
+                  std::string socketPath)
+        : config(std::move(cfg)),
+          runtime(std::move(rt)),
+          server(*runtime, std::move(socketPath)) {}
+
+    ~RunningServer() {
+        server.stop();
+    }
+};
+
+std::unique_ptr<RunningServer> startServer(const std::string& testName,
+                                           size_t eventRingCapacity = 500) {
+    psb::svc::ServiceConfig cfg = psb::svc::ServiceConfig::defaults();
+    cfg.topologyPath = tempPath(testName + "_topology.toml");
+    cfg.socketPath = tempPath(testName + ".sock");
+    cfg.eventRingCapacity = eventRingCapacity;
+
+    auto topo = psb::TopologyConfig::singleBoard("/dev/does-not-exist", 115200, 1, "bench");
+    REQUIRE(topo.save(cfg.topologyPath));
+
+    auto created = psb::svc::ServiceRuntime::create(cfg);
+    REQUIRE(created.has_value());
+
+    auto running = std::make_unique<RunningServer>(cfg, std::move(*created), cfg.socketPath);
+    REQUIRE(running->server.start());
+    return running;
+}
+
+std::unique_ptr<psb::service::v1::PsbService::Stub> makeStub(const std::string& socketPath) {
+    auto channel = grpc::CreateChannel("unix:" + socketPath, grpc::InsecureChannelCredentials());
+    return psb::service::v1::PsbService::NewStub(channel);
+}
+
+} // namespace
+
+TEST_CASE("gRPC server - Unix socket answers health topology and snapshot", "[service_grpc]") {
+    auto running = startServer("psb_svc_grpc_health");
+    psb::svc::GrpcClient client(running->config.socketPath);
+
+    const auto health = client.health();
+    CHECK(health.status() == "ok");
+    CHECK(health.board_count() == 1);
+    CHECK(health.online_board_count() == 0);
+    CHECK(health.topology_revision() == 1);
+
+    const auto topology = client.topology();
+    REQUIRE(topology.boards_size() == 1);
+    CHECK(topology.boards(0).board_id() == "bench");
+    CHECK(topology.boards(0).port() == "/dev/does-not-exist");
+
+    const auto snapshot = client.snapshot();
+    REQUIRE(snapshot.boards_size() == 1);
+    CHECK(snapshot.boards(0).board_id() == "bench");
+    CHECK(snapshot.boards(0).state() == psb::service::v1::BOARD_CONNECTION_STATE_OFFLINE);
+}
+
+TEST_CASE("gRPC server - unknown board returns NOT_FOUND", "[service_grpc]") {
+    auto running = startServer("psb_svc_grpc_unknown_board");
+    auto stub = makeStub(running->config.socketPath);
+
+    grpc::ClientContext ctx;
+    psb::service::v1::GetBoardRequest request;
+    request.set_board_id("missing");
+    psb::service::v1::BoardSnapshot response;
+
+    const auto status = stub->GetBoard(&ctx, request, &response);
+
+    CHECK_FALSE(status.ok());
+    CHECK(status.error_code() == grpc::StatusCode::NOT_FOUND);
+    CHECK(status.error_message() == "board not found");
+}
+
+TEST_CASE("gRPC server - event stream replays retained events", "[service_grpc]") {
+    auto running = startServer("psb_svc_grpc_event_replay");
+    auto stub = makeStub(running->config.socketPath);
+
+    grpc::ClientContext ctx;
+    psb::service::v1::SubscribeEventsRequest request;
+    request.set_after_sequence(1);
+    auto reader = stub->SubscribeEvents(&ctx, request);
+
+    psb::service::v1::ServiceEvent event;
+    REQUIRE(reader->Read(&event));
+    CHECK(event.sequence() == 2);
+    CHECK(event.kind() == psb::service::v1::SERVICE_EVENT_KIND_TOPOLOGY_LOADED);
+
+    ctx.TryCancel();
+    reader->Finish();
+}
+
+TEST_CASE("gRPC server - event stream reports out of range replay", "[service_grpc]") {
+    auto running = startServer("psb_svc_grpc_event_out_of_range", 1);
+    auto stub = makeStub(running->config.socketPath);
+
+    grpc::ClientContext ctx;
+    psb::service::v1::SubscribeEventsRequest request;
+    request.set_after_sequence(0);
+    auto reader = stub->SubscribeEvents(&ctx, request);
+
+    psb::service::v1::ServiceEvent event;
+    CHECK_FALSE(reader->Read(&event));
+    const auto status = reader->Finish();
+
+    CHECK_FALSE(status.ok());
+    CHECK(status.error_code() == grpc::StatusCode::OUT_OF_RANGE);
+}
