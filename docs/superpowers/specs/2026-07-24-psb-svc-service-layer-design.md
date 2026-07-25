@@ -304,7 +304,11 @@ Milestone 3 topology write RPCs:
   board runtimes after the transaction)
 - rename board/group/group-channel external IDs (implemented as opt-in local
   Unix-socket commands)
+- remove board (implemented as an opt-in local Unix-socket command; group
+  channel references to the removed board are deleted during the transaction)
 - add/remove/rename board
+- add group and add group channel (implemented as opt-in local Unix-socket
+  commands)
 - add/remove/rename group
 - add/remove/rename group channel
 - save topology

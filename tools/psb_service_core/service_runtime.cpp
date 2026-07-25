@@ -4,6 +4,7 @@
 #include "topology_config.h"
 #include "topology_rules.h"
 
+#include <algorithm>
 #include <filesystem>
 #include <map>
 #include <memory>
@@ -623,6 +624,130 @@ ServiceCommandResult ServiceRuntime::renameGroupChannel(const ServiceAccessPolic
                                persist,
                                ServiceEventKind::GroupChannelRenamed,
                                groupId + "/" + previousAlias + " -> " + groupId + "/" + nextAlias);
+}
+
+ServiceCommandResult ServiceRuntime::addGroup(const ServiceAccessPolicy& policy,
+                                              ServiceRequestContext request,
+                                              const std::string& groupId,
+                                              bool persist) {
+    const auto auth = authorizeCommand(policy, request);
+    if (!auth.accepted) {
+        return recordCommandAudit("add-group", groupId, auth);
+    }
+
+    TopologyConfig topology;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        topology = m_topologyConfig;
+    }
+
+    const auto error = psb::addGroup(topology, groupId);
+    if (!error.empty()) {
+        return recordCommandAudit("add-group",
+                                  groupId,
+                                  {ServiceCommandStatus::Failed, false, false, error});
+    }
+
+    return applyTopologyChange("add-group",
+                               groupId,
+                               std::move(topology),
+                               persist,
+                               std::nullopt,
+                               "");
+}
+
+ServiceCommandResult ServiceRuntime::addGroupChannel(const ServiceAccessPolicy& policy,
+                                                     ServiceRequestContext request,
+                                                     const std::string& groupId,
+                                                     const std::string& boardId,
+                                                     int channelIndex,
+                                                     const std::string& alias,
+                                                     bool persist) {
+    const auto auth = authorizeCommand(policy, request);
+    const auto commandTarget = groupId + "/" + (alias.empty() ? psb::defaultChannelAlias(channelIndex) : alias);
+    if (!auth.accepted) {
+        return recordCommandAudit("add-group-channel", commandTarget, auth);
+    }
+
+    TopologyConfig topology;
+    int groupIdx = -1;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        topology = m_topologyConfig;
+    }
+    for (int i = 0; i < static_cast<int>(topology.groups.size()); ++i) {
+        if (topology.groups[i].name == groupId) {
+            groupIdx = i;
+            break;
+        }
+    }
+
+    const auto error = psb::addChannelToGroup(topology, groupIdx, boardId, channelIndex, alias);
+    if (!error.empty()) {
+        return recordCommandAudit("add-group-channel",
+                                  commandTarget,
+                                  {ServiceCommandStatus::Failed, false, false, error});
+    }
+
+    return applyTopologyChange("add-group-channel",
+                               commandTarget,
+                               std::move(topology),
+                               persist,
+                               std::nullopt,
+                               "");
+}
+
+ServiceCommandResult ServiceRuntime::removeBoard(const ServiceAccessPolicy& policy,
+                                                 ServiceRequestContext request,
+                                                 const std::string& boardId,
+                                                 bool persist) {
+    const auto auth = authorizeCommand(policy, request);
+    if (!auth.accepted) {
+        return recordCommandAudit("remove-board", boardId, auth);
+    }
+
+    TopologyConfig topology;
+    int busIdx = -1;
+    int boardIdx = -1;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        topology = m_topologyConfig;
+    }
+    for (int i = 0; i < static_cast<int>(topology.buses.size()); ++i) {
+        for (int j = 0; j < static_cast<int>(topology.buses[i].boards.size()); ++j) {
+            if (topology.buses[i].boards[j].nickname == boardId) {
+                busIdx = i;
+                boardIdx = j;
+                break;
+            }
+        }
+        if (boardIdx >= 0) {
+            break;
+        }
+    }
+
+    const auto error = psb::removeBoard(topology, busIdx, boardIdx);
+    if (!error.empty()) {
+        return recordCommandAudit("remove-board",
+                                  boardId,
+                                  {ServiceCommandStatus::Failed, false, false, error});
+    }
+
+    for (auto& group : topology.groups) {
+        group.channels.erase(std::remove_if(group.channels.begin(),
+                                            group.channels.end(),
+                                            [&](const GroupChannelRef& ref) {
+                                                return ref.boardNickname == boardId;
+                                            }),
+                             group.channels.end());
+    }
+
+    return applyTopologyChange("remove-board",
+                               boardId,
+                               std::move(topology),
+                               persist,
+                               std::nullopt,
+                               "");
 }
 
 ServiceCommandResult ServiceRuntime::applyTopologyChange(std::string command,

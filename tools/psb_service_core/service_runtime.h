@@ -79,6 +79,21 @@ public:
                                             const std::string& previousAlias,
                                             const std::string& nextAlias,
                                             bool persist);
+    ServiceCommandResult addGroup(const ServiceAccessPolicy& policy,
+                                  ServiceRequestContext request,
+                                  const std::string& groupId,
+                                  bool persist);
+    ServiceCommandResult addGroupChannel(const ServiceAccessPolicy& policy,
+                                         ServiceRequestContext request,
+                                         const std::string& groupId,
+                                         const std::string& boardId,
+                                         int channelIndex,
+                                         const std::string& alias,
+                                         bool persist);
+    ServiceCommandResult removeBoard(const ServiceAccessPolicy& policy,
+                                     ServiceRequestContext request,
+                                     const std::string& boardId,
+                                     bool persist);
     ServiceSnapshot snapshot() const;
     EventRing& events();
     const EventRing& events() const;

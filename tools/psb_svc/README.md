@@ -22,7 +22,8 @@ operator commands such as `psbctl connect <board>`,
 `psbctl output <board> <channel> <enable|disable|kill>`, and
 `psbctl fault <board> <channel> <active|history>`, and
 `psbctl config <board> <save|load|factory-reset> [--channel <index>]`, and
-`psbctl topology replace <file>`, and `psbctl topology rename-*`, set:
+`psbctl topology replace <file>`, `psbctl topology rename-*`, and
+`psbctl topology add-*`/`remove-board`, set:
 
     allow_local_mutating_operations = true
 
@@ -87,6 +88,15 @@ The daemon also supports explicit identity rename operations:
 These commands use the same topology validation rules as replacement. Board
 renames also update group channel references before the new topology revision
 is published.
+
+The initial add/remove CRUD commands are:
+
+    psbctl --socket /tmp/psb-svc.sock topology add-group load
+    psbctl --socket /tmp/psb-svc.sock topology add-channel load supply 0 main
+    psbctl --socket /tmp/psb-svc.sock topology remove-board supply
+
+Removing a board also removes any group-channel references to that board before
+the transaction is validated and published.
 
 Use the `/etc/psb/topology.toml` copy for systemd deployments. It avoids
 surprises from service-user home directories and file ownership while still

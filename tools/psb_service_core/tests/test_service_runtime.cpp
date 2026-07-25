@@ -269,3 +269,50 @@ TEST_CASE("ServiceRuntime topology - rename group and channel alias update exter
     CHECK(hasEvent(replay, psb::svc::ServiceEventKind::GroupRenamed));
     CHECK(hasEvent(replay, psb::svc::ServiceEventKind::GroupChannelRenamed));
 }
+
+TEST_CASE("ServiceRuntime topology - add group channel validates and publishes topology", "[service_runtime]") {
+    psb::svc::ServiceConfig cfg = psb::svc::ServiceConfig::defaults();
+    cfg.topologyPath = tempPath("psb_svc_add_group_channel.toml");
+    auto topo = psb::TopologyConfig::singleBoard("/dev/does-not-exist", 115200, 1, "bench");
+    REQUIRE(topo.save(cfg.topologyPath));
+    auto runtime = psb::svc::ServiceRuntime::create(cfg);
+    REQUIRE(runtime.has_value());
+
+    const auto groupResult = (*runtime)->addGroup(allowLocalWrites(), localRequest(), "load", false);
+    const auto channelResult = (*runtime)->addGroupChannel(allowLocalWrites(),
+                                                          localRequest(),
+                                                          "load",
+                                                          "bench",
+                                                          0,
+                                                          "main",
+                                                          false);
+
+    CHECK(groupResult.status == psb::svc::ServiceCommandStatus::Completed);
+    CHECK(channelResult.status == psb::svc::ServiceCommandStatus::Completed);
+    auto snapshot = (*runtime)->snapshot();
+    CHECK(snapshot.topologyRevision == 3);
+    REQUIRE(snapshot.topology.groups.size() == 1);
+    CHECK(snapshot.topology.groups[0].groupId == "load");
+    REQUIRE(snapshot.topology.groups[0].channels.size() == 1);
+    CHECK(snapshot.topology.groups[0].channels[0].groupChannelId == "load/main");
+    CHECK(snapshot.topology.groups[0].channels[0].boardId == "bench");
+}
+
+TEST_CASE("ServiceRuntime topology - remove board deletes group references to that board", "[service_runtime]") {
+    psb::svc::ServiceConfig cfg = psb::svc::ServiceConfig::defaults();
+    cfg.topologyPath = tempPath("psb_svc_remove_board.toml");
+    auto topo = psb::TopologyConfig::singleBoard("/dev/does-not-exist", 115200, 1, "bench");
+    topo.groups.push_back({"load", {{"bench", 0, "main"}}});
+    REQUIRE(topo.save(cfg.topologyPath));
+    auto runtime = psb::svc::ServiceRuntime::create(cfg);
+    REQUIRE(runtime.has_value());
+
+    const auto result = (*runtime)->removeBoard(allowLocalWrites(), localRequest(), "bench", false);
+
+    CHECK(result.status == psb::svc::ServiceCommandStatus::Completed);
+    auto snapshot = (*runtime)->snapshot();
+    CHECK(snapshot.topologyRevision == 2);
+    CHECK(snapshot.topology.boards.empty());
+    REQUIRE(snapshot.topology.groups.size() == 1);
+    CHECK(snapshot.topology.groups[0].channels.empty());
+}

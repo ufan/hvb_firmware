@@ -48,6 +48,15 @@ public:
                                                                 const std::string& previousAlias,
                                                                 const std::string& nextAlias,
                                                                 bool persist);
+    psb::service::v1::ServiceCommandResponse addGroup(const std::string& groupId,
+                                                      bool persist);
+    psb::service::v1::ServiceCommandResponse addGroupChannel(const std::string& groupId,
+                                                             const std::string& boardId,
+                                                             int channelIndex,
+                                                             const std::string& alias,
+                                                             bool persist);
+    psb::service::v1::ServiceCommandResponse removeBoard(const std::string& boardId,
+                                                         bool persist);
     int watch(uint64_t afterSequence);
 
 private:

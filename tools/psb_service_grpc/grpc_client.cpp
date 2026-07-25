@@ -318,6 +318,54 @@ psb::service::v1::ServiceCommandResponse GrpcClient::renameGroupChannel(const st
     return resp;
 }
 
+psb::service::v1::ServiceCommandResponse GrpcClient::addGroup(const std::string& groupId,
+                                                              bool persist) {
+    grpc::ClientContext ctx;
+    psb::service::v1::AddGroupRequest req;
+    req.set_group_id(groupId);
+    req.set_persist(persist);
+    psb::service::v1::ServiceCommandResponse resp;
+    auto status = m_stub->AddGroup(&ctx, req, &resp);
+    if (!status.ok()) {
+        throw std::runtime_error(status.error_message());
+    }
+    return resp;
+}
+
+psb::service::v1::ServiceCommandResponse GrpcClient::addGroupChannel(const std::string& groupId,
+                                                                     const std::string& boardId,
+                                                                     int channelIndex,
+                                                                     const std::string& alias,
+                                                                     bool persist) {
+    grpc::ClientContext ctx;
+    psb::service::v1::AddGroupChannelRequest req;
+    req.set_group_id(groupId);
+    req.set_board_id(boardId);
+    req.set_channel_index(channelIndex);
+    req.set_alias(alias);
+    req.set_persist(persist);
+    psb::service::v1::ServiceCommandResponse resp;
+    auto status = m_stub->AddGroupChannel(&ctx, req, &resp);
+    if (!status.ok()) {
+        throw std::runtime_error(status.error_message());
+    }
+    return resp;
+}
+
+psb::service::v1::ServiceCommandResponse GrpcClient::removeBoard(const std::string& boardId,
+                                                                 bool persist) {
+    grpc::ClientContext ctx;
+    psb::service::v1::RemoveBoardRequest req;
+    req.set_board_id(boardId);
+    req.set_persist(persist);
+    psb::service::v1::ServiceCommandResponse resp;
+    auto status = m_stub->RemoveBoard(&ctx, req, &resp);
+    if (!status.ok()) {
+        throw std::runtime_error(status.error_message());
+    }
+    return resp;
+}
+
 int GrpcClient::watch(uint64_t afterSequence) {
     grpc::ClientContext ctx;
     psb::service::v1::SubscribeEventsRequest req;

@@ -100,6 +100,27 @@ int main(int argc, char** argv) {
     topologyRenameChannel->add_option("old", previousChannelAlias, "Current channel alias")->required();
     topologyRenameChannel->add_option("new", nextChannelAlias, "New channel alias")->required();
     topologyRenameChannel->add_flag("--no-persist", renameChannelNoPersist, "Apply to runtime only; do not persist to daemon topology path");
+    std::string addGroupId;
+    bool addGroupNoPersist = false;
+    auto* topologyAddGroup = topology->add_subcommand("add-group", "Add a group to daemon topology");
+    topologyAddGroup->add_option("group", addGroupId, "Group name")->required();
+    topologyAddGroup->add_flag("--no-persist", addGroupNoPersist, "Apply to runtime only; do not persist to daemon topology path");
+    std::string addChannelGroupId;
+    std::string addChannelBoardId;
+    int addChannelIndex = 0;
+    std::string addChannelAlias;
+    bool addChannelNoPersist = false;
+    auto* topologyAddChannel = topology->add_subcommand("add-channel", "Add a board channel to a group");
+    topologyAddChannel->add_option("group", addChannelGroupId, "Group name")->required();
+    topologyAddChannel->add_option("board", addChannelBoardId, "Board nickname")->required();
+    topologyAddChannel->add_option("channel", addChannelIndex, "Firmware channel index")->required();
+    topologyAddChannel->add_option("alias", addChannelAlias, "Group channel alias")->required();
+    topologyAddChannel->add_flag("--no-persist", addChannelNoPersist, "Apply to runtime only; do not persist to daemon topology path");
+    std::string removeBoardId;
+    bool removeBoardNoPersist = false;
+    auto* topologyRemoveBoard = topology->add_subcommand("remove-board", "Remove a board from daemon topology");
+    topologyRemoveBoard->add_option("board", removeBoardId, "Board nickname")->required();
+    topologyRemoveBoard->add_flag("--no-persist", removeBoardNoPersist, "Apply to runtime only; do not persist to daemon topology path");
     auto* status = app.add_subcommand("status", "Show service snapshot");
     auto* watch = app.add_subcommand("watch", "Watch service events");
     auto* connect = app.add_subcommand("connect", "Connect a board through psb-svc");
@@ -183,6 +204,25 @@ int main(int argc, char** argv) {
                                                    previousChannelAlias,
                                                    nextChannelAlias,
                                                    !renameChannelNoPersist);
+            std::cout << result.message() << "\n";
+            return result.completed() ? 0 : 1;
+        }
+        if (*topologyAddGroup) {
+            auto result = client.addGroup(addGroupId, !addGroupNoPersist);
+            std::cout << result.message() << "\n";
+            return result.completed() ? 0 : 1;
+        }
+        if (*topologyAddChannel) {
+            auto result = client.addGroupChannel(addChannelGroupId,
+                                                addChannelBoardId,
+                                                addChannelIndex,
+                                                addChannelAlias,
+                                                !addChannelNoPersist);
+            std::cout << result.message() << "\n";
+            return result.completed() ? 0 : 1;
+        }
+        if (*topologyRemoveBoard) {
+            auto result = client.removeBoard(removeBoardId, !removeBoardNoPersist);
             std::cout << result.message() << "\n";
             return result.completed() ? 0 : 1;
         }

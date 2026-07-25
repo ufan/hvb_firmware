@@ -21,6 +21,9 @@ service PsbService {
   rpc RenameBoard(RenameBoardRequest) returns (ServiceCommandResponse);
   rpc RenameGroup(RenameGroupRequest) returns (ServiceCommandResponse);
   rpc RenameGroupChannel(RenameGroupChannelRequest) returns (ServiceCommandResponse);
+  rpc AddGroup(AddGroupRequest) returns (ServiceCommandResponse);
+  rpc AddGroupChannel(AddGroupChannelRequest) returns (ServiceCommandResponse);
+  rpc RemoveBoard(RemoveBoardRequest) returns (ServiceCommandResponse);
 }
 
 message HealthRequest {}
@@ -149,6 +152,24 @@ message RenameGroupChannelRequest {
   string previous_alias = 2;
   string next_alias = 3;
   bool persist = 4;
+}
+
+message AddGroupRequest {
+  string group_id = 1;
+  bool persist = 2;
+}
+
+message AddGroupChannelRequest {
+  string group_id = 1;
+  string board_id = 2;
+  int32 channel_index = 3;
+  string alias = 4;
+  bool persist = 5;
+}
+
+message RemoveBoardRequest {
+  string board_id = 1;
+  bool persist = 2;
 }
 
 enum ServiceCommandStatus {
