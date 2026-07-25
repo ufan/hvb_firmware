@@ -18,6 +18,9 @@ service PsbService {
   rpc SendChannelFaultCommand(SendChannelFaultCommandRequest) returns (ServiceCommandResponse);
   rpc SendParamAction(SendParamActionRequest) returns (ServiceCommandResponse);
   rpc ReplaceTopology(ReplaceTopologyRequest) returns (ServiceCommandResponse);
+  rpc RenameBoard(RenameBoardRequest) returns (ServiceCommandResponse);
+  rpc RenameGroup(RenameGroupRequest) returns (ServiceCommandResponse);
+  rpc RenameGroupChannel(RenameGroupChannelRequest) returns (ServiceCommandResponse);
 }
 
 message HealthRequest {}
@@ -127,6 +130,25 @@ message GroupChannelConfigInput {
 message ReplaceTopologyRequest {
   TopologyConfigInput topology = 1;
   bool persist = 2;
+}
+
+message RenameBoardRequest {
+  string previous_board_id = 1;
+  string next_board_id = 2;
+  bool persist = 3;
+}
+
+message RenameGroupRequest {
+  string previous_group_id = 1;
+  string next_group_id = 2;
+  bool persist = 3;
+}
+
+message RenameGroupChannelRequest {
+  string group_id = 1;
+  string previous_alias = 2;
+  string next_alias = 3;
+  bool persist = 4;
 }
 
 enum ServiceCommandStatus {
@@ -252,6 +274,9 @@ enum ServiceEventKind {
   SERVICE_EVENT_KIND_MESSAGE_RECORD = 9;
   SERVICE_EVENT_KIND_COMMAND_ACCEPTED = 10;
   SERVICE_EVENT_KIND_COMMAND_FINISHED = 11;
+  SERVICE_EVENT_KIND_BOARD_RENAMED = 12;
+  SERVICE_EVENT_KIND_GROUP_RENAMED = 13;
+  SERVICE_EVENT_KIND_GROUP_CHANNEL_RENAMED = 14;
 }
 
 message ServiceEvent {

@@ -175,6 +175,34 @@ TEST_CASE("gRPC server - replace topology persists and updates revision", "[serv
     CHECK(loaded->buses[0].boards[0].nickname == "other");
 }
 
+TEST_CASE("gRPC server - rename board updates topology", "[service_grpc]") {
+    psb::svc::ServiceAccessPolicy policy;
+    policy.allowLocalMutatingOperations = true;
+    auto running = startServer("psb_svc_grpc_rename_board", 500, policy);
+    auto stub = makeStub(running->config.socketPath);
+
+    grpc::ClientContext ctx;
+    psb::service::v1::RenameBoardRequest request;
+    request.set_previous_board_id("bench");
+    request.set_next_board_id("supply");
+    request.set_persist(false);
+    psb::service::v1::ServiceCommandResponse response;
+
+    const auto status = stub->RenameBoard(&ctx, request, &response);
+
+    REQUIRE(status.ok());
+    CHECK(response.status() == psb::service::v1::SERVICE_COMMAND_STATUS_COMPLETED);
+    CHECK(response.completed());
+
+    psb::service::v1::GetTopologyRequest topologyRequest;
+    psb::service::v1::TopologySnapshot topologyResponse;
+    grpc::ClientContext topologyCtx;
+    REQUIRE(stub->GetTopology(&topologyCtx, topologyRequest, &topologyResponse).ok());
+    REQUIRE(topologyResponse.boards_size() == 1);
+    CHECK(topologyResponse.revision() == 2);
+    CHECK(topologyResponse.boards(0).board_id() == "supply");
+}
+
 TEST_CASE("gRPC server - disconnect board completes when local writes are enabled", "[service_grpc]") {
     psb::svc::ServiceAccessPolicy policy;
     policy.allowLocalMutatingOperations = true;

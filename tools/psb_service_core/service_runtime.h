@@ -63,6 +63,22 @@ public:
                                          ServiceRequestContext request,
                                          TopologyConfig topology,
                                          bool persist);
+    ServiceCommandResult renameBoard(const ServiceAccessPolicy& policy,
+                                     ServiceRequestContext request,
+                                     const std::string& previousBoardId,
+                                     const std::string& nextBoardId,
+                                     bool persist);
+    ServiceCommandResult renameGroup(const ServiceAccessPolicy& policy,
+                                     ServiceRequestContext request,
+                                     const std::string& previousGroupId,
+                                     const std::string& nextGroupId,
+                                     bool persist);
+    ServiceCommandResult renameGroupChannel(const ServiceAccessPolicy& policy,
+                                            ServiceRequestContext request,
+                                            const std::string& groupId,
+                                            const std::string& previousAlias,
+                                            const std::string& nextAlias,
+                                            bool persist);
     ServiceSnapshot snapshot() const;
     EventRing& events();
     const EventRing& events() const;
@@ -94,6 +110,12 @@ private:
     ServiceCommandResult recordCommandAudit(std::string command,
                                             const std::string& boardId,
                                             ServiceCommandResult result);
+    ServiceCommandResult applyTopologyChange(std::string command,
+                                             const std::string& target,
+                                             TopologyConfig topology,
+                                             bool persist,
+                                             std::optional<ServiceEventKind> eventKind,
+                                             std::string eventText);
     static ServiceCommandResult authorizeCommand(const ServiceAccessPolicy& policy,
                                                  ServiceRequestContext request);
 };

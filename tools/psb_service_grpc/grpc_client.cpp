@@ -268,6 +268,56 @@ psb::service::v1::ServiceCommandResponse GrpcClient::replaceTopology(const Topol
     return resp;
 }
 
+psb::service::v1::ServiceCommandResponse GrpcClient::renameBoard(const std::string& previousBoardId,
+                                                                 const std::string& nextBoardId,
+                                                                 bool persist) {
+    grpc::ClientContext ctx;
+    psb::service::v1::RenameBoardRequest req;
+    req.set_previous_board_id(previousBoardId);
+    req.set_next_board_id(nextBoardId);
+    req.set_persist(persist);
+    psb::service::v1::ServiceCommandResponse resp;
+    auto status = m_stub->RenameBoard(&ctx, req, &resp);
+    if (!status.ok()) {
+        throw std::runtime_error(status.error_message());
+    }
+    return resp;
+}
+
+psb::service::v1::ServiceCommandResponse GrpcClient::renameGroup(const std::string& previousGroupId,
+                                                                 const std::string& nextGroupId,
+                                                                 bool persist) {
+    grpc::ClientContext ctx;
+    psb::service::v1::RenameGroupRequest req;
+    req.set_previous_group_id(previousGroupId);
+    req.set_next_group_id(nextGroupId);
+    req.set_persist(persist);
+    psb::service::v1::ServiceCommandResponse resp;
+    auto status = m_stub->RenameGroup(&ctx, req, &resp);
+    if (!status.ok()) {
+        throw std::runtime_error(status.error_message());
+    }
+    return resp;
+}
+
+psb::service::v1::ServiceCommandResponse GrpcClient::renameGroupChannel(const std::string& groupId,
+                                                                        const std::string& previousAlias,
+                                                                        const std::string& nextAlias,
+                                                                        bool persist) {
+    grpc::ClientContext ctx;
+    psb::service::v1::RenameGroupChannelRequest req;
+    req.set_group_id(groupId);
+    req.set_previous_alias(previousAlias);
+    req.set_next_alias(nextAlias);
+    req.set_persist(persist);
+    psb::service::v1::ServiceCommandResponse resp;
+    auto status = m_stub->RenameGroupChannel(&ctx, req, &resp);
+    if (!status.ok()) {
+        throw std::runtime_error(status.error_message());
+    }
+    return resp;
+}
+
 int GrpcClient::watch(uint64_t afterSequence) {
     grpc::ClientContext ctx;
     psb::service::v1::SubscribeEventsRequest req;

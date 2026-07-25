@@ -77,6 +77,29 @@ int main(int argc, char** argv) {
     auto* topologyReplace = topology->add_subcommand("replace", "Replace daemon topology from a TOML file");
     topologyReplace->add_option("file", topologyReplacePath, "Topology TOML file")->required();
     topologyReplace->add_flag("--no-persist", topologyNoPersist, "Apply to runtime only; do not persist to daemon topology path");
+    std::string previousBoardId;
+    std::string nextBoardId;
+    bool renameBoardNoPersist = false;
+    auto* topologyRenameBoard = topology->add_subcommand("rename-board", "Rename a board in daemon topology");
+    topologyRenameBoard->add_option("old", previousBoardId, "Current board nickname")->required();
+    topologyRenameBoard->add_option("new", nextBoardId, "New board nickname")->required();
+    topologyRenameBoard->add_flag("--no-persist", renameBoardNoPersist, "Apply to runtime only; do not persist to daemon topology path");
+    std::string previousGroupId;
+    std::string nextGroupId;
+    bool renameGroupNoPersist = false;
+    auto* topologyRenameGroup = topology->add_subcommand("rename-group", "Rename a group in daemon topology");
+    topologyRenameGroup->add_option("old", previousGroupId, "Current group name")->required();
+    topologyRenameGroup->add_option("new", nextGroupId, "New group name")->required();
+    topologyRenameGroup->add_flag("--no-persist", renameGroupNoPersist, "Apply to runtime only; do not persist to daemon topology path");
+    std::string channelGroupId;
+    std::string previousChannelAlias;
+    std::string nextChannelAlias;
+    bool renameChannelNoPersist = false;
+    auto* topologyRenameChannel = topology->add_subcommand("rename-channel", "Rename a group channel alias in daemon topology");
+    topologyRenameChannel->add_option("group", channelGroupId, "Group name")->required();
+    topologyRenameChannel->add_option("old", previousChannelAlias, "Current channel alias")->required();
+    topologyRenameChannel->add_option("new", nextChannelAlias, "New channel alias")->required();
+    topologyRenameChannel->add_flag("--no-persist", renameChannelNoPersist, "Apply to runtime only; do not persist to daemon topology path");
     auto* status = app.add_subcommand("status", "Show service snapshot");
     auto* watch = app.add_subcommand("watch", "Watch service events");
     auto* connect = app.add_subcommand("connect", "Connect a board through psb-svc");
@@ -142,6 +165,24 @@ int main(int argc, char** argv) {
                 throw std::runtime_error("failed to load topology file");
             }
             auto result = client.replaceTopology(*loaded, !topologyNoPersist);
+            std::cout << result.message() << "\n";
+            return result.completed() ? 0 : 1;
+        }
+        if (*topologyRenameBoard) {
+            auto result = client.renameBoard(previousBoardId, nextBoardId, !renameBoardNoPersist);
+            std::cout << result.message() << "\n";
+            return result.completed() ? 0 : 1;
+        }
+        if (*topologyRenameGroup) {
+            auto result = client.renameGroup(previousGroupId, nextGroupId, !renameGroupNoPersist);
+            std::cout << result.message() << "\n";
+            return result.completed() ? 0 : 1;
+        }
+        if (*topologyRenameChannel) {
+            auto result = client.renameGroupChannel(channelGroupId,
+                                                   previousChannelAlias,
+                                                   nextChannelAlias,
+                                                   !renameChannelNoPersist);
             std::cout << result.message() << "\n";
             return result.completed() ? 0 : 1;
         }

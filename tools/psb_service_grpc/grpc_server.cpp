@@ -326,6 +326,53 @@ public:
         return writeCommandResponse(result, response);
     }
 
+    grpc::Status RenameBoard(grpc::ServerContext*,
+                             const psb::service::v1::RenameBoardRequest* request,
+                             psb::service::v1::ServiceCommandResponse* response) override {
+        const auto result = m_runtime.renameBoard(m_policy,
+                                                  {ServiceClientLocation::Local,
+                                                   ServiceOperationKind::MutatingCommand},
+                                                  request->previous_board_id(),
+                                                  request->next_board_id(),
+                                                  request->persist());
+        if (result.status == ServiceCommandStatus::Failed && !result.accepted) {
+            return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, result.message);
+        }
+        return writeCommandResponse(result, response);
+    }
+
+    grpc::Status RenameGroup(grpc::ServerContext*,
+                             const psb::service::v1::RenameGroupRequest* request,
+                             psb::service::v1::ServiceCommandResponse* response) override {
+        const auto result = m_runtime.renameGroup(m_policy,
+                                                  {ServiceClientLocation::Local,
+                                                   ServiceOperationKind::MutatingCommand},
+                                                  request->previous_group_id(),
+                                                  request->next_group_id(),
+                                                  request->persist());
+        if (result.status == ServiceCommandStatus::Failed && !result.accepted) {
+            return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, result.message);
+        }
+        return writeCommandResponse(result, response);
+    }
+
+    grpc::Status RenameGroupChannel(
+        grpc::ServerContext*,
+        const psb::service::v1::RenameGroupChannelRequest* request,
+        psb::service::v1::ServiceCommandResponse* response) override {
+        const auto result = m_runtime.renameGroupChannel(m_policy,
+                                                         {ServiceClientLocation::Local,
+                                                          ServiceOperationKind::MutatingCommand},
+                                                         request->group_id(),
+                                                         request->previous_alias(),
+                                                         request->next_alias(),
+                                                         request->persist());
+        if (result.status == ServiceCommandStatus::Failed && !result.accepted) {
+            return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, result.message);
+        }
+        return writeCommandResponse(result, response);
+    }
+
 private:
     ServiceRuntime& m_runtime;
     ServiceAccessPolicy m_policy;

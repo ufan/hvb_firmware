@@ -498,10 +498,144 @@ ServiceCommandResult ServiceRuntime::replaceTopology(const ServiceAccessPolicy& 
         return recordCommandAudit("replace-topology", commandTarget, auth);
     }
 
+    return applyTopologyChange("replace-topology",
+                               commandTarget,
+                               std::move(topology),
+                               persist,
+                               std::nullopt,
+                               "");
+}
+
+ServiceCommandResult ServiceRuntime::renameBoard(const ServiceAccessPolicy& policy,
+                                                 ServiceRequestContext request,
+                                                 const std::string& previousBoardId,
+                                                 const std::string& nextBoardId,
+                                                 bool persist) {
+    const auto auth = authorizeCommand(policy, request);
+    if (!auth.accepted) {
+        return recordCommandAudit("rename-board", previousBoardId, auth);
+    }
+
+    TopologyConfig topology;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        topology = m_topologyConfig;
+    }
+
+    const auto error = psb::renameBoard(topology, previousBoardId, nextBoardId);
+    if (!error.empty()) {
+        return recordCommandAudit("rename-board",
+                                  previousBoardId,
+                                  {ServiceCommandStatus::Failed, false, false, error});
+    }
+
+    return applyTopologyChange("rename-board",
+                               nextBoardId,
+                               std::move(topology),
+                               persist,
+                               ServiceEventKind::BoardRenamed,
+                               previousBoardId + " -> " + nextBoardId);
+}
+
+ServiceCommandResult ServiceRuntime::renameGroup(const ServiceAccessPolicy& policy,
+                                                 ServiceRequestContext request,
+                                                 const std::string& previousGroupId,
+                                                 const std::string& nextGroupId,
+                                                 bool persist) {
+    const auto auth = authorizeCommand(policy, request);
+    if (!auth.accepted) {
+        return recordCommandAudit("rename-group", previousGroupId, auth);
+    }
+
+    TopologyConfig topology;
+    int groupIdx = -1;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        topology = m_topologyConfig;
+    }
+    for (int i = 0; i < static_cast<int>(topology.groups.size()); ++i) {
+        if (topology.groups[i].name == previousGroupId) {
+            groupIdx = i;
+            break;
+        }
+    }
+
+    const auto error = psb::renameGroup(topology, groupIdx, nextGroupId);
+    if (!error.empty()) {
+        return recordCommandAudit("rename-group",
+                                  previousGroupId,
+                                  {ServiceCommandStatus::Failed, false, false, error});
+    }
+
+    return applyTopologyChange("rename-group",
+                               nextGroupId,
+                               std::move(topology),
+                               persist,
+                               ServiceEventKind::GroupRenamed,
+                               previousGroupId + " -> " + nextGroupId);
+}
+
+ServiceCommandResult ServiceRuntime::renameGroupChannel(const ServiceAccessPolicy& policy,
+                                                        ServiceRequestContext request,
+                                                        const std::string& groupId,
+                                                        const std::string& previousAlias,
+                                                        const std::string& nextAlias,
+                                                        bool persist) {
+    const auto auth = authorizeCommand(policy, request);
+    const auto commandTarget = groupId + "/" + previousAlias;
+    if (!auth.accepted) {
+        return recordCommandAudit("rename-group-channel", commandTarget, auth);
+    }
+
+    TopologyConfig topology;
+    int groupIdx = -1;
+    int channelIdx = -1;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        topology = m_topologyConfig;
+    }
+    for (int i = 0; i < static_cast<int>(topology.groups.size()); ++i) {
+        if (topology.groups[i].name != groupId) {
+            continue;
+        }
+        groupIdx = i;
+        for (int j = 0; j < static_cast<int>(topology.groups[i].channels.size()); ++j) {
+            const auto& channel = topology.groups[i].channels[j];
+            const auto alias = channel.alias.empty() ? psb::defaultChannelAlias(channel.channelIndex) : channel.alias;
+            if (alias == previousAlias) {
+                channelIdx = j;
+                break;
+            }
+        }
+        break;
+    }
+
+    const auto error = psb::renameGroupChannelAlias(topology, groupIdx, channelIdx, nextAlias);
+    if (!error.empty()) {
+        return recordCommandAudit("rename-group-channel",
+                                  commandTarget,
+                                  {ServiceCommandStatus::Failed, false, false, error});
+    }
+
+    return applyTopologyChange("rename-group-channel",
+                               groupId + "/" + nextAlias,
+                               std::move(topology),
+                               persist,
+                               ServiceEventKind::GroupChannelRenamed,
+                               groupId + "/" + previousAlias + " -> " + groupId + "/" + nextAlias);
+}
+
+ServiceCommandResult ServiceRuntime::applyTopologyChange(std::string command,
+                                                         const std::string& target,
+                                                         TopologyConfig topology,
+                                                         bool persist,
+                                                         std::optional<ServiceEventKind> eventKind,
+                                                         std::string eventText) {
+    const std::string completedMessage = command == "replace-topology" ? "topology replaced" : "topology updated";
     const auto validationError = validateTopologyForService(topology);
     if (!validationError.empty()) {
-        return recordCommandAudit("replace-topology",
-                                  commandTarget,
+        return recordCommandAudit(std::move(command),
+                                  target,
                                   {ServiceCommandStatus::Failed, false, false, validationError});
     }
 
@@ -514,8 +648,8 @@ ServiceCommandResult ServiceRuntime::replaceTopology(const ServiceAccessPolicy& 
     auto nextBoards = makeBoardRuntimes(nextSnapshot);
 
     if (persist && !topology.save(m_config.topologyPath)) {
-        return recordCommandAudit("replace-topology",
-                                  commandTarget,
+        return recordCommandAudit(std::move(command),
+                                  target,
                                   {ServiceCommandStatus::Failed, false, false, "topology save failed"});
     }
 
@@ -524,7 +658,7 @@ ServiceCommandResult ServiceRuntime::replaceTopology(const ServiceAccessPolicy& 
     bool serviceStarted = false;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
-        m_events.append(ServiceEventKind::CommandAccepted, commandTarget, "replace topology accepted");
+        m_events.append(ServiceEventKind::CommandAccepted, target, command + " accepted");
         serviceStarted = m_started;
         previousBoards = std::move(m_boards);
         m_topologyConfig = std::move(topology);
@@ -542,7 +676,10 @@ ServiceCommandResult ServiceRuntime::replaceTopology(const ServiceAccessPolicy& 
         m_events.append(ServiceEventKind::TopologyLoaded,
                         m_config.topologyPath,
                         std::to_string(m_topology.boards.size()) + " board(s)");
-        m_events.append(ServiceEventKind::CommandFinished, commandTarget, "topology replaced");
+        if (eventKind.has_value()) {
+            m_events.append(*eventKind, target, std::move(eventText));
+        }
+        m_events.append(ServiceEventKind::CommandFinished, target, completedMessage);
     }
 
     for (auto& board : previousBoards) {
@@ -560,9 +697,9 @@ ServiceCommandResult ServiceRuntime::replaceTopology(const ServiceAccessPolicy& 
         }
     }
 
-    return recordCommandAudit("replace-topology",
-                              commandTarget,
-                              {ServiceCommandStatus::Completed, true, true, "topology replaced"});
+    return recordCommandAudit(std::move(command),
+                              target,
+                              {ServiceCommandStatus::Completed, true, true, completedMessage});
 }
 
 ServiceSnapshot ServiceRuntime::snapshot() const {

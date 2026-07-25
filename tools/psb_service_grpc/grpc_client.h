@@ -38,6 +38,16 @@ public:
                                                              psb::ParamAction action);
     psb::service::v1::ServiceCommandResponse replaceTopology(const TopologyConfig& topology,
                                                              bool persist);
+    psb::service::v1::ServiceCommandResponse renameBoard(const std::string& previousBoardId,
+                                                         const std::string& nextBoardId,
+                                                         bool persist);
+    psb::service::v1::ServiceCommandResponse renameGroup(const std::string& previousGroupId,
+                                                         const std::string& nextGroupId,
+                                                         bool persist);
+    psb::service::v1::ServiceCommandResponse renameGroupChannel(const std::string& groupId,
+                                                                const std::string& previousAlias,
+                                                                const std::string& nextAlias,
+                                                                bool persist);
     int watch(uint64_t afterSequence);
 
 private:

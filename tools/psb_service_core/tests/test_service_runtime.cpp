@@ -205,3 +205,67 @@ TEST_CASE("ServiceRuntime topology - replace attempts to connect new boards when
     CHECK(hasEvent(replay, psb::svc::ServiceEventKind::BoardOffline));
     (*runtime)->stop();
 }
+
+TEST_CASE("ServiceRuntime topology - rename board updates group references and emits rename event", "[service_runtime]") {
+    psb::svc::ServiceConfig cfg = psb::svc::ServiceConfig::defaults();
+    cfg.topologyPath = tempPath("psb_svc_rename_board.toml");
+    auto topo = psb::TopologyConfig::singleBoard("/dev/does-not-exist", 115200, 1, "bench");
+    topo.groups.push_back({"load", {{"bench", 0, "main"}}});
+    REQUIRE(topo.save(cfg.topologyPath));
+    auto runtime = psb::svc::ServiceRuntime::create(cfg);
+    REQUIRE(runtime.has_value());
+
+    const auto result = (*runtime)->renameBoard(allowLocalWrites(), localRequest(), "bench", "supply", true);
+
+    CHECK(result.status == psb::svc::ServiceCommandStatus::Completed);
+    CHECK(result.accepted);
+    CHECK(result.completed);
+    auto snapshot = (*runtime)->snapshot();
+    CHECK(snapshot.topologyRevision == 2);
+    REQUIRE(snapshot.topology.boards.size() == 1);
+    CHECK(snapshot.topology.boards[0].boardId == "supply");
+    REQUIRE(snapshot.topology.groups.size() == 1);
+    REQUIRE(snapshot.topology.groups[0].channels.size() == 1);
+    CHECK(snapshot.topology.groups[0].channels[0].boardId == "supply");
+
+    const auto replay = (*runtime)->events().replayAfter(0);
+    CHECK(hasEvent(replay, psb::svc::ServiceEventKind::BoardRenamed));
+
+    auto loaded = psb::TopologyConfig::load(cfg.topologyPath);
+    REQUIRE(loaded.has_value());
+    REQUIRE(loaded->groups.size() == 1);
+    REQUIRE(loaded->groups[0].channels.size() == 1);
+    CHECK(loaded->groups[0].channels[0].boardNickname == "supply");
+}
+
+TEST_CASE("ServiceRuntime topology - rename group and channel alias update external IDs", "[service_runtime]") {
+    psb::svc::ServiceConfig cfg = psb::svc::ServiceConfig::defaults();
+    cfg.topologyPath = tempPath("psb_svc_rename_group_channel.toml");
+    auto topo = psb::TopologyConfig::singleBoard("/dev/does-not-exist", 115200, 1, "bench");
+    topo.groups.push_back({"load", {{"bench", 0, "main"}}});
+    REQUIRE(topo.save(cfg.topologyPath));
+    auto runtime = psb::svc::ServiceRuntime::create(cfg);
+    REQUIRE(runtime.has_value());
+
+    const auto groupResult = (*runtime)->renameGroup(allowLocalWrites(), localRequest(), "load", "bias", false);
+    const auto channelResult = (*runtime)->renameGroupChannel(allowLocalWrites(),
+                                                             localRequest(),
+                                                             "bias",
+                                                             "main",
+                                                             "aux",
+                                                             false);
+
+    CHECK(groupResult.status == psb::svc::ServiceCommandStatus::Completed);
+    CHECK(channelResult.status == psb::svc::ServiceCommandStatus::Completed);
+    auto snapshot = (*runtime)->snapshot();
+    CHECK(snapshot.topologyRevision == 3);
+    REQUIRE(snapshot.topology.groups.size() == 1);
+    CHECK(snapshot.topology.groups[0].groupId == "bias");
+    REQUIRE(snapshot.topology.groups[0].channels.size() == 1);
+    CHECK(snapshot.topology.groups[0].channels[0].alias == "aux");
+    CHECK(snapshot.topology.groups[0].channels[0].groupChannelId == "bias/aux");
+
+    const auto replay = (*runtime)->events().replayAfter(0);
+    CHECK(hasEvent(replay, psb::svc::ServiceEventKind::GroupRenamed));
+    CHECK(hasEvent(replay, psb::svc::ServiceEventKind::GroupChannelRenamed));
+}

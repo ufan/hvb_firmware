@@ -21,6 +21,9 @@ enum class ServiceEventKind {
     MessageRecord,
     CommandAccepted,
     CommandFinished,
+    BoardRenamed,
+    GroupRenamed,
+    GroupChannelRenamed,
 };
 
 struct ServiceEvent {

@@ -302,6 +302,8 @@ Milestone 3 topology write RPCs:
 - replace topology from the shared topology TOML schema (implemented as an
   opt-in local Unix-socket command; running daemons reconnect replacement
   board runtimes after the transaction)
+- rename board/group/group-channel external IDs (implemented as opt-in local
+  Unix-socket commands)
 - add/remove/rename board
 - add/remove/rename group
 - add/remove/rename group channel
@@ -439,7 +441,8 @@ No Windows service package is required for v1.
   - stop removed runtime entries (implemented for full replacement)
   - publish new topology snapshot (implemented for full replacement)
   - persist TOML (implemented for full replacement)
-- Add explicit rename events.
+- Add explicit rename events. Implemented for board, group, and group-channel
+  rename operations.
 
 ### Milestone 4: Secured Remote Access
 

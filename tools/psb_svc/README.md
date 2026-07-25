@@ -22,7 +22,7 @@ operator commands such as `psbctl connect <board>`,
 `psbctl output <board> <channel> <enable|disable|kill>`, and
 `psbctl fault <board> <channel> <active|history>`, and
 `psbctl config <board> <save|load|factory-reset> [--channel <index>]`, and
-`psbctl topology replace <file>`, set:
+`psbctl topology replace <file>`, and `psbctl topology rename-*`, set:
 
     allow_local_mutating_operations = true
 
@@ -77,6 +77,16 @@ increments the topology revision, stops removed board runtimes, creates the new
 runtime entries, reconnects boards when the service is already running, and
 persists the new topology to the daemon's configured `topology_path`. Use
 `--no-persist` to test a runtime-only replacement.
+
+The daemon also supports explicit identity rename operations:
+
+    psbctl --socket /tmp/psb-svc.sock topology rename-board bench supply
+    psbctl --socket /tmp/psb-svc.sock topology rename-group load bias
+    psbctl --socket /tmp/psb-svc.sock topology rename-channel bias main aux
+
+These commands use the same topology validation rules as replacement. Board
+renames also update group channel references before the new topology revision
+is published.
 
 Use the `/etc/psb/topology.toml` copy for systemd deployments. It avoids
 surprises from service-user home directories and file ownership while still

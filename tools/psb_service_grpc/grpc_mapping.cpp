@@ -28,6 +28,12 @@ psb::service::v1::ServiceEventKind toProto(ServiceEventKind kind) {
         return psb::service::v1::SERVICE_EVENT_KIND_COMMAND_ACCEPTED;
     case ServiceEventKind::CommandFinished:
         return psb::service::v1::SERVICE_EVENT_KIND_COMMAND_FINISHED;
+    case ServiceEventKind::BoardRenamed:
+        return psb::service::v1::SERVICE_EVENT_KIND_BOARD_RENAMED;
+    case ServiceEventKind::GroupRenamed:
+        return psb::service::v1::SERVICE_EVENT_KIND_GROUP_RENAMED;
+    case ServiceEventKind::GroupChannelRenamed:
+        return psb::service::v1::SERVICE_EVENT_KIND_GROUP_CHANNEL_RENAMED;
     }
     return psb::service::v1::SERVICE_EVENT_KIND_UNSPECIFIED;
 }
