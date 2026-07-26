@@ -6,7 +6,7 @@ TOOLS_DIR="$SCRIPT_DIR"
 BUILD_DIR="${TOOLS_DIR}/build/linux-release"
 BIN_DIR="${TOOLS_DIR}/bin"
 DEPLOY_DIR="${TOOLS_DIR}/deploy"
-ARCH="linux-x86_64"
+ARCH="linux-$(uname -m)"
 
 resolve_version() {
     git -C "$SCRIPT_DIR" describe --tags --match "psb-svc-v*" --always --dirty 2>/dev/null || echo "dev"
