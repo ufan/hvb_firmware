@@ -1,5 +1,7 @@
 #include "json_output.h"
 
+#include "types.h"
+
 #include <sstream>
 #include <string>
 #include <vector>
@@ -52,6 +54,63 @@ const char* boolText(bool value) {
     return value ? "true" : "false";
 }
 
+void appendStringArray(std::ostringstream& out, const std::vector<std::string>& values) {
+    out << "[";
+    for (size_t i = 0; i < values.size(); ++i) {
+        if (i > 0) {
+            out << ",";
+        }
+        out << quoted(values[i]);
+    }
+    out << "]";
+}
+
+std::vector<std::string> statusNames(uint32_t flags) {
+    std::vector<std::string> names;
+    if (flags & psb::ChStatus::OUTPUT_DRIVE_NONZERO) {
+        names.push_back("output_drive_nonzero");
+    }
+    if (flags & psb::ChStatus::OUTPUT_ENABLE_ACTIVE) {
+        names.push_back("output_enable_active");
+    }
+    if (flags & psb::ChStatus::RAMPING_ACTIVE) {
+        names.push_back("ramping_active");
+    }
+    if (flags & psb::ChStatus::ACTIVE_FAULT) {
+        names.push_back("active_fault");
+    }
+    if (flags & psb::ChStatus::FAULT_HISTORY) {
+        names.push_back("fault_history");
+    }
+    if (flags & psb::ChStatus::COOLDOWN_ACTIVE) {
+        names.push_back("cooldown_active");
+    }
+    if (flags & psb::ChStatus::MEASUREMENT_STALE) {
+        names.push_back("measurement_stale");
+    }
+    return names;
+}
+
+std::vector<std::string> capabilityNames(uint32_t flags) {
+    std::vector<std::string> names;
+    if (flags & CH_CAP_OUTPUT_ENABLE) {
+        names.push_back("output_enable");
+    }
+    if (flags & CH_CAP_RAW_OUTPUT_DRIVE) {
+        names.push_back("raw_output_drive");
+    }
+    if (flags & CH_CAP_VOLTAGE_MEASUREMENT) {
+        names.push_back("voltage_measurement");
+    }
+    if (flags & CH_CAP_CURRENT_MEASUREMENT) {
+        names.push_back("current_measurement");
+    }
+    if (flags & CH_CAP_HARDWARE_STATUS) {
+        names.push_back("hardware_status");
+    }
+    return names;
+}
+
 std::string boardStateName(psb::service::v1::BoardConnectionState state) {
     switch (state) {
     case psb::service::v1::BOARD_CONNECTION_STATE_OFFLINE:
@@ -80,7 +139,12 @@ void appendChannel(std::ostringstream& out,
         << "\"measuredVoltageRaw\":" << channel.measured_voltage_raw() << ","
         << "\"measuredCurrentRaw\":" << channel.measured_current_raw() << ","
         << "\"targetVoltageRaw\":" << channel.target_voltage_raw() << ","
-        << "\"statusFlags\":" << channel.status_flags()
+        << "\"statusFlags\":" << channel.status_flags() << ","
+        << "\"statusNames\":";
+    appendStringArray(out, statusNames(channel.status_flags()));
+    out << ",\"capabilityNames\":";
+    appendStringArray(out, capabilityNames(channel.capability_flags()));
+    out
         << "}";
 }
 

@@ -53,7 +53,7 @@ TEST_CASE("psbctl JSON output - snapshot includes board channel and group projec
     channel->set_measured_voltage_raw(1234);
     channel->set_measured_current_raw(56);
     channel->set_target_voltage_raw(1200);
-    channel->set_status_flags(2);
+    channel->set_status_flags(3);
 
     auto* group = snapshot.add_groups();
     group->set_group_id("bench");
@@ -75,7 +75,9 @@ TEST_CASE("psbctl JSON output - snapshot includes board channel and group projec
     CHECK(json.find("\"measuredVoltageRaw\":1234") != std::string::npos);
     CHECK(json.find("\"measuredCurrentRaw\":56") != std::string::npos);
     CHECK(json.find("\"targetVoltageRaw\":1200") != std::string::npos);
-    CHECK(json.find("\"statusFlags\":2") != std::string::npos);
+    CHECK(json.find("\"statusFlags\":3") != std::string::npos);
+    CHECK(json.find("\"statusNames\":[\"output_drive_nonzero\",\"output_enable_active\"]") != std::string::npos);
+    CHECK(json.find("\"capabilityNames\":[\"output_enable\",\"raw_output_drive\",\"voltage_measurement\",\"current_measurement\"]") != std::string::npos);
     CHECK(json.find("\"groupChannelId\":\"bench/main\"") != std::string::npos);
     CHECK(json.find("\"backingOnline\":true") != std::string::npos);
 }

@@ -320,6 +320,10 @@ const INDEX_HTML = `<!doctype html>
       font-variant-numeric: tabular-nums;
       white-space: nowrap;
     }
+    .flags {
+      color: #2c3a4d;
+      font-size: 13px;
+    }
     @media (max-width: 860px) {
       header {
         align-items: flex-start;
@@ -445,6 +449,12 @@ const INDEX_HTML = `<!doctype html>
       document.getElementById(id).innerHTML = rows.length ? rows.join('') : emptyText;
     }
 
+    function renderFlags(names, raw) {
+      const list = names && names.length ? names.join(', ') : 'none';
+      const rawText = raw == null ? '--' : '0x' + Number(raw).toString(16).padStart(4, '0');
+      return list + ' (' + rawText + ')';
+    }
+
     async function refresh() {
       setText('meta', 'Refreshing');
       const response = await fetch('/api/summary', { cache: 'no-store' });
@@ -468,7 +478,7 @@ const INDEX_HTML = `<!doctype html>
       const channelRows = [];
       (status.boards || []).forEach(function(board) {
         (board.channels || []).forEach(function(channel) {
-          channelRows.push('<tr><td>' + escapeHtml(board.boardId) + '</td><td class="compact">' + escapeHtml(channel.channelIndex) + '</td><td>' + escapeHtml(channel.name) + '</td><td class="' + (channel.online ? 'ok' : 'bad') + '">' + escapeHtml(channel.online) + '</td><td class="compact">' + escapeHtml(channel.measuredVoltageRaw) + '</td><td class="compact">' + escapeHtml(channel.measuredCurrentRaw) + '</td><td class="compact">' + escapeHtml(channel.targetVoltageRaw) + '</td><td class="compact">' + escapeHtml(channel.statusFlags) + '</td><td class="compact">' + escapeHtml(channel.capabilityFlags) + '</td></tr>');
+          channelRows.push('<tr><td>' + escapeHtml(board.boardId) + '</td><td class="compact">' + escapeHtml(channel.channelIndex) + '</td><td>' + escapeHtml(channel.name) + '</td><td class="' + (channel.online ? 'ok' : 'bad') + '">' + escapeHtml(channel.online) + '</td><td class="compact">' + escapeHtml(channel.measuredVoltageRaw) + '</td><td class="compact">' + escapeHtml(channel.measuredCurrentRaw) + '</td><td class="compact">' + escapeHtml(channel.targetVoltageRaw) + '</td><td class="flags">' + escapeHtml(renderFlags(channel.statusNames, channel.statusFlags)) + '</td><td class="flags">' + escapeHtml(renderFlags(channel.capabilityNames, channel.capabilityFlags)) + '</td></tr>');
         });
       });
       renderRows('channelRows', channelRows, '<tr><td colspan="9">No channels reported</td></tr>');
@@ -477,7 +487,7 @@ const INDEX_HTML = `<!doctype html>
       (status.groups || []).forEach(function(group) {
         (group.channels || []).forEach(function(channel) {
           const projected = channel.projectedChannel || {};
-          groupRows.push('<tr><td>' + escapeHtml(group.groupId) + '</td><td>' + escapeHtml(channel.alias) + '</td><td>' + escapeHtml(channel.boardId + '/' + channel.channelIndex) + '</td><td class="' + (channel.backingOnline ? 'ok' : 'bad') + '">' + escapeHtml(channel.backingOnline) + '</td><td class="compact">' + escapeHtml(projected.measuredVoltageRaw == null ? '--' : projected.measuredVoltageRaw) + '</td><td class="compact">' + escapeHtml(projected.measuredCurrentRaw == null ? '--' : projected.measuredCurrentRaw) + '</td><td class="compact">' + escapeHtml(projected.targetVoltageRaw == null ? '--' : projected.targetVoltageRaw) + '</td><td class="compact">' + escapeHtml(projected.statusFlags == null ? '--' : projected.statusFlags) + '</td></tr>');
+          groupRows.push('<tr><td>' + escapeHtml(group.groupId) + '</td><td>' + escapeHtml(channel.alias) + '</td><td>' + escapeHtml(channel.boardId + '/' + channel.channelIndex) + '</td><td class="' + (channel.backingOnline ? 'ok' : 'bad') + '">' + escapeHtml(channel.backingOnline) + '</td><td class="compact">' + escapeHtml(projected.measuredVoltageRaw == null ? '--' : projected.measuredVoltageRaw) + '</td><td class="compact">' + escapeHtml(projected.measuredCurrentRaw == null ? '--' : projected.measuredCurrentRaw) + '</td><td class="compact">' + escapeHtml(projected.targetVoltageRaw == null ? '--' : projected.targetVoltageRaw) + '</td><td class="flags">' + escapeHtml(renderFlags(projected.statusNames, projected.statusFlags)) + '</td></tr>');
         });
       });
       renderRows('groupRows', groupRows, '<tr><td colspan="8">No groups configured</td></tr>');
