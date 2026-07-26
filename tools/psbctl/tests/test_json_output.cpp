@@ -12,6 +12,11 @@ TEST_CASE("psbctl JSON output - health includes service counters", "[psbctl_json
     health.set_online_board_count(1);
     health.set_topology_revision(9);
     health.set_event_sequence(44);
+    health.set_service_api_version("0.13.0-experimental");
+    health.set_service_api_major(0);
+    health.set_service_api_minor(13);
+    health.set_service_api_patch(0);
+    health.set_service_api_experimental(true);
 
     const std::string json = psb::ctl::healthToJson(health);
 
@@ -20,6 +25,8 @@ TEST_CASE("psbctl JSON output - health includes service counters", "[psbctl_json
     CHECK(json.find("\"onlineBoardCount\":1") != std::string::npos);
     CHECK(json.find("\"topologyRevision\":9") != std::string::npos);
     CHECK(json.find("\"eventSequence\":44") != std::string::npos);
+    CHECK(json.find("\"serviceApiVersion\":\"0.13.0-experimental\"") != std::string::npos);
+    CHECK(json.find("\"serviceApi\":{\"major\":0,\"minor\":13,\"patch\":0,\"experimental\":true}") != std::string::npos);
 }
 
 TEST_CASE("psbctl JSON output - snapshot includes board channel and group projection details", "[psbctl_json]") {

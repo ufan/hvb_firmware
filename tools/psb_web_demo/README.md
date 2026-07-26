@@ -33,7 +33,7 @@ http://<host>:8080/
 - `GET /api/summary`
 
 Each response includes the raw `psbctl --json` output and the parsed object for
-browser display. The dashboard shows service health, board firmware/protocol
-identity, board system telemetry, channel live readings, topology, and
-group-channel projections. It also shows recent service events from the
-retained event ring.
+browser display. The dashboard shows service health and API version, board
+firmware/protocol identity, board system telemetry, channel live readings,
+topology, and group-channel projections. It also shows recent service events
+from the retained event ring.

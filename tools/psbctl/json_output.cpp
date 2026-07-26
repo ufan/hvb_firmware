@@ -327,7 +327,12 @@ std::string healthToJson(const psb::service::v1::HealthResponse& health) {
         << "\"eventSequence\":" << health.event_sequence() << ","
         << "\"topologyRevision\":" << health.topology_revision() << ","
         << "\"boardCount\":" << health.board_count() << ","
-        << "\"onlineBoardCount\":" << health.online_board_count()
+        << "\"onlineBoardCount\":" << health.online_board_count() << ","
+        << "\"serviceApiVersion\":" << quoted(health.service_api_version()) << ","
+        << "\"serviceApi\":{\"major\":" << health.service_api_major()
+        << ",\"minor\":" << health.service_api_minor()
+        << ",\"patch\":" << health.service_api_patch()
+        << ",\"experimental\":" << boolText(health.service_api_experimental()) << "}"
         << "}";
     return out.str();
 }

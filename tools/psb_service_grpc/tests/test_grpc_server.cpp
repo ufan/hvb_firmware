@@ -70,6 +70,11 @@ TEST_CASE("gRPC server - Unix socket answers health topology and snapshot", "[se
     CHECK(health.board_count() == 1);
     CHECK(health.online_board_count() == 0);
     CHECK(health.topology_revision() == 1);
+    CHECK(health.service_api_version() == "0.13.0-experimental");
+    CHECK(health.service_api_major() == 0);
+    CHECK(health.service_api_minor() == 13);
+    CHECK(health.service_api_patch() == 0);
+    CHECK(health.service_api_experimental());
 
     const auto topology = client.topology();
     REQUIRE(topology.boards_size() == 1);

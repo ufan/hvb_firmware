@@ -219,6 +219,11 @@ message HealthResponse {
   uint64 topology_revision = 3;
   uint32 board_count = 4;
   uint32 online_board_count = 5;
+  string service_api_version = 6;
+  int32 service_api_major = 7;
+  int32 service_api_minor = 8;
+  int32 service_api_patch = 9;
+  bool service_api_experimental = 10;
 }
 
 message TopologySnapshot {

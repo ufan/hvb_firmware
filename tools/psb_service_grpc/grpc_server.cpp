@@ -2,6 +2,7 @@
 
 #include "grpc_mapping.h"
 #include "psb_service.grpc.pb.h"
+#include "service_api.h"
 
 #include <grpcpp/grpcpp.h>
 
@@ -125,6 +126,12 @@ public:
         response->set_topology_revision(snapshot.topologyRevision);
         response->set_board_count(static_cast<uint32_t>(snapshot.boards.size()));
         response->set_online_board_count(online);
+        const auto version = serviceApiVersion();
+        response->set_service_api_version(formatServiceApiVersion());
+        response->set_service_api_major(version.major);
+        response->set_service_api_minor(version.minor);
+        response->set_service_api_patch(version.patch);
+        response->set_service_api_experimental(version.stability == ServiceApiStability::Experimental);
         return grpc::Status::OK;
     }
 
