@@ -28,7 +28,7 @@ struct RunningServer {
                   psb::svc::ServiceAccessPolicy policy = {})
         : config(std::move(cfg)),
           runtime(std::move(rt)),
-          server(*runtime, std::move(socketPath), policy) {}
+          server(*runtime, std::move(socketPath), policy, "test-daemon") {}
 
     ~RunningServer() {
         server.stop();
@@ -75,6 +75,7 @@ TEST_CASE("gRPC server - Unix socket answers health topology and snapshot", "[se
     CHECK(health.service_api_minor() == 13);
     CHECK(health.service_api_patch() == 0);
     CHECK(health.service_api_experimental());
+    CHECK(health.daemon_version() == "test-daemon");
 
     const auto topology = client.topology();
     REQUIRE(topology.boards_size() == 1);

@@ -328,6 +328,7 @@ std::string healthToJson(const psb::service::v1::HealthResponse& health) {
         << "\"topologyRevision\":" << health.topology_revision() << ","
         << "\"boardCount\":" << health.board_count() << ","
         << "\"onlineBoardCount\":" << health.online_board_count() << ","
+        << "\"daemonVersion\":" << quoted(health.daemon_version()) << ","
         << "\"serviceApiVersion\":" << quoted(health.service_api_version()) << ","
         << "\"serviceApi\":{\"major\":" << health.service_api_major()
         << ",\"minor\":" << health.service_api_minor()

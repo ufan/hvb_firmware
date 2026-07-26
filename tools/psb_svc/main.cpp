@@ -105,7 +105,7 @@ int main(int argc, char** argv) {
                   << "\n";
     });
 
-    psb::svc::GrpcServer server(**runtime, cfg->socketPath, policy);
+    psb::svc::GrpcServer server(**runtime, cfg->socketPath, policy, TOOL_VERSION_STRING);
     std::signal(SIGINT, handleSignal);
     std::signal(SIGTERM, handleSignal);
 

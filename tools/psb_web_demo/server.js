@@ -521,8 +521,9 @@ const INDEX_HTML = `<!doctype html>
       document.getElementById('serviceState').className = 'metric ' + (data.ok ? 'ok' : 'bad');
       setText('boards', (health.onlineBoardCount == null ? '--' : health.onlineBoardCount) + '/' + (health.boardCount == null ? '--' : health.boardCount));
       setText('revision', health.topologyRevision == null ? '--' : health.topologyRevision);
+      const daemonVersion = health.daemonVersion ? ' · psb-svc ' + health.daemonVersion : '';
       const apiVersion = health.serviceApiVersion ? ' · API ' + health.serviceApiVersion : '';
-      setText('meta', 'Socket ' + data.socket + apiVersion + ' · ' + data.generatedAt);
+      setText('meta', 'Socket ' + data.socket + daemonVersion + apiVersion + ' · ' + data.generatedAt);
 
       renderRows('boardRows', (status.boards || []).map(function(board) {
         const protocol = board.protocol ? board.protocol.major + '.' + board.protocol.minor : '--';

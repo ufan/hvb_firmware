@@ -12,7 +12,8 @@ class GrpcServer {
 public:
     GrpcServer(ServiceRuntime& runtime,
                std::string socketPath,
-               ServiceAccessPolicy policy = {});
+               ServiceAccessPolicy policy = {},
+               std::string daemonVersion = "unknown");
     ~GrpcServer();
 
     bool start();

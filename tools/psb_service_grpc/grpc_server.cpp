@@ -108,8 +108,8 @@ ServiceRequestContext localMutatingRequest(const grpc::ServerContext* context) {
 
 class PsbServiceImpl final : public psb::service::v1::PsbService::Service {
 public:
-    PsbServiceImpl(ServiceRuntime& runtime, ServiceAccessPolicy policy)
-        : m_runtime(runtime), m_policy(policy) {}
+    PsbServiceImpl(ServiceRuntime& runtime, ServiceAccessPolicy policy, std::string daemonVersion)
+        : m_runtime(runtime), m_policy(policy), m_daemonVersion(std::move(daemonVersion)) {}
 
     grpc::Status Health(grpc::ServerContext*,
                         const psb::service::v1::HealthRequest*,
@@ -132,6 +132,7 @@ public:
         response->set_service_api_minor(version.minor);
         response->set_service_api_patch(version.patch);
         response->set_service_api_experimental(version.stability == ServiceApiStability::Experimental);
+        response->set_daemon_version(m_daemonVersion);
         return grpc::Status::OK;
     }
 
@@ -471,6 +472,7 @@ public:
 private:
     ServiceRuntime& m_runtime;
     ServiceAccessPolicy m_policy;
+    std::string m_daemonVersion;
 };
 
 } // namespace
@@ -479,18 +481,29 @@ struct GrpcServer::Impl {
     ServiceRuntime& runtime;
     std::string socketPath;
     ServiceAccessPolicy policy;
+    std::string daemonVersion;
     PsbServiceImpl service;
     std::unique_ptr<grpc::Server> server;
 
-    Impl(ServiceRuntime& runtime_, std::string socketPath_, ServiceAccessPolicy policy_)
+    Impl(ServiceRuntime& runtime_,
+         std::string socketPath_,
+         ServiceAccessPolicy policy_,
+         std::string daemonVersion_)
         : runtime(runtime_),
           socketPath(std::move(socketPath_)),
           policy(policy_),
-          service(runtime, policy) {}
+          daemonVersion(std::move(daemonVersion_)),
+          service(runtime, policy, daemonVersion) {}
 };
 
-GrpcServer::GrpcServer(ServiceRuntime& runtime, std::string socketPath, ServiceAccessPolicy policy)
-    : m_impl(std::make_unique<Impl>(runtime, std::move(socketPath), policy)) {}
+GrpcServer::GrpcServer(ServiceRuntime& runtime,
+                       std::string socketPath,
+                       ServiceAccessPolicy policy,
+                       std::string daemonVersion)
+    : m_impl(std::make_unique<Impl>(runtime,
+                                    std::move(socketPath),
+                                    policy,
+                                    std::move(daemonVersion))) {}
 
 GrpcServer::~GrpcServer() = default;
 
