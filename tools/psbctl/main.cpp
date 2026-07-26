@@ -1,4 +1,5 @@
 #include "grpc_client.h"
+#include "json_output.h"
 #include "tool_version.h"
 
 #include <CLI/CLI.hpp>
@@ -66,8 +67,10 @@ int main(int argc, char** argv) {
     CLI::App app{"psb-svc client"};
     std::string socketPath = "/run/psb/psb-svc.sock";
     uint64_t after = 0;
+    bool jsonOutput = false;
 
     app.add_option("--socket", socketPath, "psb-svc Unix socket path");
+    app.add_flag("--json", jsonOutput, "Emit machine-readable JSON for read-only commands");
     app.set_version_flag("--version", std::string("psbctl ") + TOOL_VERSION_STRING);
 
     auto* health = app.add_subcommand("health", "Show daemon health");
@@ -200,6 +203,10 @@ int main(int argc, char** argv) {
         psb::svc::GrpcClient client(socketPath);
         if (*health) {
             auto h = client.health();
+            if (jsonOutput) {
+                std::cout << psb::ctl::healthToJson(h) << "\n";
+                return 0;
+            }
             std::cout << "status: " << h.status() << "\n";
             std::cout << "boards: " << h.online_board_count() << "/" << h.board_count() << " online\n";
             std::cout << "topology_revision: " << h.topology_revision() << "\n";
@@ -279,6 +286,10 @@ int main(int argc, char** argv) {
         }
         if (*topology) {
             auto t = client.topology();
+            if (jsonOutput) {
+                std::cout << psb::ctl::topologyToJson(t) << "\n";
+                return 0;
+            }
             std::cout << "topology revision " << t.revision() << "\n";
             for (const auto& b : t.boards()) {
                 std::cout << "board " << b.board_id() << " " << b.port()
@@ -291,6 +302,10 @@ int main(int argc, char** argv) {
         }
         if (*status) {
             auto s = client.snapshot();
+            if (jsonOutput) {
+                std::cout << psb::ctl::snapshotToJson(s) << "\n";
+                return 0;
+            }
             std::cout << "event_sequence: " << s.event_sequence() << "\n";
             for (const auto& b : s.boards()) {
                 std::cout << "board " << b.board_id() << " state=" << b.state()

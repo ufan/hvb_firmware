@@ -33,102 +33,32 @@ function runPsbctl(args) {
   });
 }
 
-function parseHealth(text) {
-  const result = {};
-  text.split(/\r?\n/).forEach((line) => {
-    let match = line.match(/^status:\s*(.+)$/);
-    if (match) result.status = match[1];
-    match = line.match(/^boards:\s*(\d+)\/(\d+)\s+online$/);
-    if (match) {
-      result.onlineBoards = Number(match[1]);
-      result.boardCount = Number(match[2]);
+async function jsonCommandResponse(subcommand) {
+  const command = await runPsbctl(['--json', subcommand]);
+  let data = null;
+  let parseError = '';
+  if (command.stdout) {
+    try {
+      data = JSON.parse(command.stdout);
+    } catch (error) {
+      parseError = error.message;
     }
-    match = line.match(/^topology_revision:\s*(\d+)$/);
-    if (match) result.topologyRevision = Number(match[1]);
-    match = line.match(/^event_sequence:\s*(\d+)$/);
-    if (match) result.eventSequence = Number(match[1]);
-  });
-  return result;
-}
-
-function parseTopology(text) {
-  const result = {
-    revision: null,
-    boards: [],
-    groups: []
-  };
-  text.split(/\r?\n/).forEach((line) => {
-    let match = line.match(/^topology revision\s+(\d+)$/);
-    if (match) result.revision = Number(match[1]);
-    match = line.match(/^board\s+(\S+)\s+(.+)\s+slave=(\d+)$/);
-    if (match) {
-      result.boards.push({
-        id: match[1],
-        port: match[2],
-        slaveId: Number(match[3])
-      });
-    }
-    match = line.match(/^group\s+(.+)$/);
-    if (match) result.groups.push({ id: match[1] });
-  });
-  return result;
-}
-
-function parseStatus(text) {
-  const result = {
-    eventSequence: null,
-    boards: []
-  };
-  text.split(/\r?\n/).forEach((line) => {
-    let match = line.match(/^event_sequence:\s*(\d+)$/);
-    if (match) result.eventSequence = Number(match[1]);
-    match = line.match(/^board\s+(\S+)\s+state=(\d+)\s+error='(.*)'$/);
-    if (match) {
-      result.boards.push({
-        id: match[1],
-        state: Number(match[2]),
-        stateName: boardStateName(Number(match[2])),
-        error: match[3]
-      });
-    }
-  });
-  return result;
-}
-
-function boardStateName(state) {
-  switch (state) {
-    case 0:
-      return 'idle';
-    case 1:
-      return 'connecting';
-    case 2:
-      return 'offline';
-    case 3:
-      return 'online';
-    case 4:
-      return 'stopped';
-    default:
-      return 'state ' + state;
   }
-}
-
-async function commandResponse(args, parser) {
-  const command = await runPsbctl(args);
   return {
-    ok: command.ok,
+    ok: command.ok && !parseError,
     command: command.command,
     exitCode: command.exitCode,
-    data: parser(command.stdout),
+    data: data,
     raw: command.stdout,
     stderr: command.stderr,
-    error: command.error
+    error: parseError || command.error
   };
 }
 
 async function summaryResponse() {
-  const health = await commandResponse(['health'], parseHealth);
-  const topology = await commandResponse(['topology'], parseTopology);
-  const status = await commandResponse(['status'], parseStatus);
+  const health = await jsonCommandResponse('health');
+  const topology = await jsonCommandResponse('topology');
+  const status = await jsonCommandResponse('status');
   return {
     ok: health.ok && topology.ok && status.ok,
     generatedAt: new Date().toISOString(),
@@ -179,15 +109,15 @@ async function route(req, res) {
       return;
     }
     if (pathname === '/api/health') {
-      sendJson(res, 200, await commandResponse(['health'], parseHealth));
+      sendJson(res, 200, await jsonCommandResponse('health'));
       return;
     }
     if (pathname === '/api/topology') {
-      sendJson(res, 200, await commandResponse(['topology'], parseTopology));
+      sendJson(res, 200, await jsonCommandResponse('topology'));
       return;
     }
     if (pathname === '/api/status') {
-      sendJson(res, 200, await commandResponse(['status'], parseStatus));
+      sendJson(res, 200, await jsonCommandResponse('status'));
       return;
     }
     if (pathname === '/api/summary') {
@@ -286,10 +216,17 @@ const INDEX_HTML = `<!doctype html>
     .bad {
       color: #b42318;
     }
+    .muted {
+      color: #697789;
+    }
+    .table-wrap {
+      overflow-x: auto;
+    }
     table {
       width: 100%;
       border-collapse: collapse;
       font-size: 14px;
+      min-width: 720px;
     }
     th, td {
       text-align: left;
@@ -315,6 +252,10 @@ const INDEX_HTML = `<!doctype html>
     .stack {
       display: grid;
       gap: 14px;
+    }
+    .compact {
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
     }
     @media (max-width: 860px) {
       header {
@@ -354,26 +295,56 @@ const INDEX_HTML = `<!doctype html>
       </div>
     </section>
     <section class="panel">
-      <h2>Board Status</h2>
-      <table>
-        <thead>
-          <tr><th>Board</th><th>State</th><th>Error</th></tr>
-        </thead>
-        <tbody id="boardRows">
-          <tr><td colspan="3">No data</td></tr>
-        </tbody>
-      </table>
+      <h2>Boards</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>Board</th><th>State</th><th>Port</th><th>Slave</th><th>Proto</th><th>Variant</th><th>HW</th><th>FW</th><th>Error</th></tr>
+          </thead>
+          <tbody id="boardRows">
+            <tr><td colspan="9">No data</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+    <section class="panel">
+      <h2>Channels</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>Board</th><th>Ch</th><th>Name</th><th>Online</th><th>V Raw</th><th>I Raw</th><th>Target Raw</th><th>Status</th><th>Capability</th></tr>
+          </thead>
+          <tbody id="channelRows">
+            <tr><td colspan="9">No data</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+    <section class="panel">
+      <h2>Groups</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>Group</th><th>Alias</th><th>Backing</th><th>Online</th><th>V Raw</th><th>I Raw</th><th>Target Raw</th><th>Status</th></tr>
+          </thead>
+          <tbody id="groupRows">
+            <tr><td colspan="8">No data</td></tr>
+          </tbody>
+        </table>
+      </div>
     </section>
     <section class="panel">
       <h2>Topology</h2>
-      <table>
-        <thead>
-          <tr><th>Board</th><th>Port</th><th>Slave</th></tr>
-        </thead>
-        <tbody id="topologyRows">
-          <tr><td colspan="3">No data</td></tr>
-        </tbody>
-      </table>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>Board</th><th>Bus</th><th>Port</th><th>Baud</th><th>Slave</th><th>Channel Names</th></tr>
+          </thead>
+          <tbody id="topologyRows">
+            <tr><td colspan="6">No data</td></tr>
+          </tbody>
+        </table>
+      </div>
     </section>
     <section class="panel">
       <h2>Raw Summary</h2>
@@ -408,17 +379,35 @@ const INDEX_HTML = `<!doctype html>
 
       setText('serviceState', health.status || '--');
       document.getElementById('serviceState').className = 'metric ' + (data.ok ? 'ok' : 'bad');
-      setText('boards', (health.onlineBoards == null ? '--' : health.onlineBoards) + '/' + (health.boardCount == null ? '--' : health.boardCount));
+      setText('boards', (health.onlineBoardCount == null ? '--' : health.onlineBoardCount) + '/' + (health.boardCount == null ? '--' : health.boardCount));
       setText('revision', health.topologyRevision == null ? '--' : health.topologyRevision);
       setText('meta', 'Socket ' + data.socket + ' · ' + data.generatedAt);
 
       renderRows('boardRows', (status.boards || []).map(function(board) {
-        return '<tr><td>' + escapeHtml(board.id) + '</td><td>' + escapeHtml(board.stateName) + '</td><td>' + escapeHtml(board.error || '') + '</td></tr>';
-      }), '<tr><td colspan="3">No boards</td></tr>');
+        const protocol = board.protocol ? board.protocol.major + '.' + board.protocol.minor : '--';
+        return '<tr><td>' + escapeHtml(board.boardId) + '</td><td class="' + (board.state === 'online' ? 'ok' : 'bad') + '">' + escapeHtml(board.state) + '</td><td>' + escapeHtml(board.port) + '</td><td class="compact">' + escapeHtml(board.slaveId) + '</td><td class="compact">' + escapeHtml(protocol) + '</td><td class="compact">' + escapeHtml(board.variantId) + '</td><td class="compact">' + escapeHtml(board.hwRevision) + '</td><td class="compact">' + escapeHtml(board.firmwareVersion) + '</td><td>' + escapeHtml(board.lastError || '') + '</td></tr>';
+      }), '<tr><td colspan="9">No boards</td></tr>');
+
+      const channelRows = [];
+      (status.boards || []).forEach(function(board) {
+        (board.channels || []).forEach(function(channel) {
+          channelRows.push('<tr><td>' + escapeHtml(board.boardId) + '</td><td class="compact">' + escapeHtml(channel.channelIndex) + '</td><td>' + escapeHtml(channel.name) + '</td><td class="' + (channel.online ? 'ok' : 'bad') + '">' + escapeHtml(channel.online) + '</td><td class="compact">' + escapeHtml(channel.measuredVoltageRaw) + '</td><td class="compact">' + escapeHtml(channel.measuredCurrentRaw) + '</td><td class="compact">' + escapeHtml(channel.targetVoltageRaw) + '</td><td class="compact">' + escapeHtml(channel.statusFlags) + '</td><td class="compact">' + escapeHtml(channel.capabilityFlags) + '</td></tr>');
+        });
+      });
+      renderRows('channelRows', channelRows, '<tr><td colspan="9">No channels reported</td></tr>');
+
+      const groupRows = [];
+      (status.groups || []).forEach(function(group) {
+        (group.channels || []).forEach(function(channel) {
+          const projected = channel.projectedChannel || {};
+          groupRows.push('<tr><td>' + escapeHtml(group.groupId) + '</td><td>' + escapeHtml(channel.alias) + '</td><td>' + escapeHtml(channel.boardId + '/' + channel.channelIndex) + '</td><td class="' + (channel.backingOnline ? 'ok' : 'bad') + '">' + escapeHtml(channel.backingOnline) + '</td><td class="compact">' + escapeHtml(projected.measuredVoltageRaw == null ? '--' : projected.measuredVoltageRaw) + '</td><td class="compact">' + escapeHtml(projected.measuredCurrentRaw == null ? '--' : projected.measuredCurrentRaw) + '</td><td class="compact">' + escapeHtml(projected.targetVoltageRaw == null ? '--' : projected.targetVoltageRaw) + '</td><td class="compact">' + escapeHtml(projected.statusFlags == null ? '--' : projected.statusFlags) + '</td></tr>');
+        });
+      });
+      renderRows('groupRows', groupRows, '<tr><td colspan="8">No groups configured</td></tr>');
 
       renderRows('topologyRows', (topology.boards || []).map(function(board) {
-        return '<tr><td>' + escapeHtml(board.id) + '</td><td>' + escapeHtml(board.port) + '</td><td>' + escapeHtml(board.slaveId) + '</td></tr>';
-      }), '<tr><td colspan="3">No topology boards</td></tr>');
+        return '<tr><td>' + escapeHtml(board.boardId) + '</td><td>' + escapeHtml(board.busName) + '</td><td>' + escapeHtml(board.port) + '</td><td class="compact">' + escapeHtml(board.baudRate) + '</td><td class="compact">' + escapeHtml(board.slaveId) + '</td><td>' + escapeHtml((board.channelNames || []).join(', ')) + '</td></tr>';
+      }), '<tr><td colspan="6">No topology boards</td></tr>');
 
       setText('raw', JSON.stringify(data, null, 2));
     }

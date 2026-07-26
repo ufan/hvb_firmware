@@ -113,3 +113,16 @@ topology later with:
 Mutating commands emit `psb-svc-audit kind=command ...` lines on daemon stdout
 for journald capture. The audit line includes `client=` populated from the
 gRPC peer string when the adapter provides one.
+
+## Browser demo
+
+`tools/psb_web_demo` provides a read-only Node.js dashboard for lab use. It
+does not speak gRPC directly; instead it calls local `psbctl --json` read
+commands and serves the parsed result over HTTP.
+
+The read-only `psbctl` commands support JSON output for scripting and the web
+demo:
+
+    psbctl --socket /tmp/psb-svc.sock --json health
+    psbctl --socket /tmp/psb-svc.sock --json topology
+    psbctl --socket /tmp/psb-svc.sock --json status

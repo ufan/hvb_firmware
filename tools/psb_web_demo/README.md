@@ -1,8 +1,8 @@
 # psb-web-demo
 
 `psb-web-demo` is a read-only HTTP bridge for trying `psb-svc` from a browser.
-It serves a small dashboard and fixed JSON endpoints backed by local `psbctl`
-commands.
+It serves a small dashboard and fixed JSON endpoints backed by local
+`psbctl --json` commands.
 
 It intentionally does not expose write/control actions. Use it only as a demo
 surface on a trusted lab network.
@@ -31,5 +31,6 @@ http://<host>:8080/
 - `GET /api/status`
 - `GET /api/summary`
 
-Each response includes the raw `psbctl` output and a small parsed object for
-browser display.
+Each response includes the raw `psbctl --json` output and the parsed object for
+browser display. The dashboard shows service health, board firmware/protocol
+identity, channel live readings, topology, and group-channel projections.

@@ -1,0 +1,236 @@
+#include "json_output.h"
+
+#include <sstream>
+#include <string>
+
+namespace psb::ctl {
+namespace {
+
+std::string escapeJson(const std::string& text) {
+    std::ostringstream out;
+    for (const unsigned char ch : text) {
+        switch (ch) {
+        case '"':
+            out << "\\\"";
+            break;
+        case '\\':
+            out << "\\\\";
+            break;
+        case '\b':
+            out << "\\b";
+            break;
+        case '\f':
+            out << "\\f";
+            break;
+        case '\n':
+            out << "\\n";
+            break;
+        case '\r':
+            out << "\\r";
+            break;
+        case '\t':
+            out << "\\t";
+            break;
+        default:
+            if (ch < 0x20) {
+                constexpr char hex[] = "0123456789abcdef";
+                out << "\\u00" << hex[(ch >> 4) & 0x0f] << hex[ch & 0x0f];
+            } else {
+                out << ch;
+            }
+        }
+    }
+    return out.str();
+}
+
+std::string quoted(const std::string& text) {
+    return "\"" + escapeJson(text) + "\"";
+}
+
+const char* boolText(bool value) {
+    return value ? "true" : "false";
+}
+
+std::string boardStateName(psb::service::v1::BoardConnectionState state) {
+    switch (state) {
+    case psb::service::v1::BOARD_CONNECTION_STATE_OFFLINE:
+        return "offline";
+    case psb::service::v1::BOARD_CONNECTION_STATE_CONNECTING:
+        return "connecting";
+    case psb::service::v1::BOARD_CONNECTION_STATE_ONLINE:
+        return "online";
+    case psb::service::v1::BOARD_CONNECTION_STATE_UNSPECIFIED:
+        return "unspecified";
+    case psb::service::v1::BoardConnectionState_INT_MIN_SENTINEL_DO_NOT_USE_:
+    case psb::service::v1::BoardConnectionState_INT_MAX_SENTINEL_DO_NOT_USE_:
+        break;
+    }
+    return "unspecified";
+}
+
+void appendChannel(std::ostringstream& out,
+                   const psb::service::v1::ChannelSnapshot& channel) {
+    out << "{"
+        << "\"boardId\":" << quoted(channel.board_id()) << ","
+        << "\"channelIndex\":" << channel.channel_index() << ","
+        << "\"name\":" << quoted(channel.name()) << ","
+        << "\"capabilityFlags\":" << channel.capability_flags() << ","
+        << "\"online\":" << boolText(channel.online()) << ","
+        << "\"measuredVoltageRaw\":" << channel.measured_voltage_raw() << ","
+        << "\"measuredCurrentRaw\":" << channel.measured_current_raw() << ","
+        << "\"targetVoltageRaw\":" << channel.target_voltage_raw() << ","
+        << "\"statusFlags\":" << channel.status_flags()
+        << "}";
+}
+
+void appendTopologyBoard(std::ostringstream& out,
+                         const psb::service::v1::TopologyBoard& board) {
+    out << "{"
+        << "\"busName\":" << quoted(board.bus_name()) << ","
+        << "\"boardId\":" << quoted(board.board_id()) << ","
+        << "\"port\":" << quoted(board.port()) << ","
+        << "\"baudRate\":" << board.baud_rate() << ","
+        << "\"slaveId\":" << board.slave_id() << ","
+        << "\"channelNames\":[";
+    for (int i = 0; i < board.channel_names_size(); ++i) {
+        if (i > 0) {
+            out << ",";
+        }
+        out << quoted(board.channel_names(i));
+    }
+    out << "]}";
+}
+
+void appendTopologyGroup(std::ostringstream& out,
+                         const psb::service::v1::TopologyGroup& group) {
+    out << "{"
+        << "\"groupId\":" << quoted(group.group_id()) << ","
+        << "\"channels\":[";
+    for (int i = 0; i < group.channels_size(); ++i) {
+        if (i > 0) {
+            out << ",";
+        }
+        const auto& channel = group.channels(i);
+        out << "{"
+            << "\"groupChannelId\":" << quoted(channel.group_channel_id()) << ","
+            << "\"alias\":" << quoted(channel.alias()) << ","
+            << "\"boardId\":" << quoted(channel.board_id()) << ","
+            << "\"channelIndex\":" << channel.channel_index()
+            << "}";
+    }
+    out << "]}";
+}
+
+void appendBoard(std::ostringstream& out,
+                 const psb::service::v1::BoardSnapshot& board) {
+    out << "{"
+        << "\"boardId\":" << quoted(board.board_id()) << ","
+        << "\"port\":" << quoted(board.port()) << ","
+        << "\"baudRate\":" << board.baud_rate() << ","
+        << "\"slaveId\":" << board.slave_id() << ","
+        << "\"state\":" << quoted(boardStateName(board.state())) << ","
+        << "\"stateCode\":" << static_cast<int>(board.state()) << ","
+        << "\"lastError\":" << quoted(board.last_error()) << ","
+        << "\"protocol\":{\"major\":" << board.protocol_major()
+        << ",\"minor\":" << board.protocol_minor() << "},"
+        << "\"variantId\":" << board.variant_id() << ","
+        << "\"hwRevision\":" << board.hw_revision() << ","
+        << "\"firmwareVersion\":" << board.firmware_version() << ","
+        << "\"channels\":[";
+    for (int i = 0; i < board.channels_size(); ++i) {
+        if (i > 0) {
+            out << ",";
+        }
+        appendChannel(out, board.channels(i));
+    }
+    out << "]}";
+}
+
+void appendGroup(std::ostringstream& out,
+                 const psb::service::v1::GroupSnapshot& group) {
+    out << "{"
+        << "\"groupId\":" << quoted(group.group_id()) << ","
+        << "\"channels\":[";
+    for (int i = 0; i < group.channels_size(); ++i) {
+        if (i > 0) {
+            out << ",";
+        }
+        const auto& channel = group.channels(i);
+        out << "{"
+            << "\"groupChannelId\":" << quoted(channel.group_channel_id()) << ","
+            << "\"alias\":" << quoted(channel.alias()) << ","
+            << "\"boardId\":" << quoted(channel.board_id()) << ","
+            << "\"channelIndex\":" << channel.channel_index() << ","
+            << "\"backingOnline\":" << boolText(channel.backing_online()) << ","
+            << "\"projectedChannel\":";
+        appendChannel(out, channel.projected_channel());
+        out << "}";
+    }
+    out << "]}";
+}
+
+} // namespace
+
+std::string healthToJson(const psb::service::v1::HealthResponse& health) {
+    std::ostringstream out;
+    out << "{"
+        << "\"status\":" << quoted(health.status()) << ","
+        << "\"eventSequence\":" << health.event_sequence() << ","
+        << "\"topologyRevision\":" << health.topology_revision() << ","
+        << "\"boardCount\":" << health.board_count() << ","
+        << "\"onlineBoardCount\":" << health.online_board_count()
+        << "}";
+    return out.str();
+}
+
+std::string topologyToJson(const psb::service::v1::TopologySnapshot& topology) {
+    std::ostringstream out;
+    out << "{"
+        << "\"revision\":" << topology.revision() << ","
+        << "\"boards\":[";
+    for (int i = 0; i < topology.boards_size(); ++i) {
+        if (i > 0) {
+            out << ",";
+        }
+        appendTopologyBoard(out, topology.boards(i));
+    }
+    out << "],\"groups\":[";
+    for (int i = 0; i < topology.groups_size(); ++i) {
+        if (i > 0) {
+            out << ",";
+        }
+        appendTopologyGroup(out, topology.groups(i));
+    }
+    out << "]}";
+    return out.str();
+}
+
+std::string snapshotToJson(const psb::service::v1::ServiceSnapshot& snapshot) {
+    std::ostringstream out;
+    out << "{"
+        << "\"configPath\":" << quoted(snapshot.config_path()) << ","
+        << "\"topologyPath\":" << quoted(snapshot.topology_path()) << ","
+        << "\"topologyRevision\":" << snapshot.topology_revision() << ","
+        << "\"eventSequence\":" << snapshot.event_sequence() << ","
+        << "\"oldestEventSequence\":" << snapshot.oldest_event_sequence() << ","
+        << "\"eventRingCapacity\":" << snapshot.event_ring_capacity() << ","
+        << "\"topology\":" << topologyToJson(snapshot.topology()) << ","
+        << "\"boards\":[";
+    for (int i = 0; i < snapshot.boards_size(); ++i) {
+        if (i > 0) {
+            out << ",";
+        }
+        appendBoard(out, snapshot.boards(i));
+    }
+    out << "],\"groups\":[";
+    for (int i = 0; i < snapshot.groups_size(); ++i) {
+        if (i > 0) {
+            out << ",";
+        }
+        appendGroup(out, snapshot.groups(i));
+    }
+    out << "]}";
+    return out.str();
+}
+
+} // namespace psb::ctl

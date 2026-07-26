@@ -1,0 +1,81 @@
+#include "json_output.h"
+#include "psb_service.grpc.pb.h"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <string>
+
+TEST_CASE("psbctl JSON output - health includes service counters", "[psbctl_json]") {
+    psb::service::v1::HealthResponse health;
+    health.set_status("ok");
+    health.set_board_count(2);
+    health.set_online_board_count(1);
+    health.set_topology_revision(9);
+    health.set_event_sequence(44);
+
+    const std::string json = psb::ctl::healthToJson(health);
+
+    CHECK(json.find("\"status\":\"ok\"") != std::string::npos);
+    CHECK(json.find("\"boardCount\":2") != std::string::npos);
+    CHECK(json.find("\"onlineBoardCount\":1") != std::string::npos);
+    CHECK(json.find("\"topologyRevision\":9") != std::string::npos);
+    CHECK(json.find("\"eventSequence\":44") != std::string::npos);
+}
+
+TEST_CASE("psbctl JSON output - snapshot includes board channel and group projection details", "[psbctl_json]") {
+    psb::service::v1::ServiceSnapshot snapshot;
+    snapshot.set_config_path("/etc/psb/psb-svc.toml");
+    snapshot.set_topology_path("/etc/psb/topology.toml");
+    snapshot.set_topology_revision(5);
+    snapshot.set_event_sequence(20);
+    snapshot.set_oldest_event_sequence(3);
+    snapshot.set_event_ring_capacity(500);
+
+    auto* board = snapshot.add_boards();
+    board->set_board_id("hvb1");
+    board->set_port("/dev/ttyS4");
+    board->set_baud_rate(115200);
+    board->set_slave_id(1);
+    board->set_state(psb::service::v1::BOARD_CONNECTION_STATE_ONLINE);
+    board->set_last_error("");
+    board->set_protocol_major(1);
+    board->set_protocol_minor(2);
+    board->set_variant_id(7);
+    board->set_hw_revision(3);
+    board->set_firmware_version(42);
+
+    auto* channel = board->add_channels();
+    channel->set_board_id("hvb1");
+    channel->set_channel_index(0);
+    channel->set_name("main");
+    channel->set_capability_flags(15);
+    channel->set_online(true);
+    channel->set_measured_voltage_raw(1234);
+    channel->set_measured_current_raw(56);
+    channel->set_target_voltage_raw(1200);
+    channel->set_status_flags(2);
+
+    auto* group = snapshot.add_groups();
+    group->set_group_id("bench");
+    auto* groupChannel = group->add_channels();
+    groupChannel->set_group_channel_id("bench/main");
+    groupChannel->set_alias("main");
+    groupChannel->set_board_id("hvb1");
+    groupChannel->set_channel_index(0);
+    groupChannel->set_backing_online(true);
+    *groupChannel->mutable_projected_channel() = *channel;
+
+    const std::string json = psb::ctl::snapshotToJson(snapshot);
+
+    CHECK(json.find("\"configPath\":\"/etc/psb/psb-svc.toml\"") != std::string::npos);
+    CHECK(json.find("\"state\":\"online\"") != std::string::npos);
+    CHECK(json.find("\"protocol\":{\"major\":1,\"minor\":2}") != std::string::npos);
+    CHECK(json.find("\"variantId\":7") != std::string::npos);
+    CHECK(json.find("\"firmwareVersion\":42") != std::string::npos);
+    CHECK(json.find("\"measuredVoltageRaw\":1234") != std::string::npos);
+    CHECK(json.find("\"measuredCurrentRaw\":56") != std::string::npos);
+    CHECK(json.find("\"targetVoltageRaw\":1200") != std::string::npos);
+    CHECK(json.find("\"statusFlags\":2") != std::string::npos);
+    CHECK(json.find("\"groupChannelId\":\"bench/main\"") != std::string::npos);
+    CHECK(json.find("\"backingOnline\":true") != std::string::npos);
+}
