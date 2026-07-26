@@ -79,3 +79,19 @@ TEST_CASE("psbctl JSON output - snapshot includes board channel and group projec
     CHECK(json.find("\"groupChannelId\":\"bench/main\"") != std::string::npos);
     CHECK(json.find("\"backingOnline\":true") != std::string::npos);
 }
+
+TEST_CASE("psbctl JSON output - events include sequence kind source and text", "[psbctl_json]") {
+    psb::service::v1::ServiceEvent event;
+    event.set_sequence(12);
+    event.set_kind(psb::service::v1::SERVICE_EVENT_KIND_BOARD_ONLINE);
+    event.set_source("hvb1");
+    event.set_text("online");
+
+    const std::string json = psb::ctl::eventsToJson({event});
+
+    CHECK(json.find("\"events\":[") != std::string::npos);
+    CHECK(json.find("\"sequence\":12") != std::string::npos);
+    CHECK(json.find("\"kind\":\"board_online\"") != std::string::npos);
+    CHECK(json.find("\"source\":\"hvb1\"") != std::string::npos);
+    CHECK(json.find("\"text\":\"online\"") != std::string::npos);
+}

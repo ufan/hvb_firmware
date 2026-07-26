@@ -126,3 +126,4 @@ demo:
     psbctl --socket /tmp/psb-svc.sock --json health
     psbctl --socket /tmp/psb-svc.sock --json topology
     psbctl --socket /tmp/psb-svc.sock --json status
+    psbctl --socket /tmp/psb-svc.sock --json events --after 0 --limit 50

@@ -5,9 +5,11 @@
 #include "types.h"
 
 #include <cstdint>
+#include <chrono>
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace psb::svc {
 
@@ -69,6 +71,9 @@ public:
                                                                 const std::string& alias,
                                                                 bool persist);
     psb::service::v1::ServiceCommandResponse saveTopology();
+    std::vector<psb::service::v1::ServiceEvent> events(uint64_t afterSequence,
+                                                       size_t limit,
+                                                       std::chrono::milliseconds timeout);
     int watch(uint64_t afterSequence);
 
 private:

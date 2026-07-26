@@ -59,13 +59,46 @@ async function summaryResponse() {
   const health = await jsonCommandResponse('health');
   const topology = await jsonCommandResponse('topology');
   const status = await jsonCommandResponse('status');
+  const events = await recentEventsResponse(status, 20);
   return {
-    ok: health.ok && topology.ok && status.ok,
+    ok: health.ok && topology.ok && status.ok && events.ok,
     generatedAt: new Date().toISOString(),
     socket: PSB_SOCKET,
     health: health,
     topology: topology,
-    status: status
+    status: status,
+    events: events
+  };
+}
+
+async function recentEventsResponse(statusResponse, limit) {
+    const status = statusResponse && statusResponse.data ? statusResponse.data : {};
+    const oldest = typeof status.oldestEventSequence === 'number' ? status.oldestEventSequence : 0;
+    const latest = typeof status.eventSequence === 'number' ? status.eventSequence : 0;
+    const requestedAfter = latest > limit ? latest - limit : 0;
+    const after = Math.max(oldest > 0 ? oldest - 1 : 0, requestedAfter);
+    return runJsonCommand(['--json', 'events', '--after', String(after), '--limit', String(limit), '--timeout-ms', '300']);
+}
+
+async function runJsonCommand(args) {
+  const command = await runPsbctl(args);
+  let data = null;
+  let parseError = '';
+  if (command.stdout) {
+    try {
+      data = JSON.parse(command.stdout);
+    } catch (error) {
+      parseError = error.message;
+    }
+  }
+  return {
+    ok: command.ok && !parseError,
+    command: command.command,
+    exitCode: command.exitCode,
+    data: data,
+    raw: command.stdout,
+    stderr: command.stderr,
+    error: parseError || command.error
   };
 }
 
@@ -88,7 +121,9 @@ function sendHtml(res) {
 }
 
 async function route(req, res) {
-  const pathname = (req.url || '/').split('?')[0];
+  const requestPath = req.url || '/';
+  const pathname = requestPath.split('?')[0];
+  const query = parseQuery(requestPath);
   if (req.method === 'OPTIONS') {
     res.writeHead(204, {
       'access-control-allow-origin': '*',
@@ -120,6 +155,16 @@ async function route(req, res) {
       sendJson(res, 200, await jsonCommandResponse('status'));
       return;
     }
+    if (pathname === '/api/events') {
+      const limit = query.limit || '50';
+      if (query.after != null) {
+        sendJson(res, 200, await runJsonCommand(['--json', 'events', '--after', query.after, '--limit', limit, '--timeout-ms', '300']));
+      } else {
+        const status = await jsonCommandResponse('status');
+        sendJson(res, 200, await recentEventsResponse(status, Number(limit)));
+      }
+      return;
+    }
     if (pathname === '/api/summary') {
       sendJson(res, 200, await summaryResponse());
       return;
@@ -128,6 +173,24 @@ async function route(req, res) {
   } catch (error) {
     sendJson(res, 500, { ok: false, error: error.message });
   }
+}
+
+function parseQuery(path) {
+  const result = {};
+  const index = path.indexOf('?');
+  if (index < 0) {
+    return result;
+  }
+  path.slice(index + 1).split('&').forEach((part) => {
+    if (!part) {
+      return;
+    }
+    const pieces = part.split('=');
+    const key = decodeURIComponent(pieces[0] || '');
+    const value = decodeURIComponent(pieces.slice(1).join('=') || '');
+    result[key] = value;
+  });
+  return result;
 }
 
 const INDEX_HTML = `<!doctype html>
@@ -334,6 +397,19 @@ const INDEX_HTML = `<!doctype html>
       </div>
     </section>
     <section class="panel">
+      <h2>Recent Events</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>Seq</th><th>Kind</th><th>Source</th><th>Text</th></tr>
+          </thead>
+          <tbody id="eventRows">
+            <tr><td colspan="4">No data</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+    <section class="panel">
       <h2>Topology</h2>
       <div class="table-wrap">
         <table>
@@ -376,6 +452,7 @@ const INDEX_HTML = `<!doctype html>
       const health = data.health && data.health.data ? data.health.data : {};
       const status = data.status && data.status.data ? data.status.data : { boards: [] };
       const topology = data.topology && data.topology.data ? data.topology.data : { boards: [] };
+      const events = data.events && data.events.data ? data.events.data : { events: [] };
 
       setText('serviceState', health.status || '--');
       document.getElementById('serviceState').className = 'metric ' + (data.ok ? 'ok' : 'bad');
@@ -404,6 +481,10 @@ const INDEX_HTML = `<!doctype html>
         });
       });
       renderRows('groupRows', groupRows, '<tr><td colspan="8">No groups configured</td></tr>');
+
+      renderRows('eventRows', (events.events || []).slice().reverse().map(function(event) {
+        return '<tr><td class="compact">' + escapeHtml(event.sequence) + '</td><td>' + escapeHtml(event.kind) + '</td><td>' + escapeHtml(event.source) + '</td><td>' + escapeHtml(event.text) + '</td></tr>';
+      }), '<tr><td colspan="4">No recent events</td></tr>');
 
       renderRows('topologyRows', (topology.boards || []).map(function(board) {
         return '<tr><td>' + escapeHtml(board.boardId) + '</td><td>' + escapeHtml(board.busName) + '</td><td>' + escapeHtml(board.port) + '</td><td class="compact">' + escapeHtml(board.baudRate) + '</td><td class="compact">' + escapeHtml(board.slaveId) + '</td><td>' + escapeHtml((board.channelNames || []).join(', ')) + '</td></tr>';

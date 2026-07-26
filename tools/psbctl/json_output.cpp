@@ -2,6 +2,7 @@
 
 #include <sstream>
 #include <string>
+#include <vector>
 
 namespace psb::ctl {
 namespace {
@@ -169,6 +170,45 @@ void appendGroup(std::ostringstream& out,
     out << "]}";
 }
 
+std::string eventKindName(psb::service::v1::ServiceEventKind kind) {
+    switch (kind) {
+    case psb::service::v1::SERVICE_EVENT_KIND_SERVICE_STARTED:
+        return "service_started";
+    case psb::service::v1::SERVICE_EVENT_KIND_SERVICE_STOPPING:
+        return "service_stopping";
+    case psb::service::v1::SERVICE_EVENT_KIND_TOPOLOGY_LOADED:
+        return "topology_loaded";
+    case psb::service::v1::SERVICE_EVENT_KIND_BOARD_CONNECTING:
+        return "board_connecting";
+    case psb::service::v1::SERVICE_EVENT_KIND_BOARD_ONLINE:
+        return "board_online";
+    case psb::service::v1::SERVICE_EVENT_KIND_BOARD_OFFLINE:
+        return "board_offline";
+    case psb::service::v1::SERVICE_EVENT_KIND_BOARD_SNAPSHOT_UPDATED:
+        return "board_snapshot_updated";
+    case psb::service::v1::SERVICE_EVENT_KIND_GROUP_SNAPSHOT_UPDATED:
+        return "group_snapshot_updated";
+    case psb::service::v1::SERVICE_EVENT_KIND_MESSAGE_RECORD:
+        return "message_record";
+    case psb::service::v1::SERVICE_EVENT_KIND_COMMAND_ACCEPTED:
+        return "command_accepted";
+    case psb::service::v1::SERVICE_EVENT_KIND_COMMAND_FINISHED:
+        return "command_finished";
+    case psb::service::v1::SERVICE_EVENT_KIND_BOARD_RENAMED:
+        return "board_renamed";
+    case psb::service::v1::SERVICE_EVENT_KIND_GROUP_RENAMED:
+        return "group_renamed";
+    case psb::service::v1::SERVICE_EVENT_KIND_GROUP_CHANNEL_RENAMED:
+        return "group_channel_renamed";
+    case psb::service::v1::SERVICE_EVENT_KIND_UNSPECIFIED:
+        return "unspecified";
+    case psb::service::v1::ServiceEventKind_INT_MIN_SENTINEL_DO_NOT_USE_:
+    case psb::service::v1::ServiceEventKind_INT_MAX_SENTINEL_DO_NOT_USE_:
+        break;
+    }
+    return "unspecified";
+}
+
 } // namespace
 
 std::string healthToJson(const psb::service::v1::HealthResponse& health) {
@@ -228,6 +268,25 @@ std::string snapshotToJson(const psb::service::v1::ServiceSnapshot& snapshot) {
             out << ",";
         }
         appendGroup(out, snapshot.groups(i));
+    }
+    out << "]}";
+    return out.str();
+}
+
+std::string eventsToJson(const std::vector<psb::service::v1::ServiceEvent>& events) {
+    std::ostringstream out;
+    out << "{\"events\":[";
+    for (size_t i = 0; i < events.size(); ++i) {
+        if (i > 0) {
+            out << ",";
+        }
+        const auto& event = events[i];
+        out << "{"
+            << "\"sequence\":" << event.sequence() << ","
+            << "\"kind\":" << quoted(eventKindName(event.kind())) << ","
+            << "\"source\":" << quoted(event.source()) << ","
+            << "\"text\":" << quoted(event.text())
+            << "}";
     }
     out << "]}";
     return out.str();

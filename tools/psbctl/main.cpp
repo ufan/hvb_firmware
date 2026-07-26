@@ -5,6 +5,7 @@
 #include <CLI/CLI.hpp>
 
 #include <cstdint>
+#include <chrono>
 #include <iostream>
 #include <limits>
 #include <optional>
@@ -152,6 +153,13 @@ int main(int argc, char** argv) {
     topologyRemoveChannel->add_flag("--no-persist", removeChannelNoPersist, "Apply to runtime only; do not persist to daemon topology path");
     auto* status = app.add_subcommand("status", "Show service snapshot");
     auto* watch = app.add_subcommand("watch", "Watch service events");
+    auto* events = app.add_subcommand("events", "Show recent service events");
+    uint64_t eventsAfter = 0;
+    size_t eventsLimit = 50;
+    int eventsTimeoutMs = 300;
+    events->add_option("--after", eventsAfter, "Replay events after sequence");
+    events->add_option("--limit", eventsLimit, "Maximum events to return; 0 means no explicit limit");
+    events->add_option("--timeout-ms", eventsTimeoutMs, "Finite event read timeout");
     auto* connect = app.add_subcommand("connect", "Connect a board through psb-svc");
     std::string connectBoardId;
     connect->add_option("board", connectBoardId, "Board nickname")->required();
@@ -310,6 +318,20 @@ int main(int argc, char** argv) {
             for (const auto& b : s.boards()) {
                 std::cout << "board " << b.board_id() << " state=" << b.state()
                           << " error='" << b.last_error() << "'\n";
+            }
+            return 0;
+        }
+        if (*events) {
+            if (eventsTimeoutMs < 1) {
+                throw std::runtime_error("timeout-ms must be positive");
+            }
+            auto ev = client.events(eventsAfter, eventsLimit, std::chrono::milliseconds(eventsTimeoutMs));
+            if (jsonOutput) {
+                std::cout << psb::ctl::eventsToJson(ev) << "\n";
+                return 0;
+            }
+            for (const auto& event : ev) {
+                std::cout << event.sequence() << " " << event.source() << " " << event.text() << "\n";
             }
             return 0;
         }

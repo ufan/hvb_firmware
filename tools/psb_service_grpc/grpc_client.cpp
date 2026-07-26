@@ -2,8 +2,10 @@
 
 #include <grpcpp/grpcpp.h>
 
+#include <chrono>
 #include <iostream>
 #include <stdexcept>
+#include <vector>
 
 namespace psb::svc {
 
@@ -427,6 +429,32 @@ psb::service::v1::ServiceCommandResponse GrpcClient::saveTopology() {
         throw std::runtime_error(status.error_message());
     }
     return resp;
+}
+
+std::vector<psb::service::v1::ServiceEvent> GrpcClient::events(uint64_t afterSequence,
+                                                               size_t limit,
+                                                               std::chrono::milliseconds timeout) {
+    grpc::ClientContext ctx;
+    ctx.set_deadline(std::chrono::system_clock::now() + timeout);
+    psb::service::v1::SubscribeEventsRequest req;
+    req.set_after_sequence(afterSequence);
+    auto reader = m_stub->SubscribeEvents(&ctx, req);
+
+    std::vector<psb::service::v1::ServiceEvent> events;
+    psb::service::v1::ServiceEvent event;
+    while ((limit == 0 || events.size() < limit) && reader->Read(&event)) {
+        events.push_back(event);
+    }
+
+    if (limit > 0 && events.size() >= limit) {
+        ctx.TryCancel();
+    }
+    const auto status = reader->Finish();
+    if (!status.ok() && status.error_code() != grpc::StatusCode::DEADLINE_EXCEEDED &&
+        status.error_code() != grpc::StatusCode::CANCELLED) {
+        throw std::runtime_error(status.error_message());
+    }
+    return events;
 }
 
 int GrpcClient::watch(uint64_t afterSequence) {
