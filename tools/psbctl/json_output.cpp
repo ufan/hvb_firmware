@@ -111,6 +111,20 @@ std::vector<std::string> capabilityNames(uint32_t flags) {
     return names;
 }
 
+std::vector<std::string> systemCapabilityNames(uint32_t flags) {
+    std::vector<std::string> names;
+    if (flags & psb::SysCap::AUTOMATIC_MODE) {
+        names.push_back("automatic_mode");
+    }
+    if (flags & psb::SysCap::ENV_SENSOR) {
+        names.push_back("env_sensor");
+    }
+    if (flags & psb::SysCap::CALIBRATION_MODE) {
+        names.push_back("calibration_mode");
+    }
+    return names;
+}
+
 std::string boardStateName(psb::service::v1::BoardConnectionState state) {
     switch (state) {
     case psb::service::v1::BOARD_CONNECTION_STATE_OFFLINE:
@@ -123,6 +137,23 @@ std::string boardStateName(psb::service::v1::BoardConnectionState state) {
         return "unspecified";
     case psb::service::v1::BoardConnectionState_INT_MIN_SENTINEL_DO_NOT_USE_:
     case psb::service::v1::BoardConnectionState_INT_MAX_SENTINEL_DO_NOT_USE_:
+        break;
+    }
+    return "unspecified";
+}
+
+std::string operatingModeName(psb::service::v1::OperatingMode mode) {
+    switch (mode) {
+    case psb::service::v1::OPERATING_MODE_NORMAL:
+        return "normal";
+    case psb::service::v1::OPERATING_MODE_AUTOMATIC:
+        return "automatic";
+    case psb::service::v1::OPERATING_MODE_CALIBRATION:
+        return "calibration";
+    case psb::service::v1::OPERATING_MODE_UNSPECIFIED:
+        return "unspecified";
+    case psb::service::v1::OperatingMode_INT_MIN_SENTINEL_DO_NOT_USE_:
+    case psb::service::v1::OperatingMode_INT_MAX_SENTINEL_DO_NOT_USE_:
         break;
     }
     return "unspecified";
@@ -201,6 +232,20 @@ void appendBoard(std::ostringstream& out,
         << "\"variantId\":" << board.variant_id() << ","
         << "\"hwRevision\":" << board.hw_revision() << ","
         << "\"firmwareVersion\":" << board.firmware_version() << ","
+        << "\"systemCapabilityFlags\":" << board.system_capability_flags() << ","
+        << "\"systemCapabilityNames\":";
+    appendStringArray(out, systemCapabilityNames(board.system_capability_flags()));
+    out
+        << ",\"supportedChannels\":" << board.supported_channels()
+        << ",\"activeChannelMask\":" << board.active_channel_mask()
+        << ",\"boardTemperatureRaw\":" << board.board_temperature_raw()
+        << ",\"boardHumidityRaw\":" << board.board_humidity_raw()
+        << ",\"uptimeSeconds\":" << board.uptime_seconds()
+        << ",\"activeOperatingMode\":" << quoted(operatingModeName(board.active_operating_mode()))
+        << ",\"systemStatusFlags\":" << board.system_status_flags()
+        << ",\"faultCauseFlags\":" << board.fault_cause_flags()
+        << ",\"currentUnitExponent\":" << board.current_unit_exponent()
+        << ","
         << "\"channels\":[";
     for (int i = 0; i < board.channels_size(); ++i) {
         if (i > 0) {

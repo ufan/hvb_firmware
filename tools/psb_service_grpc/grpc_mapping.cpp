@@ -50,6 +50,18 @@ psb::service::v1::BoardConnectionState toProto(BoardConnectionState state) {
     return psb::service::v1::BOARD_CONNECTION_STATE_UNSPECIFIED;
 }
 
+psb::service::v1::OperatingMode toProto(psb::OpMode mode) {
+    switch (mode) {
+    case psb::OpMode::Normal:
+        return psb::service::v1::OPERATING_MODE_NORMAL;
+    case psb::OpMode::Automatic:
+        return psb::service::v1::OPERATING_MODE_AUTOMATIC;
+    case psb::OpMode::Calibration:
+        return psb::service::v1::OPERATING_MODE_CALIBRATION;
+    }
+    return psb::service::v1::OPERATING_MODE_UNSPECIFIED;
+}
+
 psb::service::v1::TopologySnapshot toProto(const TopologySnapshot& snapshot) {
     psb::service::v1::TopologySnapshot out;
     out.set_revision(snapshot.revision);
@@ -105,6 +117,16 @@ psb::service::v1::BoardSnapshot toProto(const BoardSnapshot& snapshot) {
     out.set_variant_id(snapshot.systemInfo.variantId);
     out.set_hw_revision(snapshot.systemInfo.boardHwRevision);
     out.set_firmware_version(snapshot.systemInfo.fwVersion);
+    out.set_system_capability_flags(snapshot.systemInfo.sysCapFlags);
+    out.set_supported_channels(snapshot.systemInfo.supportedChannels);
+    out.set_active_channel_mask(snapshot.systemInfo.activeChMask);
+    out.set_board_temperature_raw(snapshot.systemInfo.boardTempRaw);
+    out.set_board_humidity_raw(snapshot.systemInfo.boardHumidityRaw);
+    out.set_uptime_seconds(snapshot.systemInfo.uptimeSec);
+    out.set_active_operating_mode(toProto(snapshot.systemInfo.activeOpMode));
+    out.set_system_status_flags(snapshot.systemInfo.sysStatus);
+    out.set_fault_cause_flags(snapshot.systemInfo.faultCause);
+    out.set_current_unit_exponent(snapshot.systemInfo.currentUnitExp);
     for (const auto& channel : snapshot.channels) {
         *out.add_channels() = toProto(channel);
     }

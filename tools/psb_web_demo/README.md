@@ -34,5 +34,6 @@ http://<host>:8080/
 
 Each response includes the raw `psbctl --json` output and the parsed object for
 browser display. The dashboard shows service health, board firmware/protocol
-identity, channel live readings, topology, and group-channel projections.
-It also shows recent service events from the retained event ring.
+identity, board system telemetry, channel live readings, topology, and
+group-channel projections. It also shows recent service events from the
+retained event ring.

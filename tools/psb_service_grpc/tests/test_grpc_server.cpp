@@ -80,6 +80,16 @@ TEST_CASE("gRPC server - Unix socket answers health topology and snapshot", "[se
     REQUIRE(snapshot.boards_size() == 1);
     CHECK(snapshot.boards(0).board_id() == "bench");
     CHECK(snapshot.boards(0).state() == psb::service::v1::BOARD_CONNECTION_STATE_OFFLINE);
+    CHECK(snapshot.boards(0).supported_channels() == 0);
+    CHECK(snapshot.boards(0).active_channel_mask() == 0);
+    CHECK(snapshot.boards(0).system_capability_flags() == 0);
+    CHECK(snapshot.boards(0).board_temperature_raw() == 0);
+    CHECK(snapshot.boards(0).board_humidity_raw() == 0);
+    CHECK(snapshot.boards(0).uptime_seconds() == 0);
+    CHECK(snapshot.boards(0).active_operating_mode() == psb::service::v1::OPERATING_MODE_NORMAL);
+    CHECK(snapshot.boards(0).system_status_flags() == 0);
+    CHECK(snapshot.boards(0).fault_cause_flags() == 0);
+    CHECK(snapshot.boards(0).current_unit_exponent() == -10);
 }
 
 TEST_CASE("gRPC server - unknown board returns NOT_FOUND", "[service_grpc]") {

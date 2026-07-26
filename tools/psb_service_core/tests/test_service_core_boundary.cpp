@@ -21,7 +21,7 @@ TEST_CASE("Service core boundary - adapter can consume read-only runtime API", "
 
     const auto version = psb::svc::serviceApiVersion();
     CHECK(version.major == 0);
-    CHECK(version.minor == 12);
+    CHECK(version.minor == 13);
 
     const auto capabilities = psb::svc::serviceApiCapabilities();
     CHECK(capabilities.readOnlySnapshotApi);

@@ -94,6 +94,7 @@ if(BUILD_GUI)
 endif()
 
 if(BUILD_SERVICE)
+    find_package(Threads REQUIRED)
     find_package(Protobuf REQUIRED)
     find_package(gRPC QUIET)
     if(NOT gRPC_FOUND)

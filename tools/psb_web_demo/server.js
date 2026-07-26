@@ -375,6 +375,19 @@ const INDEX_HTML = `<!doctype html>
       </div>
     </section>
     <section class="panel">
+      <h2>Board System</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>Board</th><th>Mode</th><th>Channels</th><th>Active Mask</th><th>Uptime</th><th>Temp</th><th>Humidity</th><th>I Exp</th><th>System Caps</th><th>Status</th><th>Fault</th></tr>
+          </thead>
+          <tbody id="boardSystemRows">
+            <tr><td colspan="11">No data</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+    <section class="panel">
       <h2>Channels</h2>
       <div class="table-wrap">
         <table>
@@ -455,6 +468,46 @@ const INDEX_HTML = `<!doctype html>
       return list + ' (' + rawText + ')';
     }
 
+    function formatUptime(seconds) {
+      if (seconds == null) {
+        return '--';
+      }
+      let remaining = Number(seconds);
+      if (!Number.isFinite(remaining) || remaining < 0) {
+        return '--';
+      }
+      remaining = Math.floor(remaining);
+      const days = Math.floor(remaining / 86400);
+      remaining %= 86400;
+      const hours = Math.floor(remaining / 3600);
+      remaining %= 3600;
+      const minutes = Math.floor(remaining / 60);
+      const secs = remaining % 60;
+      const parts = [];
+      if (days) {
+        parts.push(days + 'd');
+      }
+      if (hours || days) {
+        parts.push(hours + 'h');
+      }
+      if (minutes || hours || days) {
+        parts.push(minutes + 'm');
+      }
+      parts.push(secs + 's');
+      return parts.join(' ');
+    }
+
+    function scaledTenths(raw, suffix) {
+      if (raw == null) {
+        return '--';
+      }
+      const value = Number(raw);
+      if (!Number.isFinite(value)) {
+        return '--';
+      }
+      return (value / 10).toFixed(1) + suffix + ' (' + value + ')';
+    }
+
     async function refresh() {
       setText('meta', 'Refreshing');
       const response = await fetch('/api/summary', { cache: 'no-store' });
@@ -474,6 +527,10 @@ const INDEX_HTML = `<!doctype html>
         const protocol = board.protocol ? board.protocol.major + '.' + board.protocol.minor : '--';
         return '<tr><td>' + escapeHtml(board.boardId) + '</td><td class="' + (board.state === 'online' ? 'ok' : 'bad') + '">' + escapeHtml(board.state) + '</td><td>' + escapeHtml(board.port) + '</td><td class="compact">' + escapeHtml(board.slaveId) + '</td><td class="compact">' + escapeHtml(protocol) + '</td><td class="compact">' + escapeHtml(board.variantId) + '</td><td class="compact">' + escapeHtml(board.hwRevision) + '</td><td class="compact">' + escapeHtml(board.firmwareVersion) + '</td><td>' + escapeHtml(board.lastError || '') + '</td></tr>';
       }), '<tr><td colspan="9">No boards</td></tr>');
+
+      renderRows('boardSystemRows', (status.boards || []).map(function(board) {
+        return '<tr><td>' + escapeHtml(board.boardId) + '</td><td>' + escapeHtml(board.activeOperatingMode || '--') + '</td><td class="compact">' + escapeHtml(board.supportedChannels == null ? '--' : board.supportedChannels) + '</td><td class="compact">' + escapeHtml(board.activeChannelMask == null ? '--' : '0x' + Number(board.activeChannelMask).toString(16).padStart(4, '0')) + '</td><td class="compact">' + escapeHtml(formatUptime(board.uptimeSeconds)) + '</td><td class="compact">' + escapeHtml(scaledTenths(board.boardTemperatureRaw, ' C')) + '</td><td class="compact">' + escapeHtml(scaledTenths(board.boardHumidityRaw, ' %RH')) + '</td><td class="compact">' + escapeHtml(board.currentUnitExponent == null ? '--' : board.currentUnitExponent) + '</td><td class="flags">' + escapeHtml(renderFlags(board.systemCapabilityNames, board.systemCapabilityFlags)) + '</td><td class="compact">' + escapeHtml(board.systemStatusFlags == null ? '--' : '0x' + Number(board.systemStatusFlags).toString(16).padStart(4, '0')) + '</td><td class="compact">' + escapeHtml(board.faultCauseFlags == null ? '--' : '0x' + Number(board.faultCauseFlags).toString(16).padStart(4, '0')) + '</td></tr>';
+      }), '<tr><td colspan="11">No board system telemetry</td></tr>');
 
       const channelRows = [];
       (status.boards || []).forEach(function(board) {

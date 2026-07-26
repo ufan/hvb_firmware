@@ -15,6 +15,7 @@ target_include_directories(psb_service_core
 target_link_libraries(psb_service_core
     PUBLIC psb_modbus_core
     PUBLIC tomlplusplus::tomlplusplus
+    PUBLIC Threads::Threads
 )
 
 target_compile_features(psb_service_core PUBLIC cxx_std_17)

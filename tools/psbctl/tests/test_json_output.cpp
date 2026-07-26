@@ -43,6 +43,16 @@ TEST_CASE("psbctl JSON output - snapshot includes board channel and group projec
     board->set_variant_id(7);
     board->set_hw_revision(3);
     board->set_firmware_version(42);
+    board->set_system_capability_flags(7);
+    board->set_supported_channels(2);
+    board->set_active_channel_mask(3);
+    board->set_board_temperature_raw(254);
+    board->set_board_humidity_raw(452);
+    board->set_uptime_seconds(3661);
+    board->set_active_operating_mode(psb::service::v1::OPERATING_MODE_AUTOMATIC);
+    board->set_system_status_flags(5);
+    board->set_fault_cause_flags(2);
+    board->set_current_unit_exponent(-10);
 
     auto* channel = board->add_channels();
     channel->set_board_id("hvb1");
@@ -72,6 +82,17 @@ TEST_CASE("psbctl JSON output - snapshot includes board channel and group projec
     CHECK(json.find("\"protocol\":{\"major\":1,\"minor\":2}") != std::string::npos);
     CHECK(json.find("\"variantId\":7") != std::string::npos);
     CHECK(json.find("\"firmwareVersion\":42") != std::string::npos);
+    CHECK(json.find("\"systemCapabilityFlags\":7") != std::string::npos);
+    CHECK(json.find("\"systemCapabilityNames\":[\"automatic_mode\",\"env_sensor\",\"calibration_mode\"]") != std::string::npos);
+    CHECK(json.find("\"supportedChannels\":2") != std::string::npos);
+    CHECK(json.find("\"activeChannelMask\":3") != std::string::npos);
+    CHECK(json.find("\"boardTemperatureRaw\":254") != std::string::npos);
+    CHECK(json.find("\"boardHumidityRaw\":452") != std::string::npos);
+    CHECK(json.find("\"uptimeSeconds\":3661") != std::string::npos);
+    CHECK(json.find("\"activeOperatingMode\":\"automatic\"") != std::string::npos);
+    CHECK(json.find("\"systemStatusFlags\":5") != std::string::npos);
+    CHECK(json.find("\"faultCauseFlags\":2") != std::string::npos);
+    CHECK(json.find("\"currentUnitExponent\":-10") != std::string::npos);
     CHECK(json.find("\"measuredVoltageRaw\":1234") != std::string::npos);
     CHECK(json.find("\"measuredCurrentRaw\":56") != std::string::npos);
     CHECK(json.find("\"targetVoltageRaw\":1200") != std::string::npos);
