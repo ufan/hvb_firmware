@@ -219,6 +219,7 @@ int main(int argc, char** argv) {
             std::cout << "boards: " << h.online_board_count() << "/" << h.board_count() << " online\n";
             std::cout << "topology_revision: " << h.topology_revision() << "\n";
             std::cout << "event_sequence: " << h.event_sequence() << "\n";
+            std::cout << "service_api: " << h.service_api_version() << "\n";
             return 0;
         }
         if (*topologyReplace) {

@@ -127,3 +127,7 @@ demo:
     psbctl --socket /tmp/psb-svc.sock --json topology
     psbctl --socket /tmp/psb-svc.sock --json status
     psbctl --socket /tmp/psb-svc.sock --json events --after 0 --limit 50
+
+Plain `psbctl health` also prints the service API version, for example
+`service_api: 0.13.0-experimental`, so an operator can quickly check client
+and daemon compatibility without parsing JSON.
