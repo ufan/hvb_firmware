@@ -89,6 +89,13 @@ FetchContent_Declare(Catch2
 )
 FetchContent_MakeAvailable(Catch2)
 
+# cpp-httplib — header-only HTTP server used by psb-gateway
+FetchContent_Declare(cpp_httplib
+    GIT_REPOSITORY https://github.com/yhirose/cpp-httplib.git
+    GIT_TAG v0.18.5
+)
+FetchContent_MakeAvailable(cpp_httplib)
+
 if(BUILD_GUI)
     find_package(Qt6 REQUIRED COMPONENTS Core SerialPort Quick QuickControls2 Charts PrintSupport)
 endif()
@@ -142,6 +149,7 @@ add_subdirectory(psb_modbus_core)
 if(BUILD_SERVICE)
     add_subdirectory(psb_service_core)
     add_subdirectory(psb_service_grpc)
+    add_subdirectory(psb_gateway)
     add_subdirectory(psb_svc)
     add_subdirectory(psbctl)
 endif()

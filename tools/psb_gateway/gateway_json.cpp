@@ -1,0 +1,143 @@
+#include "gateway_json.h"
+
+#include <sstream>
+#include <string>
+
+namespace psb::gateway {
+
+namespace {
+
+std::string quote(const std::string& text) {
+    std::ostringstream out;
+    out << '"';
+    for (const char ch : text) {
+        switch (ch) {
+        case '\\':
+        case '"':
+            out << '\\' << ch;
+            break;
+        case '\n':
+            out << "\\n";
+            break;
+        case '\r':
+            out << "\\r";
+            break;
+        case '\t':
+            out << "\\t";
+            break;
+        default:
+            out << ch;
+            break;
+        }
+    }
+    out << '"';
+    return out.str();
+}
+
+const char* boolText(bool value) {
+    return value ? "true" : "false";
+}
+
+} // namespace
+
+std::string healthToJson(const psb::service::v1::HealthResponse& health) {
+    std::ostringstream out;
+    out << "{";
+    out << "\"ok\":" << boolText(health.status() == "ok");
+    out << ",\"status\":" << quote(health.status());
+    out << ",\"instanceId\":" << quote(health.instance_id());
+    out << ",\"serviceApiVersion\":" << quote(health.service_api_version());
+    out << ",\"serviceApiMajor\":" << health.service_api_major();
+    out << ",\"serviceApiMinor\":" << health.service_api_minor();
+    out << ",\"serviceApiPatch\":" << health.service_api_patch();
+    out << ",\"serviceApiExperimental\":" << boolText(health.service_api_experimental());
+    out << ",\"daemonVersion\":" << quote(health.daemon_version());
+    out << ",\"eventSequence\":" << health.event_sequence();
+    out << ",\"topologyRevision\":" << health.topology_revision();
+    out << ",\"boardCount\":" << health.board_count();
+    out << ",\"onlineBoardCount\":" << health.online_board_count();
+    out << "}";
+    return out.str();
+}
+
+std::string topologyToJson(const psb::service::v1::TopologySnapshot& topology) {
+    std::ostringstream out;
+    out << "{\"ok\":true,\"revision\":" << topology.revision();
+    out << ",\"boardCount\":" << topology.boards_size();
+    out << ",\"groupCount\":" << topology.groups_size();
+    out << ",\"boards\":[";
+    for (int i = 0; i < topology.boards_size(); ++i) {
+        const auto& board = topology.boards(i);
+        if (i > 0) {
+            out << ",";
+        }
+        out << "{\"boardId\":" << quote(board.board_id());
+        out << ",\"busName\":" << quote(board.bus_name());
+        out << ",\"port\":" << quote(board.port());
+        out << ",\"baudRate\":" << board.baud_rate();
+        out << ",\"slaveId\":" << board.slave_id();
+        out << "}";
+    }
+    out << "],\"groups\":[";
+    for (int i = 0; i < topology.groups_size(); ++i) {
+        const auto& group = topology.groups(i);
+        if (i > 0) {
+            out << ",";
+        }
+        out << "{\"groupId\":" << quote(group.group_id());
+        out << ",\"channelCount\":" << group.channels_size();
+        out << "}";
+    }
+    out << "]}";
+    return out.str();
+}
+
+std::string snapshotToJson(const psb::service::v1::ServiceSnapshot& snapshot) {
+    std::ostringstream out;
+    out << "{\"ok\":true";
+    out << ",\"instanceId\":" << quote(snapshot.instance_id());
+    out << ",\"configPath\":" << quote(snapshot.config_path());
+    out << ",\"topologyPath\":" << quote(snapshot.topology_path());
+    out << ",\"topologyRevision\":" << snapshot.topology_revision();
+    out << ",\"eventSequence\":" << snapshot.event_sequence();
+    out << ",\"oldestEventSequence\":" << snapshot.oldest_event_sequence();
+    out << ",\"eventRingCapacity\":" << snapshot.event_ring_capacity();
+    out << ",\"boardCount\":" << snapshot.boards_size();
+    out << ",\"groupCount\":" << snapshot.groups_size();
+    out << ",\"boards\":[";
+    for (int i = 0; i < snapshot.boards_size(); ++i) {
+        const auto& board = snapshot.boards(i);
+        if (i > 0) {
+            out << ",";
+        }
+        out << "{\"boardId\":" << quote(board.board_id());
+        out << ",\"state\":" << board.state();
+        out << ",\"supportedChannels\":" << board.supported_channels();
+        out << ",\"activeChannelMask\":" << board.active_channel_mask();
+        out << ",\"channelCount\":" << board.channels_size();
+        out << "}";
+    }
+    out << "]}";
+    return out.str();
+}
+
+std::string eventToJson(const psb::service::v1::ServiceEvent& event) {
+    std::ostringstream out;
+    out << "{\"ok\":true";
+    out << ",\"sequence\":" << event.sequence();
+    out << ",\"kind\":" << event.kind();
+    out << ",\"source\":" << quote(event.source());
+    out << ",\"text\":" << quote(event.text());
+    out << "}";
+    return out.str();
+}
+
+std::string errorToJson(bool ok, const std::string& error) {
+    std::ostringstream out;
+    out << "{\"ok\":" << boolText(ok);
+    out << ",\"error\":" << quote(error);
+    out << "}";
+    return out.str();
+}
+
+} // namespace psb::gateway

@@ -1,0 +1,12 @@
+add_executable(psb_gateway_tests
+    test_gateway_config.cpp
+    test_gateway_json.cpp
+)
+
+target_link_libraries(psb_gateway_tests PRIVATE
+    psb_gateway_core
+    Catch2::Catch2WithMain
+)
+
+target_compile_features(psb_gateway_tests PRIVATE cxx_std_17)
+target_compile_options(psb_gateway_tests PRIVATE -Wall -Wextra)
