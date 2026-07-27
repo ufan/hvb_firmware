@@ -160,6 +160,7 @@ psb::service::v1::GroupSnapshot toProto(const TopologyGroupSnapshot& snapshot,
 
 psb::service::v1::ServiceSnapshot toProto(const ServiceSnapshot& snapshot) {
     psb::service::v1::ServiceSnapshot out;
+    out.set_instance_id(snapshot.serviceInstanceId);
     out.set_config_path(snapshot.configPath);
     out.set_topology_path(snapshot.topologyPath);
     out.set_topology_revision(snapshot.topologyRevision);

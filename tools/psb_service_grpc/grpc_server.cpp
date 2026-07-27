@@ -133,6 +133,7 @@ public:
         response->set_service_api_patch(version.patch);
         response->set_service_api_experimental(version.stability == ServiceApiStability::Experimental);
         response->set_daemon_version(m_daemonVersion);
+        response->set_instance_id(snapshot.serviceInstanceId);
         return grpc::Status::OK;
     }
 

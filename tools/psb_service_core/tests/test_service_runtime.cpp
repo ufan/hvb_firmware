@@ -61,6 +61,7 @@ TEST_CASE("ServiceRuntime - malformed topology is startup config error", "[servi
 
 TEST_CASE("ServiceRuntime - valid topology creates offline board snapshots before connect", "[service_runtime]") {
     psb::svc::ServiceConfig cfg = psb::svc::ServiceConfig::defaults();
+    cfg.instanceId = "lv";
     cfg.topologyPath = tempPath("psb_svc_topology.toml");
 
     auto topo = psb::TopologyConfig::singleBoard("/dev/does-not-exist", 115200, 1, "bench-hvb");
@@ -70,6 +71,7 @@ TEST_CASE("ServiceRuntime - valid topology creates offline board snapshots befor
 
     REQUIRE(runtime.has_value());
     auto snapshot = (*runtime)->snapshot();
+    CHECK(snapshot.serviceInstanceId == "lv");
     REQUIRE(snapshot.boards.size() == 1);
     CHECK(snapshot.boards[0].boardId == "bench-hvb");
     CHECK(snapshot.boards[0].state == psb::svc::BoardConnectionState::Offline);

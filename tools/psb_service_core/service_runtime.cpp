@@ -1062,6 +1062,7 @@ ServiceSnapshot ServiceRuntime::snapshot() const {
 
     ServiceSnapshot out;
     out.startedAt = m_startedAt;
+    out.serviceInstanceId = m_config.instanceId;
     out.configPath = m_config.configPath;
     out.topologyPath = m_config.topologyPath;
     out.topologyRevision = m_topologyRevision;

@@ -39,6 +39,7 @@ std::unique_ptr<RunningServer> startServer(const std::string& testName,
                                            size_t eventRingCapacity = 500,
                                            psb::svc::ServiceAccessPolicy policy = {}) {
     psb::svc::ServiceConfig cfg = psb::svc::ServiceConfig::defaults();
+    cfg.instanceId = "test";
     cfg.topologyPath = tempPath(testName + "_topology.toml");
     cfg.socketPath = tempPath(testName + ".sock");
     cfg.eventRingCapacity = eventRingCapacity;
@@ -76,6 +77,7 @@ TEST_CASE("gRPC server - Unix socket answers health topology and snapshot", "[se
     CHECK(health.service_api_patch() == 0);
     CHECK(health.service_api_experimental());
     CHECK(health.daemon_version() == "test-daemon");
+    CHECK(health.instance_id() == "test");
 
     const auto topology = client.topology();
     REQUIRE(topology.boards_size() == 1);
@@ -83,6 +85,7 @@ TEST_CASE("gRPC server - Unix socket answers health topology and snapshot", "[se
     CHECK(topology.boards(0).port() == "/dev/does-not-exist");
 
     const auto snapshot = client.snapshot();
+    CHECK(snapshot.instance_id() == "test");
     REQUIRE(snapshot.boards_size() == 1);
     CHECK(snapshot.boards(0).board_id() == "bench");
     CHECK(snapshot.boards(0).state() == psb::service::v1::BOARD_CONNECTION_STATE_OFFLINE);

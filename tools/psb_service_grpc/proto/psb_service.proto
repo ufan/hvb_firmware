@@ -225,6 +225,7 @@ message HealthResponse {
   int32 service_api_patch = 9;
   bool service_api_experimental = 10;
   string daemon_version = 11;
+  string instance_id = 12;
 }
 
 message TopologySnapshot {
@@ -322,6 +323,7 @@ message ServiceSnapshot {
   TopologySnapshot topology = 7;
   repeated BoardSnapshot boards = 8;
   repeated GroupSnapshot groups = 9;
+  string instance_id = 10;
 }
 
 enum ServiceEventKind {

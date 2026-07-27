@@ -73,6 +73,7 @@ struct BoardSnapshot {
 
 struct ServiceSnapshot {
     std::chrono::system_clock::time_point startedAt{};
+    std::string serviceInstanceId;
     std::string configPath;
     std::string topologyPath;
     uint64_t topologyRevision = 0;
