@@ -344,3 +344,40 @@ Deployment tests:
 - RAUC or Mender OTA integration.
 - Production browser UI design.
 
+## Implementation Status
+
+Last updated: 2026-07-27
+
+### Implemented
+
+- Service instance identity is loaded from `psb-svc` config and published
+  through service-core snapshots, gRPC health, and gRPC service snapshots.
+- `psb-svc@.service` provides an instance-safe systemd template for separated
+  HV/LV deployments.
+- `psb-gateway` runs as a separate C++ HTTP/SSE process above `psb-svc`.
+- Gateway Slice 1 read APIs are implemented:
+  - `GET /api/health`
+  - `GET /api/topology`
+  - `GET /api/snapshot`
+  - `GET /api/events`
+  - `GET /api/events/stream`
+- Gateway production mode supports API-key-protected reads through
+  `x-psb-api-key`.
+- Normal mutating gateway paths return explicit "deferred to write-enabled
+  gateway slice" errors.
+- Calibration gateway paths return permanent unsupported errors.
+- Linux tarball packages `psb-svc`, `psbctl`, `psb-gateway`, protobuf schema,
+  example configs, systemd units, and static gateway UI assets.
+- Firefly ARM64 smoke passed against real boards on `/dev/ttyS4` using the
+  available `/home/firefly/.psb_demo_app/topology.toml`: 4 configured boards,
+  4 online, gateway health/snapshot/SSE verified on port `18080`.
+
+### Deferred
+
+- Remote mutating commands through the gateway.
+- Role and permission schema.
+- Operator ownership and lock model.
+- TLS termination.
+- Debian packaging.
+- Production browser UI polish.
+- Gateway integration with separate `psb-svc@hv` and `psb-svc@lv` instances.

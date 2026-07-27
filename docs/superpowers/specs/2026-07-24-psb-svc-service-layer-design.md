@@ -496,7 +496,8 @@ Related production/integration spec:
 - Board, channel, group, topology, and service snapshots.
 - Service event ring with monotonic sequence numbers, replay, and streaming.
 - Service-core API version metadata, currently `0.13.0-experimental`.
-- gRPC health metadata for daemon version and service API version.
+- gRPC health metadata for daemon version, service API version, and service
+  instance identity.
 - Board system telemetry exposure, including supported channels, active
   channel mask, uptime, active mode, system capability/status/fault flags,
   environment raw values, and current unit exponent.
@@ -508,16 +509,20 @@ Related production/integration spec:
   group add/remove/rename, and group-channel add/remove/rename.
 - Structured command audit lines on daemon stdout for journald capture.
 - Read-only Node.js browser demo backed by `psbctl --json`.
-- Linux deployment tarball containing binaries, protobuf schema, example
-  config/topology files, systemd unit, and README.
+- Linux deployment tarball containing service/client/gateway binaries,
+  protobuf schema, example config/topology files, systemd units, gateway static
+  assets, and README.
 
 ### Partial
 
 - Deployment hardening: tarball packaging and systemd unit exist; full install,
   user/group/socket-permission setup, and end-to-end systemd install test remain
   pending.
-- Web access: lab demo exists; production gateway with direct service access,
-  authentication, and event streaming remains pending.
+- Web access: lab demo exists; production gateway Slice 1 exists as a separate
+  read-only C++ `psb-gateway` process with direct Unix-gRPC service access,
+  API-key-protected reads, HTTP JSON endpoints, SSE event endpoint, static UI
+  asset packaging, and Linux/ARM64 tarball packaging. Write-enabled gateway
+  operations, role policy, and production UI polish remain pending.
 - API lifecycle: daemon/service API metadata exists; compatibility matrix,
   generated client SDK packages, and release policy remain pending.
 - Multi-client write control: service-core policy gate and per-board
@@ -531,7 +536,7 @@ Related production/integration spec:
 
 - Secured remote TCP/gRPC listener.
 - TLS token authentication or mTLS.
-- Production HTTP/WebSocket gateway for browser clients.
+- Write-enabled production HTTP/WebSocket gateway operations.
 - D-Bus local Linux adapter.
 - Zenoh adapter.
 - ZeroMQ adapter.
