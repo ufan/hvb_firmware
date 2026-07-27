@@ -1,0 +1,346 @@
+# PSB Domain Integration and Production Gateway Design
+
+Date: 2026-07-27
+
+## Purpose
+
+The Jianwei Power Supply System is no longer only board firmware plus local
+host tools. With `psb-svc`, it becomes a control-plane power supply domain
+service that can be used in two roles:
+
+- As the high-voltage or low-voltage domain controller inside the larger
+  muography instrument platform.
+- As a standalone production service with browser-facing remote access for
+  operators and field engineers.
+
+This spec extends, but does not replace, the canonical
+`psb-svc` service-layer design in
+`docs/superpowers/specs/2026-07-24-psb-svc-service-layer-design.md`.
+
+## Source Context
+
+The Muon platform context comes from `https://github.com/ufan/muon_docs` at
+commit `126d0810cefa4f2c7d39a428a86884c04a581931`.
+
+Relevant platform constraints:
+
+- The instrument is a modular scientific platform, not a generic IoT device.
+- High voltage, gas, DAQ, pose, health, configuration, reconstruction, and
+  application software are independent technical domains.
+- PSB belongs to the control plane. It must not be coupled to the high-rate
+  scientific data plane.
+- Applications must not access hardware directly. The required boundary is:
+
+```text
+Hardware
+  -> Firmware / domain controller
+  -> Service API
+  -> Central software
+  -> Application
+```
+
+- Preferred service contracts are protobuf and gRPC.
+- Deployment targets include Linux ARM64 edge appliances, systemd services, and
+  Debian packages initially.
+- Critical reliability concerns include HV safety, unattended operation,
+  watchdog recovery, fault reporting, remote diagnostics, and safe shutdown.
+
+## Decisions
+
+- Keep `psb_service_core` as the reusable transport-independent PSB domain
+  runtime and adapter-facing API.
+- Keep `psb-svc` as the local service process that owns physical board
+  connections and serial ports.
+- Treat Unix-domain gRPC as the baseline local integration boundary for
+  process-separated clients.
+- Treat direct `psb_service_core` linking as an optional in-process integration
+  mode for larger domain services that intentionally embed PSB runtime logic.
+- Add the production browser/remote capability as a separate gateway process,
+  not as a web server inside `psb-svc`.
+- The gateway talks to `psb-svc` through the versioned service API. It must not
+  open serial ports, parse Modbus registers, duplicate topology management, or
+  implement board runtime policy.
+- The gateway exposes web-native APIs for browsers and operators. Those APIs
+  are application-facing and are not the canonical integration API for the
+  larger Muon platform.
+- Calibration remains excluded from all service and gateway remote APIs.
+- Remote write access must be identity-aware and policy-gated. The service-core
+  policy gate remains the final enforcement point before hardware mutation.
+
+## Architecture
+
+### Layered View
+
+```text
+Browser / standalone operator UI
+  -> PSB production gateway
+  -> local Unix gRPC / future secured service adapter
+  -> psb-svc
+  -> psb_service_core
+  -> psb_modbus_core
+  -> board firmware / physical PSB boards
+
+Muon instrument service / domain aggregation layer
+  -> PSB domain service API
+  -> local Unix gRPC client or in-process psb_service_core adapter
+  -> psb-svc or embedded service runtime
+  -> psb_modbus_core
+  -> board firmware / physical PSB boards
+```
+
+### `psb_service_core`
+
+`psb_service_core` remains the stable source-level API for service adapters and
+in-process integrators. It owns the PSB domain model:
+
+- configured topology
+- board and group lifecycle
+- cached board/channel/group snapshots
+- event stream and sequence numbers
+- command serialization
+- write-policy gate
+- audit sink
+- service API version metadata
+
+It must not depend on HTTP, WebSocket, TLS, web sessions, frontend schemas,
+system-specific Muon orchestration, or browser UI concerns.
+
+### `psb-svc`
+
+`psb-svc` remains the local daemon and hardware owner. It should be deployable
+as one or more systemd instances on a Linux edge appliance.
+
+Recommended production default for distinct HV and LV domains:
+
+- run separate instances when HV and LV have different hardware buses,
+  lifecycle, safety policy, fault isolation, or maintenance windows
+- use instance-specific names such as `psb-svc@hv.service` and
+  `psb-svc@lv.service`
+- use instance-specific config, topology, socket, runtime directory, and logs
+
+A single multi-domain instance remains acceptable for bench systems or tightly
+coupled deployments where HV/LV topology and policy are intentionally managed
+together.
+
+### Production Gateway
+
+The production gateway is a separate process, tentatively named
+`psb-gateway`.
+
+Responsibilities:
+
+- Serve the standalone browser UI and web API.
+- Translate browser/session identity into service-core identity metadata.
+- Provide HTTP read APIs for snapshots, topology, health, versions, and recent
+  events.
+- Provide WebSocket or Server-Sent Events for live service updates.
+- Provide controlled write APIs only after authentication, authorization, and
+  deployment policy are defined.
+- Expose deployment-safe diagnostics for operators.
+- Preserve the same topology and naming rules used by `psb-svc`, demo TUI, and
+  CLI.
+
+Non-responsibilities:
+
+- no serial-port ownership
+- no direct Modbus
+- no independent topology schema
+- no calibration
+- no hidden board runtime cache that diverges from `psb-svc`
+- no replacement for the Muon system integration API
+
+### Muon Domain Integration
+
+The larger Muon instrument should treat PSB as a peer control-plane domain
+service.
+
+The preferred integration contracts are:
+
+- protobuf/gRPC for process-separated integration
+- `psb_service_core` source API for deliberate in-process embedding
+- future Zenoh adapter only when distributed pub/sub is required by the Muon
+  deployment architecture
+
+The Muon aggregation layer should see domain-shaped concepts, not raw board
+registers:
+
+- service instance identity such as `hv`, `lv`, `bench`, or deployment-defined
+  names
+- board and group topology
+- channel snapshots
+- freshness and degraded-state information
+- command result and audit events
+- version and provenance metadata
+
+The Muon integration layer should not depend on the standalone gateway's HTTP
+API. The gateway exists for standalone operator access; the Muon platform should
+reuse the service API directly.
+
+## API Boundary
+
+### Canonical Domain API
+
+The canonical API is the combination of:
+
+- `psb_service_core` source API for local adapters and in-process integrators
+- `psb_service.proto` for process-separated clients
+
+API versioning must communicate:
+
+- service-core API version
+- protobuf schema version
+- daemon version
+- board firmware version
+- board protocol version
+- board variant and hardware revision
+- topology revision
+
+Compatible minor releases should preserve source-level API compatibility for
+`psb_service_core` and wire compatibility for protobuf clients.
+
+### Gateway API
+
+The gateway API is a product-facing web API. It may evolve independently from
+the service API, but it must be a projection of service API data and commands.
+
+Initial production gateway scope:
+
+- read-only health and version endpoint
+- read-only topology endpoint
+- read-only full snapshot endpoint
+- board and group detail endpoints
+- event streaming endpoint
+- static browser UI
+- explicit unsupported response for calibration and disabled write APIs
+
+Write APIs are deferred until identity, roles, operator ownership, and
+deployment policy are specified.
+
+## Security
+
+Security is layered:
+
+- `psb-svc` local Unix socket permissions control local machine access.
+- `psb_service_core` write-policy gate controls hardware mutation.
+- `psb-gateway` controls remote authentication, browser sessions, CSRF-safe
+  writes, authorization, and network exposure.
+- systemd and deployment packaging control users, groups, runtime directories,
+  file permissions, service restarts, and logs.
+
+Remote read access must still be authenticated for production deployments
+because it exposes topology, live hardware status, operational state, and
+possibly instrument availability.
+
+Remote write access must be stricter:
+
+- role-based
+- auditable
+- tied to a client/session identity
+- mapped into the service-core policy context
+- rejectable by deployment policy even if the gateway accepts the request shape
+
+Calibration is explicitly outside remote access.
+
+## Deployment Modes
+
+### Standalone PSB Appliance
+
+Use when PSB is operated as its own field or lab service.
+
+```text
+psb-svc
+psb-gateway
+browser clients
+optional local psbctl
+```
+
+The gateway is the primary operator surface. `psbctl` remains the local
+diagnostic and deployment tool.
+
+### Muon Integrated Edge Appliance
+
+Use when PSB is part of a full muography instrument.
+
+```text
+psb-svc@hv
+psb-svc@lv
+Muon domain aggregation / instrument service
+central application services
+optional psb-gateway for local maintenance
+```
+
+The Muon aggregation layer uses the PSB service API. The gateway, if present,
+is a maintenance/operator tool and not the integration backbone.
+
+### Development And Bench
+
+Use when iterating on boards, topology, and service behavior.
+
+```text
+single psb-svc instance
+psbctl
+demo TUI/CLI
+optional lab web demo or development gateway
+```
+
+Security may be relaxed only for local development and must not become the
+production default.
+
+## Reliability And Operations
+
+The service and gateway must support field operation:
+
+- degraded state reporting when a board, channel, adapter, or gateway path is
+  unhealthy
+- watchdog-friendly process behavior
+- clean SIGTERM shutdown
+- journald-visible logs
+- structured command audit lines
+- version and topology provenance
+- read APIs that remain responsive when a board is offline
+- explicit stale/offline timestamps and ages
+- no startup writes unless a future startup policy explicitly enables them
+
+Gateway failure must not stop `psb-svc` board monitoring or local control.
+`psb-svc` failure must make gateway state clearly unavailable rather than
+serving stale data as if it were live.
+
+## Testing Strategy
+
+Core/service tests:
+
+- service API version and protobuf version are published
+- read-only snapshot APIs expose service instance identity
+- write policy receives gateway-provided identity metadata
+- calibration is absent from service and gateway-accessible APIs
+
+Gateway tests:
+
+- gateway starts without owning serial ports
+- health endpoint reflects `psb-svc` reachable and unreachable states
+- HTTP snapshot output matches service snapshot input
+- event stream reconnects and resumes from retained service sequence numbers
+- disabled write endpoints return explicit errors
+- unauthenticated production-mode requests are rejected
+
+Deployment tests:
+
+- systemd units can run `psb-svc` and `psb-gateway` separately
+- instance-specific `psb-svc@hv` and `psb-svc@lv` paths do not collide
+- Linux ARM64 package includes binaries, units, configs, static UI assets, and
+  README
+- package smoke test runs on the Firefly ARM64 board against attached hardware
+
+## Open Deferrals
+
+- Exact gateway technology stack.
+- Gateway authentication mechanism.
+- Role and permission schema.
+- Operator command ownership and lock model.
+- TCP gRPC listener policy.
+- Zenoh adapter scope.
+- D-Bus adapter scope.
+- Debian package implementation.
+- RAUC or Mender OTA integration.
+- Production browser UI design.
+

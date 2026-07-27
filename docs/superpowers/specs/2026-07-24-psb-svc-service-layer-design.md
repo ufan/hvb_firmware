@@ -479,6 +479,13 @@ This section is the running pick-up point for future psb-svc work. Update it
 when service-layer features are implemented, partially implemented, deferred,
 or explicitly kept out of scope.
 
+Related production/integration spec:
+
+- `docs/superpowers/specs/2026-07-27-psb-domain-integration-and-production-gateway-design.md`
+  defines how this service layer is reused by the larger Muon instrument as an
+  HV/LV domain controller and how a separate production web gateway should sit
+  above `psb-svc`.
+
 ### Implemented
 
 - Transport-independent `psb_service_core` runtime library.
