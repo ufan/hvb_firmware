@@ -7,6 +7,7 @@
 namespace psb::svc {
 
 struct ServiceConfig {
+    std::string instanceId = "default";
     std::string configPath = "/etc/psb/psb-svc.toml";
     std::string topologyPath = "/etc/psb/topology.toml";
     std::string socketPath = "/run/psb/psb-svc.sock";

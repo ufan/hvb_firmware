@@ -19,6 +19,7 @@ std::optional<ServiceConfig> ServiceConfig::load(const std::string& path) {
 
     try {
         auto tbl = toml::parse_file(path);
+        cfg.instanceId = tbl["instance_id"].value_or(cfg.instanceId);
         cfg.topologyPath = tbl["topology_path"].value_or(cfg.topologyPath);
         cfg.socketPath = tbl["socket_path"].value_or(cfg.socketPath);
         cfg.pollIntervalMs = tbl["poll_interval_ms"].value_or(cfg.pollIntervalMs);
@@ -38,6 +39,9 @@ std::optional<ServiceConfig> ServiceConfig::load(const std::string& path) {
         }
         if (cfg.eventRingCapacity < 1) {
             cfg.eventRingCapacity = 1;
+        }
+        if (cfg.instanceId.empty()) {
+            return std::nullopt;
         }
 
         return cfg;

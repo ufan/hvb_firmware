@@ -13,6 +13,7 @@ std::string tempPath(const std::string& name) {
 TEST_CASE("ServiceConfig - defaults match system service paths", "[service_config]") {
     const auto cfg = psb::svc::ServiceConfig::defaults();
 
+    CHECK(cfg.instanceId == "default");
     CHECK(cfg.configPath == "/etc/psb/psb-svc.toml");
     CHECK(cfg.topologyPath == "/etc/psb/topology.toml");
     CHECK(cfg.socketPath == "/run/psb/psb-svc.sock");
@@ -67,4 +68,26 @@ TEST_CASE("ServiceConfig - malformed TOML returns nullopt", "[service_config]") 
     auto loaded = psb::svc::ServiceConfig::load(path);
 
     CHECK_FALSE(loaded.has_value());
+}
+
+TEST_CASE("ServiceConfig - default instance identity is explicit", "[service_config]") {
+    const auto cfg = psb::svc::ServiceConfig::defaults();
+    CHECK(cfg.instanceId == "default");
+}
+
+TEST_CASE("ServiceConfig - loads instance identity from toml", "[service_config]") {
+    const auto path = tempPath("psb_svc_instance_config.toml");
+    {
+        std::ofstream file(path);
+        file << "instance_id = \"hv\"\n";
+        file << "topology_path = \"/tmp/hv-topology.toml\"\n";
+        file << "socket_path = \"/run/psb/hv/psb-svc.sock\"\n";
+    }
+
+    const auto loaded = psb::svc::ServiceConfig::load(path);
+
+    REQUIRE(loaded.has_value());
+    CHECK(loaded->instanceId == "hv");
+    CHECK(loaded->topologyPath == "/tmp/hv-topology.toml");
+    CHECK(loaded->socketPath == "/run/psb/hv/psb-svc.sock");
 }
