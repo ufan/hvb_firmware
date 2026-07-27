@@ -471,6 +471,76 @@ No Windows service package is required for v1.
 - Keep D-Bus read/write policy delegated to the same service-core policy gate.
 - Do not expose calibration over D-Bus.
 
+## Implementation Status
+
+Last updated: 2026-07-27
+
+This section is the running pick-up point for future psb-svc work. Update it
+when service-layer features are implemented, partially implemented, deferred,
+or explicitly kept out of scope.
+
+### Implemented
+
+- Transport-independent `psb_service_core` runtime library.
+- Unix-domain gRPC adapter in `psb_service_grpc`.
+- `psb-svc` headless daemon and `psbctl` local client.
+- Shared topology TOML loading using the same schema as the demo TUI/CLI.
+- Multi-board runtime ownership, auto-connect, polling, and cached snapshots.
+- Board, channel, group, topology, and service snapshots.
+- Service event ring with monotonic sequence numbers, replay, and streaming.
+- Service-core API version metadata, currently `0.13.0-experimental`.
+- gRPC health metadata for daemon version and service API version.
+- Board system telemetry exposure, including supported channels, active
+  channel mask, uptime, active mode, system capability/status/fault flags,
+  environment raw values, and current unit exponent.
+- JSON output for read-only `psbctl` commands.
+- Local policy-gated operational write commands: connect, reconnect,
+  disconnect, normal/automatic mode set, target voltage set, output action,
+  fault clear, and normal config save/load/factory-reset.
+- Local policy-gated topology commands: replace, save, board add/remove/rename,
+  group add/remove/rename, and group-channel add/remove/rename.
+- Structured command audit lines on daemon stdout for journald capture.
+- Read-only Node.js browser demo backed by `psbctl --json`.
+- Linux deployment tarball containing binaries, protobuf schema, example
+  config/topology files, systemd unit, and README.
+
+### Partial
+
+- Deployment hardening: tarball packaging and systemd unit exist; full install,
+  user/group/socket-permission setup, and end-to-end systemd install test remain
+  pending.
+- Web access: lab demo exists; production gateway with direct service access,
+  authentication, and event streaming remains pending.
+- API lifecycle: daemon/service API metadata exists; compatibility matrix,
+  generated client SDK packages, and release policy remain pending.
+- Multi-client write control: service-core policy gate and per-board
+  serialization exist; role-based/per-target authorization and operator session
+  ownership remain pending.
+- Service health: health counters and snapshots exist; detailed degraded-state
+  diagnostics, poll latency, queue depth, adapter error counters, and event-drop
+  metrics remain pending.
+
+### Deferred
+
+- Secured remote TCP/gRPC listener.
+- TLS token authentication or mTLS.
+- Production HTTP/WebSocket gateway for browser clients.
+- D-Bus local Linux adapter.
+- Zenoh adapter.
+- ZeroMQ adapter.
+- Example integrator adapter linked directly against `psb_service_core`.
+- `psb_demo_cli` / `psb_demo_tui` service-backed mode.
+- Persistent audit database or structured log retention/query API.
+- Configurable startup safety policy.
+- Startup sequencing dependencies between boards/groups.
+- Raw Modbus diagnostic adapter.
+
+### Explicitly Out of Scope
+
+- Calibration through `psb-svc`.
+- Calibration RPCs on local or remote service adapters.
+- Raw Modbus passthrough as a normal service API.
+
 ## Testing Strategy
 
 Core tests:
