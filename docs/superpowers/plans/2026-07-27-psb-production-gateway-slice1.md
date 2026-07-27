@@ -8,6 +8,13 @@
 
 **Tech Stack:** C++17, CMake/Ninja, Catch2, CLI11, toml++, gRPC/protobuf, cpp-httplib, existing `psb_service_core`, `psb_service_grpc`, and `psb_modbus_core`.
 
+**Gateway Library Boundary:** `cpp-httplib` is intentionally scoped to this
+Slice 1 proof because the gateway only projects read-only JSON/SSE from the
+local service API. It should not be treated as the final production web
+framework decision. Before implementing rich browser workflows or remote write
+mutations, run a gateway framework decision gate with Drogon as the preferred
+candidate and Boost.Beast as the lower-level fallback.
+
 ---
 
 ## Scope Boundary

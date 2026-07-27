@@ -149,6 +149,29 @@ Non-responsibilities:
 - no hidden board runtime cache that diverges from `psb-svc`
 - no replacement for the Muon system integration API
 
+### Gateway Technology Direction
+
+Gateway Slice 1 uses `cpp-httplib` intentionally as a proof-slice dependency:
+it is small, C++17-friendly, easy to package for ARM64, sufficient for
+read-only HTTP/SSE projection, and keeps the first gateway slice focused on
+the service boundary rather than web framework integration.
+
+This is not a final commitment for the write-enabled, end-user-facing
+production gateway. Before adding rich browser workflows or remote write
+mutations, the project should run a decision gate for a production web
+framework. Drogon is the preferred candidate to evaluate because it provides
+first-class routing, controllers, filters, middleware, WebSocket support,
+static asset serving, JSON handling, and application-server structure. That
+structure is a better match once the gateway owns sessions, permissions,
+operator actions, richer UI state, and long-lived browser connections.
+
+Boost.Beast remains a fallback candidate when low-level transport control,
+connection lifecycle management, or custom backpressure matters more than web
+application productivity. Continuing with `cpp-httplib` is acceptable only if
+the write surface remains narrow and production hardening such as TLS,
+authentication, rate limiting, and request policy is provided by a reverse
+proxy or another deployment layer.
+
 ### Muon Domain Integration
 
 The larger Muon instrument should treat PSB as a peer control-plane domain
@@ -333,7 +356,8 @@ Deployment tests:
 
 ## Open Deferrals
 
-- Exact gateway technology stack.
+- Drogon production gateway evaluation before rich UI or write-enabled gateway
+  work.
 - Gateway authentication mechanism.
 - Role and permission schema.
 - Operator command ownership and lock model.
@@ -355,6 +379,8 @@ Last updated: 2026-07-27
 - `psb-svc@.service` provides an instance-safe systemd template for separated
   HV/LV deployments.
 - `psb-gateway` runs as a separate C++ HTTP/SSE process above `psb-svc`.
+- `cpp-httplib` is documented as the Slice 1 proof dependency, with Drogon
+  evaluation deferred before rich UI or write-enabled production gateway work.
 - Gateway Slice 1 read APIs are implemented:
   - `GET /api/health`
   - `GET /api/topology`
