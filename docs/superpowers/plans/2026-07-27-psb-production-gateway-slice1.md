@@ -4,7 +4,7 @@
 
 **Goal:** Build the first production-grade slice from `docs/superpowers/specs/2026-07-27-psb-domain-integration-and-production-gateway-design.md`: service instance identity, instance-safe deployment paths, and a separate read-only C++ `psb-gateway` process exposing HTTP and SSE from the existing local gRPC service API.
 
-**Architecture:** Keep `psb-svc` as the only hardware owner and keep `psb_service_core`/`psb_service_grpc` as the canonical service boundary. Add service instance identity to config, health, and snapshots so HV/LV instances can be distinguished by upper systems. Add a C++ `psb_gateway` executable that uses `GrpcClient` over the Unix socket, serves read-only HTTP/SSE, and returns explicit unsupported errors for writes/calibration.
+**Architecture:** Keep `psb-svc` as the only hardware owner and keep `psb_service_core`/`psb_service_grpc` as the canonical service boundary. Add service instance identity to config, health, and snapshots so HV/LV instances can be distinguished by upper systems. Add a C++ `psb_gateway` executable that uses `GrpcClient` over the Unix socket, serves read-only HTTP/SSE, returns explicit "deferred to write-enabled gateway slice" errors for normal mutating commands, and returns permanent unsupported errors for calibration.
 
 **Tech Stack:** C++17, CMake/Ninja, Catch2, CLI11, toml++, gRPC/protobuf, cpp-httplib, existing `psb_service_core`, `psb_service_grpc`, and `psb_modbus_core`.
 
@@ -20,13 +20,14 @@ Included:
 - new C++ `psb-gateway` executable with read-only HTTP JSON endpoints
 - SSE event stream endpoint backed by `SubscribeEvents`
 - production-mode API-key check for HTTP/SSE reads
-- explicit `405`/`501` responses for writes and calibration paths
+- explicit `405`/`501` responses for Slice-1-deferred normal write paths and
+  permanently unsupported calibration paths
 - deploy tarball updates for gateway binary, systemd unit, and static web assets
 - local tests and Firefly hardware smoke instructions
 
 Excluded:
 
-- remote mutating commands
+- remote mutating commands, deferred to the next gateway implementation slice
 - role/permission database
 - operator ownership/lock model
 - TLS termination
@@ -627,13 +628,15 @@ Create `tools/psb_gateway/tests/test_gateway_server.cpp`:
 
 #include <catch2/catch_test_macros.hpp>
 
-TEST_CASE("GatewayServer - write paths are rejected while writes disabled", "[gateway_server]") {
+TEST_CASE("GatewayServer - normal writes are deferred and calibration is permanently rejected", "[gateway_server]") {
     psb::gateway::GatewayConfig cfg = psb::gateway::GatewayConfig::defaults();
     cfg.requireApiKey = false;
     cfg.allowWrites = false;
 
     CHECK(psb::gateway::classifyUnsupportedPath("POST", "/api/boards/hv1/connect").status == 501);
+    CHECK(psb::gateway::classifyUnsupportedPath("POST", "/api/boards/hv1/connect").body.find("deferred") != std::string::npos);
     CHECK(psb::gateway::classifyUnsupportedPath("POST", "/api/calibration/unlock").status == 501);
+    CHECK(psb::gateway::classifyUnsupportedPath("POST", "/api/calibration/unlock").body.find("permanently unsupported") != std::string::npos);
     CHECK(psb::gateway::classifyUnsupportedPath("PUT", "/api/topology").status == 501);
 }
 ```
@@ -680,8 +683,8 @@ GET /api/snapshot    -> GrpcClient::snapshot(), snapshotToJson()
 GET /api/events      -> GrpcClient::events(after, limit, 300ms)
 GET /api/events/stream -> SSE stream from GrpcClient::events polling loop
 GET / or /index.html -> static index
-POST/PUT/DELETE /api/* -> 501 unsupported in slice 1
-* /api/calibration* -> 501 unsupported always
+POST/PUT/DELETE /api/* -> 501 normal writes deferred to gateway Slice 2
+* /api/calibration* -> 501 calibration permanently unsupported
 ```
 
 The auth rule for production mode:
@@ -903,8 +906,9 @@ Slice 1 is read-only:
 - `GET /api/events`
 - `GET /api/events/stream`
 
-Production mode requires `x-psb-api-key`. Writes and calibration paths return
-explicit unsupported errors.
+Production mode requires `x-psb-api-key`. Normal write paths return explicit
+"deferred to write-enabled gateway slice" errors in Slice 1. Calibration paths
+return permanent unsupported errors.
 ```
 
 - [ ] **Step 5: Validate unit and commit**
@@ -1103,10 +1107,11 @@ Expected: ARM64 tarball contains `psb-svc`, `psbctl`, and `psb-gateway`.
 Run:
 
 ```bash
-ssh jw-firefly-sbc 'mkdir -p /tmp/psb_gateway_live && cd /home/firefly/psb-svc-test-66c5658/tools && ./bin/psb-svc --config psb_svc/psb-svc.example.toml --topology /tmp/psb_web_demo_live/topology.toml --socket /tmp/psb_gateway_live/psb-svc.sock > /tmp/psb_gateway_live/psb-svc.log 2>&1 & echo $! > /tmp/psb_gateway_live/psb-svc.pid'
+ssh jw-firefly-sbc 'mkdir -p /tmp/psb_gateway_live && cd /home/firefly/psb-svc-test-66c5658/tools && ./bin/psb-svc --config psb_svc/psb-svc.example.toml --topology /home/firefly/.psd_demo_tui/topology.toml --socket /tmp/psb_gateway_live/psb-svc.sock > /tmp/psb_gateway_live/psb-svc.log 2>&1 & echo $! > /tmp/psb_gateway_live/psb-svc.pid'
 ```
 
-The topology used here must point the jw_hvb board to `/dev/ttyS4`.
+The Firefly hardware smoke uses `/home/firefly/.psd_demo_tui/topology.toml`.
+That topology must point the jw_hvb board to `/dev/ttyS4`.
 
 - [ ] **Step 3: Start gateway on Firefly**
 
