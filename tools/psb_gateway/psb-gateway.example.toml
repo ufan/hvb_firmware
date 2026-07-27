@@ -1,0 +1,7 @@
+listen_host = "127.0.0.1"
+listen_port = 8080
+service_socket_path = "/run/psb/psb-svc.sock"
+static_root = "/usr/local/share/psb/gateway/static"
+require_api_key = true
+api_key = "change-me"
+allow_writes = false

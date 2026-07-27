@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PSB Gateway</title>
+  <style>
+    body { margin: 0; font-family: system-ui, sans-serif; background: #f4f6f8; color: #16202a; }
+    header { padding: 14px 20px; background: #26313f; color: white; border-bottom: 3px solid #2aa876; }
+    main { max-width: 1120px; margin: 0 auto; padding: 18px 20px; }
+    pre { white-space: pre-wrap; background: white; border: 1px solid #d4dae3; padding: 12px; }
+  </style>
+</head>
+<body>
+  <header><strong>PSB Gateway</strong></header>
+  <main>
+    <pre id="out">Loading...</pre>
+  </main>
+  <script>
+    async function refresh() {
+      const res = await fetch('/api/snapshot', { headers: { 'x-psb-api-key': localStorage.psbApiKey || '' } });
+      document.getElementById('out').textContent = JSON.stringify(await res.json(), null, 2);
+    }
+    refresh();
+    setInterval(refresh, 2000);
+  </script>
+</body>
+</html>

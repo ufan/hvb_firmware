@@ -1,0 +1,15 @@
+[Unit]
+Description=PSB production HTTP gateway
+After=network.target psb-svc.service
+Wants=psb-svc.service
+
+[Service]
+Type=simple
+User=psb
+Group=psb
+ExecStart=/usr/local/bin/psb-gateway --config /etc/psb/psb-gateway.toml
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
