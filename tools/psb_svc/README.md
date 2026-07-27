@@ -42,6 +42,20 @@ Install outline:
     sudo systemctl enable --now psb-svc
     psbctl health
 
+### Instance services
+
+For production systems that split high-voltage and low-voltage domains, run
+separate service instances:
+
+    sudo install -d -o psb -g psb -m 0750 /etc/psb/hv /etc/psb/lv
+    sudo cp /usr/local/share/psb/examples/psb-svc.example.toml /etc/psb/hv/psb-svc.toml
+    sudo cp /usr/local/share/psb/examples/topology.example.toml /etc/psb/hv/topology.toml
+    sudo systemctl enable --now psb-svc@hv.service
+    sudo systemctl enable --now psb-svc@lv.service
+
+Each instance must use a distinct `instance_id`, topology file, socket path,
+and physical board bus.
+
 ## Topology workflow
 
 Recommended workflow:

@@ -1,6 +1,9 @@
 # Uses the same topology TOML schema as psb_demo_tui/psb_demo_cli.
 # The systemd deployment normally installs a curated copy under /etc/psb
 # instead of reading directly from a user's ~/.psb_demo_app directory.
+# Stable service instance identity exposed to clients.
+# Examples: "default", "hv", "lv", "bench".
+instance_id = "default"
 topology_path = "/etc/psb/topology.toml"
 socket_path = "/run/psb/psb-svc.sock"
 poll_interval_ms = 1000

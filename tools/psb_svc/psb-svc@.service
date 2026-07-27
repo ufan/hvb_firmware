@@ -1,0 +1,16 @@
+[Unit]
+Description=PSB headless board service instance %i
+After=network.target
+
+[Service]
+Type=simple
+User=psb
+Group=psb
+RuntimeDirectory=psb/%i
+RuntimeDirectoryMode=0750
+ExecStart=/usr/local/bin/psb-svc --config /etc/psb/%i/psb-svc.toml --socket /run/psb/%i/psb-svc.sock
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
