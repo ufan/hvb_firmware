@@ -1,14 +1,25 @@
 add_library(psb_gateway_core STATIC
     gateway_config.cpp
     gateway_json.cpp
+    gateway_server.cpp
 )
 
 target_include_directories(psb_gateway_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(psb_gateway_core
     PUBLIC psb_service_grpc
     PUBLIC tomlplusplus::tomlplusplus
+    PUBLIC httplib::httplib
 )
 target_compile_features(psb_gateway_core PUBLIC cxx_std_17)
 target_compile_options(psb_gateway_core PRIVATE -Wall -Wextra)
 
 add_subdirectory(tests)
+
+add_executable(psb-gateway main.cpp)
+tool_version(psb-gateway)
+target_link_libraries(psb-gateway PRIVATE psb_gateway_core CLI11::CLI11)
+target_compile_features(psb-gateway PRIVATE cxx_std_17)
+target_compile_options(psb-gateway PRIVATE -Wall -Wextra)
+set_target_properties(psb-gateway PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/../bin"
+)

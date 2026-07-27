@@ -1,6 +1,7 @@
 add_executable(psb_gateway_tests
     test_gateway_config.cpp
     test_gateway_json.cpp
+    test_gateway_server.cpp
 )
 
 target_link_libraries(psb_gateway_tests PRIVATE
