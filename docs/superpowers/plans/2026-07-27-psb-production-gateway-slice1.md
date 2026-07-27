@@ -1189,13 +1189,16 @@ Last updated: 2026-07-27
 ### Implemented
 
 - Service instance identity is published through config, health, and snapshots.
-- `psb-gateway` runs as a separate read-only HTTP/SSE process above `psb-svc`.
+- `psb-gateway` runs as a separate HTTP/SSE process above `psb-svc`.
+- Gateway read APIs and the initial board connect/reconnect/disconnect plus
+  channel output write APIs are implemented.
+- Gateway writes remain disabled unless `allow_writes = true` is configured.
 - Linux tarball packages gateway binary, static UI, example config, and systemd
   unit.
 
 ### Deferred
 
-- Remote mutating commands.
+- Remaining remote mutating commands, including topology/config writes.
 - Role and permission schema.
 - Operator ownership and lock model.
 - TLS termination.

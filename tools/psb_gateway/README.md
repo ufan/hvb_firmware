@@ -9,7 +9,7 @@ for read-only HTTP/SSE projection. Before adding rich browser workflows or
 remote write mutations, evaluate a production web framework, with Drogon as the
 preferred candidate and Boost.Beast as the lower-level fallback.
 
-Slice 1 is read-only:
+Read endpoints:
 
 - `GET /api/health`
 - `GET /api/topology`
@@ -17,6 +17,18 @@ Slice 1 is read-only:
 - `GET /api/events`
 - `GET /api/events/stream`
 
-Production mode requires `x-psb-api-key`. Normal write paths return explicit
-"deferred to write-enabled gateway slice" errors in Slice 1. Calibration paths
-return permanent unsupported errors.
+Production mode requires `x-psb-api-key`. Mutating endpoints are disabled unless
+`allow_writes = true` is set in the gateway config.
+
+Initial write endpoints:
+
+- `POST /api/boards/<board>/connect`
+- `POST /api/boards/<board>/reconnect`
+- `POST /api/boards/<board>/disconnect`
+- `POST /api/boards/<board>/channels/<index>/output/enable`
+- `POST /api/boards/<board>/channels/<index>/output/disable`
+- `POST /api/boards/<board>/channels/<index>/output/kill`
+- `POST /api/boards/<board>/channels/<index>/output/zero`
+
+Topology/config writes still return explicit "deferred to write-enabled gateway
+slice" errors. Calibration paths return permanent unsupported errors.

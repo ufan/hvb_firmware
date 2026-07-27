@@ -132,6 +132,35 @@ std::string eventToJson(const psb::service::v1::ServiceEvent& event) {
     return out.str();
 }
 
+std::string commandToJson(const psb::service::v1::ServiceCommandResponse& command) {
+    const bool ok = command.status() == psb::service::v1::SERVICE_COMMAND_STATUS_COMPLETED;
+    std::ostringstream out;
+    out << "{\"ok\":" << boolText(ok);
+    out << ",\"status\":";
+    switch (command.status()) {
+    case psb::service::v1::SERVICE_COMMAND_STATUS_COMPLETED:
+        out << quote("completed");
+        break;
+    case psb::service::v1::SERVICE_COMMAND_STATUS_REJECTED:
+        out << quote("rejected");
+        break;
+    case psb::service::v1::SERVICE_COMMAND_STATUS_NOT_FOUND:
+        out << quote("not_found");
+        break;
+    case psb::service::v1::SERVICE_COMMAND_STATUS_FAILED:
+        out << quote("failed");
+        break;
+    default:
+        out << quote("unspecified");
+        break;
+    }
+    out << ",\"accepted\":" << boolText(command.accepted());
+    out << ",\"completed\":" << boolText(command.completed());
+    out << ",\"message\":" << quote(command.message());
+    out << "}";
+    return out.str();
+}
+
 std::string errorToJson(bool ok, const std::string& error) {
     std::ostringstream out;
     out << "{\"ok\":" << boolText(ok);

@@ -8,6 +8,8 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <optional>
+#include <regex>
 #include <sstream>
 #include <stdexcept>
 #include <utility>
@@ -103,6 +105,21 @@ std::string readIndex(const std::string& staticRoot) {
     return kFallbackIndex;
 }
 
+int commandStatusToHttp(const psb::service::v1::ServiceCommandResponse& command) {
+    switch (command.status()) {
+    case psb::service::v1::SERVICE_COMMAND_STATUS_COMPLETED:
+        return command.completed() ? 200 : 202;
+    case psb::service::v1::SERVICE_COMMAND_STATUS_REJECTED:
+        return 409;
+    case psb::service::v1::SERVICE_COMMAND_STATUS_NOT_FOUND:
+        return 404;
+    case psb::service::v1::SERVICE_COMMAND_STATUS_FAILED:
+        return 500;
+    default:
+        return 500;
+    }
+}
+
 } // namespace
 
 StaticResponse classifyUnsupportedPath(const std::string& method, const std::string& path) {
@@ -113,6 +130,72 @@ StaticResponse classifyUnsupportedPath(const std::string& method, const std::str
         return {501, errorToJson(false, "normal writes are deferred to the write-enabled gateway slice")};
     }
     return {404, errorToJson(false, "not found")};
+}
+
+StaticResponse classifyWriteGate(bool allowWrites) {
+    if (!allowWrites) {
+        return {403, errorToJson(false, "write operations are disabled by gateway configuration")};
+    }
+    return {0, {}};
+}
+
+StaticResponse commandRpcErrorToResponse(grpc::StatusCode code, const std::string& message) {
+    switch (code) {
+    case grpc::StatusCode::PERMISSION_DENIED:
+        return {403, errorToJson(false, message)};
+    case grpc::StatusCode::NOT_FOUND:
+        return {404, errorToJson(false, message)};
+    case grpc::StatusCode::FAILED_PRECONDITION:
+        return {409, errorToJson(false, message)};
+    case grpc::StatusCode::UNAVAILABLE:
+        return {503, errorToJson(false, std::string("psb-svc unavailable: ") + message)};
+    default:
+        return {500, errorToJson(false, message)};
+    }
+}
+
+std::optional<GatewayWriteRoute> parseWriteRoute(const std::string& method, const std::string& path) {
+    if (method != "POST" || path.rfind("/api/calibration", 0) == 0) {
+        return std::nullopt;
+    }
+
+    static const std::regex boardPattern(R"(^/api/boards/([^/]+)/(connect|reconnect|disconnect)$)");
+    std::smatch match;
+    if (std::regex_match(path, match, boardPattern)) {
+        GatewayWriteRoute route;
+        route.boardId = match[1].str();
+        const auto action = match[2].str();
+        if (action == "connect") {
+            route.kind = GatewayWriteKind::ConnectBoard;
+        } else if (action == "reconnect") {
+            route.kind = GatewayWriteKind::ReconnectBoard;
+        } else {
+            route.kind = GatewayWriteKind::DisconnectBoard;
+        }
+        return route;
+    }
+
+    static const std::regex outputPattern(
+        R"(^/api/boards/([^/]+)/channels/([0-9]+)/output/(enable|disable|kill|zero)$)");
+    if (std::regex_match(path, match, outputPattern)) {
+        GatewayWriteRoute route;
+        route.kind = GatewayWriteKind::OutputAction;
+        route.boardId = match[1].str();
+        route.channelIndex = std::stoi(match[2].str());
+        const auto action = match[3].str();
+        if (action == "enable") {
+            route.outputAction = psb::OutputAction::Enable;
+        } else if (action == "disable") {
+            route.outputAction = psb::OutputAction::DisableGraceful;
+        } else if (action == "kill") {
+            route.outputAction = psb::OutputAction::DisableImmediate;
+        } else {
+            route.outputAction = psb::OutputAction::ForceOutputZero;
+        }
+        return route;
+    }
+
+    return std::nullopt;
 }
 
 GatewayServer::GatewayServer(GatewayConfig config)
@@ -148,7 +231,7 @@ void GatewayServer::installRoutes() {
     m_server->Options(".*", [](const httplib::Request&, httplib::Response& res) {
         res.status = 204;
         res.set_header("Access-Control-Allow-Origin", "*");
-        res.set_header("Access-Control-Allow-Methods", "GET, OPTIONS");
+        res.set_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
         res.set_header("Access-Control-Allow-Headers", "content-type, x-psb-api-key");
     });
 
@@ -204,6 +287,79 @@ void GatewayServer::installRoutes() {
             const auto after = uintParam(req, "after", 0);
             const auto events = client.events(after, 50, std::chrono::milliseconds(1000));
             res.set_content(eventsToSse(events), kSseContentType);
+        } catch (const std::exception& error) {
+            setJson(res, 503, errorToJson(false, std::string("psb-svc unavailable: ") + error.what()));
+        }
+    });
+
+    m_server->Post(R"(/api/boards/[^/]+/(connect|reconnect|disconnect))",
+                   [this](const httplib::Request& req, httplib::Response& res) {
+        res.set_header("Access-Control-Allow-Origin", "*");
+        if (!authorized(req, m_config)) {
+            setJson(res, 401, errorToJson(false, "unauthorized"));
+            return;
+        }
+        const auto gate = classifyWriteGate(m_config.allowWrites);
+        if (gate.status != 0) {
+            setJson(res, gate.status, gate.body);
+            return;
+        }
+        const auto route = parseWriteRoute(req.method, req.path);
+        if (!route) {
+            setJson(res, 404, errorToJson(false, "not found"));
+            return;
+        }
+        try {
+            psb::svc::GrpcClient client(m_config.serviceSocketPath);
+            psb::service::v1::ServiceCommandResponse command;
+            switch (route->kind) {
+            case GatewayWriteKind::ConnectBoard:
+                command = client.connectBoard(route->boardId);
+                break;
+            case GatewayWriteKind::ReconnectBoard:
+                command = client.reconnectBoard(route->boardId);
+                break;
+            case GatewayWriteKind::DisconnectBoard:
+                command = client.disconnectBoard(route->boardId);
+                break;
+            case GatewayWriteKind::OutputAction:
+                setJson(res, 404, errorToJson(false, "not found"));
+                return;
+            }
+            setJson(res, commandStatusToHttp(command), commandToJson(command));
+        } catch (const psb::svc::GrpcCommandError& error) {
+            const auto response = commandRpcErrorToResponse(error.code(), error.what());
+            setJson(res, response.status, response.body);
+        } catch (const std::exception& error) {
+            setJson(res, 503, errorToJson(false, std::string("psb-svc unavailable: ") + error.what()));
+        }
+    });
+
+    m_server->Post(R"(/api/boards/[^/]+/channels/[0-9]+/output/(enable|disable|kill|zero))",
+                   [this](const httplib::Request& req, httplib::Response& res) {
+        res.set_header("Access-Control-Allow-Origin", "*");
+        if (!authorized(req, m_config)) {
+            setJson(res, 401, errorToJson(false, "unauthorized"));
+            return;
+        }
+        const auto gate = classifyWriteGate(m_config.allowWrites);
+        if (gate.status != 0) {
+            setJson(res, gate.status, gate.body);
+            return;
+        }
+        const auto route = parseWriteRoute(req.method, req.path);
+        if (!route || route->kind != GatewayWriteKind::OutputAction) {
+            setJson(res, 404, errorToJson(false, "not found"));
+            return;
+        }
+        try {
+            psb::svc::GrpcClient client(m_config.serviceSocketPath);
+            const auto command =
+                client.sendOutputAction(route->boardId, route->channelIndex, route->outputAction);
+            setJson(res, commandStatusToHttp(command), commandToJson(command));
+        } catch (const psb::svc::GrpcCommandError& error) {
+            const auto response = commandRpcErrorToResponse(error.code(), error.what());
+            setJson(res, response.status, response.body);
         } catch (const std::exception& error) {
             setJson(res, 503, errorToJson(false, std::string("psb-svc unavailable: ") + error.what()));
         }

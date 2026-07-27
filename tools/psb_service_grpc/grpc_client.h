@@ -4,14 +4,27 @@
 #include "topology_config.h"
 #include "types.h"
 
+#include <grpcpp/support/status_code_enum.h>
+
 #include <cstdint>
 #include <chrono>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
 namespace psb::svc {
+
+class GrpcCommandError : public std::runtime_error {
+public:
+    GrpcCommandError(grpc::StatusCode code, const std::string& message);
+
+    grpc::StatusCode code() const;
+
+private:
+    grpc::StatusCode m_code;
+};
 
 class GrpcClient {
 public:

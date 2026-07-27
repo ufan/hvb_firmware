@@ -19,3 +19,19 @@ TEST_CASE("Gateway JSON - health projection includes versions and instance", "[g
     CHECK(json.find("\"daemonVersion\":\"dev\"") != std::string::npos);
     CHECK(json.find("\"onlineBoardCount\":1") != std::string::npos);
 }
+
+TEST_CASE("Gateway JSON - command projection reports status and message", "[gateway_json]") {
+    psb::service::v1::ServiceCommandResponse response;
+    response.set_status(psb::service::v1::SERVICE_COMMAND_STATUS_COMPLETED);
+    response.set_accepted(true);
+    response.set_completed(true);
+    response.set_message("connected");
+
+    const auto json = psb::gateway::commandToJson(response);
+
+    CHECK(json.find("\"ok\":true") != std::string::npos);
+    CHECK(json.find("\"status\":\"completed\"") != std::string::npos);
+    CHECK(json.find("\"accepted\":true") != std::string::npos);
+    CHECK(json.find("\"completed\":true") != std::string::npos);
+    CHECK(json.find("\"message\":\"connected\"") != std::string::npos);
+}

@@ -96,7 +96,24 @@ psb::service::v1::TopologyConfigInput toProto(const TopologyConfig& topology) {
     return out;
 }
 
+psb::service::v1::ServiceCommandResponse finishCommandRpc(
+    const grpc::Status& status,
+    const psb::service::v1::ServiceCommandResponse& response) {
+    if (status.ok()) {
+        return response;
+    }
+    throw GrpcCommandError(status.error_code(), status.error_message());
+}
+
 } // namespace
+
+GrpcCommandError::GrpcCommandError(grpc::StatusCode code, const std::string& message)
+    : std::runtime_error(message),
+      m_code(code) {}
+
+grpc::StatusCode GrpcCommandError::code() const {
+    return m_code;
+}
 
 GrpcClient::GrpcClient(const std::string& socketPath) {
     auto channel = grpc::CreateChannel("unix:" + socketPath, grpc::InsecureChannelCredentials());
@@ -142,10 +159,7 @@ psb::service::v1::ServiceCommandResponse GrpcClient::disconnectBoard(const std::
     req.set_board_id(boardId);
     psb::service::v1::ServiceCommandResponse resp;
     auto status = m_stub->DisconnectBoard(&ctx, req, &resp);
-    if (!status.ok()) {
-        throw std::runtime_error(status.error_message());
-    }
-    return resp;
+    return finishCommandRpc(status, resp);
 }
 
 psb::service::v1::ServiceCommandResponse GrpcClient::connectBoard(const std::string& boardId) {
@@ -154,10 +168,7 @@ psb::service::v1::ServiceCommandResponse GrpcClient::connectBoard(const std::str
     req.set_board_id(boardId);
     psb::service::v1::ServiceCommandResponse resp;
     auto status = m_stub->ConnectBoard(&ctx, req, &resp);
-    if (!status.ok()) {
-        throw std::runtime_error(status.error_message());
-    }
-    return resp;
+    return finishCommandRpc(status, resp);
 }
 
 psb::service::v1::ServiceCommandResponse GrpcClient::reconnectBoard(const std::string& boardId) {
@@ -166,10 +177,7 @@ psb::service::v1::ServiceCommandResponse GrpcClient::reconnectBoard(const std::s
     req.set_board_id(boardId);
     psb::service::v1::ServiceCommandResponse resp;
     auto status = m_stub->ReconnectBoard(&ctx, req, &resp);
-    if (!status.ok()) {
-        throw std::runtime_error(status.error_message());
-    }
-    return resp;
+    return finishCommandRpc(status, resp);
 }
 
 psb::service::v1::ServiceCommandResponse GrpcClient::setOperatingMode(const std::string& boardId,
@@ -180,10 +188,7 @@ psb::service::v1::ServiceCommandResponse GrpcClient::setOperatingMode(const std:
     req.set_mode(toProto(mode));
     psb::service::v1::ServiceCommandResponse resp;
     auto status = m_stub->SetOperatingMode(&ctx, req, &resp);
-    if (!status.ok()) {
-        throw std::runtime_error(status.error_message());
-    }
-    return resp;
+    return finishCommandRpc(status, resp);
 }
 
 psb::service::v1::ServiceCommandResponse GrpcClient::setConfiguredTargetVoltage(const std::string& boardId,
@@ -196,10 +201,7 @@ psb::service::v1::ServiceCommandResponse GrpcClient::setConfiguredTargetVoltage(
     req.set_target_voltage_raw(raw);
     psb::service::v1::ServiceCommandResponse resp;
     auto status = m_stub->SetConfiguredTargetVoltage(&ctx, req, &resp);
-    if (!status.ok()) {
-        throw std::runtime_error(status.error_message());
-    }
-    return resp;
+    return finishCommandRpc(status, resp);
 }
 
 psb::service::v1::ServiceCommandResponse GrpcClient::sendOutputAction(const std::string& boardId,
@@ -212,10 +214,7 @@ psb::service::v1::ServiceCommandResponse GrpcClient::sendOutputAction(const std:
     req.set_action(toProto(action));
     psb::service::v1::ServiceCommandResponse resp;
     auto status = m_stub->SendOutputAction(&ctx, req, &resp);
-    if (!status.ok()) {
-        throw std::runtime_error(status.error_message());
-    }
-    return resp;
+    return finishCommandRpc(status, resp);
 }
 
 psb::service::v1::ServiceCommandResponse GrpcClient::sendChannelFaultCommand(
@@ -229,10 +228,7 @@ psb::service::v1::ServiceCommandResponse GrpcClient::sendChannelFaultCommand(
     req.set_command(toProto(command));
     psb::service::v1::ServiceCommandResponse resp;
     auto status = m_stub->SendChannelFaultCommand(&ctx, req, &resp);
-    if (!status.ok()) {
-        throw std::runtime_error(status.error_message());
-    }
-    return resp;
+    return finishCommandRpc(status, resp);
 }
 
 psb::service::v1::ServiceCommandResponse GrpcClient::sendParamAction(const std::string& boardId,
@@ -250,10 +246,7 @@ psb::service::v1::ServiceCommandResponse GrpcClient::sendParamAction(const std::
     }
     psb::service::v1::ServiceCommandResponse resp;
     auto status = m_stub->SendParamAction(&ctx, req, &resp);
-    if (!status.ok()) {
-        throw std::runtime_error(status.error_message());
-    }
-    return resp;
+    return finishCommandRpc(status, resp);
 }
 
 psb::service::v1::ServiceCommandResponse GrpcClient::replaceTopology(const TopologyConfig& topology,
@@ -264,10 +257,7 @@ psb::service::v1::ServiceCommandResponse GrpcClient::replaceTopology(const Topol
     req.set_persist(persist);
     psb::service::v1::ServiceCommandResponse resp;
     auto status = m_stub->ReplaceTopology(&ctx, req, &resp);
-    if (!status.ok()) {
-        throw std::runtime_error(status.error_message());
-    }
-    return resp;
+    return finishCommandRpc(status, resp);
 }
 
 psb::service::v1::ServiceCommandResponse GrpcClient::renameBoard(const std::string& previousBoardId,
@@ -280,10 +270,7 @@ psb::service::v1::ServiceCommandResponse GrpcClient::renameBoard(const std::stri
     req.set_persist(persist);
     psb::service::v1::ServiceCommandResponse resp;
     auto status = m_stub->RenameBoard(&ctx, req, &resp);
-    if (!status.ok()) {
-        throw std::runtime_error(status.error_message());
-    }
-    return resp;
+    return finishCommandRpc(status, resp);
 }
 
 psb::service::v1::ServiceCommandResponse GrpcClient::renameGroup(const std::string& previousGroupId,
@@ -296,10 +283,7 @@ psb::service::v1::ServiceCommandResponse GrpcClient::renameGroup(const std::stri
     req.set_persist(persist);
     psb::service::v1::ServiceCommandResponse resp;
     auto status = m_stub->RenameGroup(&ctx, req, &resp);
-    if (!status.ok()) {
-        throw std::runtime_error(status.error_message());
-    }
-    return resp;
+    return finishCommandRpc(status, resp);
 }
 
 psb::service::v1::ServiceCommandResponse GrpcClient::renameGroupChannel(const std::string& groupId,
@@ -314,10 +298,7 @@ psb::service::v1::ServiceCommandResponse GrpcClient::renameGroupChannel(const st
     req.set_persist(persist);
     psb::service::v1::ServiceCommandResponse resp;
     auto status = m_stub->RenameGroupChannel(&ctx, req, &resp);
-    if (!status.ok()) {
-        throw std::runtime_error(status.error_message());
-    }
-    return resp;
+    return finishCommandRpc(status, resp);
 }
 
 psb::service::v1::ServiceCommandResponse GrpcClient::addGroup(const std::string& groupId,
@@ -328,10 +309,7 @@ psb::service::v1::ServiceCommandResponse GrpcClient::addGroup(const std::string&
     req.set_persist(persist);
     psb::service::v1::ServiceCommandResponse resp;
     auto status = m_stub->AddGroup(&ctx, req, &resp);
-    if (!status.ok()) {
-        throw std::runtime_error(status.error_message());
-    }
-    return resp;
+    return finishCommandRpc(status, resp);
 }
 
 psb::service::v1::ServiceCommandResponse GrpcClient::addGroupChannel(const std::string& groupId,
@@ -348,10 +326,7 @@ psb::service::v1::ServiceCommandResponse GrpcClient::addGroupChannel(const std::
     req.set_persist(persist);
     psb::service::v1::ServiceCommandResponse resp;
     auto status = m_stub->AddGroupChannel(&ctx, req, &resp);
-    if (!status.ok()) {
-        throw std::runtime_error(status.error_message());
-    }
-    return resp;
+    return finishCommandRpc(status, resp);
 }
 
 psb::service::v1::ServiceCommandResponse GrpcClient::removeBoard(const std::string& boardId,
@@ -362,10 +337,7 @@ psb::service::v1::ServiceCommandResponse GrpcClient::removeBoard(const std::stri
     req.set_persist(persist);
     psb::service::v1::ServiceCommandResponse resp;
     auto status = m_stub->RemoveBoard(&ctx, req, &resp);
-    if (!status.ok()) {
-        throw std::runtime_error(status.error_message());
-    }
-    return resp;
+    return finishCommandRpc(status, resp);
 }
 
 psb::service::v1::ServiceCommandResponse GrpcClient::addBoard(const std::string& busName,
@@ -384,10 +356,7 @@ psb::service::v1::ServiceCommandResponse GrpcClient::addBoard(const std::string&
     req.set_persist(persist);
     psb::service::v1::ServiceCommandResponse resp;
     auto status = m_stub->AddBoard(&ctx, req, &resp);
-    if (!status.ok()) {
-        throw std::runtime_error(status.error_message());
-    }
-    return resp;
+    return finishCommandRpc(status, resp);
 }
 
 psb::service::v1::ServiceCommandResponse GrpcClient::removeGroup(const std::string& groupId,
@@ -398,10 +367,7 @@ psb::service::v1::ServiceCommandResponse GrpcClient::removeGroup(const std::stri
     req.set_persist(persist);
     psb::service::v1::ServiceCommandResponse resp;
     auto status = m_stub->RemoveGroup(&ctx, req, &resp);
-    if (!status.ok()) {
-        throw std::runtime_error(status.error_message());
-    }
-    return resp;
+    return finishCommandRpc(status, resp);
 }
 
 psb::service::v1::ServiceCommandResponse GrpcClient::removeGroupChannel(const std::string& groupId,
@@ -414,10 +380,7 @@ psb::service::v1::ServiceCommandResponse GrpcClient::removeGroupChannel(const st
     req.set_persist(persist);
     psb::service::v1::ServiceCommandResponse resp;
     auto status = m_stub->RemoveGroupChannel(&ctx, req, &resp);
-    if (!status.ok()) {
-        throw std::runtime_error(status.error_message());
-    }
-    return resp;
+    return finishCommandRpc(status, resp);
 }
 
 psb::service::v1::ServiceCommandResponse GrpcClient::saveTopology() {
@@ -425,10 +388,7 @@ psb::service::v1::ServiceCommandResponse GrpcClient::saveTopology() {
     psb::service::v1::SaveTopologyRequest req;
     psb::service::v1::ServiceCommandResponse resp;
     auto status = m_stub->SaveTopology(&ctx, req, &resp);
-    if (!status.ok()) {
-        throw std::runtime_error(status.error_message());
-    }
-    return resp;
+    return finishCommandRpc(status, resp);
 }
 
 std::vector<psb::service::v1::ServiceEvent> GrpcClient::events(uint64_t afterSequence,

@@ -297,7 +297,13 @@ TEST_CASE("gRPC server - connect board reports failed precondition on connection
 
     psb::svc::GrpcClient client(running->config.socketPath);
 
-    CHECK_THROWS(client.connectBoard("bench"));
+    try {
+        (void)client.connectBoard("bench");
+        FAIL("connect should throw a command RPC error");
+    } catch (const psb::svc::GrpcCommandError& error) {
+        CHECK(error.code() == grpc::StatusCode::FAILED_PRECONDITION);
+        CHECK(std::string(error.what()).find("no response") != std::string::npos);
+    }
 }
 
 TEST_CASE("gRPC server - reconnect board is denied by default", "[service_grpc]") {

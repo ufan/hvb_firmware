@@ -389,8 +389,17 @@ Last updated: 2026-07-27
   - `GET /api/events/stream`
 - Gateway production mode supports API-key-protected reads through
   `x-psb-api-key`.
-- Normal mutating gateway paths return explicit "deferred to write-enabled
-  gateway slice" errors.
+- Initial gateway write endpoints are implemented behind `allow_writes = true`
+  and API-key authorization:
+  - `POST /api/boards/<board>/connect`
+  - `POST /api/boards/<board>/reconnect`
+  - `POST /api/boards/<board>/disconnect`
+  - `POST /api/boards/<board>/channels/<index>/output/enable`
+  - `POST /api/boards/<board>/channels/<index>/output/disable`
+  - `POST /api/boards/<board>/channels/<index>/output/kill`
+  - `POST /api/boards/<board>/channels/<index>/output/zero`
+- Topology/config mutating gateway paths return explicit "deferred to
+  write-enabled gateway slice" errors.
 - Calibration gateway paths return permanent unsupported errors.
 - Linux tarball packages `psb-svc`, `psbctl`, `psb-gateway`, protobuf schema,
   example configs, systemd units, and static gateway UI assets.
@@ -400,7 +409,8 @@ Last updated: 2026-07-27
 
 ### Deferred
 
-- Remote mutating commands through the gateway.
+- Remaining remote mutating commands through the gateway, including topology
+  and configuration writes.
 - Role and permission schema.
 - Operator ownership and lock model.
 - TLS termination.
