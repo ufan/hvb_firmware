@@ -34,6 +34,11 @@
 | **Power Supply Service** | A host-side service abstraction that owns configured board connections and exposes the integrated power supply domain to larger systems, middleware, applications, or system orchestration. | Treating gRPC as the service boundary, direct Modbus access from system integrators |
 | **Service Communication Adapter** | A host-side transport binding, such as Unix-domain gRPC, D-Bus, Zenoh, ZeroMQ, or a future secured remote gateway, that exposes the Power Supply Service API without owning board runtime policy. | Duplicating board runtime logic in each transport, confusing this with firmware Frontend Adapter |
 | **Service Write Policy Gate** | The host-side authorization and policy boundary that every mutating Power Supply Service operation must pass before touching hardware. | Per-adapter write permission as the final authority |
+| **Operator Identity** | The authenticated human or integration client identity attached to remote gateway requests and propagated into service command audit records. | API key when the key only proves possession, browser session when the person/client identity is meant |
+| **Operator Role** | A deployment-defined permission set assigned to an Operator Identity, such as viewer, operator, maintainer, or administrator. | UI mode, login type |
+| **Write Ownership Lease** | A time-limited exclusive permission for one Operator Identity to issue mutating commands through a gateway scope. | Lock when duration, owner, and scope are not explicit |
+| **Write Scope** | The target range controlled by a Write Ownership Lease, initially the full service instance and later possibly a board, group, or domain. | Global lock when narrower scopes are being discussed |
+| **Command Audit Record** | A durable or journald-captured record of a requested mutating service command, including identity, role, target, result, timestamp, and reason. | Log line when the record is part of the stable audit contract |
 
 ## Voltage control state
 
