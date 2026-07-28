@@ -637,18 +637,9 @@
     refresh();
     setInterval(refresh, 2000);
     window.addEventListener('pagehide', () => {
-      if (!holdsLease()) return;
-      // Full release clears all participants for this operator. Until participant-close exists,
-      // only release on close when this tab appears to be the sole participant.
-      if (state.lease.participantCount !== 1) return;
-      const body = JSON.stringify({ expectedLeaseId: state.lease.leaseId, participantId });
-      // Best effort only: if keepalive fetch is dropped during page close, the service lease TTL releases ownership.
-      fetch('/api/write-lease/release', {
-        method: 'POST',
-        keepalive: true,
-        headers: { ...headers(), 'content-type': 'application/json' },
-        body,
-      }).catch(() => {});
+      // Close-time release is deferred until a browser-accessible participant-close
+      // or atomic sole-participant release endpoint exists. TTL fallback remains.
+      stopLeaseRenew();
     });
   </script>
 </body>
