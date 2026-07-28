@@ -1857,7 +1857,7 @@ git commit -m "feat(psb-gateway): notify lease holders of overrides"
 
 ## Final Verification
 
-- [ ] **Step 1: Run all host tests**
+- [x] **Step 1: Run all host tests**
 
 ```bash
 cmake --build tools/build --target psb_tests
@@ -1898,7 +1898,7 @@ On Firefly:
 - verify health reports configured boards and online count
 - do not issue channel output actions without explicit approval
 
-- [ ] **Step 3: Documentation consistency check**
+- [x] **Step 3: Documentation consistency check**
 
 ```bash
 git diff --check
