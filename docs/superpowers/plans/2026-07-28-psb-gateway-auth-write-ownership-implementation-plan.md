@@ -895,7 +895,7 @@ git commit -m "feat(psb-svc): add service-owned write lease core"
 - Modify: `tools/psb_service_core/tests/test_service_command.cpp`
 - Modify: `tools/psb_service_core/tests/test_service_policy.cpp`
 
-- [ ] **Step 1: Write failing service command tests**
+- [x] **Step 1: Write failing service command tests**
 
 Add to `tools/psb_service_core/tests/test_service_command.cpp`:
 
@@ -944,7 +944,7 @@ TEST_CASE("ServiceRuntime local write does not require gateway lease", "[service
 
 Use existing helpers from the file. If helper names differ, adapt the test to the file’s current fixture without changing production behavior.
 
-- [ ] **Step 2: Run tests to verify they fail**
+- [x] **Step 2: Run tests to verify they fail**
 
 Run:
 
@@ -955,7 +955,7 @@ cmake --build tools/build/linux-debug --target psb_service_core_tests
 
 Expected: compile failure for missing request fields and lease methods.
 
-- [ ] **Step 3: Extend `ServiceRequestContext`**
+- [x] **Step 3: Extend `ServiceRequestContext`**
 
 In `tools/psb_service_core/service_policy.h`, add fields:
 
@@ -970,7 +970,7 @@ std::string expectedLeaseId;
 
 Add `#include <vector>`.
 
-- [ ] **Step 4: Extend audit records**
+- [x] **Step 4: Extend audit records**
 
 In `tools/psb_service_core/service_command.h`, add:
 
@@ -981,7 +981,7 @@ std::string previousLeaseOwnerId;
 std::string overrideReason;
 ```
 
-- [ ] **Step 5: Add lease API to runtime**
+- [x] **Step 5: Add lease API to runtime**
 
 In `tools/psb_service_core/service_runtime.h`, include `write_lease.h` and add public methods:
 
@@ -1006,7 +1006,7 @@ Add private member:
 WriteLeaseManager m_writeLease;
 ```
 
-- [ ] **Step 6: Add gateway lease gate helper**
+- [x] **Step 6: Add gateway lease gate helper**
 
 In `service_runtime.cpp`, add a private helper near authorization helpers:
 
@@ -1043,7 +1043,7 @@ if (isGatewayWrite(request)) {
 
 Apply through a single helper, not copy-pasted per command. Prefer extending the existing `authorizeCommand()`/`recordCommandAudit()` path if present in the current file.
 
-- [ ] **Step 7: Implement runtime lease methods**
+- [x] **Step 7: Implement runtime lease methods**
 
 Implement public methods in `service_runtime.cpp`, each locking `m_mutex` and calling `m_writeLease`.
 
@@ -1055,7 +1055,7 @@ if (std::find(request.roles.begin(), request.roles.end(), "admin") == request.ro
 }
 ```
 
-- [ ] **Step 8: Run service core tests**
+- [x] **Step 8: Run service core tests**
 
 Run:
 
@@ -1066,7 +1066,7 @@ cmake --build tools/build/linux-debug --target psb_service_core_tests
 
 Expected: all service core tests pass.
 
-- [ ] **Step 9: Commit**
+- [x] **Step 9: Commit**
 
 ```bash
 git add tools/psb_service_core/service_policy.h \
