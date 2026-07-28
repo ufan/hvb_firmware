@@ -387,6 +387,9 @@ Last updated: 2026-07-27
   - `GET /api/snapshot`
   - `GET /api/events`
   - `GET /api/events/stream`
+- Gateway static browser UI displays live health/snapshot data, board cards,
+  channel measurements, a local write-mode switch, board
+  connect/reconnect/disconnect controls, and channel output controls.
 - Gateway production mode supports API-key-protected reads through
   `x-psb-api-key`.
 - Initial gateway write endpoints are implemented behind `allow_writes = true`
@@ -411,6 +414,12 @@ Last updated: 2026-07-27
   returned real board state, `allow_writes = false` rejected writes at the
   gateway with `403`, and `allow_writes = true` forwarded the command to the
   service where current service policy rejected it with `403`.
+- Firefly ARM64 package smoke for commit `3d8283a` passed from the packaged
+  binaries/static assets: the gateway served the browser controls, a temporary
+  `psb-svc` with `allow_local_mutating_operations = true` and gateway
+  `allow_writes = true` accepted `POST /api/boards/hv-up/connect` and
+  `POST /api/boards/hv-up/reconnect`, both returned `200`, and post-smoke
+  service health reported 4 configured boards and 4 online.
 
 ### Deferred
 
