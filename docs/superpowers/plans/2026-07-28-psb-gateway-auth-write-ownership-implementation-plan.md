@@ -1785,7 +1785,7 @@ git commit -m "feat(psb-svc): audit local overrides during remote lease"
 - Modify: `tools/psb_gateway/gateway_server.cpp`
 - Modify: `tools/psb_gateway/tests/test_gateway_json.cpp`
 
-- [ ] **Step 1: Define notification event parsing**
+- [x] **Step 1: Define notification event parsing**
 
 In browser JS, parse service event JSON/text:
 
@@ -1806,7 +1806,7 @@ function isAdminOverrideForCurrentOperator(event) {
 }
 ```
 
-- [ ] **Step 2: Add notification UI**
+- [x] **Step 2: Add notification UI**
 
 Add an on-page alert region:
 
@@ -1826,7 +1826,7 @@ function notify(message) {
 }
 ```
 
-- [ ] **Step 3: Hook SSE/event polling**
+- [x] **Step 3: Hook SSE/event polling**
 
 When events arrive:
 
@@ -1840,11 +1840,11 @@ if (isAdminOverrideForCurrentOperator(event)) {
 }
 ```
 
-- [ ] **Step 4: Manual test**
+- [x] **Step 4: Manual test**
 
 Run with a browser session holding a lease. Use `psbctl` local write or an admin force endpoint. Verify only the current lease holder sees active notification; other authenticated viewers only see event history.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add tools/psb_gateway/static/index.html \
