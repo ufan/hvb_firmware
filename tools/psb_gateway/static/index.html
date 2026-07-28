@@ -45,7 +45,7 @@
     }
     .toolbar {
       display: grid;
-      grid-template-columns: minmax(220px, 360px) auto minmax(260px, 1fr);
+      grid-template-columns: minmax(220px, 360px) auto minmax(280px, 1fr);
       align-items: end;
       gap: 12px;
       margin-bottom: 14px;
@@ -84,15 +84,11 @@
       border-color: #d1d9e2;
       cursor: not-allowed;
     }
-    .toggle {
-      min-height: 34px;
-      display: inline-flex;
-      align-items: center;
+    .login-actions {
+      display: flex;
       gap: 8px;
-      color: var(--ink);
-      font-weight: 650;
+      align-items: center;
     }
-    .toggle input { min-height: auto; }
     .status {
       min-height: 34px;
       display: flex;
@@ -121,10 +117,9 @@
       font-size: 13px;
       font-weight: 650;
     }
-    .lease-panel {
+    .session-panel {
       display: grid;
-      grid-template-columns: 1fr auto;
-      gap: 8px 10px;
+      gap: 3px;
       align-items: center;
       padding: 8px 10px;
       border: 1px solid var(--line);
@@ -132,15 +127,8 @@
       background: var(--panel);
       font-size: 13px;
     }
-    .lease-panel strong { display: block; }
-    .lease-panel span { color: var(--muted); }
-    .lease-controls {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 6px;
-      justify-content: flex-end;
-    }
-    .lease-controls button { min-height: 28px; padding: 4px 8px; }
+    .session-panel strong { display: block; }
+    .session-panel span { color: var(--muted); }
     .summary {
       display: grid;
       grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -255,8 +243,7 @@
       header { align-items: flex-start; flex-direction: column; }
       .toolbar, .summary { grid-template-columns: 1fr; }
       .board header { grid-template-columns: 1fr; }
-      .actions, .lease-controls { justify-content: flex-start; }
-      .lease-panel { grid-template-columns: 1fr; }
+      .actions { justify-content: flex-start; }
     }
   </style>
 </head>
@@ -267,25 +254,16 @@
   </header>
   <main>
     <section class="toolbar">
-      <label>API key
-        <input id="api-key" type="password" autocomplete="off">
+      <label>Password
+        <input id="password" type="password" autocomplete="current-password">
       </label>
-      <label class="toggle">
-        <input id="write-mode" type="checkbox">
-        Write mode
-      </label>
-      <div id="operator-lease" class="lease-panel">
-        <div>
-          <strong id="operator-status">Operator: --</strong>
-          <span id="lease-status">Lease: loading</span>
-        </div>
-        <div class="lease-controls">
-          <button id="lease-acquire" type="button">Acquire</button>
-          <button id="lease-renew" type="button">Renew</button>
-          <button id="lease-release" type="button">Release</button>
-          <button id="lease-force-release" type="button" hidden>Force Release</button>
-          <button id="lease-force-acquire" type="button" hidden>Force Acquire</button>
-        </div>
+      <div class="login-actions">
+        <button id="login" type="button">Login</button>
+        <button id="logout" type="button" hidden>Logout</button>
+      </div>
+      <div id="operator-session" class="session-panel">
+        <strong id="operator-status">Operator: signed out</strong>
+        <span id="session-status">Session: locked</span>
       </div>
     </section>
     <div id="message" class="status">Loading</div>
@@ -305,50 +283,41 @@
     const state = {
       snapshot: null,
       health: null,
-      apiKey: localStorage.getItem('psbApiKey') || '',
+      apiKey: '',
       operator: null,
       lease: null,
+      loggedIn: false,
       participantLeaseId: '',
       leaseRenewTimer: null,
+      refreshTimer: null,
       lastEventSequence: Number(sessionStorage.getItem('psbLastEventSequence') || '0'),
       eventsInitialized: Boolean(sessionStorage.getItem('psbLastEventSequence')),
       pollingEvents: false,
       busy: new Set(),
     };
 
-    const apiKey = document.getElementById('api-key');
-    const writeMode = document.getElementById('write-mode');
+    const password = document.getElementById('password');
+    const login = document.getElementById('login');
+    const logout = document.getElementById('logout');
     const message = document.getElementById('message');
     const boards = document.getElementById('boards');
     const operatorStatus = document.getElementById('operator-status');
-    const leaseStatus = document.getElementById('lease-status');
-    const leaseAcquire = document.getElementById('lease-acquire');
-    const leaseRenew = document.getElementById('lease-renew');
-    const leaseRelease = document.getElementById('lease-release');
-    const leaseForceRelease = document.getElementById('lease-force-release');
-    const leaseForceAcquire = document.getElementById('lease-force-acquire');
+    const sessionStatus = document.getElementById('session-status');
     const notifications = document.getElementById('notifications');
     const participantId = sessionStorage.getItem('psbParticipantId') || `tab-${Date.now()}-${Math.random().toString(36).slice(2)}`;
     sessionStorage.setItem('psbParticipantId', participantId);
 
-    apiKey.value = state.apiKey;
-    apiKey.addEventListener('input', () => {
-      state.apiKey = apiKey.value;
-      localStorage.setItem('psbApiKey', state.apiKey);
-      state.operator = null;
-      state.lease = null;
-      state.participantLeaseId = '';
-      clearNotifications();
-      resetEventCursor();
-      stopLeaseRenew();
-      refresh();
+    password.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        loginSession();
+      }
     });
-    writeMode.addEventListener('change', render);
-    leaseAcquire.addEventListener('click', () => leaseCommand('acquire'));
-    leaseRenew.addEventListener('click', () => leaseCommand('renew'));
-    leaseRelease.addEventListener('click', () => leaseCommand('release'));
-    leaseForceRelease.addEventListener('click', () => leaseCommand('force-release'));
-    leaseForceAcquire.addEventListener('click', () => leaseCommand('force-acquire'));
+    password.addEventListener('input', () => {
+      if (!state.loggedIn) state.apiKey = password.value;
+    });
+    login.addEventListener('click', loginSession);
+    logout.addEventListener('click', logoutSession);
 
     function headers() {
       return state.apiKey ? { 'x-psb-api-key': state.apiKey } : {};
@@ -447,8 +416,86 @@
       return body;
     }
 
+    async function loginSession() {
+      if (state.busy.has('login')) return;
+      state.busy.add('login');
+      login.disabled = true;
+      setMessage('Signing in', '');
+      try {
+        state.apiKey = password.value;
+        if (!state.apiKey) throw new Error('Password is required');
+        state.operator = await api('/api/me');
+        state.loggedIn = true;
+        clearNotifications();
+        resetEventCursor();
+        await acquireSessionLease();
+        await refresh(false);
+        startRefreshLoop();
+        setMessage('Signed in', 'good');
+      } catch (error) {
+        await clearSession(false);
+        setMessage(error.message, 'bad');
+      } finally {
+        state.busy.delete('login');
+        renderOperator();
+        renderSession();
+        render();
+      }
+    }
+
+    async function logoutSession() {
+      if (state.busy.has('logout')) return;
+      state.busy.add('logout');
+      logout.disabled = true;
+      try {
+        if (browserParticipatesInLease()) {
+          await api('/api/write-lease/release', {
+            method: 'POST',
+            body: JSON.stringify({ expectedLeaseId: state.lease.leaseId, participantId }),
+          }).catch(() => {});
+        }
+      } finally {
+        await clearSession(true);
+        state.busy.delete('logout');
+        setMessage('Signed out', '');
+        render();
+      }
+    }
+
+    async function clearSession(clearPassword) {
+      stopRefreshLoop();
+      stopLeaseRenew();
+      state.loggedIn = false;
+      state.apiKey = '';
+      state.operator = null;
+      state.lease = null;
+      state.participantLeaseId = '';
+      state.health = null;
+      state.snapshot = null;
+      clearNotifications();
+      resetEventCursor();
+      if (clearPassword) password.value = '';
+      document.getElementById('header-status').textContent = 'Signed out';
+      renderOperator();
+      renderSession();
+    }
+
+    async function acquireSessionLease() {
+      const acquired = await api('/api/write-lease/acquire', {
+        method: 'POST',
+        body: JSON.stringify({ participantId }),
+      });
+      setLease(acquired, true);
+      if (!browserParticipatesInLease()) {
+        const owner = acquired && acquired.ownerDisplayName || acquired && acquired.ownerId || 'another operator';
+        throw new Error(`Write access is currently held by ${owner}`);
+      }
+      scheduleLeaseRenew();
+      return acquired.leaseId;
+    }
+
     async function command(key, path) {
-      if (!writeMode.checked || state.busy.has(key)) return;
+      if (!state.loggedIn || !browserParticipatesInLease() || state.busy.has(key)) return;
       state.busy.add(key);
       render();
       try {
@@ -492,12 +539,8 @@
       }
     }
 
-    function canForceLease() {
-      const currentOperator = operator();
-      return Boolean(currentOperator && Array.isArray(currentOperator.roles) && currentOperator.roles.includes('admin'));
-    }
-
     async function ensureLeaseForWrite() {
+      if (!state.loggedIn) throw new Error('Login required');
       if (!operator()) await refreshIdentity();
       if (!state.lease) await refreshLease();
       if (browserParticipatesInLease()) return state.lease.leaseId;
@@ -507,7 +550,7 @@
           body: JSON.stringify({ participantId }),
         });
         setLease(joined, true);
-        renderLease();
+        renderSession();
         scheduleLeaseRenew();
         return joined.leaseId;
       }
@@ -519,63 +562,9 @@
         body: JSON.stringify({ participantId }),
       });
       setLease(acquired, true);
-      renderLease();
+      renderSession();
       scheduleLeaseRenew();
       return acquired.leaseId;
-    }
-
-    async function leaseCommand(action) {
-      if (state.busy.has(`lease:${action}`)) return;
-      state.busy.add(`lease:${action}`);
-      renderLease();
-      try {
-        if (action === 'acquire') {
-          const acquired = await api('/api/write-lease/acquire', {
-            method: 'POST',
-            body: JSON.stringify({ participantId }),
-          });
-          setLease(acquired, true);
-          setMessage('Write lease acquired', 'good');
-        } else if (action === 'renew') {
-          if (!browserParticipatesInLease()) throw new Error('Current browser is not a lease participant');
-          const renewed = await api('/api/write-lease/renew', {
-            method: 'POST',
-            body: JSON.stringify({ expectedLeaseId: state.lease.leaseId, participantId }),
-          });
-          setLease(renewed, true);
-          setMessage('Write lease renewed', 'good');
-        } else if (action === 'release') {
-          if (!ownsLease()) throw new Error('Current operator does not own the write lease');
-          const released = await api('/api/write-lease/release', {
-            method: 'POST',
-            body: JSON.stringify({ expectedLeaseId: state.lease.leaseId, participantId }),
-          });
-          setLease(released);
-          setMessage('Write lease released', 'good');
-        } else if (action === 'force-release') {
-          const released = await api('/api/write-lease/force-release', {
-            method: 'POST',
-            body: JSON.stringify({ reason: '' }),
-          });
-          setLease(released);
-          setMessage('Write lease force released', 'good');
-        } else if (action === 'force-acquire') {
-          const acquired = await api('/api/write-lease/force-acquire', {
-            method: 'POST',
-            body: JSON.stringify({ reason: '' }),
-          });
-          setLease(acquired);
-          setMessage('Write lease force acquired', 'good');
-        }
-        renderLease();
-        scheduleLeaseRenew();
-      } catch (error) {
-        setMessage(error.message, 'bad');
-        await refreshLease().catch(() => {});
-      } finally {
-        state.busy.delete(`lease:${action}`);
-        renderLease();
-      }
     }
 
     async function refreshIdentity() {
@@ -585,11 +574,12 @@
 
     async function refreshLease() {
       setLease(await api('/api/write-lease'));
-      renderLease();
+      renderSession();
       scheduleLeaseRenew();
     }
 
     async function refresh(showOk = true) {
+      if (!state.loggedIn) return;
       try {
         const [health, snapshot, me, lease] = await Promise.all([
           api('/api/health'),
@@ -604,7 +594,7 @@
         document.getElementById('header-status').textContent = health.status || 'ok';
         if (showOk) setMessage('Live', 'good');
         renderOperator();
-        renderLease();
+        renderSession();
         render();
         scheduleLeaseRenew();
         await pollEvents();
@@ -613,7 +603,7 @@
         stopLeaseRenew();
         setMessage(error.message, 'bad');
         renderOperator();
-        renderLease();
+        renderSession();
       }
     }
 
@@ -674,44 +664,40 @@
     }
 
     function disabled(key) {
-      return !writeMode.checked || state.busy.has(key) ? 'disabled' : '';
+      return !state.loggedIn || !browserParticipatesInLease() || state.busy.has(key) ? 'disabled' : '';
     }
 
     function renderOperator() {
       const currentOperator = operator();
       if (!currentOperator) {
-        operatorStatus.textContent = 'Operator: unauthenticated';
+        operatorStatus.textContent = 'Operator: signed out';
+        login.hidden = false;
+        logout.hidden = true;
+        login.disabled = state.busy.has('login');
+        logout.disabled = true;
         return;
       }
       const roles = Array.isArray(currentOperator.roles) ? currentOperator.roles.join(', ') : '';
       operatorStatus.textContent =
         `Operator: ${text(currentOperator.displayName || currentOperator.id)} (${text(currentOperator.credentialType)})${roles ? ` - ${roles}` : ''}`;
+      login.hidden = true;
+      logout.hidden = false;
+      login.disabled = true;
+      logout.disabled = state.busy.has('logout');
     }
 
-    function renderLease() {
+    function renderSession() {
       const currentLease = state.lease;
-      const ownedByCurrentOperator = ownsLease();
-      const heldByThisBrowser = browserParticipatesInLease();
-      if (!currentLease) {
-        leaseStatus.textContent = 'Lease: unknown';
-      } else if (!currentLease.held) {
-        leaseStatus.textContent = 'Lease: free';
+      if (!state.loggedIn) {
+        sessionStatus.textContent = 'Session: locked';
+      } else if (browserParticipatesInLease()) {
+        sessionStatus.textContent = `Session: ready, refresh ${leaseTtlText(currentLease)}`;
+      } else if (currentLease && currentLease.held) {
+        const owner = text(currentLease.ownerDisplayName || currentLease.ownerId, 'another operator');
+        sessionStatus.textContent = `Session: read-only, write access is held by ${owner}`;
       } else {
-        const owner = text(currentLease.ownerDisplayName || currentLease.ownerId, 'unknown owner');
-        const suffix = heldByThisBrowser
-          ? 'held by this browser'
-          : ownedByCurrentOperator ? 'owned by current operator' : `held by ${owner}`;
-        leaseStatus.textContent =
-          `Lease: ${suffix}, participants ${text(currentLease.participantCount, '0')}, ttl ${leaseTtlText(currentLease)}`;
+        sessionStatus.textContent = 'Session: restoring write access';
       }
-
-      leaseAcquire.disabled = state.busy.has('lease:acquire') || Boolean(currentLease && currentLease.held);
-      leaseRenew.disabled = state.busy.has('lease:renew') || !heldByThisBrowser;
-      leaseRelease.disabled = state.busy.has('lease:release') || !ownedByCurrentOperator;
-      leaseForceRelease.hidden = !canForceLease();
-      leaseForceAcquire.hidden = !canForceLease();
-      leaseForceRelease.disabled = state.busy.has('lease:force-release') || !currentLease || !currentLease.held;
-      leaseForceAcquire.disabled = state.busy.has('lease:force-acquire');
     }
 
     function leaseTtlText(lease) {
@@ -744,11 +730,14 @@
           });
           if (!browserParticipatesInLease() || state.lease.leaseId !== scheduledLeaseId) return;
           setLease(renewed, true);
-          renderLease();
+          renderSession();
           if (browserParticipatesInLease() && state.lease.leaseId === scheduledLeaseId) scheduleLeaseRenew();
         } catch (error) {
-          setMessage(`Lease renewal failed: ${error.message}`, 'bad');
+          setMessage(`Session write access lost: ${error.message}`, 'bad');
           await refreshLease().catch(() => {});
+          if (state.loggedIn && state.lease && !state.lease.held) {
+            await acquireSessionLease().catch(() => {});
+          }
         }
       }, delayMs);
     }
@@ -756,6 +745,16 @@
     function stopLeaseRenew() {
       if (state.leaseRenewTimer) clearTimeout(state.leaseRenewTimer);
       state.leaseRenewTimer = null;
+    }
+
+    function startRefreshLoop() {
+      stopRefreshLoop();
+      state.refreshTimer = setInterval(() => refresh(false), 2000);
+    }
+
+    function stopRefreshLoop() {
+      if (state.refreshTimer) clearInterval(state.refreshTimer);
+      state.refreshTimer = null;
     }
 
     function render() {
@@ -816,11 +815,23 @@
       }[ch]));
     }
 
-    refresh();
-    setInterval(refresh, 2000);
+    renderOperator();
+    renderSession();
+    render();
+    setMessage('Enter password to login', '');
     window.addEventListener('pagehide', () => {
-      // Close-time release is deferred until a browser-accessible participant-close
-      // or atomic sole-participant release endpoint exists. TTL fallback remains.
+      if (browserParticipatesInLease()) {
+        fetch('/api/write-lease/release', {
+          method: 'POST',
+          keepalive: true,
+          headers: {
+            'content-type': 'application/json',
+            'x-psb-api-key': state.apiKey,
+          },
+          body: JSON.stringify({ expectedLeaseId: state.lease.leaseId, participantId }),
+        }).catch(() => {});
+      }
+      stopRefreshLoop();
       stopLeaseRenew();
     });
   </script>

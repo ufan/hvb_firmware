@@ -89,13 +89,6 @@ FetchContent_Declare(Catch2
 )
 FetchContent_MakeAvailable(Catch2)
 
-# cpp-httplib — header-only HTTP server used by psb-gateway
-FetchContent_Declare(cpp_httplib
-    GIT_REPOSITORY https://github.com/yhirose/cpp-httplib.git
-    GIT_TAG v0.18.5
-)
-FetchContent_MakeAvailable(cpp_httplib)
-
 if(BUILD_GUI)
     find_package(Qt6 REQUIRED COMPONENTS Core SerialPort Quick QuickControls2 Charts PrintSupport)
 endif()
@@ -116,6 +109,35 @@ if(BUILD_SERVICE)
         set_target_properties(gRPC::grpc_cpp_plugin PROPERTIES
             IMPORTED_LOCATION "${GRPC_CPP_PLUGIN}"
         )
+    endif()
+
+    # Jsoncpp — required by Drogon. Provide the dependency explicitly so
+    # Firefly/headless builds do not depend on a host package being installed.
+    FetchContent_Declare(jsoncpp
+        GIT_REPOSITORY https://github.com/open-source-parsers/jsoncpp.git
+        GIT_TAG 1.9.6
+    )
+    set(JSONCPP_WITH_TESTS OFF CACHE BOOL "" FORCE)
+    set(JSONCPP_WITH_POST_BUILD_UNITTEST OFF CACHE BOOL "" FORCE)
+    set(JSONCPP_WITH_WARNING_AS_ERROR OFF CACHE BOOL "" FORCE)
+    FetchContent_MakeAvailable(jsoncpp)
+    set(JSONCPP_INCLUDE_DIRS "${jsoncpp_SOURCE_DIR}/include" CACHE PATH "" FORCE)
+    set(JSONCPP_LIBRARIES jsoncpp_static CACHE STRING "" FORCE)
+
+    # Drogon — production HTTP gateway framework for psb-gateway.
+    FetchContent_Declare(drogon
+        GIT_REPOSITORY https://github.com/drogonframework/drogon.git
+        GIT_TAG v1.9.11
+    )
+    set(BUILD_CTL OFF CACHE BOOL "" FORCE)
+    set(BUILD_C-ARES OFF CACHE BOOL "" FORCE)
+    set(BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+    set(BUILD_ORM OFF CACHE BOOL "" FORCE)
+    set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+    set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
+    FetchContent_MakeAvailable(drogon)
+    if(TARGET drogon AND NOT TARGET Drogon::Drogon)
+        add_library(Drogon::Drogon ALIAS drogon)
     endif()
 endif()
 

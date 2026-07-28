@@ -4,7 +4,7 @@
 #include "gateway_request_json.h"
 #include "grpc_client.h"
 
-#include <httplib.h>
+#include <drogon/drogon.h>
 
 #include <chrono>
 #include <filesystem>
@@ -31,32 +31,59 @@ const char* kFallbackIndex = R"(<!doctype html>
 </html>
 )";
 
-void setJson(httplib::Response& res, int status, const std::string& body) {
-    res.status = status;
-    res.set_header("Cache-Control", "no-store");
-    res.set_content(body, kJsonContentType);
+using ResponseCallback = std::function<void(const drogon::HttpResponsePtr&)>;
+
+drogon::HttpStatusCode httpStatus(int status) {
+    return static_cast<drogon::HttpStatusCode>(status);
 }
 
-uint64_t uintParam(const httplib::Request& req, const char* name, uint64_t fallback) {
-    if (!req.has_param(name)) {
+drogon::HttpResponsePtr jsonResponse(int status, const std::string& body) {
+    auto res = drogon::HttpResponse::newHttpResponse();
+    res->setStatusCode(httpStatus(status));
+    res->setContentTypeString(kJsonContentType);
+    res->setBody(body);
+    res->addHeader("Cache-Control", "no-store");
+    res->addHeader("Access-Control-Allow-Origin", "*");
+    return res;
+}
+
+drogon::HttpResponsePtr textResponse(int status, const std::string& body, const std::string& contentType) {
+    auto res = drogon::HttpResponse::newHttpResponse();
+    res->setStatusCode(httpStatus(status));
+    res->setContentTypeString(contentType);
+    res->setBody(body);
+    res->addHeader("Cache-Control", "no-store");
+    res->addHeader("Access-Control-Allow-Origin", "*");
+    return res;
+}
+
+uint64_t uintParam(const drogon::HttpRequestPtr& req, const char* name, uint64_t fallback) {
+    const auto value = req->getParameter(name);
+    if (value.empty()) {
         return fallback;
     }
     try {
-        return static_cast<uint64_t>(std::stoull(req.get_param_value(name)));
+        return static_cast<uint64_t>(std::stoull(value));
     } catch (const std::exception&) {
         return fallback;
     }
 }
 
-size_t sizeParam(const httplib::Request& req, const char* name, size_t fallback) {
-    if (!req.has_param(name)) {
+size_t sizeParam(const drogon::HttpRequestPtr& req, const char* name, size_t fallback) {
+    const auto value = req->getParameter(name);
+    if (value.empty()) {
         return fallback;
     }
     try {
-        return static_cast<size_t>(std::stoull(req.get_param_value(name)));
+        return static_cast<size_t>(std::stoull(value));
     } catch (const std::exception&) {
         return fallback;
     }
+}
+
+std::string requestBody(const drogon::HttpRequestPtr& req) {
+    const auto body = req->body();
+    return std::string(body.data(), body.size());
 }
 
 std::string eventsToJson(const std::vector<psb::service::v1::ServiceEvent>& events) {
@@ -131,6 +158,86 @@ std::string participantIdFromBody(const std::string& body, const OperatorIdentit
     return optionalStringFromBody(body, "participantId").value_or(identity.id);
 }
 
+std::string routeBodyWithParticipant(const drogon::HttpRequestPtr& req, const OperatorIdentity& identity) {
+    const auto body = requestBody(req);
+    if (!body.empty()) {
+        return body;
+    }
+    std::ostringstream out;
+    out << "{\"participantId\":\"" << identity.id << "\"}";
+    return out.str();
+}
+
+std::optional<OperatorAuthResult> writerAuth(const drogon::HttpRequestPtr& req,
+                                             const GatewayConfig& cfg,
+                                             const ResponseCallback& callback) {
+    const auto auth = authenticateApiKey(req->getHeader("x-psb-api-key"), cfg);
+    if (!auth.authenticated) {
+        callback(jsonResponse(401, errorToJson(false, "unauthorized")));
+        return std::nullopt;
+    }
+    if (!canWrite(auth.identity)) {
+        callback(jsonResponse(403, errorToJson(false, "forbidden")));
+        return std::nullopt;
+    }
+    return auth;
+}
+
+std::optional<psb::svc::GatewayCommandContext> writeCommandContext(const drogon::HttpRequestPtr& req,
+                                                                   const GatewayConfig& cfg,
+                                                                   const OperatorIdentity& identity,
+                                                                   psb::svc::GrpcClient& client,
+                                                                   const ResponseCallback& callback) {
+    const auto body = routeBodyWithParticipant(req, identity);
+    const auto expectedLeaseId = expectedLeaseIdParseFromBody(body);
+    if (expectedLeaseId.status == RequestJsonStringStatus::Present) {
+        return commandContextFromOperator(identity, expectedLeaseId.value);
+    }
+    if (expectedLeaseId.status == RequestJsonStringStatus::Invalid) {
+        const auto plan = planWriteLeasePrecondition(expectedLeaseId, {});
+        callback(jsonResponse(plan.response.status, plan.response.body));
+        return std::nullopt;
+    }
+
+    const auto currentLease = client.getWriteLease();
+    const auto plan = planWriteLeasePrecondition(expectedLeaseId, currentLease);
+    if (plan.kind == GatewayWriteLeasePlanKind::Reject) {
+        callback(jsonResponse(plan.response.status, plan.response.body));
+        return std::nullopt;
+    }
+    if (plan.kind == GatewayWriteLeasePlanKind::UseExpectedLease) {
+        return commandContextFromOperator(identity, plan.expectedLeaseId);
+    }
+
+    const auto shared = classifyLeaseAcquireOrRenewAccess(identity, cfg.allowSharedWriteLease);
+    if (shared.status != 0) {
+        callback(jsonResponse(shared.status, shared.body));
+        return std::nullopt;
+    }
+
+    auto ctx = commandContextFromOperator(identity, "");
+    const auto lease = client.acquireWriteLease(ctx, participantIdFromBody(body, identity));
+    if (!lease.ok()) {
+        callback(jsonResponse(409, writeLeaseToJson(lease)));
+        return std::nullopt;
+    }
+    ctx.expectedLeaseId = lease.lease_id();
+    return ctx;
+}
+
+void handleGrpcError(const psb::svc::GrpcCommandError& error, const ResponseCallback& callback) {
+    const auto response = commandRpcErrorToResponse(error.code(), error.what());
+    callback(jsonResponse(response.status, response.body));
+}
+
+void handleServiceUnavailable(const std::exception& error, const ResponseCallback& callback) {
+    callback(jsonResponse(503, errorToJson(false, std::string("psb-svc unavailable: ") + error.what())));
+}
+
+std::string methodName(const drogon::HttpRequestPtr& req) {
+    return std::string(req->methodString());
+}
+
 } // namespace
 
 StaticResponse classifyUnsupportedPath(const std::string& method, const std::string& path) {
@@ -176,8 +283,8 @@ int leaseResponseStatus(const psb::service::v1::WriteLeaseResponse& lease) {
     return lease.ok() ? 200 : 409;
 }
 
-OperatorAuthResult authenticateRequest(const httplib::Request& req, const GatewayConfig& cfg) {
-    return authenticateOperator(cfg, req.get_header_value("x-psb-api-key"));
+OperatorAuthResult authenticateApiKey(const std::string& apiKey, const GatewayConfig& cfg) {
+    return authenticateOperator(cfg, apiKey);
 }
 
 GatewayWriteLeasePlan planWriteLeasePrecondition(
@@ -242,8 +349,7 @@ std::optional<GatewayWriteRoute> parseWriteRoute(const std::string& method, cons
 }
 
 GatewayServer::GatewayServer(GatewayConfig config)
-    : m_config(std::move(config)),
-      m_server(std::make_unique<httplib::Server>()) {
+    : m_config(std::move(config)) {
     installRoutes();
 }
 
@@ -252,18 +358,23 @@ GatewayServer::~GatewayServer() {
 }
 
 bool GatewayServer::start() {
-    if (!m_server->bind_to_port(m_config.listenHost, m_config.listenPort)) {
-        return false;
+    if (m_running) {
+        return true;
     }
-    m_thread = std::thread([this]() {
-        m_server->listen_after_bind();
+    auto& app = drogon::app();
+    app.addListener(m_config.listenHost, static_cast<uint16_t>(m_config.listenPort));
+    app.setThreadNum(2);
+    m_running = true;
+    m_thread = std::thread([]() {
+        drogon::app().run();
     });
     return true;
 }
 
 void GatewayServer::stop() {
-    if (m_server) {
-        m_server->stop();
+    if (m_running) {
+        drogon::app().quit();
+        m_running = false;
     }
     if (m_thread.joinable()) {
         m_thread.join();
@@ -271,277 +382,210 @@ void GatewayServer::stop() {
 }
 
 void GatewayServer::installRoutes() {
-    m_server->Options(".*", [](const httplib::Request&, httplib::Response& res) {
-        res.status = 204;
-        res.set_header("Access-Control-Allow-Origin", "*");
-        res.set_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
-        res.set_header("Access-Control-Allow-Headers", "content-type, x-psb-api-key");
-    });
+    auto& app = drogon::app();
+
+    app.registerHandler("/", [this](const drogon::HttpRequestPtr&, ResponseCallback&& callback) {
+        callback(textResponse(200, readIndex(m_config.staticRoot), "text/html; charset=utf-8"));
+    }, {drogon::Get});
+    app.registerHandler("/index.html", [this](const drogon::HttpRequestPtr&, ResponseCallback&& callback) {
+        callback(textResponse(200, readIndex(m_config.staticRoot), "text/html; charset=utf-8"));
+    }, {drogon::Get});
 
     auto readOnly = [this](auto handler) {
-        return [this, handler](const httplib::Request& req, httplib::Response& res) {
-            res.set_header("Access-Control-Allow-Origin", "*");
-            const auto auth = authenticateRequest(req, m_config);
+        return [this, handler](const drogon::HttpRequestPtr& req, ResponseCallback&& callback) {
+            const auto auth = authenticateApiKey(req->getHeader("x-psb-api-key"), m_config);
             if (!auth.authenticated) {
-                setJson(res, 401, errorToJson(false, "unauthorized"));
+                callback(jsonResponse(401, errorToJson(false, "unauthorized")));
                 return;
             }
             if (!canRead(auth.identity)) {
-                setJson(res, 403, errorToJson(false, "forbidden"));
+                callback(jsonResponse(403, errorToJson(false, "forbidden")));
                 return;
             }
             try {
                 psb::svc::GrpcClient client(m_config.serviceSocketPath);
-                setJson(res, 200, handler(req, client));
+                callback(jsonResponse(200, handler(req, client)));
             } catch (const std::exception& error) {
-                setJson(res, 503, errorToJson(false, std::string("psb-svc unavailable: ") + error.what()));
+                handleServiceUnavailable(error, callback);
             }
         };
     };
 
-    m_server->Get("/", [this](const httplib::Request&, httplib::Response& res) {
-        res.set_header("Cache-Control", "no-store");
-        res.set_content(readIndex(m_config.staticRoot), "text/html; charset=utf-8");
-    });
-    m_server->Get("/index.html", [this](const httplib::Request&, httplib::Response& res) {
-        res.set_header("Cache-Control", "no-store");
-        res.set_content(readIndex(m_config.staticRoot), "text/html; charset=utf-8");
-    });
-
-    m_server->Get("/api/health", readOnly([](const httplib::Request&, psb::svc::GrpcClient& client) {
+    app.registerHandler("/api/health", readOnly([](const drogon::HttpRequestPtr&, psb::svc::GrpcClient& client) {
         return healthToJson(client.health());
-    }));
-    m_server->Get("/api/topology", readOnly([](const httplib::Request&, psb::svc::GrpcClient& client) {
+    }), {drogon::Get});
+    app.registerHandler("/api/topology", readOnly([](const drogon::HttpRequestPtr&, psb::svc::GrpcClient& client) {
         return topologyToJson(client.topology());
-    }));
-    m_server->Get("/api/snapshot", readOnly([](const httplib::Request&, psb::svc::GrpcClient& client) {
+    }), {drogon::Get});
+    app.registerHandler("/api/snapshot", readOnly([](const drogon::HttpRequestPtr&, psb::svc::GrpcClient& client) {
         return snapshotToJson(client.snapshot());
-    }));
-    m_server->Get("/api/events", readOnly([](const httplib::Request& req, psb::svc::GrpcClient& client) {
+    }), {drogon::Get});
+    app.registerHandler("/api/events", readOnly([](const drogon::HttpRequestPtr& req, psb::svc::GrpcClient& client) {
         const auto after = uintParam(req, "after", 0);
         const auto limit = sizeParam(req, "limit", 50);
         return eventsToJson(client.events(after, limit, std::chrono::milliseconds(300)));
-    }));
-    m_server->Get("/api/me", [this](const httplib::Request& req, httplib::Response& res) {
-        res.set_header("Access-Control-Allow-Origin", "*");
-        const auto auth = authenticateRequest(req, m_config);
+    }), {drogon::Get});
+    app.registerHandler("/api/write-lease", readOnly([](const drogon::HttpRequestPtr&, psb::svc::GrpcClient& client) {
+        return writeLeaseToJson(client.getWriteLease());
+    }), {drogon::Get});
+
+    app.registerHandler("/api/me", [this](const drogon::HttpRequestPtr& req, ResponseCallback&& callback) {
+        const auto auth = authenticateApiKey(req->getHeader("x-psb-api-key"), m_config);
         if (!auth.authenticated) {
-            setJson(res, 401, errorToJson(false, "unauthorized"));
+            callback(jsonResponse(401, errorToJson(false, "unauthorized")));
             return;
         }
-        setJson(res, 200, meToJson(auth.identity));
-    });
-    m_server->Get("/api/write-lease", readOnly([](const httplib::Request&, psb::svc::GrpcClient& client) {
-        return writeLeaseToJson(client.getWriteLease());
-    }));
+        callback(jsonResponse(200, meToJson(auth.identity)));
+    }, {drogon::Get});
 
-    m_server->Get("/api/events/stream", [this](const httplib::Request& req, httplib::Response& res) {
-        res.set_header("Access-Control-Allow-Origin", "*");
-        res.set_header("Cache-Control", "no-store");
-        const auto auth = authenticateRequest(req, m_config);
+    app.registerHandler("/api/events/stream", [this](const drogon::HttpRequestPtr& req, ResponseCallback&& callback) {
+        const auto auth = authenticateApiKey(req->getHeader("x-psb-api-key"), m_config);
         if (!auth.authenticated) {
-            setJson(res, 401, errorToJson(false, "unauthorized"));
+            callback(jsonResponse(401, errorToJson(false, "unauthorized")));
             return;
         }
         if (!canRead(auth.identity)) {
-            setJson(res, 403, errorToJson(false, "forbidden"));
+            callback(jsonResponse(403, errorToJson(false, "forbidden")));
             return;
         }
         try {
             psb::svc::GrpcClient client(m_config.serviceSocketPath);
             const auto after = uintParam(req, "after", 0);
             const auto events = client.events(after, 50, std::chrono::milliseconds(1000));
-            res.set_content(eventsToSse(events), kSseContentType);
+            callback(textResponse(200, eventsToSse(events), kSseContentType));
         } catch (const std::exception& error) {
-            setJson(res, 503, errorToJson(false, std::string("psb-svc unavailable: ") + error.what()));
+            handleServiceUnavailable(error, callback);
         }
-    });
+    }, {drogon::Get});
 
-    auto writerAuth = [this](const httplib::Request& req,
-                             httplib::Response& res) -> std::optional<OperatorAuthResult> {
-        const auto auth = authenticateRequest(req, m_config);
-        if (!auth.authenticated) {
-            setJson(res, 401, errorToJson(false, "unauthorized"));
-            return std::nullopt;
-        }
-        if (!canWrite(auth.identity)) {
-            setJson(res, 403, errorToJson(false, "forbidden"));
-            return std::nullopt;
-        }
-        return auth;
-    };
-
-    m_server->Post("/api/write-lease/acquire", [this, writerAuth](const httplib::Request& req,
-                                                                  httplib::Response& res) {
-        res.set_header("Access-Control-Allow-Origin", "*");
-        const auto auth = writerAuth(req, res);
+    app.registerHandler("/api/write-lease/acquire", [this](const drogon::HttpRequestPtr& req,
+                                                           ResponseCallback&& callback) {
+        const auto auth = writerAuth(req, m_config, callback);
         if (!auth.has_value()) {
             return;
         }
         const auto shared = classifyLeaseAcquireOrRenewAccess(auth->identity, m_config.allowSharedWriteLease);
         if (shared.status != 0) {
-            setJson(res, shared.status, shared.body);
+            callback(jsonResponse(shared.status, shared.body));
             return;
         }
         try {
             psb::svc::GrpcClient client(m_config.serviceSocketPath);
+            const auto body = routeBodyWithParticipant(req, auth->identity);
             const auto ctx = commandContextFromOperator(auth->identity, "");
-            const auto lease = client.acquireWriteLease(ctx, participantIdFromBody(req.body, auth->identity));
-            setJson(res, leaseResponseStatus(lease), writeLeaseToJson(lease));
+            const auto lease = client.acquireWriteLease(ctx, participantIdFromBody(body, auth->identity));
+            callback(jsonResponse(leaseResponseStatus(lease), writeLeaseToJson(lease)));
         } catch (const std::exception& error) {
-            setJson(res, 503, errorToJson(false, std::string("psb-svc unavailable: ") + error.what()));
+            handleServiceUnavailable(error, callback);
         }
-    });
+    }, {drogon::Post});
 
-    m_server->Post("/api/write-lease/renew", [this, writerAuth](const httplib::Request& req,
-                                                                httplib::Response& res) {
-        res.set_header("Access-Control-Allow-Origin", "*");
-        const auto auth = writerAuth(req, res);
+    app.registerHandler("/api/write-lease/renew", [this](const drogon::HttpRequestPtr& req,
+                                                         ResponseCallback&& callback) {
+        const auto auth = writerAuth(req, m_config, callback);
         if (!auth.has_value()) {
             return;
         }
         const auto shared = classifyLeaseAcquireOrRenewAccess(auth->identity, m_config.allowSharedWriteLease);
         if (shared.status != 0) {
-            setJson(res, shared.status, shared.body);
+            callback(jsonResponse(shared.status, shared.body));
             return;
         }
-        const auto expectedLeaseId = expectedLeaseIdParseFromBody(req.body);
+        const auto body = requestBody(req);
+        const auto expectedLeaseId = expectedLeaseIdParseFromBody(body);
         if (expectedLeaseId.status != RequestJsonStringStatus::Present) {
-            setJson(res, 409, errorToJson(false, "lease precondition failed: expectedLeaseId is required"));
+            callback(jsonResponse(409, errorToJson(false, "lease precondition failed: expectedLeaseId is required")));
             return;
         }
         try {
             psb::svc::GrpcClient client(m_config.serviceSocketPath);
             const auto ctx = commandContextFromOperator(auth->identity, expectedLeaseId.value);
-            const auto lease = client.renewWriteLease(ctx, participantIdFromBody(req.body, auth->identity));
-            setJson(res, leaseResponseStatus(lease), writeLeaseToJson(lease));
+            const auto lease = client.renewWriteLease(ctx, participantIdFromBody(body, auth->identity));
+            callback(jsonResponse(leaseResponseStatus(lease), writeLeaseToJson(lease)));
         } catch (const std::exception& error) {
-            setJson(res, 503, errorToJson(false, std::string("psb-svc unavailable: ") + error.what()));
+            handleServiceUnavailable(error, callback);
         }
-    });
+    }, {drogon::Post});
 
-    m_server->Post("/api/write-lease/release", [this, writerAuth](const httplib::Request& req,
-                                                                  httplib::Response& res) {
-        res.set_header("Access-Control-Allow-Origin", "*");
-        const auto auth = writerAuth(req, res);
+    app.registerHandler("/api/write-lease/release", [this](const drogon::HttpRequestPtr& req,
+                                                           ResponseCallback&& callback) {
+        const auto auth = writerAuth(req, m_config, callback);
         if (!auth.has_value()) {
             return;
         }
         try {
             psb::svc::GrpcClient client(m_config.serviceSocketPath);
-            const auto ctx = commandContextFromOperator(auth->identity, expectedLeaseIdFromBody(req.body));
+            const auto ctx = commandContextFromOperator(auth->identity, expectedLeaseIdFromBody(requestBody(req)));
             const auto lease = client.releaseWriteLease(ctx);
-            setJson(res, leaseResponseStatus(lease), writeLeaseToJson(lease));
+            callback(jsonResponse(leaseResponseStatus(lease), writeLeaseToJson(lease)));
         } catch (const std::exception& error) {
-            setJson(res, 503, errorToJson(false, std::string("psb-svc unavailable: ") + error.what()));
+            handleServiceUnavailable(error, callback);
         }
-    });
+    }, {drogon::Post});
 
-    m_server->Post("/api/write-lease/force-release", [this, writerAuth](const httplib::Request& req,
-                                                                        httplib::Response& res) {
-        res.set_header("Access-Control-Allow-Origin", "*");
-        const auto auth = writerAuth(req, res);
+    app.registerHandler("/api/write-lease/force-release", [this](const drogon::HttpRequestPtr& req,
+                                                                 ResponseCallback&& callback) {
+        const auto auth = writerAuth(req, m_config, callback);
         if (!auth.has_value()) {
             return;
         }
         if (!canForceLease(auth->identity)) {
-            setJson(res, 403, errorToJson(false, "admin role required"));
+            callback(jsonResponse(403, errorToJson(false, "admin role required")));
             return;
         }
         try {
             psb::svc::GrpcClient client(m_config.serviceSocketPath);
             const auto ctx = commandContextFromOperator(auth->identity, "");
-            const auto reason = optionalStringFromBody(req.body, "reason").value_or("");
+            const auto reason = optionalStringFromBody(requestBody(req), "reason").value_or("");
             const auto lease = client.forceReleaseWriteLease(ctx, reason);
-            setJson(res, leaseResponseStatus(lease), writeLeaseToJson(lease));
+            callback(jsonResponse(leaseResponseStatus(lease), writeLeaseToJson(lease)));
         } catch (const std::exception& error) {
-            setJson(res, 503, errorToJson(false, std::string("psb-svc unavailable: ") + error.what()));
+            handleServiceUnavailable(error, callback);
         }
-    });
+    }, {drogon::Post});
 
-    m_server->Post("/api/write-lease/force-acquire", [this, writerAuth](const httplib::Request& req,
-                                                                        httplib::Response& res) {
-        res.set_header("Access-Control-Allow-Origin", "*");
-        const auto auth = writerAuth(req, res);
+    app.registerHandler("/api/write-lease/force-acquire", [this](const drogon::HttpRequestPtr& req,
+                                                                 ResponseCallback&& callback) {
+        const auto auth = writerAuth(req, m_config, callback);
         if (!auth.has_value()) {
             return;
         }
         if (!canForceLease(auth->identity)) {
-            setJson(res, 403, errorToJson(false, "admin role required"));
+            callback(jsonResponse(403, errorToJson(false, "admin role required")));
             return;
         }
         try {
             psb::svc::GrpcClient client(m_config.serviceSocketPath);
             const auto ctx = commandContextFromOperator(auth->identity, "");
-            const auto reason = optionalStringFromBody(req.body, "reason").value_or("");
+            const auto reason = optionalStringFromBody(requestBody(req), "reason").value_or("");
             const auto lease = client.forceAcquireWriteLease(ctx, reason);
-            setJson(res, leaseResponseStatus(lease), writeLeaseToJson(lease));
+            callback(jsonResponse(leaseResponseStatus(lease), writeLeaseToJson(lease)));
         } catch (const std::exception& error) {
-            setJson(res, 503, errorToJson(false, std::string("psb-svc unavailable: ") + error.what()));
+            handleServiceUnavailable(error, callback);
         }
-    });
+    }, {drogon::Post});
 
-    auto writeCommandContext = [this](const httplib::Request& req,
-                                      httplib::Response& res,
-                                      const OperatorIdentity& identity,
-                                      psb::svc::GrpcClient& client)
-        -> std::optional<psb::svc::GatewayCommandContext> {
-        const auto expectedLeaseId = expectedLeaseIdParseFromBody(req.body);
-        if (expectedLeaseId.status == RequestJsonStringStatus::Present) {
-            return commandContextFromOperator(identity, expectedLeaseId.value);
-        }
-        if (expectedLeaseId.status == RequestJsonStringStatus::Invalid) {
-            const auto plan = planWriteLeasePrecondition(expectedLeaseId, {});
-            setJson(res, plan.response.status, plan.response.body);
-            return std::nullopt;
-        }
-
-        const auto currentLease = client.getWriteLease();
-        const auto plan = planWriteLeasePrecondition(expectedLeaseId, currentLease);
-        if (plan.kind == GatewayWriteLeasePlanKind::Reject) {
-            setJson(res, plan.response.status, plan.response.body);
-            return std::nullopt;
-        }
-        if (plan.kind == GatewayWriteLeasePlanKind::UseExpectedLease) {
-            return commandContextFromOperator(identity, plan.expectedLeaseId);
-        }
-
-        const auto shared = classifyLeaseAcquireOrRenewAccess(identity, m_config.allowSharedWriteLease);
-        if (shared.status != 0) {
-            setJson(res, shared.status, shared.body);
-            return std::nullopt;
-        }
-
-        auto ctx = commandContextFromOperator(identity, "");
-        const auto lease = client.acquireWriteLease(ctx, participantIdFromBody(req.body, identity));
-        if (!lease.ok()) {
-            setJson(res, 409, writeLeaseToJson(lease));
-            return std::nullopt;
-        }
-        ctx.expectedLeaseId = lease.lease_id();
-        return ctx;
-    };
-
-    m_server->Post(R"(/api/boards/[^/]+/(connect|reconnect|disconnect))",
-                   [this, writerAuth, writeCommandContext](const httplib::Request& req, httplib::Response& res) {
-        res.set_header("Access-Control-Allow-Origin", "*");
-        const auto auth = writerAuth(req, res);
+    auto boardCommand = [this](const drogon::HttpRequestPtr& req,
+                               ResponseCallback&& callback,
+                               const std::string& boardId,
+                               const std::string& action) {
+        const auto auth = writerAuth(req, m_config, callback);
         if (!auth.has_value()) {
             return;
         }
         const auto gate = classifyWriteGate(m_config.allowWrites);
         if (gate.status != 0) {
-            setJson(res, gate.status, gate.body);
+            callback(jsonResponse(gate.status, gate.body));
             return;
         }
-        const auto route = parseWriteRoute(req.method, req.path);
+        const auto route = parseWriteRoute("POST", "/api/boards/" + boardId + "/" + action);
         if (!route) {
-            setJson(res, 404, errorToJson(false, "not found"));
+            callback(jsonResponse(404, errorToJson(false, "not found")));
             return;
         }
         try {
             psb::svc::GrpcClient client(m_config.serviceSocketPath);
-            const auto ctx = writeCommandContext(req, res, auth->identity, client);
+            const auto ctx = writeCommandContext(req, m_config, auth->identity, client, callback);
             if (!ctx.has_value()) {
                 return;
             }
@@ -557,65 +601,81 @@ void GatewayServer::installRoutes() {
                 command = client.disconnectBoard(route->boardId, *ctx);
                 break;
             case GatewayWriteKind::OutputAction:
-                setJson(res, 404, errorToJson(false, "not found"));
+                callback(jsonResponse(404, errorToJson(false, "not found")));
                 return;
             }
-            setJson(res, commandStatusToHttp(command), commandToJson(command));
+            callback(jsonResponse(commandStatusToHttp(command), commandToJson(command)));
         } catch (const psb::svc::GrpcCommandError& error) {
-            const auto response = commandRpcErrorToResponse(error.code(), error.what());
-            setJson(res, response.status, response.body);
+            handleGrpcError(error, callback);
         } catch (const std::exception& error) {
-            setJson(res, 503, errorToJson(false, std::string("psb-svc unavailable: ") + error.what()));
+            handleServiceUnavailable(error, callback);
         }
-    });
+    };
 
-    m_server->Post(R"(/api/boards/[^/]+/channels/[0-9]+/output/(enable|disable|kill|zero))",
-                   [this, writerAuth, writeCommandContext](const httplib::Request& req, httplib::Response& res) {
-        res.set_header("Access-Control-Allow-Origin", "*");
-        const auto auth = writerAuth(req, res);
+    app.registerHandler("/api/boards/{1}/connect", [boardCommand](const drogon::HttpRequestPtr& req,
+                                                                  ResponseCallback&& callback,
+                                                                  const std::string& boardId) {
+        boardCommand(req, std::move(callback), boardId, "connect");
+    }, {drogon::Post});
+    app.registerHandler("/api/boards/{1}/reconnect", [boardCommand](const drogon::HttpRequestPtr& req,
+                                                                    ResponseCallback&& callback,
+                                                                    const std::string& boardId) {
+        boardCommand(req, std::move(callback), boardId, "reconnect");
+    }, {drogon::Post});
+    app.registerHandler("/api/boards/{1}/disconnect", [boardCommand](const drogon::HttpRequestPtr& req,
+                                                                     ResponseCallback&& callback,
+                                                                     const std::string& boardId) {
+        boardCommand(req, std::move(callback), boardId, "disconnect");
+    }, {drogon::Post});
+
+    app.registerHandler("/api/boards/{1}/channels/{2}/output/{3}",
+                        [this](const drogon::HttpRequestPtr& req,
+                               ResponseCallback&& callback,
+                               const std::string& boardId,
+                               const std::string& channelIndex,
+                               const std::string& action) {
+        const auto auth = writerAuth(req, m_config, callback);
         if (!auth.has_value()) {
             return;
         }
         const auto gate = classifyWriteGate(m_config.allowWrites);
         if (gate.status != 0) {
-            setJson(res, gate.status, gate.body);
+            callback(jsonResponse(gate.status, gate.body));
             return;
         }
-        const auto route = parseWriteRoute(req.method, req.path);
+        const auto route = parseWriteRoute("POST", "/api/boards/" + boardId + "/channels/" + channelIndex +
+                                                       "/output/" + action);
         if (!route || route->kind != GatewayWriteKind::OutputAction) {
-            setJson(res, 404, errorToJson(false, "not found"));
+            callback(jsonResponse(404, errorToJson(false, "not found")));
             return;
         }
         try {
             psb::svc::GrpcClient client(m_config.serviceSocketPath);
-            const auto ctx = writeCommandContext(req, res, auth->identity, client);
+            const auto ctx = writeCommandContext(req, m_config, auth->identity, client, callback);
             if (!ctx.has_value()) {
                 return;
             }
             const auto command =
                 client.sendOutputAction(route->boardId, route->channelIndex, route->outputAction, *ctx);
-            setJson(res, commandStatusToHttp(command), commandToJson(command));
+            callback(jsonResponse(commandStatusToHttp(command), commandToJson(command)));
         } catch (const psb::svc::GrpcCommandError& error) {
-            const auto response = commandRpcErrorToResponse(error.code(), error.what());
-            setJson(res, response.status, response.body);
+            handleGrpcError(error, callback);
         } catch (const std::exception& error) {
-            setJson(res, 503, errorToJson(false, std::string("psb-svc unavailable: ") + error.what()));
+            handleServiceUnavailable(error, callback);
         }
-    });
+    }, {drogon::Post});
 
-    auto unsupported = [](const httplib::Request& req, httplib::Response& res) {
-        const auto response = classifyUnsupportedPath(req.method, req.path);
-        setJson(res, response.status, response.body);
-    };
-    m_server->Post(R"(/api/.*)", unsupported);
-    m_server->Put(R"(/api/.*)", unsupported);
-    m_server->Patch(R"(/api/.*)", unsupported);
-    m_server->Delete(R"(/api/.*)", unsupported);
+    app.registerHandlerViaRegex(R"(^/api/.*)",
+                                [](const drogon::HttpRequestPtr& req, ResponseCallback&& callback) {
+        const auto response = classifyUnsupportedPath(methodName(req), req->path());
+        callback(jsonResponse(response.status, response.body));
+    }, {drogon::Post, drogon::Put, drogon::Patch, drogon::Delete});
 
-    m_server->set_error_handler([](const httplib::Request&, httplib::Response& res) {
-        if (res.status == 404) {
-            setJson(res, 404, errorToJson(false, "not found"));
+    app.setCustomErrorHandler([](drogon::HttpStatusCode code, const drogon::HttpRequestPtr& req) {
+        if (req && req->path().rfind("/api/", 0) == 0) {
+            return jsonResponse(static_cast<int>(code), errorToJson(false, "not found"));
         }
+        return textResponse(static_cast<int>(code), "not found", "text/plain; charset=utf-8");
     });
 }
 

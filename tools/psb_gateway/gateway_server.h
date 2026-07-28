@@ -13,11 +13,6 @@
 #include <string>
 #include <thread>
 
-namespace httplib {
-struct Request;
-class Server;
-}
-
 namespace psb::gateway {
 
 struct StaticResponse {
@@ -56,7 +51,7 @@ StaticResponse classifyWriteGate(bool allowWrites);
 StaticResponse classifyLeaseAcquireOrRenewAccess(const OperatorIdentity& identity, bool allowSharedWriteLease);
 StaticResponse commandRpcErrorToResponse(grpc::StatusCode code, const std::string& message);
 int leaseResponseStatus(const psb::service::v1::WriteLeaseResponse& lease);
-OperatorAuthResult authenticateRequest(const httplib::Request& req, const GatewayConfig& cfg);
+OperatorAuthResult authenticateApiKey(const std::string& apiKey, const GatewayConfig& cfg);
 GatewayWriteLeasePlan planWriteLeasePrecondition(const RequestJsonStringParse& expectedLeaseId,
                                                  const psb::service::v1::WriteLeaseResponse& currentLease);
 std::optional<GatewayWriteRoute> parseWriteRoute(const std::string& method, const std::string& path);
@@ -71,8 +66,8 @@ public:
 
 private:
     GatewayConfig m_config;
-    std::unique_ptr<httplib::Server> m_server;
     std::thread m_thread;
+    bool m_running = false;
 
     void installRoutes();
 };
