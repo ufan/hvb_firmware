@@ -549,17 +549,21 @@
         return;
       }
       if (state.leaseRenewTimer) return;
+      const scheduledLeaseId = state.lease.leaseId;
       const ttlMs = Number.isFinite(state.lease.ttlMs) && state.lease.ttlMs > 0 ? state.lease.ttlMs : 30000;
       const delayMs = Math.max(5000, Math.min(10000, Math.floor(ttlMs / 2)));
       state.leaseRenewTimer = setTimeout(async () => {
         state.leaseRenewTimer = null;
+        if (!holdsLease() || state.lease.leaseId !== scheduledLeaseId) return;
         try {
-          state.lease = await api('/api/write-lease/renew', {
+          const renewed = await api('/api/write-lease/renew', {
             method: 'POST',
-            body: JSON.stringify({ expectedLeaseId: state.lease.leaseId, participantId }),
+            body: JSON.stringify({ expectedLeaseId: scheduledLeaseId, participantId }),
           });
+          if (!holdsLease() || state.lease.leaseId !== scheduledLeaseId) return;
+          state.lease = renewed;
           renderLease();
-          scheduleLeaseRenew();
+          if (holdsLease() && state.lease.leaseId === scheduledLeaseId) scheduleLeaseRenew();
         } catch (error) {
           setMessage(`Lease renewal failed: ${error.message}`, 'bad');
           await refreshLease().catch(() => {});
@@ -634,6 +638,9 @@
     setInterval(refresh, 2000);
     window.addEventListener('pagehide', () => {
       if (!holdsLease()) return;
+      // Full release clears all participants for this operator. Until participant-close exists,
+      // only release on close when this tab appears to be the sole participant.
+      if (state.lease.participantCount !== 1) return;
       const body = JSON.stringify({ expectedLeaseId: state.lease.leaseId, participantId });
       // Best effort only: if keepalive fetch is dropped during page close, the service lease TTL releases ownership.
       fetch('/api/write-lease/release', {
