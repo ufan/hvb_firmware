@@ -136,7 +136,7 @@
 - Modify: `tools/psb_gateway/tests/test_gateway_config.cpp`
 - Modify: `tools/psb_gateway/CMakeLists.txt`
 
-- [ ] **Step 1: Write failing config parser tests**
+- [x] **Step 1: Write failing config parser tests**
 
 Add these test cases to `tools/psb_gateway/tests/test_gateway_config.cpp`:
 
@@ -212,7 +212,7 @@ TEST_CASE("GatewayConfig - rejects duplicate operator ids", "[gateway_config]") 
 }
 ```
 
-- [ ] **Step 2: Run tests to verify they fail**
+- [x] **Step 2: Run tests to verify they fail**
 
 Run:
 
@@ -223,7 +223,7 @@ cmake --build tools/build/linux-debug --target psb_gateway_tests
 
 Expected: compile failure because `GatewayConfig::operators`, `allowSharedWriteLease`, and `OperatorConfig` do not exist.
 
-- [ ] **Step 3: Add config data structures**
+- [x] **Step 3: Add config data structures**
 
 In `tools/psb_gateway/gateway_config.h`, replace the current struct with:
 
@@ -255,7 +255,7 @@ struct GatewayConfig {
 
 Add `#include <vector>`.
 
-- [ ] **Step 4: Implement TOML parser validation**
+- [x] **Step 4: Implement TOML parser validation**
 
 In `tools/psb_gateway/gateway_config.cpp`, parse:
 
@@ -312,7 +312,7 @@ Add includes:
 #include <utility>
 ```
 
-- [ ] **Step 5: Run config tests**
+- [x] **Step 5: Run config tests**
 
 Run:
 
@@ -323,7 +323,7 @@ cmake --build tools/build/linux-debug --target psb_gateway_tests
 
 Expected: all gateway config tests pass.
 
-- [ ] **Step 6: Write failing operator auth tests**
+- [x] **Step 6: Write failing operator auth tests**
 
 Create `tools/psb_gateway/tests/test_operator_auth.cpp`:
 
@@ -393,7 +393,7 @@ TEST_CASE("OperatorAuth - anonymous demo reads are viewer only", "[operator_auth
 }
 ```
 
-- [ ] **Step 7: Run operator auth tests to verify they fail**
+- [x] **Step 7: Run operator auth tests to verify they fail**
 
 Run:
 
@@ -403,7 +403,7 @@ cmake --build tools/build/linux-debug --target psb_gateway_tests
 
 Expected: compile failure because `operator_auth.h` is missing.
 
-- [ ] **Step 8: Implement operator auth public API**
+- [x] **Step 8: Implement operator auth public API**
 
 Create `tools/psb_gateway/operator_auth.h`:
 
@@ -453,7 +453,7 @@ const char* toString(OperatorRole role);
 } // namespace psb::gateway
 ```
 
-- [ ] **Step 9: Implement SHA-256 and auth lookup**
+- [x] **Step 9: Implement SHA-256 and auth lookup**
 
 Create `tools/psb_gateway/operator_auth.cpp`. Use OpenSSL if already linked by gRPC; otherwise implement via `<openssl/sha.h>` and add `OpenSSL::Crypto` to `psb_gateway_core`. The core functions:
 
@@ -488,7 +488,7 @@ if cfg.operators empty and cfg.apiKey matches legacy, return shared legacy ident
 otherwise return {false, "unauthorized", {}};
 ```
 
-- [ ] **Step 10: Update CMake**
+- [x] **Step 10: Update CMake**
 
 Modify `tools/psb_gateway/CMakeLists.txt`:
 
@@ -504,7 +504,7 @@ target_sources(psb_gateway_core PRIVATE
 
 Add `test_operator_auth.cpp` to `psb_gateway_tests`.
 
-- [ ] **Step 11: Run auth/config tests**
+- [x] **Step 11: Run auth/config tests**
 
 Run:
 
@@ -515,7 +515,7 @@ cmake --build tools/build/linux-debug --target psb_gateway_tests
 
 Expected: all tests pass.
 
-- [ ] **Step 12: Commit**
+- [x] **Step 12: Commit**
 
 ```bash
 git add tools/psb_gateway/gateway_config.h \
