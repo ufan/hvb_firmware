@@ -45,7 +45,7 @@
     }
     .toolbar {
       display: grid;
-      grid-template-columns: minmax(220px, 360px) auto auto;
+      grid-template-columns: minmax(220px, 360px) auto minmax(260px, 1fr);
       align-items: end;
       gap: 12px;
       margin-bottom: 14px;
@@ -107,6 +107,26 @@
     .status.good { color: var(--good); border-color: #9ccdb9; }
     .status.warn { color: var(--warn); border-color: #d8b46f; }
     .status.bad { color: var(--bad); border-color: #d79898; }
+    .lease-panel {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 8px 10px;
+      align-items: center;
+      padding: 8px 10px;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      background: var(--panel);
+      font-size: 13px;
+    }
+    .lease-panel strong { display: block; }
+    .lease-panel span { color: var(--muted); }
+    .lease-controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      justify-content: flex-end;
+    }
+    .lease-controls button { min-height: 28px; padding: 4px 8px; }
     .summary {
       display: grid;
       grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -221,7 +241,8 @@
       header { align-items: flex-start; flex-direction: column; }
       .toolbar, .summary { grid-template-columns: 1fr; }
       .board header { grid-template-columns: 1fr; }
-      .actions { justify-content: flex-start; }
+      .actions, .lease-controls { justify-content: flex-start; }
+      .lease-panel { grid-template-columns: 1fr; }
     }
   </style>
 </head>
@@ -239,8 +260,19 @@
         <input id="write-mode" type="checkbox">
         Write mode
       </label>
-      <div id="message" class="status">Loading</div>
+      <div id="operator-lease" class="lease-panel">
+        <div>
+          <strong id="operator-status">Operator: --</strong>
+          <span id="lease-status">Lease: loading</span>
+        </div>
+        <div class="lease-controls">
+          <button id="lease-acquire" type="button">Acquire</button>
+          <button id="lease-renew" type="button">Renew</button>
+          <button id="lease-release" type="button">Release</button>
+        </div>
+      </div>
     </section>
+    <div id="message" class="status">Loading</div>
 
     <section class="summary">
       <div class="metric"><span>Instance</span><strong id="instance">--</strong></div>
@@ -256,6 +288,10 @@
     const state = {
       snapshot: null,
       health: null,
+      apiKey: localStorage.getItem('psbApiKey') || '',
+      operator: null,
+      lease: null,
+      leaseRenewTimer: null,
       busy: new Set(),
     };
 
@@ -263,16 +299,30 @@
     const writeMode = document.getElementById('write-mode');
     const message = document.getElementById('message');
     const boards = document.getElementById('boards');
+    const operatorStatus = document.getElementById('operator-status');
+    const leaseStatus = document.getElementById('lease-status');
+    const leaseAcquire = document.getElementById('lease-acquire');
+    const leaseRenew = document.getElementById('lease-renew');
+    const leaseRelease = document.getElementById('lease-release');
+    const participantId = sessionStorage.getItem('psbParticipantId') || `tab-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    sessionStorage.setItem('psbParticipantId', participantId);
 
-    apiKey.value = localStorage.psbApiKey || '';
+    apiKey.value = state.apiKey;
     apiKey.addEventListener('input', () => {
-      localStorage.psbApiKey = apiKey.value;
+      state.apiKey = apiKey.value;
+      localStorage.setItem('psbApiKey', state.apiKey);
+      state.operator = null;
+      state.lease = null;
+      stopLeaseRenew();
       refresh();
     });
     writeMode.addEventListener('change', render);
+    leaseAcquire.addEventListener('click', () => leaseCommand('acquire'));
+    leaseRenew.addEventListener('click', () => leaseCommand('renew'));
+    leaseRelease.addEventListener('click', () => leaseCommand('release'));
 
     function headers() {
-      return { 'x-psb-api-key': apiKey.value || '' };
+      return state.apiKey ? { 'x-psb-api-key': state.apiKey } : {};
     }
 
     function setMessage(text, level = '') {
@@ -292,9 +342,13 @@
     }
 
     async function api(path, options = {}) {
-      const res = await fetch(path, { ...options, headers: { ...headers(), ...(options.headers || {}) } });
+      const requestHeaders = { ...headers(), ...(options.headers || {}) };
+      if (options.body && !requestHeaders['content-type'] && !requestHeaders['Content-Type']) {
+        requestHeaders['content-type'] = 'application/json';
+      }
+      const res = await fetch(path, { ...options, headers: requestHeaders });
       const body = await res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` }));
-      if (!res.ok) {
+      if (!res.ok || body.ok === false) {
         throw new Error(body.error || body.message || `HTTP ${res.status}`);
       }
       return body;
@@ -305,8 +359,13 @@
       state.busy.add(key);
       render();
       try {
-        const body = await api(path, { method: 'POST' });
+        const expectedLeaseId = await ensureLeaseForWrite();
+        const body = await api(path, {
+          method: 'POST',
+          body: JSON.stringify({ expectedLeaseId, participantId }),
+        });
         setMessage(body.message || 'Command completed', 'good');
+        await refreshLease();
         await refresh(false);
       } catch (error) {
         setMessage(error.message, 'bad');
@@ -316,20 +375,104 @@
       }
     }
 
+    function operator() {
+      return state.operator && state.operator.operator;
+    }
+
+    function holdsLease() {
+      const currentOperator = operator();
+      return Boolean(state.lease && state.lease.held && currentOperator && state.lease.ownerId === currentOperator.id);
+    }
+
+    async function ensureLeaseForWrite() {
+      if (!operator()) await refreshIdentity();
+      if (!state.lease) await refreshLease();
+      if (holdsLease()) return state.lease.leaseId;
+      if (state.lease && state.lease.held) {
+        throw new Error(`Write lease held by ${text(state.lease.ownerDisplayName || state.lease.ownerId, 'another operator')}`);
+      }
+      const acquired = await api('/api/write-lease/acquire', {
+        method: 'POST',
+        body: JSON.stringify({ participantId }),
+      });
+      state.lease = acquired;
+      renderLease();
+      scheduleLeaseRenew();
+      return acquired.leaseId;
+    }
+
+    async function leaseCommand(action) {
+      if (state.busy.has(`lease:${action}`)) return;
+      state.busy.add(`lease:${action}`);
+      renderLease();
+      try {
+        if (action === 'acquire') {
+          state.lease = await api('/api/write-lease/acquire', {
+            method: 'POST',
+            body: JSON.stringify({ participantId }),
+          });
+          setMessage('Write lease acquired', 'good');
+        } else if (action === 'renew') {
+          if (!holdsLease()) throw new Error('Current browser does not hold the write lease');
+          state.lease = await api('/api/write-lease/renew', {
+            method: 'POST',
+            body: JSON.stringify({ expectedLeaseId: state.lease.leaseId, participantId }),
+          });
+          setMessage('Write lease renewed', 'good');
+        } else if (action === 'release') {
+          if (!holdsLease()) throw new Error('Current browser does not hold the write lease');
+          state.lease = await api('/api/write-lease/release', {
+            method: 'POST',
+            body: JSON.stringify({ expectedLeaseId: state.lease.leaseId, participantId }),
+          });
+          setMessage('Write lease released', 'good');
+        }
+        renderLease();
+        scheduleLeaseRenew();
+      } catch (error) {
+        setMessage(error.message, 'bad');
+        await refreshLease().catch(() => {});
+      } finally {
+        state.busy.delete(`lease:${action}`);
+        renderLease();
+      }
+    }
+
+    async function refreshIdentity() {
+      state.operator = await api('/api/me');
+      renderOperator();
+    }
+
+    async function refreshLease() {
+      state.lease = await api('/api/write-lease');
+      renderLease();
+      scheduleLeaseRenew();
+    }
+
     async function refresh(showOk = true) {
       try {
-        const [health, snapshot] = await Promise.all([
+        const [health, snapshot, me, lease] = await Promise.all([
           api('/api/health'),
           api('/api/snapshot'),
+          api('/api/me'),
+          api('/api/write-lease'),
         ]);
         state.health = health;
         state.snapshot = snapshot;
+        state.operator = me;
+        state.lease = lease;
         document.getElementById('header-status').textContent = health.status || 'ok';
         if (showOk) setMessage('Live', 'good');
+        renderOperator();
+        renderLease();
         render();
+        scheduleLeaseRenew();
       } catch (error) {
         document.getElementById('header-status').textContent = 'Unavailable';
+        stopLeaseRenew();
         setMessage(error.message, 'bad');
+        renderOperator();
+        renderLease();
       }
     }
 
@@ -357,6 +500,76 @@
 
     function disabled(key) {
       return !writeMode.checked || state.busy.has(key) ? 'disabled' : '';
+    }
+
+    function renderOperator() {
+      const currentOperator = operator();
+      if (!currentOperator) {
+        operatorStatus.textContent = 'Operator: unauthenticated';
+        return;
+      }
+      const roles = Array.isArray(currentOperator.roles) ? currentOperator.roles.join(', ') : '';
+      operatorStatus.textContent =
+        `Operator: ${text(currentOperator.displayName || currentOperator.id)} (${text(currentOperator.credentialType)})${roles ? ` - ${roles}` : ''}`;
+    }
+
+    function renderLease() {
+      const currentLease = state.lease;
+      const heldByThisBrowser = holdsLease();
+      if (!currentLease) {
+        leaseStatus.textContent = 'Lease: unknown';
+      } else if (!currentLease.held) {
+        leaseStatus.textContent = 'Lease: free';
+      } else {
+        const owner = text(currentLease.ownerDisplayName || currentLease.ownerId, 'unknown owner');
+        const suffix = heldByThisBrowser ? 'held by this browser' : `held by ${owner}`;
+        leaseStatus.textContent =
+          `Lease: ${suffix}, participants ${text(currentLease.participantCount, '0')}, ttl ${leaseTtlText(currentLease)}`;
+      }
+
+      leaseAcquire.disabled = state.busy.has('lease:acquire') || Boolean(currentLease && currentLease.held);
+      leaseRenew.disabled = state.busy.has('lease:renew') || !heldByThisBrowser;
+      leaseRelease.disabled = state.busy.has('lease:release') || !heldByThisBrowser;
+    }
+
+    function leaseTtlText(lease) {
+      if (!lease || !lease.held) return '--';
+      if (Number.isFinite(lease.expiresAtUnixMs) && lease.expiresAtUnixMs > 0) {
+        return `${Math.max(0, Math.round((lease.expiresAtUnixMs - Date.now()) / 1000))}s`;
+      }
+      if (Number.isFinite(lease.ttlMs) && lease.ttlMs > 0) {
+        return `${Math.round(lease.ttlMs / 1000)}s`;
+      }
+      return '--';
+    }
+
+    function scheduleLeaseRenew() {
+      if (!holdsLease()) {
+        stopLeaseRenew();
+        return;
+      }
+      if (state.leaseRenewTimer) return;
+      const ttlMs = Number.isFinite(state.lease.ttlMs) && state.lease.ttlMs > 0 ? state.lease.ttlMs : 30000;
+      const delayMs = Math.max(5000, Math.min(10000, Math.floor(ttlMs / 2)));
+      state.leaseRenewTimer = setTimeout(async () => {
+        state.leaseRenewTimer = null;
+        try {
+          state.lease = await api('/api/write-lease/renew', {
+            method: 'POST',
+            body: JSON.stringify({ expectedLeaseId: state.lease.leaseId, participantId }),
+          });
+          renderLease();
+          scheduleLeaseRenew();
+        } catch (error) {
+          setMessage(`Lease renewal failed: ${error.message}`, 'bad');
+          await refreshLease().catch(() => {});
+        }
+      }, delayMs);
+    }
+
+    function stopLeaseRenew() {
+      if (state.leaseRenewTimer) clearTimeout(state.leaseRenewTimer);
+      state.leaseRenewTimer = null;
     }
 
     function render() {
@@ -419,6 +632,17 @@
 
     refresh();
     setInterval(refresh, 2000);
+    window.addEventListener('pagehide', () => {
+      if (!holdsLease()) return;
+      const body = JSON.stringify({ expectedLeaseId: state.lease.leaseId, participantId });
+      // Best effort only: if keepalive fetch is dropped during page close, the service lease TTL releases ownership.
+      fetch('/api/write-lease/release', {
+        method: 'POST',
+        keepalive: true,
+        headers: { ...headers(), 'content-type': 'application/json' },
+        body,
+      }).catch(() => {});
+    });
   </script>
 </body>
 </html>
