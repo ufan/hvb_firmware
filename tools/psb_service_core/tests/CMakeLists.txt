@@ -8,6 +8,7 @@ add_executable(psb_service_core_tests
     test_service_policy.cpp
     test_service_snapshot.cpp
     test_service_runtime.cpp
+    test_write_lease.cpp
 )
 
 target_link_libraries(psb_service_core_tests PRIVATE

@@ -537,7 +537,7 @@ git commit -m "feat(psb-gateway): add operator auth config"
 - Modify: `tools/psb_service_core/CMakeLists.txt`
 - Modify: `tools/psb_service_core/tests/CMakeLists.txt`
 
-- [ ] **Step 1: Write failing lease tests**
+- [x] **Step 1: Write failing lease tests**
 
 Create `tools/psb_service_core/tests/test_write_lease.cpp`:
 
@@ -631,7 +631,7 @@ TEST_CASE("WriteLeaseManager - force acquired zero participant lease remains unt
 }
 ```
 
-- [ ] **Step 2: Run tests to verify they fail**
+- [x] **Step 2: Run tests to verify they fail**
 
 Run:
 
@@ -641,7 +641,7 @@ cmake --build tools/build/linux-debug --target psb_service_core_tests
 
 Expected: compile failure because `write_lease.h` is missing.
 
-- [ ] **Step 3: Implement lease public API**
+- [x] **Step 3: Implement lease public API**
 
 Create `tools/psb_service_core/write_lease.h`:
 
@@ -720,7 +720,7 @@ private:
 } // namespace psb::svc
 ```
 
-- [ ] **Step 4: Implement lease manager**
+- [x] **Step 4: Implement lease manager**
 
 Create `tools/psb_service_core/write_lease.cpp`:
 
@@ -859,11 +859,11 @@ WriteLeaseDecision WriteLeaseManager::checkGatewayWrite(const OperatorLeaseIdent
 } // namespace psb::svc
 ```
 
-- [ ] **Step 5: Update CMake**
+- [x] **Step 5: Update CMake**
 
 Add `write_lease.cpp` to `psb_service_core` and `test_write_lease.cpp` to `psb_service_core_tests`.
 
-- [ ] **Step 6: Run write lease tests**
+- [x] **Step 6: Run write lease tests**
 
 Run:
 
@@ -874,7 +874,7 @@ cmake --build tools/build/linux-debug --target psb_service_core_tests
 
 Expected: all write lease tests pass.
 
-- [ ] **Step 7: Commit**
+- [x] **Step 7: Commit**
 
 ```bash
 git add tools/psb_service_core/write_lease.h \
