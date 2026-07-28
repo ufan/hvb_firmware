@@ -60,6 +60,35 @@ std::unique_ptr<psb::service::v1::PsbService::Stub> makeStub(const std::string& 
     return psb::service::v1::PsbService::NewStub(channel);
 }
 
+psb::service::v1::OperatorContext aliceOperator() {
+    psb::service::v1::OperatorContext op;
+    op.set_operator_id("alice");
+    op.set_display_name("Alice");
+    op.set_credential_type("individual");
+    op.add_roles("operator");
+    op.set_client_kind("gateway");
+    return op;
+}
+
+psb::svc::GatewayCommandContext aliceGatewayContext(std::string expectedLeaseId = {}) {
+    psb::svc::GatewayCommandContext ctx;
+    ctx.operatorId = "alice";
+    ctx.displayName = "Alice";
+    ctx.credentialType = "individual";
+    ctx.roles = {"operator"};
+    ctx.expectedLeaseId = std::move(expectedLeaseId);
+    return ctx;
+}
+
+void applyAliceGatewayMetadata(grpc::ClientContext& ctx, const std::string& expectedLeaseId) {
+    ctx.AddMetadata("x-psb-client-kind", "gateway");
+    ctx.AddMetadata("x-psb-operator-id", "alice");
+    ctx.AddMetadata("x-psb-operator-display-name", "Alice");
+    ctx.AddMetadata("x-psb-credential-type", "individual");
+    ctx.AddMetadata("x-psb-operator-role", "operator");
+    ctx.AddMetadata("x-psb-expected-lease-id", expectedLeaseId);
+}
+
 } // namespace
 
 TEST_CASE("gRPC server - Unix socket answers health topology and snapshot", "[service_grpc]") {
@@ -230,6 +259,126 @@ TEST_CASE("gRPC server - command audit records transport peer identity", "[servi
     REQUIRE(records.size() == 1);
     CHECK(records[0].command == "disconnect");
     CHECK_FALSE(records[0].clientIdentity.empty());
+}
+
+TEST_CASE("gRPC server - write lease acquire and command expected lease metadata", "[service_grpc]") {
+    psb::svc::ServiceAccessPolicy policy;
+    policy.allowLocalMutatingOperations = true;
+    policy.allowRemoteMutatingOperations = true;
+    auto running = startServer("psb_svc_grpc_write_lease_metadata", 500, policy);
+    auto stub = makeStub(running->config.socketPath);
+    std::vector<psb::svc::ServiceCommandAuditRecord> records;
+    running->runtime->setCommandAuditSink([&](const psb::svc::ServiceCommandAuditRecord& record) {
+        records.push_back(record);
+    });
+
+    grpc::ClientContext acquireCtx;
+    psb::service::v1::AcquireWriteLeaseRequest acquireRequest;
+    *acquireRequest.mutable_operator_() = aliceOperator();
+    acquireRequest.set_participant_id("tab-a");
+    psb::service::v1::WriteLeaseResponse acquireResponse;
+    const auto acquireStatus = stub->AcquireWriteLease(&acquireCtx, acquireRequest, &acquireResponse);
+
+    REQUIRE(acquireStatus.ok());
+    REQUIRE(acquireResponse.ok());
+    REQUIRE(acquireResponse.held());
+    REQUIRE_FALSE(acquireResponse.lease_id().empty());
+    CHECK(acquireResponse.owner_id() == "alice");
+    CHECK(acquireResponse.owner_display_name() == "Alice");
+    CHECK(acquireResponse.credential_type() == "individual");
+    CHECK(acquireResponse.scope() == "service_instance");
+    CHECK(acquireResponse.participant_count() == 1);
+    CHECK(acquireResponse.ttl_ms() > 0);
+    CHECK(acquireResponse.expires_at_unix_ms() > 0);
+
+    grpc::ClientContext staleCtx;
+    applyAliceGatewayMetadata(staleCtx, "stale");
+    psb::service::v1::ConnectBoardRequest staleRequest;
+    staleRequest.set_board_id("bench");
+    psb::service::v1::ServiceCommandResponse staleResponse;
+    const auto staleStatus = stub->ConnectBoard(&staleCtx, staleRequest, &staleResponse);
+
+    CHECK_FALSE(staleStatus.ok());
+    CHECK((staleStatus.error_code() == grpc::StatusCode::FAILED_PRECONDITION ||
+           staleStatus.error_code() == grpc::StatusCode::PERMISSION_DENIED));
+    CHECK(staleStatus.error_message().find("lease precondition") != std::string::npos);
+    REQUIRE(records.size() == 1);
+    CHECK(records.back().clientIdentity == "gateway:alice");
+    CHECK(records.back().leaseId == "stale");
+
+    grpc::ClientContext validCtx;
+    applyAliceGatewayMetadata(validCtx, acquireResponse.lease_id());
+    psb::service::v1::ConnectBoardRequest validRequest;
+    validRequest.set_board_id("bench");
+    psb::service::v1::ServiceCommandResponse validResponse;
+    const auto validStatus = stub->ConnectBoard(&validCtx, validRequest, &validResponse);
+
+    CHECK_FALSE(validStatus.ok());
+    CHECK(validStatus.error_message().find("lease precondition") == std::string::npos);
+    CHECK(validStatus.error_message().find("no response") != std::string::npos);
+    REQUIRE(records.size() == 2);
+    CHECK(records.back().clientIdentity == "gateway:alice");
+    CHECK(records.back().leaseId == acquireResponse.lease_id());
+
+    grpc::ClientContext getCtx;
+    psb::service::v1::GetWriteLeaseRequest getRequest;
+    psb::service::v1::WriteLeaseResponse getResponse;
+    const auto getStatus = stub->GetWriteLease(&getCtx, getRequest, &getResponse);
+
+    REQUIRE(getStatus.ok());
+    CHECK(getResponse.ok());
+    CHECK(getResponse.held());
+    CHECK(getResponse.lease_id() == acquireResponse.lease_id());
+    CHECK(getResponse.owner_id() == "alice");
+}
+
+TEST_CASE("gRPC server - force acquire write lease requires admin role", "[service_grpc]") {
+    auto running = startServer("psb_svc_grpc_force_acquire_denied");
+    auto stub = makeStub(running->config.socketPath);
+
+    grpc::ClientContext ctx;
+    psb::service::v1::ForceAcquireWriteLeaseRequest request;
+    *request.mutable_operator_() = aliceOperator();
+    request.set_reason("maintenance");
+    psb::service::v1::WriteLeaseResponse response;
+    const auto status = stub->ForceAcquireWriteLease(&ctx, request, &response);
+
+    REQUIRE(status.ok());
+    CHECK_FALSE(response.ok());
+    CHECK(response.error() == "admin role required");
+    CHECK_FALSE(response.held());
+}
+
+TEST_CASE("gRPC client - gateway command overload sends lease metadata", "[service_grpc]") {
+    psb::svc::ServiceAccessPolicy policy;
+    policy.allowLocalMutatingOperations = true;
+    policy.allowRemoteMutatingOperations = true;
+    auto running = startServer("psb_svc_grpc_client_gateway_metadata", 500, policy);
+    std::vector<psb::svc::ServiceCommandAuditRecord> records;
+    running->runtime->setCommandAuditSink([&](const psb::svc::ServiceCommandAuditRecord& record) {
+        records.push_back(record);
+    });
+
+    psb::svc::GrpcClient client(running->config.socketPath);
+    const auto acquired = client.acquireWriteLease(aliceGatewayContext(), "tab-a");
+    REQUIRE(acquired.ok());
+    REQUIRE_FALSE(acquired.lease_id().empty());
+
+    auto stale = aliceGatewayContext("stale");
+    try {
+        (void)client.connectBoard("bench", stale);
+        FAIL("stale gateway command should throw");
+    } catch (const psb::svc::GrpcCommandError& error) {
+        CHECK(error.code() == grpc::StatusCode::PERMISSION_DENIED);
+        CHECK(std::string(error.what()).find("lease precondition") != std::string::npos);
+    }
+    REQUIRE(records.size() == 1);
+    CHECK(records.back().clientIdentity == "gateway:alice");
+    CHECK(records.back().leaseId == "stale");
+
+    const auto current = client.getWriteLease();
+    CHECK(current.ok());
+    CHECK(current.lease_id() == acquired.lease_id());
 }
 
 TEST_CASE("gRPC server - rename board updates topology", "[service_grpc]") {

@@ -12,8 +12,10 @@
 #include <limits>
 #include <memory>
 #include <optional>
+#include <string>
 #include <thread>
 #include <utility>
+#include <vector>
 
 namespace psb::svc {
 
@@ -100,10 +102,85 @@ grpc::Status writeCommandResponse(const ServiceCommandResult& result,
     return grpc::Status(grpc::StatusCode::UNKNOWN, "unknown command status");
 }
 
-ServiceRequestContext localMutatingRequest(const grpc::ServerContext* context) {
-    return {ServiceClientLocation::Local,
-            ServiceOperationKind::MutatingCommand,
-            context ? context->peer() : ""};
+std::string metadataValue(const grpc::ServerContext* context, const std::string& key) {
+    if (!context) {
+        return {};
+    }
+    const auto& metadata = context->client_metadata();
+    const auto found = metadata.find(key);
+    if (found == metadata.end()) {
+        return {};
+    }
+    return std::string(found->second.data(), found->second.length());
+}
+
+std::vector<std::string> metadataValues(const grpc::ServerContext* context,
+                                        const std::string& key) {
+    std::vector<std::string> out;
+    if (!context) {
+        return out;
+    }
+    const auto& metadata = context->client_metadata();
+    const auto range = metadata.equal_range(key);
+    for (auto it = range.first; it != range.second; ++it) {
+        out.emplace_back(it->second.data(), it->second.length());
+    }
+    return out;
+}
+
+ServiceRequestContext mutatingRequestFromContext(const grpc::ServerContext* context) {
+    ServiceRequestContext request{ServiceClientLocation::Local,
+                                  ServiceOperationKind::MutatingCommand,
+                                  context ? context->peer() : ""};
+
+    const auto clientKind = metadataValue(context, "x-psb-client-kind");
+    if (clientKind == "gateway") {
+        request.location = ServiceClientLocation::Remote;
+        request.clientKind = "gateway";
+        request.operatorId = metadataValue(context, "x-psb-operator-id");
+        request.operatorDisplayName = metadataValue(context, "x-psb-operator-display-name");
+        request.credentialType = metadataValue(context, "x-psb-credential-type");
+        request.roles = metadataValues(context, "x-psb-operator-role");
+        request.expectedLeaseId = metadataValue(context, "x-psb-expected-lease-id");
+        request.clientIdentity = "gateway:" + request.operatorId;
+    }
+    return request;
+}
+
+ServiceRequestContext leaseRequestFromOperator(const psb::service::v1::OperatorContext& op) {
+    ServiceRequestContext request{ServiceClientLocation::Remote,
+                                  ServiceOperationKind::MutatingCommand,
+                                  "gateway:" + op.operator_id()};
+    request.clientKind = op.client_kind().empty() ? "gateway" : op.client_kind();
+    request.operatorId = op.operator_id();
+    request.operatorDisplayName = op.display_name();
+    request.credentialType = op.credential_type();
+    request.roles.assign(op.roles().begin(), op.roles().end());
+    return request;
+}
+
+void mapLeaseState(const WriteLeaseState& state,
+                   psb::service::v1::WriteLeaseResponse* response) {
+    response->set_held(state.held);
+    response->set_lease_id(state.leaseId);
+    response->set_owner_id(state.ownerId);
+    response->set_owner_display_name(state.ownerDisplayName);
+    response->set_credential_type(state.credentialType);
+    response->set_scope(state.scope);
+    response->set_participant_count(state.participantCount);
+    response->set_force_acquired(state.forceAcquired);
+    response->set_expires_at_unix_ms(
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            state.expiresAt.time_since_epoch())
+            .count());
+    response->set_ttl_ms(static_cast<int32_t>(state.ttl.count()));
+}
+
+void mapLeaseDecision(const WriteLeaseDecision& decision,
+                      psb::service::v1::WriteLeaseResponse* response) {
+    response->set_ok(decision.allowed);
+    response->set_error(decision.allowed ? "" : decision.reason);
+    mapLeaseState(decision.state, response);
 }
 
 class PsbServiceImpl final : public psb::service::v1::PsbService::Service {
@@ -205,11 +282,81 @@ public:
         return grpc::Status::OK;
     }
 
+    grpc::Status GetWriteLease(grpc::ServerContext*,
+                               const psb::service::v1::GetWriteLeaseRequest*,
+                               psb::service::v1::WriteLeaseResponse* response) override {
+        response->set_ok(true);
+        mapLeaseState(m_runtime.writeLeaseStatus(), response);
+        return grpc::Status::OK;
+    }
+
+    grpc::Status AcquireWriteLease(grpc::ServerContext*,
+                                   const psb::service::v1::AcquireWriteLeaseRequest* request,
+                                   psb::service::v1::WriteLeaseResponse* response) override {
+        const auto decision = m_runtime.acquireWriteLease(
+            leaseRequestFromOperator(request->operator_()),
+            request->participant_id());
+        mapLeaseDecision(decision, response);
+        return grpc::Status::OK;
+    }
+
+    grpc::Status RenewWriteLease(grpc::ServerContext*,
+                                 const psb::service::v1::RenewWriteLeaseRequest* request,
+                                 psb::service::v1::WriteLeaseResponse* response) override {
+        auto svcRequest = leaseRequestFromOperator(request->operator_());
+        svcRequest.expectedLeaseId = request->expected_lease_id();
+        const auto decision = m_runtime.renewWriteLease(svcRequest, request->participant_id());
+        mapLeaseDecision(decision, response);
+        return grpc::Status::OK;
+    }
+
+    grpc::Status ReleaseWriteLease(grpc::ServerContext*,
+                                   const psb::service::v1::ReleaseWriteLeaseRequest* request,
+                                   psb::service::v1::WriteLeaseResponse* response) override {
+        const auto decision = m_runtime.releaseWriteLease(
+            leaseRequestFromOperator(request->operator_()));
+        mapLeaseDecision(decision, response);
+        return grpc::Status::OK;
+    }
+
+    grpc::Status CloseWriteLeaseParticipant(
+        grpc::ServerContext*,
+        const psb::service::v1::CloseWriteLeaseParticipantRequest* request,
+        psb::service::v1::WriteLeaseResponse* response) override {
+        const auto decision = m_runtime.closeWriteLeaseParticipant(
+            leaseRequestFromOperator(request->operator_()),
+            request->participant_id());
+        mapLeaseDecision(decision, response);
+        return grpc::Status::OK;
+    }
+
+    grpc::Status ForceReleaseWriteLease(
+        grpc::ServerContext*,
+        const psb::service::v1::ForceReleaseWriteLeaseRequest* request,
+        psb::service::v1::WriteLeaseResponse* response) override {
+        const auto decision = m_runtime.forceReleaseWriteLease(
+            leaseRequestFromOperator(request->operator_()),
+            request->reason());
+        mapLeaseDecision(decision, response);
+        return grpc::Status::OK;
+    }
+
+    grpc::Status ForceAcquireWriteLease(
+        grpc::ServerContext*,
+        const psb::service::v1::ForceAcquireWriteLeaseRequest* request,
+        psb::service::v1::WriteLeaseResponse* response) override {
+        const auto decision = m_runtime.forceAcquireWriteLease(
+            leaseRequestFromOperator(request->operator_()),
+            request->reason());
+        mapLeaseDecision(decision, response);
+        return grpc::Status::OK;
+    }
+
     grpc::Status DisconnectBoard(grpc::ServerContext* context,
                                  const psb::service::v1::DisconnectBoardRequest* request,
                                  psb::service::v1::ServiceCommandResponse* response) override {
         const auto result = m_runtime.disconnectBoard(m_policy,
-                                                      localMutatingRequest(context),
+                                                      mutatingRequestFromContext(context),
                                                       request->board_id());
         return writeCommandResponse(result, response);
     }
@@ -218,7 +365,7 @@ public:
                               const psb::service::v1::ConnectBoardRequest* request,
                               psb::service::v1::ServiceCommandResponse* response) override {
         const auto result = m_runtime.connectBoard(m_policy,
-                                                   localMutatingRequest(context),
+                                                   mutatingRequestFromContext(context),
                                                    request->board_id());
         return writeCommandResponse(result, response);
     }
@@ -227,7 +374,7 @@ public:
                                 const psb::service::v1::ReconnectBoardRequest* request,
                                 psb::service::v1::ServiceCommandResponse* response) override {
         const auto result = m_runtime.reconnectBoard(m_policy,
-                                                     localMutatingRequest(context),
+                                                     mutatingRequestFromContext(context),
                                                      request->board_id());
         return writeCommandResponse(result, response);
     }
@@ -236,7 +383,7 @@ public:
                                   const psb::service::v1::SetOperatingModeRequest* request,
                                   psb::service::v1::ServiceCommandResponse* response) override {
         const auto result = m_runtime.setOperatingMode(m_policy,
-                                                       localMutatingRequest(context),
+                                                       mutatingRequestFromContext(context),
                                                        request->board_id(),
                                                        fromProto(request->mode()));
         return writeCommandResponse(result, response);
@@ -252,7 +399,7 @@ public:
                                 "target voltage raw must fit int16");
         }
         const auto result = m_runtime.setConfiguredTargetVoltage(m_policy,
-                                                                 localMutatingRequest(context),
+                                                                 mutatingRequestFromContext(context),
                                                                  request->board_id(),
                                                                  request->channel_index(),
                                                                  static_cast<int16_t>(request->target_voltage_raw()));
@@ -268,7 +415,7 @@ public:
                                 "invalid output action for host context");
         }
         const auto result = m_runtime.sendOutputAction(m_policy,
-                                                       localMutatingRequest(context),
+                                                       mutatingRequestFromContext(context),
                                                        request->board_id(),
                                                        request->channel_index(),
                                                        action);
@@ -285,7 +432,7 @@ public:
                                 "fault command must be active or history");
         }
         const auto result = m_runtime.sendChannelFaultCommand(m_policy,
-                                                              localMutatingRequest(context),
+                                                              mutatingRequestFromContext(context),
                                                               request->board_id(),
                                                               request->channel_index(),
                                                               command);
@@ -312,7 +459,7 @@ public:
         }
 
         const auto result = m_runtime.sendParamAction(m_policy,
-                                                      localMutatingRequest(context),
+                                                      mutatingRequestFromContext(context),
                                                       request->board_id(),
                                                       channelIndex,
                                                       action);
@@ -323,7 +470,7 @@ public:
                                  const psb::service::v1::ReplaceTopologyRequest* request,
                                  psb::service::v1::ServiceCommandResponse* response) override {
         const auto result = m_runtime.replaceTopology(m_policy,
-                                                      localMutatingRequest(context),
+                                                      mutatingRequestFromContext(context),
                                                       grpcmap::fromProto(request->topology()),
                                                       request->persist());
         if (result.status == ServiceCommandStatus::Failed && !result.accepted) {
@@ -336,7 +483,7 @@ public:
                              const psb::service::v1::RenameBoardRequest* request,
                              psb::service::v1::ServiceCommandResponse* response) override {
         const auto result = m_runtime.renameBoard(m_policy,
-                                                  localMutatingRequest(context),
+                                                  mutatingRequestFromContext(context),
                                                   request->previous_board_id(),
                                                   request->next_board_id(),
                                                   request->persist());
@@ -350,7 +497,7 @@ public:
                              const psb::service::v1::RenameGroupRequest* request,
                              psb::service::v1::ServiceCommandResponse* response) override {
         const auto result = m_runtime.renameGroup(m_policy,
-                                                  localMutatingRequest(context),
+                                                  mutatingRequestFromContext(context),
                                                   request->previous_group_id(),
                                                   request->next_group_id(),
                                                   request->persist());
@@ -365,7 +512,7 @@ public:
         const psb::service::v1::RenameGroupChannelRequest* request,
         psb::service::v1::ServiceCommandResponse* response) override {
         const auto result = m_runtime.renameGroupChannel(m_policy,
-                                                         localMutatingRequest(context),
+                                                         mutatingRequestFromContext(context),
                                                          request->group_id(),
                                                          request->previous_alias(),
                                                          request->next_alias(),
@@ -380,7 +527,7 @@ public:
                           const psb::service::v1::AddGroupRequest* request,
                           psb::service::v1::ServiceCommandResponse* response) override {
         const auto result = m_runtime.addGroup(m_policy,
-                                               localMutatingRequest(context),
+                                               mutatingRequestFromContext(context),
                                                request->group_id(),
                                                request->persist());
         if (result.status == ServiceCommandStatus::Failed && !result.accepted) {
@@ -393,7 +540,7 @@ public:
                                  const psb::service::v1::AddGroupChannelRequest* request,
                                  psb::service::v1::ServiceCommandResponse* response) override {
         const auto result = m_runtime.addGroupChannel(m_policy,
-                                                      localMutatingRequest(context),
+                                                      mutatingRequestFromContext(context),
                                                       request->group_id(),
                                                       request->board_id(),
                                                       request->channel_index(),
@@ -409,7 +556,7 @@ public:
                              const psb::service::v1::RemoveBoardRequest* request,
                              psb::service::v1::ServiceCommandResponse* response) override {
         const auto result = m_runtime.removeBoard(m_policy,
-                                                  localMutatingRequest(context),
+                                                  mutatingRequestFromContext(context),
                                                   request->board_id(),
                                                   request->persist());
         if (result.status == ServiceCommandStatus::Failed && !result.accepted) {
@@ -422,7 +569,7 @@ public:
                           const psb::service::v1::AddBoardRequest* request,
                           psb::service::v1::ServiceCommandResponse* response) override {
         const auto result = m_runtime.addBoard(m_policy,
-                                               localMutatingRequest(context),
+                                               mutatingRequestFromContext(context),
                                                request->bus_name(),
                                                request->port(),
                                                request->baud_rate(),
@@ -439,7 +586,7 @@ public:
                              const psb::service::v1::RemoveGroupRequest* request,
                              psb::service::v1::ServiceCommandResponse* response) override {
         const auto result = m_runtime.removeGroup(m_policy,
-                                                  localMutatingRequest(context),
+                                                  mutatingRequestFromContext(context),
                                                   request->group_id(),
                                                   request->persist());
         if (result.status == ServiceCommandStatus::Failed && !result.accepted) {
@@ -453,7 +600,7 @@ public:
         const psb::service::v1::RemoveGroupChannelRequest* request,
         psb::service::v1::ServiceCommandResponse* response) override {
         const auto result = m_runtime.removeGroupChannel(m_policy,
-                                                         localMutatingRequest(context),
+                                                         mutatingRequestFromContext(context),
                                                          request->group_id(),
                                                          request->alias(),
                                                          request->persist());
@@ -466,7 +613,7 @@ public:
     grpc::Status SaveTopology(grpc::ServerContext* context,
                               const psb::service::v1::SaveTopologyRequest*,
                               psb::service::v1::ServiceCommandResponse* response) override {
-        const auto result = m_runtime.saveTopology(m_policy, localMutatingRequest(context));
+        const auto result = m_runtime.saveTopology(m_policy, mutatingRequestFromContext(context));
         return writeCommandResponse(result, response);
     }
 

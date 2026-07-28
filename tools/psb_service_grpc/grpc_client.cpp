@@ -96,6 +96,29 @@ psb::service::v1::TopologyConfigInput toProto(const TopologyConfig& topology) {
     return out;
 }
 
+psb::service::v1::OperatorContext toProtoOperator(const GatewayCommandContext& command) {
+    psb::service::v1::OperatorContext out;
+    out.set_operator_id(command.operatorId);
+    out.set_display_name(command.displayName);
+    out.set_credential_type(command.credentialType);
+    out.set_client_kind("gateway");
+    for (const auto& role : command.roles) {
+        out.add_roles(role);
+    }
+    return out;
+}
+
+void applyGatewayMetadata(grpc::ClientContext& ctx, const GatewayCommandContext& command) {
+    ctx.AddMetadata("x-psb-client-kind", "gateway");
+    ctx.AddMetadata("x-psb-operator-id", command.operatorId);
+    ctx.AddMetadata("x-psb-operator-display-name", command.displayName);
+    ctx.AddMetadata("x-psb-credential-type", command.credentialType);
+    ctx.AddMetadata("x-psb-expected-lease-id", command.expectedLeaseId);
+    for (const auto& role : command.roles) {
+        ctx.AddMetadata("x-psb-operator-role", role);
+    }
+}
+
 psb::service::v1::ServiceCommandResponse finishCommandRpc(
     const grpc::Status& status,
     const psb::service::v1::ServiceCommandResponse& response) {
@@ -103,6 +126,15 @@ psb::service::v1::ServiceCommandResponse finishCommandRpc(
         return response;
     }
     throw GrpcCommandError(status.error_code(), status.error_message());
+}
+
+psb::service::v1::WriteLeaseResponse finishLeaseRpc(
+    const grpc::Status& status,
+    const psb::service::v1::WriteLeaseResponse& response) {
+    if (status.ok()) {
+        return response;
+    }
+    throw std::runtime_error(status.error_message());
 }
 
 } // namespace
@@ -162,6 +194,17 @@ psb::service::v1::ServiceCommandResponse GrpcClient::disconnectBoard(const std::
     return finishCommandRpc(status, resp);
 }
 
+psb::service::v1::ServiceCommandResponse GrpcClient::disconnectBoard(const std::string& boardId,
+                                                                      const GatewayCommandContext& command) {
+    grpc::ClientContext ctx;
+    applyGatewayMetadata(ctx, command);
+    psb::service::v1::DisconnectBoardRequest req;
+    req.set_board_id(boardId);
+    psb::service::v1::ServiceCommandResponse resp;
+    auto status = m_stub->DisconnectBoard(&ctx, req, &resp);
+    return finishCommandRpc(status, resp);
+}
+
 psb::service::v1::ServiceCommandResponse GrpcClient::connectBoard(const std::string& boardId) {
     grpc::ClientContext ctx;
     psb::service::v1::ConnectBoardRequest req;
@@ -171,8 +214,30 @@ psb::service::v1::ServiceCommandResponse GrpcClient::connectBoard(const std::str
     return finishCommandRpc(status, resp);
 }
 
+psb::service::v1::ServiceCommandResponse GrpcClient::connectBoard(const std::string& boardId,
+                                                                  const GatewayCommandContext& command) {
+    grpc::ClientContext ctx;
+    applyGatewayMetadata(ctx, command);
+    psb::service::v1::ConnectBoardRequest req;
+    req.set_board_id(boardId);
+    psb::service::v1::ServiceCommandResponse resp;
+    auto status = m_stub->ConnectBoard(&ctx, req, &resp);
+    return finishCommandRpc(status, resp);
+}
+
 psb::service::v1::ServiceCommandResponse GrpcClient::reconnectBoard(const std::string& boardId) {
     grpc::ClientContext ctx;
+    psb::service::v1::ReconnectBoardRequest req;
+    req.set_board_id(boardId);
+    psb::service::v1::ServiceCommandResponse resp;
+    auto status = m_stub->ReconnectBoard(&ctx, req, &resp);
+    return finishCommandRpc(status, resp);
+}
+
+psb::service::v1::ServiceCommandResponse GrpcClient::reconnectBoard(const std::string& boardId,
+                                                                    const GatewayCommandContext& command) {
+    grpc::ClientContext ctx;
+    applyGatewayMetadata(ctx, command);
     psb::service::v1::ReconnectBoardRequest req;
     req.set_board_id(boardId);
     psb::service::v1::ServiceCommandResponse resp;
@@ -208,6 +273,22 @@ psb::service::v1::ServiceCommandResponse GrpcClient::sendOutputAction(const std:
                                                                       int channelIndex,
                                                                       psb::OutputAction action) {
     grpc::ClientContext ctx;
+    psb::service::v1::SendOutputActionRequest req;
+    req.set_board_id(boardId);
+    req.set_channel_index(channelIndex);
+    req.set_action(toProto(action));
+    psb::service::v1::ServiceCommandResponse resp;
+    auto status = m_stub->SendOutputAction(&ctx, req, &resp);
+    return finishCommandRpc(status, resp);
+}
+
+psb::service::v1::ServiceCommandResponse GrpcClient::sendOutputAction(
+    const std::string& boardId,
+    int channelIndex,
+    psb::OutputAction action,
+    const GatewayCommandContext& command) {
+    grpc::ClientContext ctx;
+    applyGatewayMetadata(ctx, command);
     psb::service::v1::SendOutputActionRequest req;
     req.set_board_id(boardId);
     req.set_channel_index(channelIndex);
@@ -389,6 +470,85 @@ psb::service::v1::ServiceCommandResponse GrpcClient::saveTopology() {
     psb::service::v1::ServiceCommandResponse resp;
     auto status = m_stub->SaveTopology(&ctx, req, &resp);
     return finishCommandRpc(status, resp);
+}
+
+psb::service::v1::WriteLeaseResponse GrpcClient::getWriteLease() {
+    grpc::ClientContext ctx;
+    psb::service::v1::GetWriteLeaseRequest req;
+    psb::service::v1::WriteLeaseResponse resp;
+    auto status = m_stub->GetWriteLease(&ctx, req, &resp);
+    return finishLeaseRpc(status, resp);
+}
+
+psb::service::v1::WriteLeaseResponse GrpcClient::acquireWriteLease(
+    const GatewayCommandContext& op,
+    const std::string& participantId) {
+    grpc::ClientContext ctx;
+    psb::service::v1::AcquireWriteLeaseRequest req;
+    *req.mutable_operator_() = toProtoOperator(op);
+    req.set_participant_id(participantId);
+    psb::service::v1::WriteLeaseResponse resp;
+    auto status = m_stub->AcquireWriteLease(&ctx, req, &resp);
+    return finishLeaseRpc(status, resp);
+}
+
+psb::service::v1::WriteLeaseResponse GrpcClient::renewWriteLease(
+    const GatewayCommandContext& op,
+    const std::string& participantId) {
+    grpc::ClientContext ctx;
+    psb::service::v1::RenewWriteLeaseRequest req;
+    *req.mutable_operator_() = toProtoOperator(op);
+    req.set_participant_id(participantId);
+    req.set_expected_lease_id(op.expectedLeaseId);
+    psb::service::v1::WriteLeaseResponse resp;
+    auto status = m_stub->RenewWriteLease(&ctx, req, &resp);
+    return finishLeaseRpc(status, resp);
+}
+
+psb::service::v1::WriteLeaseResponse GrpcClient::releaseWriteLease(
+    const GatewayCommandContext& op) {
+    grpc::ClientContext ctx;
+    psb::service::v1::ReleaseWriteLeaseRequest req;
+    *req.mutable_operator_() = toProtoOperator(op);
+    psb::service::v1::WriteLeaseResponse resp;
+    auto status = m_stub->ReleaseWriteLease(&ctx, req, &resp);
+    return finishLeaseRpc(status, resp);
+}
+
+psb::service::v1::WriteLeaseResponse GrpcClient::closeWriteLeaseParticipant(
+    const GatewayCommandContext& op,
+    const std::string& participantId) {
+    grpc::ClientContext ctx;
+    psb::service::v1::CloseWriteLeaseParticipantRequest req;
+    *req.mutable_operator_() = toProtoOperator(op);
+    req.set_participant_id(participantId);
+    psb::service::v1::WriteLeaseResponse resp;
+    auto status = m_stub->CloseWriteLeaseParticipant(&ctx, req, &resp);
+    return finishLeaseRpc(status, resp);
+}
+
+psb::service::v1::WriteLeaseResponse GrpcClient::forceReleaseWriteLease(
+    const GatewayCommandContext& op,
+    const std::string& reason) {
+    grpc::ClientContext ctx;
+    psb::service::v1::ForceReleaseWriteLeaseRequest req;
+    *req.mutable_operator_() = toProtoOperator(op);
+    req.set_reason(reason);
+    psb::service::v1::WriteLeaseResponse resp;
+    auto status = m_stub->ForceReleaseWriteLease(&ctx, req, &resp);
+    return finishLeaseRpc(status, resp);
+}
+
+psb::service::v1::WriteLeaseResponse GrpcClient::forceAcquireWriteLease(
+    const GatewayCommandContext& op,
+    const std::string& reason) {
+    grpc::ClientContext ctx;
+    psb::service::v1::ForceAcquireWriteLeaseRequest req;
+    *req.mutable_operator_() = toProtoOperator(op);
+    req.set_reason(reason);
+    psb::service::v1::WriteLeaseResponse resp;
+    auto status = m_stub->ForceAcquireWriteLease(&ctx, req, &resp);
+    return finishLeaseRpc(status, resp);
 }
 
 std::vector<psb::service::v1::ServiceEvent> GrpcClient::events(uint64_t afterSequence,

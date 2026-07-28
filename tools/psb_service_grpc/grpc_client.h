@@ -16,6 +16,14 @@
 
 namespace psb::svc {
 
+struct GatewayCommandContext {
+    std::string operatorId;
+    std::string displayName;
+    std::string credentialType;
+    std::vector<std::string> roles;
+    std::string expectedLeaseId;
+};
+
 class GrpcCommandError : public std::runtime_error {
 public:
     GrpcCommandError(grpc::StatusCode code, const std::string& message);
@@ -34,8 +42,14 @@ public:
     psb::service::v1::TopologySnapshot topology();
     psb::service::v1::ServiceSnapshot snapshot();
     psb::service::v1::ServiceCommandResponse connectBoard(const std::string& boardId);
+    psb::service::v1::ServiceCommandResponse connectBoard(const std::string& boardId,
+                                                          const GatewayCommandContext& ctx);
     psb::service::v1::ServiceCommandResponse reconnectBoard(const std::string& boardId);
+    psb::service::v1::ServiceCommandResponse reconnectBoard(const std::string& boardId,
+                                                            const GatewayCommandContext& ctx);
     psb::service::v1::ServiceCommandResponse disconnectBoard(const std::string& boardId);
+    psb::service::v1::ServiceCommandResponse disconnectBoard(const std::string& boardId,
+                                                             const GatewayCommandContext& ctx);
     psb::service::v1::ServiceCommandResponse setOperatingMode(const std::string& boardId,
                                                               psb::OpMode mode);
     psb::service::v1::ServiceCommandResponse setConfiguredTargetVoltage(const std::string& boardId,
@@ -44,6 +58,10 @@ public:
     psb::service::v1::ServiceCommandResponse sendOutputAction(const std::string& boardId,
                                                               int channelIndex,
                                                               psb::OutputAction action);
+    psb::service::v1::ServiceCommandResponse sendOutputAction(const std::string& boardId,
+                                                              int channelIndex,
+                                                              psb::OutputAction action,
+                                                              const GatewayCommandContext& ctx);
     psb::service::v1::ServiceCommandResponse sendChannelFaultCommand(
         const std::string& boardId,
         int channelIndex,
@@ -84,6 +102,19 @@ public:
                                                                 const std::string& alias,
                                                                 bool persist);
     psb::service::v1::ServiceCommandResponse saveTopology();
+    psb::service::v1::WriteLeaseResponse getWriteLease();
+    psb::service::v1::WriteLeaseResponse acquireWriteLease(const GatewayCommandContext& op,
+                                                           const std::string& participantId);
+    psb::service::v1::WriteLeaseResponse renewWriteLease(const GatewayCommandContext& op,
+                                                         const std::string& participantId);
+    psb::service::v1::WriteLeaseResponse releaseWriteLease(const GatewayCommandContext& op);
+    psb::service::v1::WriteLeaseResponse closeWriteLeaseParticipant(
+        const GatewayCommandContext& op,
+        const std::string& participantId);
+    psb::service::v1::WriteLeaseResponse forceReleaseWriteLease(const GatewayCommandContext& op,
+                                                                const std::string& reason);
+    psb::service::v1::WriteLeaseResponse forceAcquireWriteLease(const GatewayCommandContext& op,
+                                                                const std::string& reason);
     std::vector<psb::service::v1::ServiceEvent> events(uint64_t afterSequence,
                                                        size_t limit,
                                                        std::chrono::milliseconds timeout);
