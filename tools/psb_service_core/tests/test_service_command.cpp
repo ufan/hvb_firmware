@@ -59,6 +59,16 @@ bool hasEvent(const psb::svc::EventReplay& replay, psb::svc::ServiceEventKind ki
     return false;
 }
 
+int eventCount(const psb::svc::EventReplay& replay, psb::svc::ServiceEventKind kind) {
+    int count = 0;
+    for (const auto& event : replay.events) {
+        if (event.kind == kind) {
+            ++count;
+        }
+    }
+    return count;
+}
+
 } // namespace
 
 TEST_CASE("ServiceRuntime command - disconnect board emits command lifecycle events", "[service_command]") {
@@ -174,6 +184,7 @@ TEST_CASE("ServiceRuntime gateway write requires matching expected lease id", "[
     CHECK(stale.message.find("lease precondition") != std::string::npos);
     REQUIRE(records.size() == 1);
     CHECK(records.back().leaseId == "stale");
+    CHECK_FALSE(hasEvent(runtime->events().replayAfter(0), psb::svc::ServiceEventKind::CommandAccepted));
 
     auto okReq = gatewayRequest();
     okReq.expectedLeaseId = acquired.state.leaseId;
@@ -182,6 +193,45 @@ TEST_CASE("ServiceRuntime gateway write requires matching expected lease id", "[
     CHECK(ok.status != psb::svc::ServiceCommandStatus::Rejected);
     REQUIRE(records.size() == 2);
     CHECK(records.back().leaseId == acquired.state.leaseId);
+    CHECK(hasEvent(runtime->events().replayAfter(0), psb::svc::ServiceEventKind::CommandAccepted));
+}
+
+TEST_CASE("ServiceRuntime gateway write without lease is rejected before command acceptance", "[service_command]") {
+    auto runtime = makeCommandRuntime();
+    auto policy = allowLocalWrites();
+    policy.allowRemoteMutatingOperations = true;
+
+    const auto result = runtime->connectBoard(policy, gatewayRequest(), "bench");
+
+    CHECK(result.status == psb::svc::ServiceCommandStatus::Rejected);
+    CHECK_FALSE(result.accepted);
+    CHECK(result.message == "write lease required");
+    CHECK_FALSE(hasEvent(runtime->events().replayAfter(0), psb::svc::ServiceEventKind::CommandAccepted));
+}
+
+TEST_CASE("ServiceRuntime topology write with stale lease does not change topology", "[service_command]") {
+    auto runtime = makeCommandRuntime();
+    auto policy = allowLocalWrites();
+    policy.allowRemoteMutatingOperations = true;
+    auto acquireReq = gatewayRequest();
+    const auto acquired = runtime->acquireWriteLease(acquireReq, "tab-a");
+    REQUIRE(acquired.allowed);
+
+    auto staleReq = gatewayRequest();
+    staleReq.expectedLeaseId = "stale";
+    auto replacement = psb::TopologyConfig::singleBoard("/dev/other", 115200, 2, "other");
+    const auto before = runtime->snapshot();
+
+    const auto result = runtime->replaceTopology(policy, staleReq, replacement, false);
+
+    CHECK(result.status == psb::svc::ServiceCommandStatus::Rejected);
+    CHECK_FALSE(result.accepted);
+    CHECK(result.message.find("lease precondition") != std::string::npos);
+    const auto after = runtime->snapshot();
+    CHECK(after.topologyRevision == before.topologyRevision);
+    REQUIRE(after.topology.boards.size() == 1);
+    CHECK(after.topology.boards[0].boardId == "bench");
+    CHECK(eventCount(runtime->events().replayAfter(0), psb::svc::ServiceEventKind::CommandAccepted) == 0);
 }
 
 TEST_CASE("ServiceRuntime local write does not require gateway lease", "[service_command]") {

@@ -148,13 +148,18 @@ private:
     BoardRuntime* findBoardLocked(const std::string& boardId) const;
     ServiceCommandResult connectBoardChecked(BoardRuntime& board,
                                              const std::string& boardId,
-                                             std::string acceptedMessage,
                                              std::string completedMessage,
                                              bool serviceStarted);
     ServiceCommandResult findAuthorizedBoard(const ServiceAccessPolicy& policy,
                                              ServiceRequestContext request,
                                              const std::string& boardId,
+                                             std::string acceptedMessage,
                                              BoardRuntime*& target);
+    ServiceCommandResult acceptBoardCommandLocked(const ServiceAccessPolicy& policy,
+                                                  ServiceRequestContext request,
+                                                  const std::string& boardId,
+                                                  std::string acceptedMessage,
+                                                  BoardRuntime*& target);
     ServiceCommandResult recordCommandAudit(std::string command,
                                             const std::string& boardId,
                                             ServiceCommandResult result);
@@ -164,6 +169,7 @@ private:
                                             const ServiceRequestContext& request);
     ServiceCommandResult applyTopologyChange(std::string command,
                                              const std::string& target,
+                                             const ServiceAccessPolicy& policy,
                                              TopologyConfig topology,
                                              bool persist,
                                              const ServiceRequestContext& request,
@@ -173,6 +179,10 @@ private:
                                           ServiceRequestContext request);
     ServiceCommandResult authorizeCommandLocked(const ServiceAccessPolicy& policy,
                                                 ServiceRequestContext request);
+    ServiceCommandResult acceptCommandLocked(const ServiceAccessPolicy& policy,
+                                             ServiceRequestContext request,
+                                             const std::string& target,
+                                             std::string acceptedMessage);
 };
 
 } // namespace psb::svc
