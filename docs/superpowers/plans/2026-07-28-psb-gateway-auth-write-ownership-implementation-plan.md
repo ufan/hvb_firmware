@@ -1087,7 +1087,7 @@ git commit -m "feat(psb-svc): enforce gateway write lease preconditions"
 - Modify: `tools/psb_service_grpc/grpc_server.cpp`
 - Modify: `tools/psb_service_grpc/tests/test_grpc_server.cpp`
 
-- [ ] **Step 1: Extend proto**
+- [x] **Step 1: Extend proto**
 
 Add to `PsbService`:
 
@@ -1169,7 +1169,7 @@ For Slice 2A, do not add `expected_lease_id` into every command proto. Instead, 
 - `x-psb-client-kind`
 - `x-psb-expected-lease-id`
 
-- [ ] **Step 2: Write failing gRPC tests**
+- [x] **Step 2: Write failing gRPC tests**
 
 In `tools/psb_service_grpc/tests/test_grpc_server.cpp`, add tests that:
 
@@ -1187,7 +1187,7 @@ TEST_CASE("gRPC server - write lease acquire and command expected lease metadata
 
 Use the existing test fixture style in the file. Keep the assertions at public gRPC response/status level.
 
-- [ ] **Step 3: Add client context type**
+- [x] **Step 3: Add client context type**
 
 In `grpc_client.h`:
 
@@ -1218,7 +1218,7 @@ ServiceCommandResponse sendOutputAction(const std::string& boardId,
 
 Add lease client methods returning `WriteLeaseResponse`.
 
-- [ ] **Step 4: Implement metadata helper**
+- [x] **Step 4: Implement metadata helper**
 
 In `grpc_client.cpp`:
 
@@ -1237,7 +1237,7 @@ void applyGatewayMetadata(grpc::ClientContext& ctx, const GatewayCommandContext&
 
 Use this helper in gateway overloads only. Existing `psbctl` methods must remain local/no lease.
 
-- [ ] **Step 5: Implement server metadata extraction**
+- [x] **Step 5: Implement server metadata extraction**
 
 In `grpc_server.cpp`:
 
@@ -1266,13 +1266,13 @@ ServiceRequestContext mutatingRequestFromContext(const grpc::ServerContext* cont
 
 Replace `localMutatingRequest(context)` calls with `mutatingRequestFromContext(context)`.
 
-- [ ] **Step 6: Implement lease RPCs**
+- [x] **Step 6: Implement lease RPCs**
 
 Map proto `OperatorContext` to `ServiceRequestContext`, call runtime lease methods, and map `WriteLeaseDecision` to `WriteLeaseResponse`.
 
 Use `grpc::Status::OK` for denied lease operations with `ok=false` unless transport failed. Gateway maps `ok=false` to HTTP status.
 
-- [ ] **Step 7: Run gRPC tests**
+- [x] **Step 7: Run gRPC tests**
 
 Run:
 
@@ -1283,7 +1283,7 @@ cmake --build tools/build/linux-debug --target psb_service_grpc_tests
 
 Expected: all gRPC tests pass.
 
-- [ ] **Step 8: Commit**
+- [x] **Step 8: Commit**
 
 ```bash
 git add tools/psb_service_grpc/proto/psb_service.proto \
