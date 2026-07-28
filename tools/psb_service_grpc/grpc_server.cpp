@@ -83,6 +83,12 @@ psb::ParamAction fromProto(psb::service::v1::ParamAction action) {
     }
 }
 
+bool isLeasePreconditionFailure(const std::string& message) {
+    return message == "lease precondition failed" ||
+           message == "write lease required" ||
+           message == "lease held by another operator";
+}
+
 grpc::Status writeCommandResponse(const ServiceCommandResult& result,
                                   psb::service::v1::ServiceCommandResponse* response) {
     switch (result.status) {
@@ -93,6 +99,9 @@ grpc::Status writeCommandResponse(const ServiceCommandResult& result,
         response->set_message(result.message);
         return grpc::Status::OK;
     case ServiceCommandStatus::Rejected:
+        if (isLeasePreconditionFailure(result.message)) {
+            return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION, result.message);
+        }
         return grpc::Status(grpc::StatusCode::PERMISSION_DENIED, result.message);
     case ServiceCommandStatus::NotFound:
         return grpc::Status(grpc::StatusCode::NOT_FOUND, result.message);
