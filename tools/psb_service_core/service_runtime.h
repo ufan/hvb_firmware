@@ -173,6 +173,7 @@ private:
                                              TopologyConfig topology,
                                              bool persist,
                                              const ServiceRequestContext& request,
+                                             std::optional<uint64_t> baseRevision,
                                              std::optional<ServiceEventKind> eventKind,
                                              std::string eventText);
     ServiceCommandResult authorizeCommand(const ServiceAccessPolicy& policy,

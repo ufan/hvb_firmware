@@ -141,7 +141,7 @@ TEST_CASE("ServiceRuntime topology - replace validates duplicate board nicknames
     const auto result = (*runtime)->replaceTopology(allowLocalWrites(), localRequest(), replacement, false);
 
     CHECK(result.status == psb::svc::ServiceCommandStatus::Failed);
-    CHECK_FALSE(result.accepted);
+    CHECK(result.accepted);
     CHECK_FALSE(result.completed);
     CHECK(result.message == "nickname \"dup\" already in use");
     auto snapshot = (*runtime)->snapshot();

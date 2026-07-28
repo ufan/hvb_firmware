@@ -234,6 +234,33 @@ TEST_CASE("ServiceRuntime topology write with stale lease does not change topolo
     CHECK(eventCount(runtime->events().replayAfter(0), psb::svc::ServiceEventKind::CommandAccepted) == 0);
 }
 
+TEST_CASE("ServiceRuntime topology write checks lease before validating replacement", "[service_command]") {
+    auto runtime = makeCommandRuntime();
+    auto policy = allowLocalWrites();
+    policy.allowRemoteMutatingOperations = true;
+    auto acquireReq = gatewayRequest();
+    const auto acquired = runtime->acquireWriteLease(acquireReq, "tab-a");
+    REQUIRE(acquired.allowed);
+
+    auto staleReq = gatewayRequest();
+    staleReq.expectedLeaseId = "stale";
+    psb::TopologyConfig invalid;
+    psb::BusConfig bus;
+    bus.name = "bus1";
+    bus.port = "/dev/other";
+    bus.boards.push_back({"dup", 1, {}});
+    bus.boards.push_back({"dup", 2, {}});
+    invalid.buses.push_back(bus);
+
+    const auto result = runtime->replaceTopology(policy, staleReq, invalid, false);
+
+    CHECK(result.status == psb::svc::ServiceCommandStatus::Rejected);
+    CHECK_FALSE(result.accepted);
+    CHECK(result.message.find("lease precondition") != std::string::npos);
+    CHECK(result.message.find("nickname") == std::string::npos);
+    CHECK_FALSE(hasEvent(runtime->events().replayAfter(0), psb::svc::ServiceEventKind::CommandAccepted));
+}
+
 TEST_CASE("ServiceRuntime local write does not require gateway lease", "[service_command]") {
     auto runtime = makeCommandRuntime();
     std::vector<psb::svc::ServiceCommandAuditRecord> records;
