@@ -25,9 +25,9 @@ struct SharedBus {
     std::shared_ptr<std::mutex> mutex;
 };
 
-std::vector<std::unique_ptr<BoardRuntime>> makeBoardRuntimes(const TopologySnapshot& topology) {
+std::vector<std::shared_ptr<BoardRuntime>> makeBoardRuntimes(const TopologySnapshot& topology) {
     std::map<std::string, SharedBus> buses;
-    std::vector<std::unique_ptr<BoardRuntime>> boards;
+    std::vector<std::shared_ptr<BoardRuntime>> boards;
 
     for (const auto& board : topology.boards) {
         const auto key = board.port + "@" + std::to_string(board.baudRate);
@@ -36,7 +36,7 @@ std::vector<std::unique_ptr<BoardRuntime>> makeBoardRuntimes(const TopologySnaps
             shared.bus = std::make_shared<psb::PsbSerialBus>();
             shared.mutex = std::make_shared<std::mutex>();
         }
-        boards.push_back(std::make_unique<BoardRuntime>(board, shared.bus, shared.mutex));
+        boards.push_back(std::make_shared<BoardRuntime>(board, shared.bus, shared.mutex));
     }
 
     return boards;
@@ -270,10 +270,10 @@ WriteLeaseState ServiceRuntime::writeLeaseStatus() {
     return m_writeLease.status(std::chrono::system_clock::now());
 }
 
-BoardRuntime* ServiceRuntime::findBoardLocked(const std::string& boardId) const {
+std::shared_ptr<BoardRuntime> ServiceRuntime::findBoardLocked(const std::string& boardId) const {
     for (const auto& board : m_boards) {
         if (board->boardId() == boardId) {
-            return board.get();
+            return board;
         }
     }
     return nullptr;
@@ -340,7 +340,7 @@ ServiceCommandResult ServiceRuntime::findAuthorizedBoard(const ServiceAccessPoli
                                                          ServiceRequestContext request,
                                                          const std::string& boardId,
                                                          std::string acceptedMessage,
-                                                         BoardRuntime*& target) {
+                                                         std::shared_ptr<BoardRuntime>& target) {
     std::lock_guard<std::mutex> lock(m_mutex);
     return acceptBoardCommandLocked(policy, std::move(request), boardId, std::move(acceptedMessage), target);
 }
@@ -349,7 +349,7 @@ ServiceCommandResult ServiceRuntime::acceptBoardCommandLocked(const ServiceAcces
                                                               ServiceRequestContext request,
                                                               const std::string& boardId,
                                                               std::string acceptedMessage,
-                                                              BoardRuntime*& target) {
+                                                              std::shared_ptr<BoardRuntime>& target) {
     const auto auth = authorizeCommandLocked(policy, request);
     if (!auth.accepted) {
         return auth;
@@ -398,7 +398,7 @@ ServiceCommandResult ServiceRuntime::recordCommandAudit(std::string command,
 ServiceCommandResult ServiceRuntime::connectBoard(const ServiceAccessPolicy& policy,
                                                   ServiceRequestContext request,
                                                   const std::string& boardId) {
-    BoardRuntime* target = nullptr;
+    std::shared_ptr<BoardRuntime> target;
     bool serviceStarted = false;
     ServiceCommandResult auth;
     {
@@ -430,7 +430,7 @@ ServiceCommandResult ServiceRuntime::connectBoard(const ServiceAccessPolicy& pol
 ServiceCommandResult ServiceRuntime::reconnectBoard(const ServiceAccessPolicy& policy,
                                                     ServiceRequestContext request,
                                                     const std::string& boardId) {
-    BoardRuntime* target = nullptr;
+    std::shared_ptr<BoardRuntime> target;
     bool serviceStarted = false;
     ServiceCommandResult auth;
     {
@@ -463,7 +463,7 @@ ServiceCommandResult ServiceRuntime::reconnectBoard(const ServiceAccessPolicy& p
 ServiceCommandResult ServiceRuntime::disconnectBoard(const ServiceAccessPolicy& policy,
                                                      ServiceRequestContext request,
                                                      const std::string& boardId) {
-    BoardRuntime* target = nullptr;
+    std::shared_ptr<BoardRuntime> target;
     ServiceCommandResult auth;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
@@ -499,7 +499,7 @@ ServiceCommandResult ServiceRuntime::setOperatingMode(const ServiceAccessPolicy&
                                   request);
     }
 
-    BoardRuntime* target = nullptr;
+    std::shared_ptr<BoardRuntime> target;
     const auto found = findAuthorizedBoard(policy, request, boardId, "set operating mode accepted", target);
     if (!found.accepted || !target) {
         return recordCommandAudit("set-operating-mode", boardId, found, request);
@@ -526,7 +526,7 @@ ServiceCommandResult ServiceRuntime::setConfiguredTargetVoltage(const ServiceAcc
                                                                 const std::string& boardId,
                                                                 int channelIndex,
                                                                 int16_t raw) {
-    BoardRuntime* target = nullptr;
+    std::shared_ptr<BoardRuntime> target;
     const auto found = findAuthorizedBoard(policy, request, boardId, "set channel target accepted", target);
     if (!found.accepted || !target) {
         return recordCommandAudit("set-channel-target", boardId, found, request);
@@ -553,7 +553,7 @@ ServiceCommandResult ServiceRuntime::sendOutputAction(const ServiceAccessPolicy&
                                                       const std::string& boardId,
                                                       int channelIndex,
                                                       psb::OutputAction action) {
-    BoardRuntime* target = nullptr;
+    std::shared_ptr<BoardRuntime> target;
     const auto found = findAuthorizedBoard(policy, request, boardId, "send output action accepted", target);
     if (!found.accepted || !target) {
         return recordCommandAudit("send-output-action", boardId, found, request);
@@ -580,7 +580,7 @@ ServiceCommandResult ServiceRuntime::sendChannelFaultCommand(const ServiceAccess
                                                              const std::string& boardId,
                                                              int channelIndex,
                                                              psb::ChannelFaultCommand command) {
-    BoardRuntime* target = nullptr;
+    std::shared_ptr<BoardRuntime> target;
     const auto found = findAuthorizedBoard(policy,
                                            request,
                                            boardId,
@@ -611,7 +611,7 @@ ServiceCommandResult ServiceRuntime::sendParamAction(const ServiceAccessPolicy& 
                                                      const std::string& boardId,
                                                      std::optional<int> channelIndex,
                                                      psb::ParamAction action) {
-    BoardRuntime* target = nullptr;
+    std::shared_ptr<BoardRuntime> target;
     const auto found = findAuthorizedBoard(policy, request, boardId, "send param action accepted", target);
     if (!found.accepted || !target) {
         return recordCommandAudit("send-param-action", boardId, found, request);
@@ -1108,11 +1108,6 @@ ServiceCommandResult ServiceRuntime::applyTopologyChange(std::string command,
                                                          std::optional<ServiceEventKind> eventKind,
                                                          std::string eventText) {
     const std::string completedMessage = command == "replace-topology" ? "topology replaced" : "topology updated";
-    const auto auth = authorizeCommand(policy, request);
-    if (!auth.accepted) {
-        return recordCommandAudit(command, target, auth, request);
-    }
-
     const auto validationError = validateTopologyForService(topology);
     if (!validationError.empty()) {
         return recordCommandAudit(std::move(command),
@@ -1121,7 +1116,7 @@ ServiceCommandResult ServiceRuntime::applyTopologyChange(std::string command,
                                   request);
     }
 
-    std::vector<std::unique_ptr<BoardRuntime>> previousBoards;
+    std::vector<std::shared_ptr<BoardRuntime>> previousBoards;
     std::vector<BoardRuntime*> replacementBoards;
     bool serviceStarted = false;
     ServiceCommandResult result;
@@ -1129,6 +1124,7 @@ ServiceCommandResult ServiceRuntime::applyTopologyChange(std::string command,
         std::lock_guard<std::mutex> lock(m_mutex);
         result = acceptCommandLocked(policy, request, target, command + " accepted");
         if (result.accepted) {
+            // Keep persist+publish atomic for this slice; move file I/O out only with a durable commit model.
             if (persist && !topology.save(m_config.topologyPath)) {
                 result = {ServiceCommandStatus::Failed, true, false, "topology save failed"};
                 m_events.append(ServiceEventKind::CommandFinished, target, result.message);

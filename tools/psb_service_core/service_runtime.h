@@ -138,14 +138,14 @@ private:
     uint64_t m_topologyRevision = 1;
     TopologyConfig m_topologyConfig;
     TopologySnapshot m_topology;
-    std::vector<std::unique_ptr<BoardRuntime>> m_boards;
+    std::vector<std::shared_ptr<BoardRuntime>> m_boards;
     EventRing m_events;
     WriteLeaseManager m_writeLease;
     ServiceCommandAuditSink m_commandAuditSink;
     mutable std::mutex m_mutex;
     bool m_started = false;
 
-    BoardRuntime* findBoardLocked(const std::string& boardId) const;
+    std::shared_ptr<BoardRuntime> findBoardLocked(const std::string& boardId) const;
     ServiceCommandResult connectBoardChecked(BoardRuntime& board,
                                              const std::string& boardId,
                                              std::string completedMessage,
@@ -154,12 +154,12 @@ private:
                                              ServiceRequestContext request,
                                              const std::string& boardId,
                                              std::string acceptedMessage,
-                                             BoardRuntime*& target);
+                                             std::shared_ptr<BoardRuntime>& target);
     ServiceCommandResult acceptBoardCommandLocked(const ServiceAccessPolicy& policy,
                                                   ServiceRequestContext request,
                                                   const std::string& boardId,
                                                   std::string acceptedMessage,
-                                                  BoardRuntime*& target);
+                                                  std::shared_ptr<BoardRuntime>& target);
     ServiceCommandResult recordCommandAudit(std::string command,
                                             const std::string& boardId,
                                             ServiceCommandResult result);
