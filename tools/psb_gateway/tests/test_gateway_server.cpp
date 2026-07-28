@@ -59,7 +59,7 @@ TEST_CASE("GatewayServer - maps lease contention responses to conflict", "[gatew
     CHECK(psb::gateway::leaseResponseStatus(contended) == 409);
 }
 
-TEST_CASE("GatewayServer - rejects shared credentials for write lease when configured",
+TEST_CASE("GatewayServer - rejects shared credentials for write lease acquire or renew when configured",
           "[gateway_server]") {
     psb::gateway::OperatorIdentity shared;
     shared.credentialType = psb::gateway::CredentialType::Shared;
@@ -69,7 +69,7 @@ TEST_CASE("GatewayServer - rejects shared credentials for write lease when confi
     individual.credentialType = psb::gateway::CredentialType::Individual;
     individual.roles = {psb::gateway::OperatorRole::Operator};
 
-    CHECK(psb::gateway::classifyLeaseAcquireAccess(shared, false).status == 403);
-    CHECK(psb::gateway::classifyLeaseAcquireAccess(shared, true).status == 0);
-    CHECK(psb::gateway::classifyLeaseAcquireAccess(individual, false).status == 0);
+    CHECK(psb::gateway::classifyLeaseAcquireOrRenewAccess(shared, false).status == 403);
+    CHECK(psb::gateway::classifyLeaseAcquireOrRenewAccess(shared, true).status == 0);
+    CHECK(psb::gateway::classifyLeaseAcquireOrRenewAccess(individual, false).status == 0);
 }

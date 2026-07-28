@@ -65,7 +65,7 @@ TEST_CASE("Gateway JSON - snapshot projection includes board channels", "[gatewa
     CHECK(json.find("\"statusFlags\":3") != std::string::npos);
 }
 
-TEST_CASE("Gateway JSON - operator projection includes identity and roles", "[gateway_json]") {
+TEST_CASE("Gateway JSON - operator identity projection includes identity and roles", "[gateway_json]") {
     psb::gateway::OperatorIdentity identity;
     identity.id = "alice";
     identity.displayName = "Alice Operator";
@@ -74,11 +74,27 @@ TEST_CASE("Gateway JSON - operator projection includes identity and roles", "[ga
 
     const auto json = psb::gateway::operatorToJson(identity);
 
-    CHECK(json.find("\"ok\":true") != std::string::npos);
+    CHECK(json.find("\"ok\":true") == std::string::npos);
     CHECK(json.find("\"id\":\"alice\"") != std::string::npos);
     CHECK(json.find("\"displayName\":\"Alice Operator\"") != std::string::npos);
     CHECK(json.find("\"credentialType\":\"individual\"") != std::string::npos);
     CHECK(json.find("\"roles\":[\"viewer\",\"operator\"]") != std::string::npos);
+}
+
+TEST_CASE("Gateway JSON - me projection wraps operator identity", "[gateway_json]") {
+    psb::gateway::OperatorIdentity identity;
+    identity.id = "alice";
+    identity.displayName = "Alice Operator";
+    identity.credentialType = psb::gateway::CredentialType::Individual;
+    identity.roles = {psb::gateway::OperatorRole::Viewer};
+
+    const auto json = psb::gateway::meToJson(identity);
+
+    CHECK(json.find("\"ok\":true") != std::string::npos);
+    CHECK(json.find("\"operator\":{") != std::string::npos);
+    CHECK(json.find("\"operator\":{\"id\":\"alice\"") != std::string::npos);
+    CHECK(json.find("\"displayName\":\"Alice Operator\"") != std::string::npos);
+    CHECK(json.find("\"roles\":[\"viewer\"]") != std::string::npos);
 }
 
 TEST_CASE("Gateway JSON - write lease projection includes ownership and timing fields", "[gateway_json]") {

@@ -150,9 +150,9 @@ StaticResponse classifyWriteGate(bool allowWrites) {
     return {0, {}};
 }
 
-StaticResponse classifyLeaseAcquireAccess(const OperatorIdentity& identity, bool allowSharedWriteLease) {
+StaticResponse classifyLeaseAcquireOrRenewAccess(const OperatorIdentity& identity, bool allowSharedWriteLease) {
     if (identity.credentialType == CredentialType::Shared && !allowSharedWriteLease) {
-        return {403, errorToJson(false, "shared credentials cannot acquire write leases")};
+        return {403, errorToJson(false, "shared credentials cannot acquire or renew write leases")};
     }
     return {0, {}};
 }
@@ -312,7 +312,7 @@ void GatewayServer::installRoutes() {
             setJson(res, 401, errorToJson(false, "unauthorized"));
             return;
         }
-        setJson(res, 200, operatorToJson(auth.identity));
+        setJson(res, 200, meToJson(auth.identity));
     });
     m_server->Get("/api/write-lease", readOnly([](const httplib::Request&, psb::svc::GrpcClient& client) {
         return writeLeaseToJson(client.getWriteLease());
@@ -361,7 +361,7 @@ void GatewayServer::installRoutes() {
         if (!auth.has_value()) {
             return;
         }
-        const auto shared = classifyLeaseAcquireAccess(auth->identity, m_config.allowSharedWriteLease);
+        const auto shared = classifyLeaseAcquireOrRenewAccess(auth->identity, m_config.allowSharedWriteLease);
         if (shared.status != 0) {
             setJson(res, shared.status, shared.body);
             return;
@@ -381,6 +381,11 @@ void GatewayServer::installRoutes() {
         res.set_header("Access-Control-Allow-Origin", "*");
         const auto auth = writerAuth(req, res);
         if (!auth.has_value()) {
+            return;
+        }
+        const auto shared = classifyLeaseAcquireOrRenewAccess(auth->identity, m_config.allowSharedWriteLease);
+        if (shared.status != 0) {
+            setJson(res, shared.status, shared.body);
             return;
         }
         const auto expectedLeaseId = expectedLeaseIdFromBody(req.body);
@@ -437,7 +442,8 @@ void GatewayServer::installRoutes() {
             auto expectedLeaseId = expectedLeaseIdFromBody(req.body);
             auto ctx = commandContextFromOperator(auth->identity, expectedLeaseId);
             if (expectedLeaseId.empty()) {
-                const auto shared = classifyLeaseAcquireAccess(auth->identity, m_config.allowSharedWriteLease);
+                const auto shared =
+                    classifyLeaseAcquireOrRenewAccess(auth->identity, m_config.allowSharedWriteLease);
                 if (shared.status != 0) {
                     setJson(res, shared.status, shared.body);
                     return;
@@ -496,7 +502,8 @@ void GatewayServer::installRoutes() {
             auto expectedLeaseId = expectedLeaseIdFromBody(req.body);
             auto ctx = commandContextFromOperator(auth->identity, expectedLeaseId);
             if (expectedLeaseId.empty()) {
-                const auto shared = classifyLeaseAcquireAccess(auth->identity, m_config.allowSharedWriteLease);
+                const auto shared =
+                    classifyLeaseAcquireOrRenewAccess(auth->identity, m_config.allowSharedWriteLease);
                 if (shared.status != 0) {
                     setJson(res, shared.status, shared.body);
                     return;

@@ -187,8 +187,7 @@ std::string errorToJson(bool ok, const std::string& error) {
 
 std::string operatorToJson(const OperatorIdentity& identity) {
     std::ostringstream out;
-    out << "{\"ok\":true";
-    out << ",\"id\":" << quote(identity.id);
+    out << "{\"id\":" << quote(identity.id);
     out << ",\"displayName\":" << quote(identity.displayName);
     out << ",\"credentialType\":" << quote(toString(identity.credentialType));
     out << ",\"roles\":[";
@@ -199,6 +198,14 @@ std::string operatorToJson(const OperatorIdentity& identity) {
         out << quote(toString(identity.roles[i]));
     }
     out << "]}";
+    return out.str();
+}
+
+std::string meToJson(const OperatorIdentity& identity) {
+    std::ostringstream out;
+    out << "{\"ok\":true";
+    out << ",\"operator\":" << operatorToJson(identity);
+    out << "}";
     return out.str();
 }
 

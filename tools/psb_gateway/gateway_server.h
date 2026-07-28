@@ -40,7 +40,7 @@ struct GatewayWriteRoute {
 
 StaticResponse classifyUnsupportedPath(const std::string& method, const std::string& path);
 StaticResponse classifyWriteGate(bool allowWrites);
-StaticResponse classifyLeaseAcquireAccess(const OperatorIdentity& identity, bool allowSharedWriteLease);
+StaticResponse classifyLeaseAcquireOrRenewAccess(const OperatorIdentity& identity, bool allowSharedWriteLease);
 StaticResponse commandRpcErrorToResponse(grpc::StatusCode code, const std::string& message);
 int leaseResponseStatus(const psb::service::v1::WriteLeaseResponse& lease);
 OperatorAuthResult authenticateRequest(const httplib::Request& req, const GatewayConfig& cfg);
