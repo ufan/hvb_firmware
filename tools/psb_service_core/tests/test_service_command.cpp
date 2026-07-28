@@ -6,8 +6,10 @@
 #include <fstream>
 #include <future>
 #include <iterator>
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <thread>
+#include <unistd.h>
 #include <vector>
 
 namespace {
@@ -112,6 +114,42 @@ void waitForEvent(const psb::svc::ServiceRuntime& runtime, psb::svc::ServiceEven
     }
     FAIL("timed out waiting for event");
 }
+
+class FifoDrainOnFailure {
+public:
+    FifoDrainOnFailure(std::future<psb::svc::ServiceCommandResult>& future, std::string path)
+        : m_future(future),
+          m_path(std::move(path)) {}
+
+    ~FifoDrainOnFailure() {
+        if (!m_future.valid() || m_future.wait_for(std::chrono::milliseconds(0)) == std::future_status::ready) {
+            return;
+        }
+
+        const int fd = ::open(m_path.c_str(), O_RDONLY | O_NONBLOCK);
+        if (fd < 0) {
+            m_future.wait();
+            return;
+        }
+
+        char buffer[256];
+        while (m_future.wait_for(std::chrono::milliseconds(0)) != std::future_status::ready) {
+            while (::read(fd, buffer, sizeof(buffer)) > 0) {
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        while (::read(fd, buffer, sizeof(buffer)) > 0) {
+        }
+        ::close(fd);
+    }
+
+    FifoDrainOnFailure(const FifoDrainOnFailure&) = delete;
+    FifoDrainOnFailure& operator=(const FifoDrainOnFailure&) = delete;
+
+private:
+    std::future<psb::svc::ServiceCommandResult>& m_future;
+    std::string m_path;
+};
 
 } // namespace
 
@@ -404,6 +442,7 @@ TEST_CASE("ServiceRuntime local write audit uses override metadata captured at a
     auto save = std::async(std::launch::async, [&] {
         return runtime->saveTopology(policy, localRequest());
     });
+    FifoDrainOnFailure drainOnFailure(save, fifoPath);
     waitForEvent(*runtime, psb::svc::ServiceEventKind::CommandAccepted);
 
     const auto released = runtime->releaseWriteLease(gatewayRequest());
