@@ -1642,7 +1642,7 @@ git commit -m "feat(psb-gateway): add browser lease workflow"
 - Modify: `tools/psb_gateway/tests/test_gateway_server.cpp`
 - Modify: `tools/psb_service_grpc/tests/test_grpc_server.cpp`
 
-- [ ] **Step 1: Add tests**
+- [x] **Step 1: Add tests**
 
 Gateway tests:
 
@@ -1664,7 +1664,7 @@ TEST_CASE("gRPC write lease - admin force acquire changes owner without particip
 }
 ```
 
-- [ ] **Step 2: Implement gateway force routes**
+- [x] **Step 2: Implement gateway force routes**
 
 Add:
 
@@ -1679,7 +1679,7 @@ Extract optional reason:
 const auto reason = optionalStringFromBody(req.body, "reason");
 ```
 
-- [ ] **Step 3: Add admin UI controls**
+- [x] **Step 3: Add admin UI controls**
 
 Render force buttons only when `/api/me` roles include `admin`.
 
@@ -1689,7 +1689,7 @@ Force-acquire body:
 JSON.stringify({ reason: "" })
 ```
 
-- [ ] **Step 4: Run tests**
+- [x] **Step 4: Run tests**
 
 ```bash
 cmake --build tools/build/linux-debug --target psb_gateway_tests psb_service_grpc_tests
@@ -1697,7 +1697,7 @@ cmake --build tools/build/linux-debug --target psb_gateway_tests psb_service_grp
 ./tools/build/linux-debug/psb_service_grpc/tests/psb_service_grpc_tests
 ```
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add tools/psb_gateway/gateway_server.cpp \
