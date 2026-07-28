@@ -5,22 +5,418 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>PSB Gateway</title>
   <style>
-    body { margin: 0; font-family: system-ui, sans-serif; background: #f4f6f8; color: #16202a; }
-    header { padding: 14px 20px; background: #26313f; color: white; border-bottom: 3px solid #2aa876; }
-    main { max-width: 1120px; margin: 0 auto; padding: 18px 20px; }
-    pre { white-space: pre-wrap; background: white; border: 1px solid #d4dae3; padding: 12px; }
+    :root {
+      --ink: #18212b;
+      --muted: #647080;
+      --line: #cbd3dd;
+      --panel: #ffffff;
+      --page: #eef2f5;
+      --app: #223142;
+      --app-accent: #32a174;
+      --warn: #9a5b00;
+      --bad: #a73838;
+      --good: #267455;
+      --btn: #30445b;
+      --btn-hover: #25374d;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: var(--page);
+      color: var(--ink);
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 12px 20px;
+      background: var(--app);
+      color: white;
+      border-bottom: 3px solid var(--app-accent);
+    }
+    header strong { font-size: 16px; letter-spacing: 0; }
+    main {
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 16px 20px 24px;
+    }
+    .toolbar {
+      display: grid;
+      grid-template-columns: minmax(220px, 360px) auto auto;
+      align-items: end;
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+    label {
+      display: grid;
+      gap: 4px;
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 650;
+    }
+    input {
+      min-height: 34px;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      padding: 6px 9px;
+      font: inherit;
+      color: var(--ink);
+      background: white;
+    }
+    button {
+      min-height: 32px;
+      border: 1px solid transparent;
+      border-radius: 6px;
+      padding: 6px 10px;
+      font: inherit;
+      font-weight: 650;
+      color: white;
+      background: var(--btn);
+      cursor: pointer;
+    }
+    button:hover:not(:disabled) { background: var(--btn-hover); }
+    button:disabled {
+      color: #8c98a6;
+      background: #e1e6eb;
+      border-color: #d1d9e2;
+      cursor: not-allowed;
+    }
+    .toggle {
+      min-height: 34px;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      color: var(--ink);
+      font-weight: 650;
+    }
+    .toggle input { min-height: auto; }
+    .status {
+      min-height: 34px;
+      display: flex;
+      align-items: center;
+      padding: 7px 10px;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      background: var(--panel);
+      color: var(--muted);
+      font-size: 13px;
+    }
+    .status.good { color: var(--good); border-color: #9ccdb9; }
+    .status.warn { color: var(--warn); border-color: #d8b46f; }
+    .status.bad { color: var(--bad); border-color: #d79898; }
+    .summary {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+    .metric, .board {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+    }
+    .metric { padding: 10px 12px; }
+    .metric span {
+      display: block;
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 650;
+    }
+    .metric strong {
+      display: block;
+      margin-top: 3px;
+      font-size: 20px;
+      letter-spacing: 0;
+    }
+    .boards {
+      display: grid;
+      gap: 10px;
+    }
+    .board header {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 12px;
+      background: #f9fbfc;
+      color: var(--ink);
+      border: 0;
+      border-bottom: 1px solid var(--line);
+    }
+    .board-title {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      min-width: 0;
+    }
+    .board-title strong {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .pill {
+      min-width: 58px;
+      padding: 3px 7px;
+      border-radius: 999px;
+      text-align: center;
+      font-size: 12px;
+      font-weight: 750;
+      color: white;
+      background: #7a8795;
+    }
+    .pill.online { background: var(--good); }
+    .pill.offline { background: var(--bad); }
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 7px;
+      justify-content: flex-end;
+    }
+    .channels {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 8px;
+      padding: 10px 12px 12px;
+    }
+    .channel {
+      display: grid;
+      gap: 7px;
+      padding: 9px;
+      border: 1px solid #dce2e9;
+      border-radius: 7px;
+      background: #fbfcfd;
+    }
+    .channel-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 650;
+    }
+    .channel-values {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .channel-values strong {
+      display: block;
+      margin-top: 2px;
+      color: var(--ink);
+      font-size: 14px;
+    }
+    .channel-actions {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 6px;
+    }
+    .channel-actions button { padding-inline: 6px; }
+    @media (max-width: 760px) {
+      header { align-items: flex-start; flex-direction: column; }
+      .toolbar, .summary { grid-template-columns: 1fr; }
+      .board header { grid-template-columns: 1fr; }
+      .actions { justify-content: flex-start; }
+    }
   </style>
 </head>
 <body>
-  <header><strong>PSB Gateway</strong></header>
+  <header>
+    <strong>PSB Gateway</strong>
+    <span id="header-status">Starting</span>
+  </header>
   <main>
-    <pre id="out">Loading...</pre>
+    <section class="toolbar">
+      <label>API key
+        <input id="api-key" type="password" autocomplete="off">
+      </label>
+      <label class="toggle">
+        <input id="write-mode" type="checkbox">
+        Write mode
+      </label>
+      <div id="message" class="status">Loading</div>
+    </section>
+
+    <section class="summary">
+      <div class="metric"><span>Instance</span><strong id="instance">--</strong></div>
+      <div class="metric"><span>Boards</span><strong id="boards-count">--</strong></div>
+      <div class="metric"><span>Online</span><strong id="online-count">--</strong></div>
+      <div class="metric"><span>Revision</span><strong id="topology-revision">--</strong></div>
+    </section>
+
+    <section id="boards" class="boards"></section>
   </main>
+
   <script>
-    async function refresh() {
-      const res = await fetch('/api/snapshot', { headers: { 'x-psb-api-key': localStorage.psbApiKey || '' } });
-      document.getElementById('out').textContent = JSON.stringify(await res.json(), null, 2);
+    const state = {
+      snapshot: null,
+      health: null,
+      busy: new Set(),
+    };
+
+    const apiKey = document.getElementById('api-key');
+    const writeMode = document.getElementById('write-mode');
+    const message = document.getElementById('message');
+    const boards = document.getElementById('boards');
+
+    apiKey.value = localStorage.psbApiKey || '';
+    apiKey.addEventListener('input', () => {
+      localStorage.psbApiKey = apiKey.value;
+      refresh();
+    });
+    writeMode.addEventListener('change', render);
+
+    function headers() {
+      return { 'x-psb-api-key': apiKey.value || '' };
     }
+
+    function setMessage(text, level = '') {
+      message.textContent = text;
+      message.className = `status ${level}`;
+    }
+
+    function stateName(code) {
+      if (code === 3) return 'online';
+      if (code === 2) return 'connecting';
+      if (code === 1) return 'offline';
+      return 'unknown';
+    }
+
+    function text(value, fallback = '--') {
+      return value === undefined || value === null || value === '' ? fallback : String(value);
+    }
+
+    async function api(path, options = {}) {
+      const res = await fetch(path, { ...options, headers: { ...headers(), ...(options.headers || {}) } });
+      const body = await res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` }));
+      if (!res.ok) {
+        throw new Error(body.error || body.message || `HTTP ${res.status}`);
+      }
+      return body;
+    }
+
+    async function command(key, path) {
+      if (!writeMode.checked || state.busy.has(key)) return;
+      state.busy.add(key);
+      render();
+      try {
+        const body = await api(path, { method: 'POST' });
+        setMessage(body.message || 'Command completed', 'good');
+        await refresh(false);
+      } catch (error) {
+        setMessage(error.message, 'bad');
+      } finally {
+        state.busy.delete(key);
+        render();
+      }
+    }
+
+    async function refresh(showOk = true) {
+      try {
+        const [health, snapshot] = await Promise.all([
+          api('/api/health'),
+          api('/api/snapshot'),
+        ]);
+        state.health = health;
+        state.snapshot = snapshot;
+        document.getElementById('header-status').textContent = health.status || 'ok';
+        if (showOk) setMessage('Live', 'good');
+        render();
+      } catch (error) {
+        document.getElementById('header-status').textContent = 'Unavailable';
+        setMessage(error.message, 'bad');
+      }
+    }
+
+    function boardActions(board) {
+      const boardId = encodeURIComponent(board.boardId);
+      const actions = [
+        ['Connect', 'connect'],
+        ['Reconnect', 'reconnect'],
+        ['Disconnect', 'disconnect'],
+      ];
+      return actions.map(([label, action]) => {
+        const key = `${board.boardId}:${action}`;
+        return `<button ${disabled(key)} data-command="${key}" data-path="/api/boards/${boardId}/${action}">${label}</button>`;
+      }).join('');
+    }
+
+    function channelActions(board, channel) {
+      const boardId = encodeURIComponent(board.boardId);
+      const base = `/api/boards/${boardId}/channels/${channel.channelIndex}/output`;
+      return ['enable', 'disable', 'kill', 'zero'].map((action) => {
+        const key = `${board.boardId}:${channel.channelIndex}:${action}`;
+        return `<button ${disabled(key)} data-command="${key}" data-path="${base}/${action}">${action}</button>`;
+      }).join('');
+    }
+
+    function disabled(key) {
+      return !writeMode.checked || state.busy.has(key) ? 'disabled' : '';
+    }
+
+    function render() {
+      const snapshot = state.snapshot;
+      document.getElementById('instance').textContent = text(snapshot && snapshot.instanceId);
+      document.getElementById('boards-count').textContent = text(snapshot && snapshot.boardCount);
+      document.getElementById('online-count').textContent = text(state.health && state.health.onlineBoardCount);
+      document.getElementById('topology-revision').textContent = text(snapshot && snapshot.topologyRevision);
+
+      if (!snapshot || !Array.isArray(snapshot.boards)) {
+        boards.innerHTML = '';
+        return;
+      }
+
+      boards.innerHTML = snapshot.boards.map((board) => {
+        const name = stateName(board.state);
+        const channels = Array.isArray(board.channels) ? board.channels : [];
+        return `<article class="board">
+          <header>
+            <div class="board-title">
+              <span class="pill ${name === 'online' ? 'online' : name === 'offline' ? 'offline' : ''}">${name}</span>
+              <strong>${escapeHtml(board.boardId)}</strong>
+              <span>${text(board.supportedChannels)} Ch</span>
+            </div>
+            <div class="actions">${boardActions(board)}</div>
+          </header>
+          <div class="channels">${channels.map((channel) => channelCard(board, channel)).join('')}</div>
+        </article>`;
+      }).join('');
+
+      boards.querySelectorAll('button[data-command]').forEach((button) => {
+        button.addEventListener('click', () => command(button.dataset.command, button.dataset.path));
+      });
+    }
+
+    function channelCard(board, channel) {
+      return `<div class="channel">
+        <div class="channel-top">
+          <strong>CH${channel.channelIndex}</strong>
+          <span>${channel.online ? 'online' : 'offline'}</span>
+        </div>
+        <div class="channel-values">
+          <span>V<strong>${text(channel.measuredVoltageRaw)}</strong></span>
+          <span>I<strong>${text(channel.measuredCurrentRaw)}</strong></span>
+          <span>Target<strong>${text(channel.targetVoltageRaw)}</strong></span>
+        </div>
+        <div class="channel-actions">${channelActions(board, channel)}</div>
+      </div>`;
+    }
+
+    function escapeHtml(value) {
+      return String(value).replace(/[&<>"']/g, (ch) => ({
+        '&': '&amp;',
+        '<': '&lt;',
+        '>': '&gt;',
+        '"': '&quot;',
+        "'": '&#39;',
+      }[ch]));
+    }
+
     refresh();
     setInterval(refresh, 2000);
   </script>

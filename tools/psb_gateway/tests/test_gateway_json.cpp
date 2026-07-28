@@ -35,3 +35,32 @@ TEST_CASE("Gateway JSON - command projection reports status and message", "[gate
     CHECK(json.find("\"completed\":true") != std::string::npos);
     CHECK(json.find("\"message\":\"connected\"") != std::string::npos);
 }
+
+TEST_CASE("Gateway JSON - snapshot projection includes board channels", "[gateway_json]") {
+    psb::service::v1::ServiceSnapshot snapshot;
+    snapshot.set_instance_id("bench");
+    snapshot.set_topology_revision(4);
+    auto* board = snapshot.add_boards();
+    board->set_board_id("hv-up");
+    board->set_state(psb::service::v1::BOARD_CONNECTION_STATE_ONLINE);
+    board->set_supported_channels(2);
+    auto* channel = board->add_channels();
+    channel->set_channel_index(1);
+    channel->set_name("mesh");
+    channel->set_online(true);
+    channel->set_measured_voltage_raw(1008);
+    channel->set_measured_current_raw(-2);
+    channel->set_target_voltage_raw(1000);
+    channel->set_status_flags(3);
+
+    const auto json = psb::gateway::snapshotToJson(snapshot);
+
+    CHECK(json.find("\"channels\":[") != std::string::npos);
+    CHECK(json.find("\"channelIndex\":1") != std::string::npos);
+    CHECK(json.find("\"name\":\"mesh\"") != std::string::npos);
+    CHECK(json.find("\"online\":true") != std::string::npos);
+    CHECK(json.find("\"measuredVoltageRaw\":1008") != std::string::npos);
+    CHECK(json.find("\"measuredCurrentRaw\":-2") != std::string::npos);
+    CHECK(json.find("\"targetVoltageRaw\":1000") != std::string::npos);
+    CHECK(json.find("\"statusFlags\":3") != std::string::npos);
+}

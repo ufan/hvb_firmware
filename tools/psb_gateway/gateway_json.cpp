@@ -115,6 +115,22 @@ std::string snapshotToJson(const psb::service::v1::ServiceSnapshot& snapshot) {
         out << ",\"supportedChannels\":" << board.supported_channels();
         out << ",\"activeChannelMask\":" << board.active_channel_mask();
         out << ",\"channelCount\":" << board.channels_size();
+        out << ",\"channels\":[";
+        for (int j = 0; j < board.channels_size(); ++j) {
+            const auto& channel = board.channels(j);
+            if (j > 0) {
+                out << ",";
+            }
+            out << "{\"channelIndex\":" << channel.channel_index();
+            out << ",\"name\":" << quote(channel.name());
+            out << ",\"online\":" << boolText(channel.online());
+            out << ",\"measuredVoltageRaw\":" << channel.measured_voltage_raw();
+            out << ",\"measuredCurrentRaw\":" << channel.measured_current_raw();
+            out << ",\"targetVoltageRaw\":" << channel.target_voltage_raw();
+            out << ",\"statusFlags\":" << channel.status_flags();
+            out << "}";
+        }
+        out << "]";
         out << "}";
     }
     out << "]}";
