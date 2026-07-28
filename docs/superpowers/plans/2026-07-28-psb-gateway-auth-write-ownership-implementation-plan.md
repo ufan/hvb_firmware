@@ -1877,7 +1877,7 @@ Expected:
 - `psb_gateway_tests`: pass
 - `psbctl_tests`: pass
 
-- [ ] **Step 2: Firefly hardware smoke**
+- [x] **Step 2: Firefly hardware smoke**
 
 Use the attached Firefly board only after confirming the user wants live hardware mutation.
 
@@ -1897,6 +1897,19 @@ On Firefly:
 - call `connect` and `reconnect` for `hv-up`
 - verify health reports configured boards and online count
 - do not issue channel output actions without explicit approval
+
+Result on 2026-07-28:
+
+- Current HEAD `52e4c24` was rebuilt on `firefly@jw-firefly-sbc` in `/tmp/psb-gateway-repo-688aff8/tools`.
+- Isolated smoke instances used `/tmp/psb-hw-test/psb-svc.toml` and `/tmp/psb-hw-test/psb-gateway.toml`.
+- `psb-svc` loaded `/home/firefly/.psb_demo_app/topology.toml` on `/dev/ttyS4`.
+- Initial health was OK with 4 configured boards and 3 online boards: `hv-up`, `hv-mid`, and `hv-dn` online; `lv` offline.
+- Gateway `/api/me` accepted the individual operator credential.
+- Operator acquired `lease-1`; gateway `connect` and `reconnect` for `hv-up` both completed.
+- Local `psbctl reconnect hv-up` while operator held `lease-2` emitted a `local_override` event.
+- Admin `force-release` emitted an `admin_lease_override` event and left the lease unheld.
+- No channel output actions were issued.
+- Isolated smoke processes were stopped after the test and `/dev/ttyS4` was left free.
 
 - [x] **Step 3: Documentation consistency check**
 
