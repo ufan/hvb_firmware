@@ -382,7 +382,7 @@
     }
 
     function isLocalOverrideForCurrentLease(event) {
-      if (!browserParticipatesInLease()) return false;
+      if (!ownsLease()) return false;
       const currentLeaseId = state.lease && state.lease.leaseId;
       return Boolean(
         currentLeaseId &&
@@ -396,8 +396,7 @@
       if (!currentOperator || !currentOperator.id || !eventText(event).includes('admin_lease_override')) {
         return false;
       }
-      const ownerTokens = ['previous_owner', 'current_owner', 'owner', 'operator'];
-      return ownerTokens.some((token) => eventToken(event, token) === currentOperator.id);
+      return eventToken(event, 'previous_owner') === currentOperator.id;
     }
 
     function notify(notificationText) {

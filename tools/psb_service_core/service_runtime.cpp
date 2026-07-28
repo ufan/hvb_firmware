@@ -133,6 +133,15 @@ bool shouldCaptureLocalOverride(const ServiceRequestContext& request, const Writ
            lease.held;
 }
 
+std::string adminOverrideText(const WriteLeaseState& previousLease,
+                              const ServiceRequestContext& request,
+                              const std::string& action) {
+    return "admin_lease_override lease=" + previousLease.leaseId +
+           " previous_owner=" + previousLease.ownerId +
+           " admin=" + request.operatorId +
+           " action=" + action;
+}
+
 ServiceCommandResult withOverrideMetadata(ServiceCommandResult result,
                                           const ServiceCommandResult& acceptedResult) {
     result.overrideMetadata = acceptedResult.overrideMetadata;
@@ -263,7 +272,14 @@ WriteLeaseDecision ServiceRuntime::forceReleaseWriteLease(const ServiceRequestCo
     if (!hasRole(request, "admin")) {
         return {false, "admin role required", m_writeLease.status(now)};
     }
-    return m_writeLease.forceRelease(leaseIdentityFrom(request), now, reason);
+    const auto previousLease = m_writeLease.status(now);
+    auto decision = m_writeLease.forceRelease(leaseIdentityFrom(request), now, reason);
+    if (decision.allowed && previousLease.held) {
+        m_events.append(ServiceEventKind::MessageRecord,
+                        "write-lease",
+                        adminOverrideText(previousLease, request, "force-release"));
+    }
+    return decision;
 }
 
 WriteLeaseDecision ServiceRuntime::forceAcquireWriteLease(const ServiceRequestContext& request,
@@ -273,10 +289,17 @@ WriteLeaseDecision ServiceRuntime::forceAcquireWriteLease(const ServiceRequestCo
     if (!hasRole(request, "admin")) {
         return {false, "admin role required", m_writeLease.status(now)};
     }
-    return m_writeLease.forceAcquire(leaseIdentityFrom(request),
-                                     now,
-                                     kDefaultWriteLeaseTtl,
-                                     reason);
+    const auto previousLease = m_writeLease.status(now);
+    auto decision = m_writeLease.forceAcquire(leaseIdentityFrom(request),
+                                              now,
+                                              kDefaultWriteLeaseTtl,
+                                              reason);
+    if (decision.allowed && previousLease.held) {
+        m_events.append(ServiceEventKind::MessageRecord,
+                        "write-lease",
+                        adminOverrideText(previousLease, request, "force-acquire"));
+    }
+    return decision;
 }
 
 WriteLeaseState ServiceRuntime::writeLeaseStatus() {

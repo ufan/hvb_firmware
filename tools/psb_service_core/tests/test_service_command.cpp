@@ -67,6 +67,15 @@ psb::svc::ServiceRequestContext gatewayRequest() {
     return request;
 }
 
+psb::svc::ServiceRequestContext adminGatewayRequest() {
+    auto request = gatewayRequest();
+    request.clientIdentity = "gateway:admin role=admin";
+    request.operatorId = "admin";
+    request.operatorDisplayName = "Admin";
+    request.roles = {"operator", "admin"};
+    return request;
+}
+
 bool hasEvent(const psb::svc::EventReplay& replay, psb::svc::ServiceEventKind kind) {
     for (const auto& event : replay.events) {
         if (event.kind == kind) {
@@ -473,6 +482,47 @@ TEST_CASE("ServiceRuntime local write audit uses override metadata captured at a
                                   "lease=" + acquired.state.leaseId,
                                   "owner=alice",
                                   "command=save-topology"}));
+}
+
+TEST_CASE("ServiceRuntime admin force acquire emits override event for previous lease holder", "[service_command]") {
+    auto runtime = makeCommandRuntime();
+
+    const auto acquired = runtime->acquireWriteLease(gatewayRequest(), "tab-a");
+    REQUIRE(acquired.allowed);
+    REQUIRE(acquired.state.held);
+    REQUIRE(acquired.state.ownerId == "alice");
+
+    const auto forced = runtime->forceAcquireWriteLease(adminGatewayRequest(), "maintenance");
+
+    REQUIRE(forced.allowed);
+    CHECK(forced.state.held);
+    CHECK(forced.state.ownerId == "admin");
+    const auto replay = runtime->events().replayAfter(0);
+    CHECK(hasEventTextContaining(replay,
+                                 psb::svc::ServiceEventKind::MessageRecord,
+                                 {"admin_lease_override",
+                                  "previous_owner=alice",
+                                 "lease=" + acquired.state.leaseId}));
+}
+
+TEST_CASE("ServiceRuntime admin force release emits override event for previous lease holder", "[service_command]") {
+    auto runtime = makeCommandRuntime();
+
+    const auto acquired = runtime->acquireWriteLease(gatewayRequest(), "tab-a");
+    REQUIRE(acquired.allowed);
+    REQUIRE(acquired.state.held);
+    REQUIRE(acquired.state.ownerId == "alice");
+
+    const auto released = runtime->forceReleaseWriteLease(adminGatewayRequest(), "maintenance");
+
+    REQUIRE(released.allowed);
+    CHECK_FALSE(released.state.held);
+    const auto replay = runtime->events().replayAfter(0);
+    CHECK(hasEventTextContaining(replay,
+                                 psb::svc::ServiceEventKind::MessageRecord,
+                                 {"admin_lease_override",
+                                  "previous_owner=alice",
+                                  "lease=" + acquired.state.leaseId}));
 }
 
 TEST_CASE("ServiceRuntime command - connect board requires write policy grant", "[service_command]") {
