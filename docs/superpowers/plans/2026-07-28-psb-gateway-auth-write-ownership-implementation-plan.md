@@ -1715,7 +1715,7 @@ git commit -m "feat(psb-gateway): add admin lease override"
 - Modify: `tools/psb_service_grpc/grpc_mapping.cpp`
 - Modify: `tools/psb_service_grpc/proto/psb_service.proto`
 
-- [ ] **Step 1: Add audit test**
+- [x] **Step 1: Add audit test**
 
 In `test_service_command.cpp`:
 
@@ -1738,7 +1738,7 @@ TEST_CASE("ServiceRuntime local write during remote lease records local override
 }
 ```
 
-- [ ] **Step 2: Implement audit decoration**
+- [x] **Step 2: Implement audit decoration**
 
 In `recordCommandAudit()`, if request is local and `m_writeLease.status(now).held`, set:
 
@@ -1750,7 +1750,7 @@ record.previousLeaseOwnerId = lease.ownerId;
 
 Do not reject local command because a remote lease is active.
 
-- [ ] **Step 3: Expose audit/event fields**
+- [x] **Step 3: Expose audit/event fields**
 
 If `ServiceEvent` currently cannot carry override metadata, encode it in event text for Slice 2B:
 
@@ -1760,7 +1760,7 @@ local_override lease=<leaseId> owner=<ownerId> command=<command>
 
 Add structured proto fields only if the current event mapping already has a natural extension point.
 
-- [ ] **Step 4: Run service tests**
+- [x] **Step 4: Run service tests**
 
 ```bash
 cmake --build tools/build/linux-debug --target psb_service_core_tests psb_service_grpc_tests
@@ -1768,7 +1768,7 @@ cmake --build tools/build/linux-debug --target psb_service_core_tests psb_servic
 ./tools/build/linux-debug/psb_service_grpc/tests/psb_service_grpc_tests
 ```
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add tools/psb_service_core/service_runtime.cpp \
