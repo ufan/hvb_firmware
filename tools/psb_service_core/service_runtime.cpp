@@ -1163,48 +1163,49 @@ ServiceCommandResult ServiceRuntime::applyTopologyChange(std::string command,
     ServiceCommandResult result;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
-        result = acceptCommandLocked(policy, request, target, command + " accepted");
+        result = authorizeCommandLocked(policy, request);
         if (result.accepted) {
             const auto validationError = validateTopologyForService(topology);
-            // Keep persist+publish atomic for this slice; move file I/O out only with a durable commit model.
             if (baseRevision.has_value() && *baseRevision != m_topologyRevision) {
-                result = {ServiceCommandStatus::Failed, true, false, "topology changed; retry command"};
-                m_events.append(ServiceEventKind::CommandFinished, target, result.message);
+                result = {ServiceCommandStatus::Failed, false, false, "topology changed; retry command"};
             } else if (!validationError.empty()) {
-                result = {ServiceCommandStatus::Failed, true, false, validationError};
-                m_events.append(ServiceEventKind::CommandFinished, target, result.message);
-            } else if (persist && !topology.save(m_config.topologyPath)) {
-                result = {ServiceCommandStatus::Failed, true, false, "topology save failed"};
-                m_events.append(ServiceEventKind::CommandFinished, target, result.message);
+                result = {ServiceCommandStatus::Failed, false, false, validationError};
             } else {
-                const auto nextRevision = m_topologyRevision + 1;
-                auto nextSnapshot = makeTopologySnapshot(topology, nextRevision);
-                auto nextBoards = makeBoardRuntimes(nextSnapshot);
+                m_events.append(ServiceEventKind::CommandAccepted, target, command + " accepted");
+                // Keep persist+publish atomic for this slice; move file I/O out only with a durable commit model.
+                if (persist && !topology.save(m_config.topologyPath)) {
+                    result = {ServiceCommandStatus::Failed, true, false, "topology save failed"};
+                    m_events.append(ServiceEventKind::CommandFinished, target, result.message);
+                } else {
+                    const auto nextRevision = m_topologyRevision + 1;
+                    auto nextSnapshot = makeTopologySnapshot(topology, nextRevision);
+                    auto nextBoards = makeBoardRuntimes(nextSnapshot);
 
-                serviceStarted = m_started;
-                previousBoards = std::move(m_boards);
-                m_topologyConfig = std::move(topology);
-                m_topologyRevision = nextRevision;
-                m_topology = std::move(nextSnapshot);
-                m_boards = std::move(nextBoards);
-                if (serviceStarted) {
-                    for (auto& board : m_boards) {
-                        board->setEventSink([this](ServiceEventKind kind,
-                                                   const std::string& source,
-                                                   const std::string& text) {
-                            m_events.append(kind, source, text);
-                        });
-                        replacementBoards.push_back(board);
+                    serviceStarted = m_started;
+                    previousBoards = std::move(m_boards);
+                    m_topologyConfig = std::move(topology);
+                    m_topologyRevision = nextRevision;
+                    m_topology = std::move(nextSnapshot);
+                    m_boards = std::move(nextBoards);
+                    if (serviceStarted) {
+                        for (auto& board : m_boards) {
+                            board->setEventSink([this](ServiceEventKind kind,
+                                                       const std::string& source,
+                                                       const std::string& text) {
+                                m_events.append(kind, source, text);
+                            });
+                            replacementBoards.push_back(board);
+                        }
                     }
+                    m_events.append(ServiceEventKind::TopologyLoaded,
+                                    m_config.topologyPath,
+                                    std::to_string(m_topology.boards.size()) + " board(s)");
+                    if (eventKind.has_value()) {
+                        m_events.append(*eventKind, target, std::move(eventText));
+                    }
+                    m_events.append(ServiceEventKind::CommandFinished, target, completedMessage);
+                    result = {ServiceCommandStatus::Completed, true, true, completedMessage};
                 }
-                m_events.append(ServiceEventKind::TopologyLoaded,
-                                m_config.topologyPath,
-                                std::to_string(m_topology.boards.size()) + " board(s)");
-                if (eventKind.has_value()) {
-                    m_events.append(*eventKind, target, std::move(eventText));
-                }
-                m_events.append(ServiceEventKind::CommandFinished, target, completedMessage);
-                result = {ServiceCommandStatus::Completed, true, true, completedMessage};
             }
         }
     }
