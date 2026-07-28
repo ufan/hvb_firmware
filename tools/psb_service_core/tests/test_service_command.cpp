@@ -209,6 +209,25 @@ TEST_CASE("ServiceRuntime gateway write without lease is rejected before command
     CHECK_FALSE(hasEvent(runtime->events().replayAfter(0), psb::svc::ServiceEventKind::CommandAccepted));
 }
 
+TEST_CASE("ServiceRuntime gateway calibration mode checks lease before mode validation", "[service_command]") {
+    auto runtime = makeCommandRuntime();
+    auto policy = allowLocalWrites();
+    policy.allowRemoteMutatingOperations = true;
+    auto acquireReq = gatewayRequest();
+    const auto acquired = runtime->acquireWriteLease(acquireReq, "tab-a");
+    REQUIRE(acquired.allowed);
+
+    auto staleReq = gatewayRequest();
+    staleReq.expectedLeaseId = "stale";
+    const auto result = runtime->setOperatingMode(policy, staleReq, "bench", psb::OpMode::Calibration);
+
+    CHECK(result.status == psb::svc::ServiceCommandStatus::Rejected);
+    CHECK_FALSE(result.accepted);
+    CHECK(result.message.find("lease precondition") != std::string::npos);
+    CHECK(result.message.find("calibration") == std::string::npos);
+    CHECK_FALSE(hasEvent(runtime->events().replayAfter(0), psb::svc::ServiceEventKind::CommandAccepted));
+}
+
 TEST_CASE("ServiceRuntime topology write with stale lease does not change topology", "[service_command]") {
     auto runtime = makeCommandRuntime();
     auto policy = allowLocalWrites();

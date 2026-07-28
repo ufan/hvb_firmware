@@ -495,16 +495,37 @@ ServiceCommandResult ServiceRuntime::setOperatingMode(const ServiceAccessPolicy&
                                                       ServiceRequestContext request,
                                                       const std::string& boardId,
                                                       psb::OpMode mode) {
-    if (mode == psb::OpMode::Calibration) {
-        return recordCommandAudit("set-operating-mode", boardId,
-                                  {ServiceCommandStatus::Rejected, false, false, "calibration is outside psb-svc"},
+    std::shared_ptr<BoardRuntime> target;
+    ServiceCommandResult found;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        found = authorizeCommandLocked(policy, request);
+        if (found.accepted) {
+            target = findBoardLocked(boardId);
+            if (target && mode != psb::OpMode::Calibration) {
+                m_events.append(ServiceEventKind::CommandAccepted, boardId, "set operating mode accepted");
+            }
+        }
+    }
+
+    if (!found.accepted || !target) {
+        if (!found.accepted) {
+            return recordCommandAudit("set-operating-mode", boardId, found, request);
+        }
+        return recordCommandAudit("set-operating-mode",
+                                  boardId,
+                                  {ServiceCommandStatus::NotFound, false, false, "board not found"},
                                   request);
     }
 
-    std::shared_ptr<BoardRuntime> target;
-    const auto found = findAuthorizedBoard(policy, request, boardId, "set operating mode accepted", target);
-    if (!found.accepted || !target) {
-        return recordCommandAudit("set-operating-mode", boardId, found, request);
+    if (mode == psb::OpMode::Calibration) {
+        return recordCommandAudit("set-operating-mode",
+                                  boardId,
+                                  {ServiceCommandStatus::Rejected,
+                                   false,
+                                   false,
+                                   "calibration is outside psb-svc"},
+                                  request);
     }
 
     std::string error;
