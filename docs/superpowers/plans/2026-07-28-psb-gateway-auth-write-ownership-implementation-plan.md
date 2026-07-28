@@ -1306,7 +1306,7 @@ git commit -m "feat(psb-svc): expose write lease over grpc"
 - Modify: `tools/psb_gateway/tests/test_gateway_server.cpp`
 - Modify: `tools/psb_gateway/tests/test_gateway_json.cpp`
 
-- [ ] **Step 1: Write failing request JSON tests**
+- [x] **Step 1: Write failing request JSON tests**
 
 Add to `test_gateway_server.cpp`:
 
@@ -1318,7 +1318,7 @@ TEST_CASE("GatewayServer - extracts expectedLeaseId from JSON request body", "[g
 }
 ```
 
-- [ ] **Step 2: Implement request JSON helper**
+- [x] **Step 2: Implement request JSON helper**
 
 Create `gateway_request_json.h`:
 
@@ -1358,7 +1358,7 @@ std::string expectedLeaseIdFromBody(const std::string& body) {
 
 This is deliberately narrow. If command bodies become complex, replace it with a JSON library in a separate task.
 
-- [ ] **Step 3: Add `/api/me` JSON tests**
+- [x] **Step 3: Add `/api/me` JSON tests**
 
 In `test_gateway_json.cpp`, test:
 
@@ -1378,7 +1378,7 @@ TEST_CASE("Gateway JSON - operator identity includes credential type and roles",
 }
 ```
 
-- [ ] **Step 4: Implement operator and lease JSON renderers**
+- [x] **Step 4: Implement operator and lease JSON renderers**
 
 In `gateway_json.h/.cpp`, add:
 
@@ -1389,7 +1389,7 @@ std::string writeLeaseToJson(const psb::service::v1::WriteLeaseResponse& lease);
 
 Use existing `quote()` style in `gateway_json.cpp`.
 
-- [ ] **Step 5: Replace gateway authorization**
+- [x] **Step 5: Replace gateway authorization**
 
 In `gateway_server.cpp`, replace `authorized()` with:
 
@@ -1403,7 +1403,7 @@ Read routes reject when `!auth.authenticated`.
 
 Write routes additionally require `canWrite(auth.identity)`.
 
-- [ ] **Step 6: Add `/api/me` route**
+- [x] **Step 6: Add `/api/me` route**
 
 In `installRoutes()`:
 
@@ -1419,7 +1419,7 @@ m_server->Get("/api/me", [this](const httplib::Request& req, httplib::Response& 
 });
 ```
 
-- [ ] **Step 7: Add lease routes**
+- [x] **Step 7: Add lease routes**
 
 Add handlers:
 
@@ -1439,7 +1439,7 @@ if (auth.identity.credentialType == CredentialType::Shared && !m_config.allowSha
 }
 ```
 
-- [ ] **Step 8: Use JSON-body `expectedLeaseId` on writes**
+- [x] **Step 8: Use JSON-body `expectedLeaseId` on writes**
 
 In board/output write handlers:
 
@@ -1464,7 +1464,7 @@ client.connectBoard(route->boardId, commandCtx);
 client.sendOutputAction(route->boardId, route->channelIndex, route->outputAction, commandCtx);
 ```
 
-- [ ] **Step 9: Add auto-acquire flow**
+- [x] **Step 9: Add auto-acquire flow**
 
 If `expectedLeaseId` is empty and the operator can write:
 
@@ -1475,7 +1475,7 @@ If `expectedLeaseId` is empty and the operator can write:
 
 Do not require a second click.
 
-- [ ] **Step 10: Run gateway tests**
+- [x] **Step 10: Run gateway tests**
 
 Run:
 
@@ -1486,7 +1486,7 @@ cmake --build tools/build/linux-debug --target psb_gateway_tests
 
 Expected: all gateway tests pass.
 
-- [ ] **Step 11: Commit**
+- [x] **Step 11: Commit**
 
 ```bash
 git add tools/psb_gateway/gateway_request_json.h \
