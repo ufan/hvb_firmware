@@ -338,9 +338,8 @@
       state.operator = null;
       state.lease = null;
       state.participantLeaseId = '';
-      state.lastEventSequence = 0;
-      state.eventsInitialized = false;
-      sessionStorage.removeItem('psbLastEventSequence');
+      clearNotifications();
+      resetEventCursor();
       stopLeaseRenew();
       refresh();
     });
@@ -405,6 +404,34 @@
       item.className = 'notification';
       item.textContent = notificationText;
       notifications.prepend(item);
+    }
+
+    function clearNotifications() {
+      if (notifications) notifications.innerHTML = '';
+    }
+
+    function knownEventSequence() {
+      const candidates = [
+        state.health && state.health.eventSequence,
+        state.snapshot && state.snapshot.eventSequence,
+      ].map(Number).filter(Number.isFinite);
+      return candidates.length ? Math.max(...candidates) : 0;
+    }
+
+    function persistEventCursor() {
+      sessionStorage.setItem('psbLastEventSequence', String(state.lastEventSequence));
+    }
+
+    function resetEventCursor() {
+      state.lastEventSequence = 0;
+      state.eventsInitialized = false;
+      sessionStorage.removeItem('psbLastEventSequence');
+    }
+
+    function reseedEventCursor(sequence = knownEventSequence()) {
+      state.lastEventSequence = sequence;
+      state.eventsInitialized = true;
+      persistEventCursor();
     }
 
     async function api(path, options = {}) {
@@ -592,6 +619,11 @@
 
     async function pollEvents() {
       if (state.pollingEvents || !operator()) return;
+      const currentSequence = knownEventSequence();
+      if (currentSequence < state.lastEventSequence) {
+        reseedEventCursor(currentSequence);
+        return;
+      }
       state.pollingEvents = true;
       try {
         const body = await api(`/api/events?after=${encodeURIComponent(state.lastEventSequence)}&limit=50`);
@@ -610,9 +642,10 @@
         }
         state.lastEventSequence = newestSequence;
         state.eventsInitialized = true;
-        sessionStorage.setItem('psbLastEventSequence', String(state.lastEventSequence));
+        persistEventCursor();
       } catch (error) {
         // Event notifications are advisory; keep the live dashboard refresh path primary.
+        reseedEventCursor(currentSequence);
       } finally {
         state.pollingEvents = false;
       }
