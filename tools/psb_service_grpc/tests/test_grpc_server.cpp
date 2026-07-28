@@ -70,6 +70,16 @@ psb::service::v1::OperatorContext aliceOperator() {
     return op;
 }
 
+psb::service::v1::OperatorContext adminOperator() {
+    psb::service::v1::OperatorContext op;
+    op.set_operator_id("admin");
+    op.set_display_name("Admin");
+    op.set_credential_type("individual");
+    op.add_roles("admin");
+    op.set_client_kind("gateway");
+    return op;
+}
+
 psb::svc::GatewayCommandContext aliceGatewayContext(std::string expectedLeaseId = {}) {
     psb::svc::GatewayCommandContext ctx;
     ctx.operatorId = "alice";
@@ -346,6 +356,37 @@ TEST_CASE("gRPC server - force acquire write lease requires admin role", "[servi
     CHECK_FALSE(response.ok());
     CHECK(response.error() == "admin role required");
     CHECK_FALSE(response.held());
+}
+
+TEST_CASE("gRPC server - admin force acquire takes over write lease", "[service_grpc]") {
+    auto running = startServer("psb_svc_grpc_force_acquire_takeover");
+    auto stub = makeStub(running->config.socketPath);
+
+    grpc::ClientContext acquireCtx;
+    psb::service::v1::AcquireWriteLeaseRequest acquireRequest;
+    *acquireRequest.mutable_operator_() = aliceOperator();
+    acquireRequest.set_participant_id("tab-a");
+    psb::service::v1::WriteLeaseResponse acquireResponse;
+    const auto acquireStatus = stub->AcquireWriteLease(&acquireCtx, acquireRequest, &acquireResponse);
+
+    REQUIRE(acquireStatus.ok());
+    REQUIRE(acquireResponse.ok());
+    CHECK(acquireResponse.owner_id() == "alice");
+    CHECK(acquireResponse.participant_count() == 1);
+
+    grpc::ClientContext forceCtx;
+    psb::service::v1::ForceAcquireWriteLeaseRequest forceRequest;
+    *forceRequest.mutable_operator_() = adminOperator();
+    forceRequest.set_reason("maintenance override");
+    psb::service::v1::WriteLeaseResponse forceResponse;
+    const auto forceStatus = stub->ForceAcquireWriteLease(&forceCtx, forceRequest, &forceResponse);
+
+    REQUIRE(forceStatus.ok());
+    REQUIRE(forceResponse.ok());
+    CHECK(forceResponse.held());
+    CHECK(forceResponse.owner_id() == "admin");
+    CHECK(forceResponse.participant_count() == 0);
+    CHECK(forceResponse.force_acquired());
 }
 
 TEST_CASE("gRPC client - gateway command overload sends lease metadata", "[service_grpc]") {

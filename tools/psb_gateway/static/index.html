@@ -269,6 +269,8 @@
           <button id="lease-acquire" type="button">Acquire</button>
           <button id="lease-renew" type="button">Renew</button>
           <button id="lease-release" type="button">Release</button>
+          <button id="lease-force-release" type="button" hidden>Force Release</button>
+          <button id="lease-force-acquire" type="button" hidden>Force Acquire</button>
         </div>
       </div>
     </section>
@@ -304,6 +306,8 @@
     const leaseAcquire = document.getElementById('lease-acquire');
     const leaseRenew = document.getElementById('lease-renew');
     const leaseRelease = document.getElementById('lease-release');
+    const leaseForceRelease = document.getElementById('lease-force-release');
+    const leaseForceAcquire = document.getElementById('lease-force-acquire');
     const participantId = sessionStorage.getItem('psbParticipantId') || `tab-${Date.now()}-${Math.random().toString(36).slice(2)}`;
     sessionStorage.setItem('psbParticipantId', participantId);
 
@@ -320,6 +324,8 @@
     leaseAcquire.addEventListener('click', () => leaseCommand('acquire'));
     leaseRenew.addEventListener('click', () => leaseCommand('renew'));
     leaseRelease.addEventListener('click', () => leaseCommand('release'));
+    leaseForceRelease.addEventListener('click', () => leaseCommand('force-release'));
+    leaseForceAcquire.addEventListener('click', () => leaseCommand('force-acquire'));
 
     function headers() {
       return state.apiKey ? { 'x-psb-api-key': state.apiKey } : {};
@@ -384,6 +390,11 @@
       return Boolean(state.lease && state.lease.held && currentOperator && state.lease.ownerId === currentOperator.id);
     }
 
+    function canForceLease() {
+      const currentOperator = operator();
+      return Boolean(currentOperator && Array.isArray(currentOperator.roles) && currentOperator.roles.includes('admin'));
+    }
+
     async function ensureLeaseForWrite() {
       if (!operator()) await refreshIdentity();
       if (!state.lease) await refreshLease();
@@ -426,6 +437,18 @@
             body: JSON.stringify({ expectedLeaseId: state.lease.leaseId, participantId }),
           });
           setMessage('Write lease released', 'good');
+        } else if (action === 'force-release') {
+          state.lease = await api('/api/write-lease/force-release', {
+            method: 'POST',
+            body: JSON.stringify({ reason: '' }),
+          });
+          setMessage('Write lease force released', 'good');
+        } else if (action === 'force-acquire') {
+          state.lease = await api('/api/write-lease/force-acquire', {
+            method: 'POST',
+            body: JSON.stringify({ reason: '' }),
+          });
+          setMessage('Write lease force acquired', 'good');
         }
         renderLease();
         scheduleLeaseRenew();
@@ -530,6 +553,10 @@
       leaseAcquire.disabled = state.busy.has('lease:acquire') || Boolean(currentLease && currentLease.held);
       leaseRenew.disabled = state.busy.has('lease:renew') || !heldByThisBrowser;
       leaseRelease.disabled = state.busy.has('lease:release') || !heldByThisBrowser;
+      leaseForceRelease.hidden = !canForceLease();
+      leaseForceAcquire.hidden = !canForceLease();
+      leaseForceRelease.disabled = state.busy.has('lease:force-release') || !currentLease || !currentLease.held;
+      leaseForceAcquire.disabled = state.busy.has('lease:force-acquire');
     }
 
     function leaseTtlText(lease) {

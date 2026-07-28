@@ -116,3 +116,17 @@ TEST_CASE("GatewayServer - rejects shared credentials for write lease acquire or
     CHECK(psb::gateway::classifyLeaseAcquireOrRenewAccess(shared, true).status == 0);
     CHECK(psb::gateway::classifyLeaseAcquireOrRenewAccess(individual, false).status == 0);
 }
+
+TEST_CASE("GatewayServer - force lease access requires admin role", "[gateway_server]") {
+    auto identityWithRole = [](psb::gateway::OperatorRole role) {
+        psb::gateway::OperatorIdentity identity;
+        identity.credentialType = psb::gateway::CredentialType::Individual;
+        identity.roles = {role};
+        return identity;
+    };
+
+    CHECK_FALSE(psb::gateway::canForceLease(identityWithRole(psb::gateway::OperatorRole::Viewer)));
+    CHECK_FALSE(psb::gateway::canForceLease(identityWithRole(psb::gateway::OperatorRole::Operator)));
+    CHECK_FALSE(psb::gateway::canForceLease(identityWithRole(psb::gateway::OperatorRole::Maintainer)));
+    CHECK(psb::gateway::canForceLease(identityWithRole(psb::gateway::OperatorRole::Admin)));
+}

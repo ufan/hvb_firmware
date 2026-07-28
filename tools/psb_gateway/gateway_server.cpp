@@ -437,6 +437,50 @@ void GatewayServer::installRoutes() {
         }
     });
 
+    m_server->Post("/api/write-lease/force-release", [this, writerAuth](const httplib::Request& req,
+                                                                        httplib::Response& res) {
+        res.set_header("Access-Control-Allow-Origin", "*");
+        const auto auth = writerAuth(req, res);
+        if (!auth.has_value()) {
+            return;
+        }
+        if (!canForceLease(auth->identity)) {
+            setJson(res, 403, errorToJson(false, "admin role required"));
+            return;
+        }
+        try {
+            psb::svc::GrpcClient client(m_config.serviceSocketPath);
+            const auto ctx = commandContextFromOperator(auth->identity, "");
+            const auto reason = optionalStringFromBody(req.body, "reason").value_or("");
+            const auto lease = client.forceReleaseWriteLease(ctx, reason);
+            setJson(res, leaseResponseStatus(lease), writeLeaseToJson(lease));
+        } catch (const std::exception& error) {
+            setJson(res, 503, errorToJson(false, std::string("psb-svc unavailable: ") + error.what()));
+        }
+    });
+
+    m_server->Post("/api/write-lease/force-acquire", [this, writerAuth](const httplib::Request& req,
+                                                                        httplib::Response& res) {
+        res.set_header("Access-Control-Allow-Origin", "*");
+        const auto auth = writerAuth(req, res);
+        if (!auth.has_value()) {
+            return;
+        }
+        if (!canForceLease(auth->identity)) {
+            setJson(res, 403, errorToJson(false, "admin role required"));
+            return;
+        }
+        try {
+            psb::svc::GrpcClient client(m_config.serviceSocketPath);
+            const auto ctx = commandContextFromOperator(auth->identity, "");
+            const auto reason = optionalStringFromBody(req.body, "reason").value_or("");
+            const auto lease = client.forceAcquireWriteLease(ctx, reason);
+            setJson(res, leaseResponseStatus(lease), writeLeaseToJson(lease));
+        } catch (const std::exception& error) {
+            setJson(res, 503, errorToJson(false, std::string("psb-svc unavailable: ") + error.what()));
+        }
+    });
+
     auto writeCommandContext = [this](const httplib::Request& req,
                                       httplib::Response& res,
                                       const OperatorIdentity& identity,
