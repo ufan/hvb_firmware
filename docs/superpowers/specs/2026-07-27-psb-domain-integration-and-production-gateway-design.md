@@ -60,6 +60,12 @@ Hardware
 - The gateway talks to `psb-svc` through the versioned service API. It must not
   open serial ports, parse Modbus registers, duplicate topology management, or
   implement board runtime policy.
+- Demo TUI/GUI/CLI tools remain direct-Modbus topology authoring and debug
+  tools. They generate the shared topology/grouping config for deployment, but
+  they are not production runtime owners when `psb-svc` is running.
+- A physical PSB RS485 bus port has one active Modbus master. In deployed
+  runtime, that master is `psb-svc`; direct-Modbus tools require the matching
+  service instance to be stopped, disconnected, or pointed at a different port.
 - The gateway exposes web-native APIs for browsers and operators. Those APIs
   are application-facing and are not the canonical integration API for the
   larger Muon platform.
@@ -199,6 +205,38 @@ The Muon integration layer should not depend on the standalone gateway's HTTP
 API. The gateway exists for standalone operator access; the Muon platform should
 reuse the service API directly.
 
+### Topology Authoring Versus Runtime Ownership
+
+The project supports two distinct workflows:
+
+```text
+Topology Authoring Mode
+  local demo TUI/GUI/CLI
+  -> direct Modbus scan, debug, grouping wizard
+  -> shared topology.toml
+
+Service Runtime Mode
+  shared topology.toml
+  -> psb-svc
+  -> gateway, psbctl, Muon integration, or other service clients
+```
+
+The demo TUI/GUI is intentionally not migrated on top of `psb-svc` by default.
+It remains useful before deployment because it can discover boards, exercise
+direct Modbus behavior, run local debug/factory flows, and author the topology
+and Operator Channel Group config interactively.
+
+Once `psb-svc` is running, it is the live source of truth. Gateway and Muon
+integration clients read topology/groups through the service API. Tools must
+not silently modify the active topology file behind the daemon's back; they
+either use service topology APIs or produce an offline config artifact that is
+deployed through an explicit reload/restart workflow.
+
+The mode boundary is also a serial ownership boundary. `psb-svc` and a
+direct-Modbus TUI/GUI/CLI cannot both act as masters on the same RS485 port.
+The shared Modbus core should fail fast on concurrent process ownership rather
+than relying on timeouts or corrupted bus traffic to reveal the mistake.
+
 ## API Boundary
 
 ### Canonical Domain API
@@ -300,9 +338,9 @@ is a maintenance/operator tool and not the integration backbone.
 Use when iterating on boards, topology, and service behavior.
 
 ```text
-single psb-svc instance
-psbctl
-demo TUI/CLI
+demo TUI/CLI direct Modbus for scan/debug/config authoring
+single psb-svc instance for runtime smoke
+psbctl against psb-svc
 optional lab web demo or development gateway
 ```
 

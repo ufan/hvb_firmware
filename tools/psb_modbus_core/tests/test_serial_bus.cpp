@@ -2,6 +2,13 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#if !defined(_WIN32)
+#include <cstdlib>
+#include <fcntl.h>
+#include <string>
+#include <unistd.h>
+#endif
+
 TEST_CASE("PsbSerialBus — discoverable Linux serial ports include USB, ACM, and onboard ttyS", "[serial_bus]") {
     CHECK(psb::PsbSerialBus::isDiscoverablePort("/dev/ttyUSB0"));
     CHECK(psb::PsbSerialBus::isDiscoverablePort("/dev/ttyACM0"));
@@ -19,6 +26,30 @@ TEST_CASE("PsbSerialBus — scanPorts returns discoverable serial ports", "[seri
         CHECK(psb::PsbSerialBus::isDiscoverablePort(p));
     }
 }
+
+#if !defined(_WIN32)
+TEST_CASE("PsbSerialBus — one active owner per physical serial port", "[serial_bus]") {
+    const int masterFd = ::posix_openpt(O_RDWR | O_NOCTTY);
+    REQUIRE(masterFd >= 0);
+    REQUIRE(::grantpt(masterFd) == 0);
+    REQUIRE(::unlockpt(masterFd) == 0);
+    const char* slaveName = ::ptsname(masterFd);
+    REQUIRE(slaveName != nullptr);
+    const std::string port = slaveName;
+
+    psb::PsbSerialBus first;
+    REQUIRE(first.connect(port, 115200, 50));
+
+    psb::PsbSerialBus second;
+    CHECK_FALSE(second.connect(port, 115200, 50));
+    CHECK(second.lastError().find("already owned") != std::string::npos);
+
+    first.disconnect();
+    CHECK(second.connect(port, 115200, 50));
+    second.disconnect();
+    ::close(masterFd);
+}
+#endif
 
 TEST_CASE("PsbSerialBus — read fails when not connected and no test arrays", "[serial_bus]") {
     psb::PsbSerialBus bus;

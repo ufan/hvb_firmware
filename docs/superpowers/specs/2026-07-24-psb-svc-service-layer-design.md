@@ -30,6 +30,19 @@ event stream before adding mutating operations.
 - Client name: `psbctl`.
 - Serial ownership: the daemon is the exclusive owner of all boards in its
   loaded topology while it is running.
+- Physical bus rule: a PSB RS485 bus port has exactly one active Modbus
+  master. Direct-Modbus tools and `psb-svc` must not access the same serial
+  port at the same time without a future explicit arbitration layer.
+- Topology authoring: demo TUI/GUI/CLI tools may continue to talk directly to
+  boards through `psb_modbus_core` for bench, factory, bring-up, scanning, and
+  interactive topology/grouping config generation.
+- Runtime topology ownership: after a topology/grouping config is deployed to
+  `psb-svc`, the running daemon is the source of truth for topology, groups,
+  board state, events, and commands.
+- Active config edits: tools must not silently edit the topology file used by a
+  running `psb-svc` instance behind the daemon's back. Runtime changes go
+  through service topology APIs or through an explicit offline deploy/reload
+  workflow.
 - Configuration location:
   - `/etc/psb/psb-svc.toml`
   - `/etc/psb/topology.toml`
@@ -49,6 +62,10 @@ event stream before adding mutating operations.
   core-level authorization/policy gate before touching hardware. Adapters map
   local credentials, remote identity, roles, or deployment policy into that
   core gate.
+- Remote operator lease model: the write ownership lease used by the production
+  gateway coordinates remote/browser gateway clients. It does not replace local
+  Unix-socket permissions or require local `psbctl` maintenance commands to
+  acquire a browser/operator lease.
 - Remote access: deferred. Remote reads/writes require a later secured adapter
   or gateway.
 - Calibration boundary: calibration mode, DAC sweep, self-calibration, and
@@ -63,13 +80,20 @@ event stream before adding mutating operations.
 The existing core remains the hardware/protocol foundation:
 
 - `PsbModbusClient` and `PsbBoardSession` for Modbus session operations.
-- `TopologyConfig` and topology rules for board/group configuration.
+- `TopologyConfig` and topology rules for board/group configuration shared by
+  demo TUI/GUI/CLI authoring tools and `psb-svc`.
 - `MessageCenter` for action-scoped status/event messages.
 - Existing register/domain types for system, channel, config, and
   calibration data.
 
 This layer must stay transport-free. It must not know about gRPC, systemd,
 or daemon deployment.
+
+`psb_modbus_core` is also the shared topology-authoring foundation. Direct
+Modbus tools may use it to scan attached boards and write the same
+`topology.toml` schema that `psb-svc` later loads. This avoids duplicating
+topology and grouping rules while keeping the demo TUI/GUI useful as local
+configuration and debug tools.
 
 ### `psb_service_core`
 
@@ -160,6 +184,46 @@ Milestone 2 commands:
 - `psbctl config <board> <save|load|factory-reset> [--channel <index>]`
 
 `psbctl` talks only to `psb-svc`; it does not open serial ports.
+
+### Demo TUI/GUI/CLI Authoring Tools
+
+The demo desktop tools are not migrated on top of `psb-svc` by default. They
+remain direct-Modbus tools for local bring-up, debug, scanning, and interactive
+topology/grouping authoring.
+
+While connected to a physical RS485 port, one direct-Modbus tool is the Serial
+Bus Owner for that port. If `psb-svc` is already running with the same port in
+its topology, the tool must fail fast or the service must be stopped,
+disconnected, or reconfigured first.
+
+Responsibilities:
+
+- scan locally attached boards and buses
+- help users assign board nicknames and group channel aliases
+- validate using the shared `psb_modbus_core` topology rules
+- write the shared `topology.toml` schema used by `psb-svc`
+- support calibration and factory/debug workflows that remain outside service
+  and gateway APIs
+
+Non-responsibilities:
+
+- no production hardware ownership while `psb-svc` is running
+- no independent topology/grouping schema
+- no hidden runtime state that should diverge from `psb-svc`
+- no remote-service authorization or write-lease enforcement
+
+Recommended workflow:
+
+```text
+Topology Authoring Mode:
+  demo TUI/GUI/CLI -> direct Modbus scan/debug -> topology.toml
+
+Service Runtime Mode:
+  topology.toml -> psb-svc -> psbctl / gateway / system integrators
+```
+
+The shared `PsbSerialBus` layer enforces best-effort process-level serial-port
+ownership so accidental concurrent masters fail before Modbus frames are sent.
 
 ## Snapshot Model
 

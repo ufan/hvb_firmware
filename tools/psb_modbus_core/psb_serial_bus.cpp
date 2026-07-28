@@ -6,7 +6,22 @@
 
 #include <chrono>
 #include <cstring>
+#include <functional>
+#include <sstream>
 #include <thread>
+
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
+#include <cerrno>
+#include <fcntl.h>
+#include <sys/file.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 namespace psb {
 
@@ -18,12 +33,100 @@ namespace psb {
 // cosmetic.
 static constexpr auto kNonBlockingPollInterval = std::chrono::milliseconds(1);
 
+namespace {
+
+std::string serialLockName(const std::string& portName) {
+    std::ostringstream out;
+    out << "psb-serial-" << std::hex << std::hash<std::string>{}(portName);
+    return out.str();
+}
+
+class SerialPortLock {
+public:
+    SerialPortLock() = default;
+    ~SerialPortLock() { release(); }
+
+    SerialPortLock(const SerialPortLock&) = delete;
+    SerialPortLock& operator=(const SerialPortLock&) = delete;
+
+    bool acquire(const std::string& portName, std::string& errorText) {
+        release();
+#if defined(_WIN32)
+        const auto name = std::string("Local\\") + serialLockName(portName);
+        m_handle = CreateMutexA(nullptr, TRUE, name.c_str());
+        if (!m_handle) {
+            errorText = "failed to create serial port lock";
+            return false;
+        }
+        if (GetLastError() == ERROR_ALREADY_EXISTS) {
+            CloseHandle(m_handle);
+            m_handle = nullptr;
+            errorText = "serial port already owned: " + portName;
+            return false;
+        }
+        m_portName = portName;
+        return true;
+#else
+        const char* dir = "/tmp/psb-serial-locks";
+        if (::mkdir(dir, 0775) != 0 && errno != EEXIST) {
+            errorText = "failed to create serial port lock directory";
+            return false;
+        }
+        const auto path = std::string(dir) + "/" + serialLockName(portName) + ".lock";
+        m_fd = ::open(path.c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0664);
+        if (m_fd < 0) {
+            errorText = "failed to open serial port lock";
+            return false;
+        }
+        if (::flock(m_fd, LOCK_EX | LOCK_NB) != 0) {
+            ::close(m_fd);
+            m_fd = -1;
+            errorText = "serial port already owned: " + portName;
+            return false;
+        }
+        (void)::ftruncate(m_fd, 0);
+        const auto owner = portName + "\n";
+        (void)::write(m_fd, owner.data(), owner.size());
+        m_portName = portName;
+        return true;
+#endif
+    }
+
+    void release() {
+#if defined(_WIN32)
+        if (m_handle) {
+            ReleaseMutex(m_handle);
+            CloseHandle(m_handle);
+            m_handle = nullptr;
+        }
+#else
+        if (m_fd >= 0) {
+            (void)::flock(m_fd, LOCK_UN);
+            ::close(m_fd);
+            m_fd = -1;
+        }
+#endif
+        m_portName.clear();
+    }
+
+private:
+    std::string m_portName;
+#if defined(_WIN32)
+    HANDLE m_handle = nullptr;
+#else
+    int m_fd = -1;
+#endif
+};
+
+} // namespace
+
 struct PsbSerialBus::Impl {
     ModbusClientPort* port = nullptr;
     bool connected = false;
     std::string errorText;
     FrameCallback frameCb;
     int lastSlaveId = 0;
+    SerialPortLock portLock;
 
     struct TestBoard {
         uint16_t* inputRegs;
@@ -35,6 +138,7 @@ struct PsbSerialBus::Impl {
     ~Impl() { disconnect(); }
     void disconnect() {
         if (port) { delete port; port = nullptr; }
+        portLock.release();
         connected = false;
     }
 
@@ -51,6 +155,10 @@ PsbSerialBus::~PsbSerialBus() = default;
 
 bool PsbSerialBus::connect(const std::string& portName, int baud, int timeoutMs) {
     m_impl->disconnect();
+
+    if (!m_impl->portLock.acquire(portName, m_impl->errorText)) {
+        return false;
+    }
 
     Modbus::SerialSettings settings;
     settings.portName = portName.c_str();
@@ -81,6 +189,7 @@ bool PsbSerialBus::connect(const std::string& portName, int baud, int timeoutMs)
     m_impl->port = Modbus::createClientPort(Modbus::RTU, &settings, false);
     if (!m_impl->port) {
         m_impl->errorText = "failed to create RTU client port";
+        m_impl->portLock.release();
         return false;
     }
     m_impl->port->connect(&ModbusClientPort::signalTx, m_impl.get(), &Impl::onTx);

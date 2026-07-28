@@ -121,8 +121,16 @@ The host-visible product read model produced by the Domain Runtime Library after
 _Avoid_: Raw measurement snapshot
 
 **Power Supply Service**:
-A host-side service abstraction that owns configured board connections and exposes the integrated power supply domain to larger systems, middleware, applications, or system orchestration.
-_Avoid_: Treating gRPC as the service boundary, direct Modbus access from system integrators
+The host-side service abstraction implemented by `psb-svc`; it owns configured board connections and exposes the integrated power supply domain to larger systems, middleware, applications, or system orchestration.
+_Avoid_: Treating gRPC or the HTTP gateway as the service boundary, direct Modbus access from system integrators
+
+**Power Supply Service Instance**:
+One running `psb-svc` daemon with its own service identity, config, topology file, local API socket, event stream, and board ownership boundary.
+_Avoid_: Gateway instance, topology group
+
+**Gateway Process**:
+One running host-side HTTP/WebSocket adapter process, such as `psb-gateway`, that exposes browser or remote-client access to a Power Supply Service Instance without owning board runtime state.
+_Avoid_: Power Supply Service, service instance
 
 **Service Communication Adapter**:
 A host-side transport binding, such as Unix-domain gRPC, D-Bus, Zenoh, ZeroMQ, or a future secured remote gateway, that exposes the Power Supply Service API without owning board runtime policy.
@@ -131,3 +139,39 @@ _Avoid_: Duplicating board runtime logic in each transport, confusing this with 
 **Service Write Policy Gate**:
 The host-side authorization and policy boundary that every mutating Power Supply Service operation must pass before touching hardware.
 _Avoid_: Per-adapter write permission as the final authority
+
+**Serial Bus Owner**:
+The single active Modbus master process that currently owns a physical PSB RS485 serial bus port.
+_Avoid_: Shared bus access, multiple active tools on one RS485 port
+
+**Topology Authoring Mode**:
+A bench, factory, or debug workflow where local tools talk directly to boards through Modbus to scan hardware and produce the shared topology/grouping config file for later deployment.
+_Avoid_: Service runtime, production ownership
+
+**Service Runtime Mode**:
+A deployed workflow where `psb-svc` loads the authored topology/grouping config and becomes the running source of truth for board state, groups, events, and commands.
+_Avoid_: TUI-owned runtime, gateway-owned topology
+
+**Write Ownership Lease**:
+A time-limited exclusive permission for one remote/browser Operator Identity to issue mutating commands through a Gateway Process within a Power Supply Service-owned Write Scope.
+_Avoid_: Local maintenance permission, gateway-local lock for production ownership
+
+**Lease Participant**:
+One active browser tab or session authenticated as the Operator Identity that owns the current Write Ownership Lease.
+_Avoid_: Lease owner when the operator identity, not the tab, owns the lease
+
+**Write Scope**:
+The target range controlled by a Write Ownership Lease, initially the full Power Supply Service Instance and later possibly a board, Operator Channel Group, or domain.
+_Avoid_: Gateway instance when the scope protects `psb-svc` hardware ownership
+
+**Admin Lease Override**:
+An audited admin action that force-releases or force-acquires a remote/browser Write Ownership Lease held by another Operator Identity. A reason may be attached but is not required.
+_Avoid_: Normal acquire when no conflicting owner exists
+
+**Local Override**:
+An audit-only record for a local Unix-socket mutating command accepted while a remote/browser Operator Identity currently holds a Write Ownership Lease. It does not change lease ownership or expiry.
+_Avoid_: Lease violation when local policy intentionally allows it, lease takeover
+
+**Operator Channel Group**:
+A topology-defined collection of board channels with operator-facing aliases, used to present an end-user workflow view over the underlying board/channel topology.
+_Avoid_: Gateway instance, service instance

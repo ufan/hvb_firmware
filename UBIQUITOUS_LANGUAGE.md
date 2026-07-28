@@ -31,13 +31,22 @@
 
 | Term | Definition | Aliases to avoid |
 | --- | --- | --- |
-| **Power Supply Service** | A host-side service abstraction that owns configured board connections and exposes the integrated power supply domain to larger systems, middleware, applications, or system orchestration. | Treating gRPC as the service boundary, direct Modbus access from system integrators |
+| **Power Supply Service** | The host-side service abstraction implemented by `psb-svc`; it owns configured board connections and exposes the integrated power supply domain to larger systems, middleware, applications, or system orchestration. | Treating gRPC or the HTTP gateway as the service boundary, direct Modbus access from system integrators |
+| **Power Supply Service Instance** | One running `psb-svc` daemon with its own service identity, config, topology file, local API socket, event stream, and board ownership boundary. | Gateway instance, topology group, process when the hardware ownership boundary matters |
+| **Gateway Process** | One running host-side HTTP/WebSocket adapter process, such as `psb-gateway`, that exposes browser or remote-client access to a Power Supply Service Instance without owning board runtime state. | Power Supply Service, service instance |
 | **Service Communication Adapter** | A host-side transport binding, such as Unix-domain gRPC, D-Bus, Zenoh, ZeroMQ, or a future secured remote gateway, that exposes the Power Supply Service API without owning board runtime policy. | Duplicating board runtime logic in each transport, confusing this with firmware Frontend Adapter |
 | **Service Write Policy Gate** | The host-side authorization and policy boundary that every mutating Power Supply Service operation must pass before touching hardware. | Per-adapter write permission as the final authority |
+| **Serial Bus Owner** | The single active Modbus master process that currently owns a physical PSB RS485 serial bus port. | Shared bus access, multiple active tools on one RS485 port |
+| **Topology Authoring Mode** | A bench, factory, or debug workflow where local tools talk directly to boards through Modbus to scan hardware and produce the shared topology/grouping config file for later deployment. | Service runtime, production ownership |
+| **Service Runtime Mode** | A deployed workflow where `psb-svc` loads the authored topology/grouping config and becomes the running source of truth for board state, groups, events, and commands. | TUI-owned runtime, gateway-owned topology |
 | **Operator Identity** | The authenticated human or integration client identity attached to remote gateway requests and propagated into service command audit records. | API key when the key only proves possession, browser session when the person/client identity is meant |
+| **Credential Type** | Whether an Operator Identity credential represents one accountable principal (`individual`) or a deliberately shared credential (`shared`) with weaker attribution. | Inferring audit semantics from the operator ID string |
 | **Operator Role** | A deployment-defined permission set assigned to an Operator Identity, such as viewer, operator, maintainer, or administrator. | UI mode, login type |
-| **Write Ownership Lease** | A time-limited exclusive permission for one Operator Identity to issue mutating commands through a gateway scope. | Lock when duration, owner, and scope are not explicit |
-| **Write Scope** | The target range controlled by a Write Ownership Lease, initially the full service instance and later possibly a board, group, or domain. | Global lock when narrower scopes are being discussed |
+| **Write Ownership Lease** | A time-limited exclusive permission for one remote/browser Operator Identity to issue mutating commands through a Gateway Process within a Power Supply Service-owned Write Scope. | Local maintenance permission, lock when duration/owner/scope are not explicit, gateway-local lock for production ownership |
+| **Lease Participant** | One active browser tab or session authenticated as the Operator Identity that owns the current Write Ownership Lease. | Lease owner when the operator identity, not the tab, owns the lease |
+| **Write Scope** | The target range controlled by a Write Ownership Lease, initially the full Power Supply Service Instance and later possibly a board, Operator Channel Group, or domain. | Global lock when narrower scopes are being discussed, gateway instance when the scope protects `psb-svc` hardware ownership |
+| **Admin Lease Override** | An audited admin action that force-releases or force-acquires a remote/browser Write Ownership Lease held by another Operator Identity. A reason may be attached but is not required. | Normal acquire when no conflicting owner exists |
+| **Local Override** | An audit-only record for a local Unix-socket mutating command accepted while a remote/browser Operator Identity currently holds a Write Ownership Lease. It does not change lease ownership or expiry. | Lease violation when local policy intentionally allows it, lease takeover |
 | **Command Audit Record** | A durable or journald-captured record of a requested mutating service command, including identity, role, target, result, timestamp, and reason. | Log line when the record is part of the stable audit contract |
 
 ## Voltage control state
@@ -101,6 +110,9 @@
 - Register Views keep static **Register Handles**. Generic Semantic Register ID lookup is reserved for diagnostics and infrequent dynamic access.
 - A **Runtime Config Snapshot** is published as a complete versioned intent, not as partial field updates.
 - A **Service Communication Adapter** exposes the host-side **Power Supply Service** and must not duplicate board runtime ownership or bypass the **Service Write Policy Gate**.
+- A physical PSB RS485 bus port has one **Serial Bus Owner** at a time. In **Service Runtime Mode**, the owner is `psb-svc`; in **Topology Authoring Mode**, the owner may be a local direct-Modbus TUI/GUI/CLI tool.
+- **Topology Authoring Mode** may use direct Modbus access through the demo TUI/GUI/CLI to generate config files; **Service Runtime Mode** uses `psb-svc` as the only live owner of the configured hardware.
+- A config file generated in **Topology Authoring Mode** becomes the initial truth for **Service Runtime Mode** only after it is deployed or loaded by `psb-svc`.
 
 ## Host topology and grouping
 
@@ -109,6 +121,7 @@
 | **Board Nickname** | A user-defined topology name for one board. It is unique within a topology and remains the stable board identity when a board moves to another bus or slave ID. | Board alias when the value identifies a physical board in the topology |
 | **Board Channel ID** | The canonical hardware-facing identity of a board channel, written as `board_nickname/CHn`, where `CHn` is the channel index reported by firmware. | Channel alias when the UI is in board/topology context |
 | **Group Name** | A user-defined operator-facing channel group name. It is unique within a topology. | Board group when the grouping is end-user workflow, not hardware topology |
+| **Operator Channel Group** | A topology-defined collection of board channels with operator-facing aliases, used to present an end-user workflow view over the underlying board/channel topology. | Gateway instance, service instance |
 | **Group Channel Alias** | A user-defined operator-facing channel name that is unique within its group and stored on the group channel membership. | Board channel alias |
 | **Group Channel ID** | The canonical operator-facing identity of a grouped channel, written as `group_name/alias`. | Global alias when the group name is needed for uniqueness |
 
