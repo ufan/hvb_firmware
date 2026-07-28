@@ -43,6 +43,55 @@ TEST_CASE("WriteLeaseManager - stale expected lease is rejected", "[write_lease]
     CHECK(decision.reason == "lease precondition failed");
 }
 
+TEST_CASE("WriteLeaseManager - missing expected lease is rejected", "[write_lease]") {
+    psb::svc::WriteLeaseManager leases;
+    const auto now = std::chrono::system_clock::now();
+    auto acquired = leases.acquire(op("alice"), "tab-a", now, 30s);
+    REQUIRE(acquired.allowed);
+
+    const auto decision = leases.checkGatewayWrite(op("alice"), "", now + 1s);
+
+    CHECK_FALSE(decision.allowed);
+    CHECK(decision.reason == "lease precondition failed");
+}
+
+TEST_CASE("WriteLeaseManager - wrong owner with matching lease is rejected", "[write_lease]") {
+    psb::svc::WriteLeaseManager leases;
+    const auto now = std::chrono::system_clock::now();
+    auto acquired = leases.acquire(op("alice"), "tab-a", now, 30s);
+    REQUIRE(acquired.allowed);
+
+    const auto decision = leases.checkGatewayWrite(op("bob"), acquired.state.leaseId, now + 1s);
+
+    CHECK_FALSE(decision.allowed);
+    CHECK(decision.reason == "lease held by another operator");
+}
+
+TEST_CASE("WriteLeaseManager - wrong owner with stale lease is rejected as stale first", "[write_lease]") {
+    psb::svc::WriteLeaseManager leases;
+    const auto now = std::chrono::system_clock::now();
+    auto acquired = leases.acquire(op("alice"), "tab-a", now, 30s);
+    REQUIRE(acquired.allowed);
+
+    const auto decision = leases.checkGatewayWrite(op("bob"), "old", now + 1s);
+
+    CHECK_FALSE(decision.allowed);
+    CHECK(decision.reason == "lease precondition failed");
+}
+
+TEST_CASE("WriteLeaseManager - acquiring while another owner holds lease is rejected", "[write_lease]") {
+    psb::svc::WriteLeaseManager leases;
+    const auto now = std::chrono::system_clock::now();
+    auto acquired = leases.acquire(op("alice"), "tab-a", now, 30s);
+    REQUIRE(acquired.allowed);
+
+    const auto rejected = leases.acquire(op("bob"), "tab-b", now + 1s, 30s);
+
+    CHECK_FALSE(rejected.allowed);
+    CHECK(rejected.reason == "lease held by another operator");
+    CHECK(rejected.state.ownerId == "alice");
+}
+
 TEST_CASE("WriteLeaseManager - second tab same identity participates", "[write_lease]") {
     psb::svc::WriteLeaseManager leases;
     const auto now = std::chrono::system_clock::now();
@@ -56,6 +105,22 @@ TEST_CASE("WriteLeaseManager - second tab same identity participates", "[write_l
     CHECK(second.state.participantCount == 2);
 }
 
+TEST_CASE("WriteLeaseManager - closing one of two participants keeps lease held", "[write_lease]") {
+    psb::svc::WriteLeaseManager leases;
+    const auto now = std::chrono::system_clock::now();
+    auto first = leases.acquire(op("alice"), "tab-a", now, 30s);
+    REQUIRE(first.allowed);
+    auto second = leases.acquire(op("alice"), "tab-b", now + 1s, 30s);
+    REQUIRE(second.allowed);
+
+    auto closed = leases.closeParticipant(op("alice"), "tab-a", now + 2s);
+
+    REQUIRE(closed.allowed);
+    CHECK(closed.state.held);
+    CHECK(closed.state.leaseId == first.state.leaseId);
+    CHECK(closed.state.participantCount == 1);
+}
+
 TEST_CASE("WriteLeaseManager - closing last normal participant releases lease", "[write_lease]") {
     psb::svc::WriteLeaseManager leases;
     const auto now = std::chrono::system_clock::now();
@@ -66,6 +131,39 @@ TEST_CASE("WriteLeaseManager - closing last normal participant releases lease", 
 
     REQUIRE(closed.allowed);
     CHECK_FALSE(closed.state.held);
+}
+
+TEST_CASE("WriteLeaseManager - explicit release clears all participants", "[write_lease]") {
+    psb::svc::WriteLeaseManager leases;
+    const auto now = std::chrono::system_clock::now();
+    auto first = leases.acquire(op("alice"), "tab-a", now, 30s);
+    REQUIRE(first.allowed);
+    auto second = leases.acquire(op("alice"), "tab-b", now + 1s, 30s);
+    REQUIRE(second.allowed);
+
+    auto released = leases.release(op("alice"), now + 2s);
+
+    REQUIRE(released.allowed);
+    CHECK_FALSE(released.state.held);
+    CHECK(released.state.participantCount == 0);
+
+    auto reacquired = leases.acquire(op("alice"), "tab-c", now + 3s, 30s);
+    REQUIRE(reacquired.allowed);
+    CHECK(reacquired.state.participantCount == 1);
+}
+
+TEST_CASE("WriteLeaseManager - expiry allows another owner to acquire new lease", "[write_lease]") {
+    psb::svc::WriteLeaseManager leases;
+    const auto now = std::chrono::system_clock::now();
+    auto first = leases.acquire(op("alice"), "tab-a", now, 30s);
+    REQUIRE(first.allowed);
+
+    auto second = leases.acquire(op("bob"), "tab-b", now + 31s, 30s);
+
+    REQUIRE(second.allowed);
+    CHECK(second.state.ownerId == "bob");
+    CHECK(second.state.leaseId != first.state.leaseId);
+    CHECK(second.state.participantCount == 1);
 }
 
 TEST_CASE("WriteLeaseManager - force acquired zero participant lease remains until TTL", "[write_lease]") {
@@ -84,4 +182,62 @@ TEST_CASE("WriteLeaseManager - force acquired zero participant lease remains unt
     CHECK(forced.state.leaseId != first.state.leaseId);
     CHECK(leases.status(now + 2s).held);
     CHECK_FALSE(leases.status(now + 40s).held);
+}
+
+TEST_CASE("WriteLeaseManager - acquire rejects non-positive ttl", "[write_lease]") {
+    psb::svc::WriteLeaseManager leases;
+    const auto now = std::chrono::system_clock::now();
+
+    auto zero = leases.acquire(op("alice"), "tab-a", now, 0ms);
+    CHECK_FALSE(zero.allowed);
+    CHECK(zero.reason == "invalid lease ttl");
+    CHECK_FALSE(zero.state.held);
+
+    auto negative = leases.acquire(op("alice"), "tab-a", now, -1ms);
+    CHECK_FALSE(negative.allowed);
+    CHECK(negative.reason == "invalid lease ttl");
+    CHECK_FALSE(negative.state.held);
+}
+
+TEST_CASE("WriteLeaseManager - renew rejects non-positive ttl without extending lease", "[write_lease]") {
+    psb::svc::WriteLeaseManager leases;
+    const auto now = std::chrono::system_clock::now();
+    auto acquired = leases.acquire(op("alice"), "tab-a", now, 30s);
+    REQUIRE(acquired.allowed);
+    const auto leaseId = acquired.state.leaseId;
+    const auto expiresAt = acquired.state.expiresAt;
+
+    auto zero = leases.renew(op("alice"), "tab-a", leaseId, now + 1s, 0ms);
+    CHECK_FALSE(zero.allowed);
+    CHECK(zero.reason == "invalid lease ttl");
+    CHECK(zero.state.leaseId == leaseId);
+    CHECK(zero.state.expiresAt == expiresAt);
+
+    auto negative = leases.renew(op("alice"), "tab-a", leaseId, now + 2s, -1ms);
+    CHECK_FALSE(negative.allowed);
+    CHECK(negative.reason == "invalid lease ttl");
+    CHECK(negative.state.leaseId == leaseId);
+    CHECK(negative.state.expiresAt == expiresAt);
+}
+
+TEST_CASE("WriteLeaseManager - force acquire rejects non-positive ttl without changing lease", "[write_lease]") {
+    psb::svc::WriteLeaseManager leases;
+    const auto now = std::chrono::system_clock::now();
+    auto acquired = leases.acquire(op("alice"), "tab-a", now, 30s);
+    REQUIRE(acquired.allowed);
+    const auto leaseId = acquired.state.leaseId;
+
+    auto zero = leases.forceAcquire(op("admin"), now + 1s, 0ms, "maintenance");
+    CHECK_FALSE(zero.allowed);
+    CHECK(zero.reason == "invalid lease ttl");
+    CHECK(zero.state.ownerId == "alice");
+    CHECK(zero.state.leaseId == leaseId);
+    CHECK_FALSE(zero.state.forceAcquired);
+
+    auto negative = leases.forceAcquire(op("admin"), now + 2s, -1ms, "maintenance");
+    CHECK_FALSE(negative.allowed);
+    CHECK(negative.reason == "invalid lease ttl");
+    CHECK(negative.state.ownerId == "alice");
+    CHECK(negative.state.leaseId == leaseId);
+    CHECK_FALSE(negative.state.forceAcquired);
 }

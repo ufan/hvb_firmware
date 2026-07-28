@@ -3,6 +3,11 @@
 #include <sstream>
 
 namespace psb::svc {
+namespace {
+bool isInvalidTtl(std::chrono::milliseconds ttl) {
+    return ttl.count() <= 0;
+}
+} // namespace
 
 std::string WriteLeaseManager::nextLeaseId() {
     std::ostringstream out;
@@ -28,6 +33,9 @@ WriteLeaseDecision WriteLeaseManager::acquire(const OperatorLeaseIdentity& owner
                                               std::chrono::system_clock::time_point now,
                                               std::chrono::milliseconds ttl) {
     expireIfNeeded(now);
+    if (isInvalidTtl(ttl)) {
+        return {false, "invalid lease ttl", status(now)};
+    }
     if (m_state.held && m_state.ownerId != owner.operatorId) {
         return {false, "lease held by another operator", status(now)};
     }
@@ -55,6 +63,11 @@ WriteLeaseDecision WriteLeaseManager::renew(const OperatorLeaseIdentity& owner,
                                             const std::string& expectedLeaseId,
                                             std::chrono::system_clock::time_point now,
                                             std::chrono::milliseconds ttl) {
+    expireIfNeeded(now);
+    if (isInvalidTtl(ttl)) {
+        return {false, "invalid lease ttl", status(now)};
+    }
+
     auto check = checkGatewayWrite(owner, expectedLeaseId, now);
     if (!check.allowed) {
         return check;
@@ -112,6 +125,10 @@ WriteLeaseDecision WriteLeaseManager::forceAcquire(const OperatorLeaseIdentity& 
                                                    std::chrono::milliseconds ttl,
                                                    const std::string&) {
     expireIfNeeded(now);
+    if (isInvalidTtl(ttl)) {
+        return {false, "invalid lease ttl", status(now)};
+    }
+
     m_participants.clear();
     m_state.held = true;
     m_state.leaseId = nextLeaseId();
