@@ -1506,7 +1506,7 @@ git commit -m "feat(psb-gateway): gate writes with operator lease"
 **Files:**
 - Modify: `tools/psb_gateway/static/index.html`
 
-- [ ] **Step 1: Add browser state**
+- [x] **Step 1: Add browser state**
 
 In the existing `<script>`, add state:
 
@@ -1519,7 +1519,7 @@ const state = {
 };
 ```
 
-- [ ] **Step 2: Add API helper**
+- [x] **Step 2: Add API helper**
 
 Add:
 
@@ -1535,7 +1535,7 @@ async function api(path, options = {}) {
 }
 ```
 
-- [ ] **Step 3: Load `/api/me` and lease status**
+- [x] **Step 3: Load `/api/me` and lease status**
 
 Add functions:
 
@@ -1551,7 +1551,7 @@ async function refreshLease() {
 }
 ```
 
-- [ ] **Step 4: Add auto-acquire before writes**
+- [x] **Step 4: Add auto-acquire before writes**
 
 Wrap existing write button calls:
 
@@ -1578,7 +1578,7 @@ async function postWrite(path) {
 }
 ```
 
-- [ ] **Step 5: Add auto-renew and best-effort close release**
+- [x] **Step 5: Add auto-renew and best-effort close release**
 
 ```js
 function startLeaseRenew() {
@@ -1613,7 +1613,7 @@ window.addEventListener("pagehide", () => {
 
 If `sendBeacon` cannot set `x-psb-api-key` in the current browser, document this as best-effort and rely on TTL fallback. Do not add cookie auth in this slice.
 
-- [ ] **Step 6: Manual browser smoke**
+- [x] **Step 6: Manual browser smoke**
 
 Run local gateway against a test or real `psb-svc` and verify:
 
@@ -1623,7 +1623,7 @@ Run local gateway against a test or real `psb-svc` and verify:
 - Lease renews while tab remains open.
 - Closing tab attempts release or TTL fallback occurs.
 
-- [ ] **Step 7: Commit**
+- [x] **Step 7: Commit**
 
 ```bash
 git add tools/psb_gateway/static/index.html
