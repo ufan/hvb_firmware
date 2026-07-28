@@ -403,9 +403,14 @@ Last updated: 2026-07-27
 - Calibration gateway paths return permanent unsupported errors.
 - Linux tarball packages `psb-svc`, `psbctl`, `psb-gateway`, protobuf schema,
   example configs, systemd units, and static gateway UI assets.
-- Firefly ARM64 smoke passed against real boards on `/dev/ttyS4` using the
-  available `/home/firefly/.psb_demo_app/topology.toml`: 4 configured boards,
-  4 online, gateway health/snapshot/SSE verified on port `18080`.
+- Firefly ARM64 read smoke passed against real boards on `/dev/ttyS4` using
+  the available `/home/firefly/.psb_demo_app/topology.toml`: 4 configured
+  boards, live gateway health/snapshot/SSE verified.
+- Firefly ARM64 patched gateway smoke for commit `e6d713e` passed against the
+  live `psb-svc` socket: 4 configured boards, 3 online, gateway read APIs
+  returned real board state, `allow_writes = false` rejected writes at the
+  gateway with `403`, and `allow_writes = true` forwarded the command to the
+  service where current service policy rejected it with `403`.
 
 ### Deferred
 
