@@ -1,6 +1,7 @@
 #pragma once
 
 #include "gateway_config.h"
+#include "gateway_request_json.h"
 #include "operator_auth.h"
 #include "psb_service.pb.h"
 #include "types.h"
@@ -38,12 +39,26 @@ struct GatewayWriteRoute {
     psb::OutputAction outputAction = psb::OutputAction::Enable;
 };
 
+enum class GatewayWriteLeasePlanKind {
+    UseExpectedLease,
+    AutoAcquire,
+    Reject,
+};
+
+struct GatewayWriteLeasePlan {
+    GatewayWriteLeasePlanKind kind = GatewayWriteLeasePlanKind::Reject;
+    std::string expectedLeaseId;
+    StaticResponse response;
+};
+
 StaticResponse classifyUnsupportedPath(const std::string& method, const std::string& path);
 StaticResponse classifyWriteGate(bool allowWrites);
 StaticResponse classifyLeaseAcquireOrRenewAccess(const OperatorIdentity& identity, bool allowSharedWriteLease);
 StaticResponse commandRpcErrorToResponse(grpc::StatusCode code, const std::string& message);
 int leaseResponseStatus(const psb::service::v1::WriteLeaseResponse& lease);
 OperatorAuthResult authenticateRequest(const httplib::Request& req, const GatewayConfig& cfg);
+GatewayWriteLeasePlan planWriteLeasePrecondition(const RequestJsonStringParse& expectedLeaseId,
+                                                 const psb::service::v1::WriteLeaseResponse& currentLease);
 std::optional<GatewayWriteRoute> parseWriteRoute(const std::string& method, const std::string& path);
 
 class GatewayServer {

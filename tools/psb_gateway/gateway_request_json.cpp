@@ -8,6 +8,15 @@ namespace psb::gateway {
 
 namespace {
 
+bool isBlank(const std::string& body) {
+    for (const auto ch : body) {
+        if (std::isspace(static_cast<unsigned char>(ch)) == 0) {
+            return false;
+        }
+    }
+    return true;
+}
+
 bool isNarrowJsonObject(const std::string& body) {
     auto first = body.begin();
     while (first != body.end() && std::isspace(static_cast<unsigned char>(*first)) != 0) {
@@ -86,21 +95,48 @@ std::optional<std::string> unescapeJsonString(const std::string& text) {
 
 } // namespace
 
-std::optional<std::string> optionalStringFromBody(const std::string& body, const std::string& key) {
-    if (!isNarrowJsonObject(body) || !isSafeKey(key)) {
-        return std::nullopt;
+RequestJsonStringParse stringParseFromBody(const std::string& body, const std::string& key) {
+    if (isBlank(body)) {
+        return {RequestJsonStringStatus::EmptyBody, {}};
+    }
+    if (!isSafeKey(key) || !isNarrowJsonObject(body)) {
+        return {RequestJsonStringStatus::Invalid, {}};
     }
 
     const std::regex fieldPattern("\"" + key + R"json("\s*:\s*"((?:[^"\\]|\\["\\/bfnrt])*)")json");
     std::smatch match;
     if (!std::regex_search(body, match, fieldPattern)) {
+        return {RequestJsonStringStatus::Missing, {}};
+    }
+    const auto value = unescapeJsonString(match[1].str());
+    if (!value.has_value()) {
+        return {RequestJsonStringStatus::Invalid, {}};
+    }
+    return {RequestJsonStringStatus::Present, *value};
+}
+
+RequestJsonStringParse expectedLeaseIdParseFromBody(const std::string& body) {
+    auto parse = stringParseFromBody(body, "expectedLeaseId");
+    if (parse.status == RequestJsonStringStatus::Present && parse.value.empty()) {
+        parse.status = RequestJsonStringStatus::Invalid;
+    }
+    return parse;
+}
+
+std::optional<std::string> optionalStringFromBody(const std::string& body, const std::string& key) {
+    const auto parse = stringParseFromBody(body, key);
+    if (parse.status != RequestJsonStringStatus::Present) {
         return std::nullopt;
     }
-    return unescapeJsonString(match[1].str());
+    return parse.value;
 }
 
 std::string expectedLeaseIdFromBody(const std::string& body) {
-    return optionalStringFromBody(body, "expectedLeaseId").value_or("");
+    const auto parse = expectedLeaseIdParseFromBody(body);
+    if (parse.status != RequestJsonStringStatus::Present) {
+        return "";
+    }
+    return parse.value;
 }
 
 } // namespace psb::gateway

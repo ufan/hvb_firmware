@@ -47,6 +47,49 @@ TEST_CASE("GatewayServer - maps command RPC failures separately from transport u
     CHECK(psb::gateway::commandRpcErrorToResponse(grpc::StatusCode::UNAVAILABLE, "down").status == 503);
 }
 
+TEST_CASE("GatewayServer - plans write preconditions from parsed request bodies",
+          "[gateway_server]") {
+    psb::service::v1::WriteLeaseResponse freeLease;
+    freeLease.set_ok(true);
+    freeLease.set_held(false);
+
+    psb::service::v1::WriteLeaseResponse heldBySameOperator;
+    heldBySameOperator.set_ok(true);
+    heldBySameOperator.set_held(true);
+    heldBySameOperator.set_lease_id("lease-current");
+    heldBySameOperator.set_owner_id("alice");
+
+    const auto malformed = psb::gateway::planWriteLeasePrecondition(
+        psb::gateway::expectedLeaseIdParseFromBody("not-json"),
+        freeLease);
+    CHECK(malformed.kind == psb::gateway::GatewayWriteLeasePlanKind::Reject);
+    CHECK(malformed.response.status == 409);
+
+    const auto wrongType = psb::gateway::planWriteLeasePrecondition(
+        psb::gateway::expectedLeaseIdParseFromBody(R"({"expectedLeaseId":42})"),
+        freeLease);
+    CHECK(wrongType.kind == psb::gateway::GatewayWriteLeasePlanKind::Reject);
+    CHECK(wrongType.response.status == 409);
+
+    const auto held = psb::gateway::planWriteLeasePrecondition(
+        psb::gateway::expectedLeaseIdParseFromBody(""),
+        heldBySameOperator);
+    CHECK(held.kind == psb::gateway::GatewayWriteLeasePlanKind::Reject);
+    CHECK(held.response.status == 409);
+    CHECK(held.response.body.find("\"leaseId\":\"lease-current\"") != std::string::npos);
+
+    const auto free = psb::gateway::planWriteLeasePrecondition(
+        psb::gateway::expectedLeaseIdParseFromBody(R"({"participantId":"tab-a"})"),
+        freeLease);
+    CHECK(free.kind == psb::gateway::GatewayWriteLeasePlanKind::AutoAcquire);
+
+    const auto explicitLease = psb::gateway::planWriteLeasePrecondition(
+        psb::gateway::expectedLeaseIdParseFromBody(R"({"expectedLeaseId":"lease-stale"})"),
+        heldBySameOperator);
+    CHECK(explicitLease.kind == psb::gateway::GatewayWriteLeasePlanKind::UseExpectedLease);
+    CHECK(explicitLease.expectedLeaseId == "lease-stale");
+}
+
 TEST_CASE("GatewayServer - maps lease contention responses to conflict", "[gateway_server]") {
     psb::service::v1::WriteLeaseResponse ok;
     ok.set_ok(true);

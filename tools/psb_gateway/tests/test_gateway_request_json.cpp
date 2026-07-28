@@ -6,6 +6,24 @@ TEST_CASE("Gateway request JSON - extracts expected lease id string", "[gateway_
     CHECK(psb::gateway::expectedLeaseIdFromBody(R"({"expectedLeaseId":"lease-1"})") == "lease-1");
 }
 
+TEST_CASE("Gateway request JSON - classifies expected lease id body state",
+          "[gateway_request_json]") {
+    const auto present = psb::gateway::expectedLeaseIdParseFromBody(R"({"expectedLeaseId":"lease-1"})");
+    CHECK(present.status == psb::gateway::RequestJsonStringStatus::Present);
+    CHECK(present.value == "lease-1");
+
+    CHECK(psb::gateway::expectedLeaseIdParseFromBody("").status ==
+          psb::gateway::RequestJsonStringStatus::EmptyBody);
+    CHECK(psb::gateway::expectedLeaseIdParseFromBody(R"({"participantId":"tab-a"})").status ==
+          psb::gateway::RequestJsonStringStatus::Missing);
+    CHECK(psb::gateway::expectedLeaseIdParseFromBody("not-json").status ==
+          psb::gateway::RequestJsonStringStatus::Invalid);
+    CHECK(psb::gateway::expectedLeaseIdParseFromBody(R"({"expectedLeaseId":42})").status ==
+          psb::gateway::RequestJsonStringStatus::Invalid);
+    CHECK(psb::gateway::expectedLeaseIdParseFromBody(R"({"expectedLeaseId":""})").status ==
+          psb::gateway::RequestJsonStringStatus::Invalid);
+}
+
 TEST_CASE("Gateway request JSON - missing and invalid expected lease id are empty",
           "[gateway_request_json]") {
     CHECK(psb::gateway::expectedLeaseIdFromBody(R"({"participantId":"tab-a"})").empty());
