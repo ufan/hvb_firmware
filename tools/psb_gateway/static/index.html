@@ -107,6 +107,20 @@
     .status.good { color: var(--good); border-color: #9ccdb9; }
     .status.warn { color: var(--warn); border-color: #d8b46f; }
     .status.bad { color: var(--bad); border-color: #d79898; }
+    .notifications {
+      display: grid;
+      gap: 8px;
+      margin: 0 0 14px;
+    }
+    .notification {
+      padding: 9px 11px;
+      border: 1px solid #d8b46f;
+      border-radius: 6px;
+      background: #fff8e8;
+      color: var(--warn);
+      font-size: 13px;
+      font-weight: 650;
+    }
     .lease-panel {
       display: grid;
       grid-template-columns: 1fr auto;
@@ -275,6 +289,7 @@
       </div>
     </section>
     <div id="message" class="status">Loading</div>
+    <div id="notifications" class="notifications" aria-live="polite"></div>
 
     <section class="summary">
       <div class="metric"><span>Instance</span><strong id="instance">--</strong></div>
@@ -295,6 +310,9 @@
       lease: null,
       participantLeaseId: '',
       leaseRenewTimer: null,
+      lastEventSequence: Number(sessionStorage.getItem('psbLastEventSequence') || '0'),
+      eventsInitialized: Boolean(sessionStorage.getItem('psbLastEventSequence')),
+      pollingEvents: false,
       busy: new Set(),
     };
 
@@ -309,6 +327,7 @@
     const leaseRelease = document.getElementById('lease-release');
     const leaseForceRelease = document.getElementById('lease-force-release');
     const leaseForceAcquire = document.getElementById('lease-force-acquire');
+    const notifications = document.getElementById('notifications');
     const participantId = sessionStorage.getItem('psbParticipantId') || `tab-${Date.now()}-${Math.random().toString(36).slice(2)}`;
     sessionStorage.setItem('psbParticipantId', participantId);
 
@@ -319,6 +338,9 @@
       state.operator = null;
       state.lease = null;
       state.participantLeaseId = '';
+      state.lastEventSequence = 0;
+      state.eventsInitialized = false;
+      sessionStorage.removeItem('psbLastEventSequence');
       stopLeaseRenew();
       refresh();
     });
@@ -347,6 +369,43 @@
 
     function text(value, fallback = '--') {
       return value === undefined || value === null || value === '' ? fallback : String(value);
+    }
+
+    function eventText(event) {
+      return text(event && event.text, '');
+    }
+
+    function eventToken(event, name) {
+      const pattern = new RegExp(`(?:^|\\s)${name}=([^\\s]+)`);
+      const match = eventText(event).match(pattern);
+      return match ? match[1] : '';
+    }
+
+    function isLocalOverrideForCurrentLease(event) {
+      if (!browserParticipatesInLease()) return false;
+      const currentLeaseId = state.lease && state.lease.leaseId;
+      return Boolean(
+        currentLeaseId &&
+        eventText(event).includes('local_override') &&
+        eventToken(event, 'lease') === currentLeaseId
+      );
+    }
+
+    function isAdminOverrideForCurrentOperator(event) {
+      const currentOperator = operator();
+      if (!currentOperator || !currentOperator.id || !eventText(event).includes('admin_lease_override')) {
+        return false;
+      }
+      const ownerTokens = ['previous_owner', 'current_owner', 'owner', 'operator'];
+      return ownerTokens.some((token) => eventToken(event, token) === currentOperator.id);
+    }
+
+    function notify(notificationText) {
+      if (!notifications) return;
+      const item = document.createElement('div');
+      item.className = 'notification';
+      item.textContent = notificationText;
+      notifications.prepend(item);
     }
 
     async function api(path, options = {}) {
@@ -522,12 +581,41 @@
         renderLease();
         render();
         scheduleLeaseRenew();
+        await pollEvents();
       } catch (error) {
         document.getElementById('header-status').textContent = 'Unavailable';
         stopLeaseRenew();
         setMessage(error.message, 'bad');
         renderOperator();
         renderLease();
+      }
+    }
+
+    async function pollEvents() {
+      if (state.pollingEvents || !operator()) return;
+      state.pollingEvents = true;
+      try {
+        const body = await api(`/api/events?after=${encodeURIComponent(state.lastEventSequence)}&limit=50`);
+        const events = Array.isArray(body.events) ? body.events : [];
+        let newestSequence = state.lastEventSequence;
+        for (const event of events) {
+          const sequence = Number(event && event.sequence);
+          if (Number.isFinite(sequence) && sequence > newestSequence) newestSequence = sequence;
+          if (!state.eventsInitialized) continue;
+          if (isLocalOverrideForCurrentLease(event)) {
+            notify('Local maintenance command ran while you held the write lease.');
+          } else if (isAdminOverrideForCurrentOperator(event)) {
+            notify('An admin changed your write lease.');
+            await refreshLease().catch(() => {});
+          }
+        }
+        state.lastEventSequence = newestSequence;
+        state.eventsInitialized = true;
+        sessionStorage.setItem('psbLastEventSequence', String(state.lastEventSequence));
+      } catch (error) {
+        // Event notifications are advisory; keep the live dashboard refresh path primary.
+      } finally {
+        state.pollingEvents = false;
       }
     }
 
