@@ -127,6 +127,18 @@ bool hasRole(const ServiceRequestContext& request, const std::string& role) {
     return std::find(request.roles.begin(), request.roles.end(), role) != request.roles.end();
 }
 
+bool shouldCaptureLocalOverride(const ServiceRequestContext& request, const WriteLeaseState& lease) {
+    return request.location == ServiceClientLocation::Local &&
+           request.operation == ServiceOperationKind::MutatingCommand &&
+           lease.held;
+}
+
+ServiceCommandResult withOverrideMetadata(ServiceCommandResult result,
+                                          const ServiceCommandResult& acceptedResult) {
+    result.overrideMetadata = acceptedResult.overrideMetadata;
+    return result;
+}
+
 } // namespace
 
 ServiceRuntime::ServiceRuntime(ServiceConfig config)
@@ -302,7 +314,14 @@ ServiceCommandResult ServiceRuntime::authorizeCommandLocked(const ServiceAccessP
             return {ServiceCommandStatus::Rejected, false, false, leaseDecision.reason};
         }
     }
-    return {ServiceCommandStatus::Completed, true, false, ""};
+    ServiceCommandResult result{ServiceCommandStatus::Completed, true, false, ""};
+    const auto lease = m_writeLease.status(std::chrono::system_clock::now());
+    if (shouldCaptureLocalOverride(request, lease)) {
+        result.overrideMetadata.leaseId = lease.leaseId;
+        result.overrideMetadata.previousLeaseOwnerId = lease.ownerId;
+        result.overrideMetadata.overrideKind = "local_override";
+    }
+    return result;
 }
 
 ServiceCommandResult ServiceRuntime::acceptCommandLocked(const ServiceAccessPolicy& policy,
@@ -376,22 +395,20 @@ ServiceCommandResult ServiceRuntime::recordCommandAudit(std::string command,
                                                         ServiceCommandResult result,
                                                         const ServiceRequestContext& request) {
     ServiceCommandAuditSink sink;
-    WriteLeaseState activeLease;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         sink = m_commandAuditSink;
-        activeLease = m_writeLease.status(std::chrono::system_clock::now());
     }
 
-    const bool isLocalOverride = request.location == ServiceClientLocation::Local &&
-                                 request.operation == ServiceOperationKind::MutatingCommand &&
-                                 result.accepted && activeLease.held;
+    const bool isLocalOverride = result.accepted && !result.overrideMetadata.overrideKind.empty();
     const auto auditCommand = command;
     if (isLocalOverride) {
         m_events.append(ServiceEventKind::MessageRecord,
                         boardId,
-                        "local_override lease=" + activeLease.leaseId + " owner=" +
-                            activeLease.ownerId + " command=" + auditCommand);
+                        result.overrideMetadata.overrideKind + " lease=" +
+                            result.overrideMetadata.leaseId + " owner=" +
+                            result.overrideMetadata.previousLeaseOwnerId + " command=" +
+                            auditCommand);
     }
 
     if (sink) {
@@ -406,9 +423,9 @@ ServiceCommandResult ServiceRuntime::recordCommandAudit(std::string command,
         record.message = result.message;
         record.leaseId = request.expectedLeaseId;
         if (isLocalOverride) {
-            record.leaseId = activeLease.leaseId;
-            record.overrideKind = "local_override";
-            record.previousLeaseOwnerId = activeLease.ownerId;
+            record.leaseId = result.overrideMetadata.leaseId;
+            record.overrideKind = result.overrideMetadata.overrideKind;
+            record.previousLeaseOwnerId = result.overrideMetadata.previousLeaseOwnerId;
         }
         sink(record);
     }
@@ -439,11 +456,13 @@ ServiceCommandResult ServiceRuntime::connectBoard(const ServiceAccessPolicy& pol
                                   request);
     }
 
-    return recordCommandAudit("connect", boardId,
-                              connectBoardChecked(*target,
-                                                  boardId,
-                                                  "board connected",
-                                                  serviceStarted),
+    return recordCommandAudit("connect",
+                              boardId,
+                              withOverrideMetadata(connectBoardChecked(*target,
+                                                                       boardId,
+                                                                       "board connected",
+                                                                       serviceStarted),
+                                                   auth),
                               request);
 }
 
@@ -472,11 +491,13 @@ ServiceCommandResult ServiceRuntime::reconnectBoard(const ServiceAccessPolicy& p
     }
 
     target->stop();
-    return recordCommandAudit("reconnect", boardId,
-                              connectBoardChecked(*target,
-                                                  boardId,
-                                                  "board reconnected",
-                                                  serviceStarted),
+    return recordCommandAudit("reconnect",
+                              boardId,
+                              withOverrideMetadata(connectBoardChecked(*target,
+                                                                       boardId,
+                                                                       "board reconnected",
+                                                                       serviceStarted),
+                                                   auth),
                               request);
 }
 
@@ -505,7 +526,11 @@ ServiceCommandResult ServiceRuntime::disconnectBoard(const ServiceAccessPolicy& 
     m_events.append(ServiceEventKind::CommandFinished, boardId, "board disconnected");
     return recordCommandAudit("disconnect",
                               boardId,
-                              {ServiceCommandStatus::Completed, true, true, "board disconnected"},
+                              withOverrideMetadata({ServiceCommandStatus::Completed,
+                                                    true,
+                                                    true,
+                                                    "board disconnected"},
+                                                   auth),
                               request);
 }
 
@@ -551,14 +576,22 @@ ServiceCommandResult ServiceRuntime::setOperatingMode(const ServiceAccessPolicy&
         const auto message = error.empty() ? "set operating mode failed" : error;
         m_events.append(ServiceEventKind::CommandFinished, boardId, message);
         return recordCommandAudit("set-operating-mode", boardId,
-                                  {ServiceCommandStatus::Failed, true, false, message},
+                                  withOverrideMetadata({ServiceCommandStatus::Failed,
+                                                        true,
+                                                        false,
+                                                        message},
+                                                       found),
                                   request);
     }
 
     const std::string message = std::string("operating mode set to ") + psb::opModeName(mode);
     m_events.append(ServiceEventKind::CommandFinished, boardId, message);
     return recordCommandAudit("set-operating-mode", boardId,
-                              {ServiceCommandStatus::Completed, true, true, message},
+                              withOverrideMetadata({ServiceCommandStatus::Completed,
+                                                    true,
+                                                    true,
+                                                    message},
+                                                   found),
                               request);
 }
 
@@ -578,14 +611,22 @@ ServiceCommandResult ServiceRuntime::setConfiguredTargetVoltage(const ServiceAcc
         const auto message = error.empty() ? "set channel target failed" : error;
         m_events.append(ServiceEventKind::CommandFinished, boardId, message);
         return recordCommandAudit("set-channel-target", boardId,
-                                  {ServiceCommandStatus::Failed, true, false, message},
+                                  withOverrideMetadata({ServiceCommandStatus::Failed,
+                                                        true,
+                                                        false,
+                                                        message},
+                                                       found),
                                   request);
     }
 
     const std::string message = "channel target set";
     m_events.append(ServiceEventKind::CommandFinished, boardId, message);
     return recordCommandAudit("set-channel-target", boardId,
-                              {ServiceCommandStatus::Completed, true, true, message},
+                              withOverrideMetadata({ServiceCommandStatus::Completed,
+                                                    true,
+                                                    true,
+                                                    message},
+                                                   found),
                               request);
 }
 
@@ -605,14 +646,22 @@ ServiceCommandResult ServiceRuntime::sendOutputAction(const ServiceAccessPolicy&
         const auto message = error.empty() ? "send output action failed" : error;
         m_events.append(ServiceEventKind::CommandFinished, boardId, message);
         return recordCommandAudit("send-output-action", boardId,
-                                  {ServiceCommandStatus::Failed, true, false, message},
+                                  withOverrideMetadata({ServiceCommandStatus::Failed,
+                                                        true,
+                                                        false,
+                                                        message},
+                                                       found),
                                   request);
     }
 
     const std::string message = std::string("output action sent: ") + psb::outputActionName(action);
     m_events.append(ServiceEventKind::CommandFinished, boardId, message);
     return recordCommandAudit("send-output-action", boardId,
-                              {ServiceCommandStatus::Completed, true, true, message},
+                              withOverrideMetadata({ServiceCommandStatus::Completed,
+                                                    true,
+                                                    true,
+                                                    message},
+                                                   found),
                               request);
 }
 
@@ -636,14 +685,22 @@ ServiceCommandResult ServiceRuntime::sendChannelFaultCommand(const ServiceAccess
         const auto message = error.empty() ? "send fault command failed" : error;
         m_events.append(ServiceEventKind::CommandFinished, boardId, message);
         return recordCommandAudit("send-channel-fault-command", boardId,
-                                  {ServiceCommandStatus::Failed, true, false, message},
+                                  withOverrideMetadata({ServiceCommandStatus::Failed,
+                                                        true,
+                                                        false,
+                                                        message},
+                                                       found),
                                   request);
     }
 
     const std::string message = std::string("channel fault command sent: ") + psb::faultCommandName(command);
     m_events.append(ServiceEventKind::CommandFinished, boardId, message);
     return recordCommandAudit("send-channel-fault-command", boardId,
-                              {ServiceCommandStatus::Completed, true, true, message},
+                              withOverrideMetadata({ServiceCommandStatus::Completed,
+                                                    true,
+                                                    true,
+                                                    message},
+                                                   found),
                               request);
 }
 
@@ -663,14 +720,22 @@ ServiceCommandResult ServiceRuntime::sendParamAction(const ServiceAccessPolicy& 
         const auto message = error.empty() ? "send param action failed" : error;
         m_events.append(ServiceEventKind::CommandFinished, boardId, message);
         return recordCommandAudit("send-param-action", boardId,
-                                  {ServiceCommandStatus::Failed, true, false, message},
+                                  withOverrideMetadata({ServiceCommandStatus::Failed,
+                                                        true,
+                                                        false,
+                                                        message},
+                                                       found),
                                   request);
     }
 
     const std::string message = std::string("param action sent: ") + psb::paramActionName(action);
     m_events.append(ServiceEventKind::CommandFinished, boardId, message);
     return recordCommandAudit("send-param-action", boardId,
-                              {ServiceCommandStatus::Completed, true, true, message},
+                              withOverrideMetadata({ServiceCommandStatus::Completed,
+                                                    true,
+                                                    true,
+                                                    message},
+                                                   found),
                               request);
 }
 
@@ -1170,18 +1235,20 @@ ServiceCommandResult ServiceRuntime::saveTopology(const ServiceAccessPolicy& pol
     }
 
     if (!topology.save(m_config.topologyPath)) {
-        const ServiceCommandResult result{ServiceCommandStatus::Failed,
-                                          true,
-                                          false,
-                                          "topology save failed"};
+        const auto result = withOverrideMetadata({ServiceCommandStatus::Failed,
+                                                  true,
+                                                  false,
+                                                  "topology save failed"},
+                                                 auth);
         m_events.append(ServiceEventKind::CommandFinished, commandTarget, result.message);
         return recordCommandAudit("save-topology", commandTarget, result, request);
     }
 
-    const ServiceCommandResult result{ServiceCommandStatus::Completed,
-                                      true,
-                                      true,
-                                      "topology saved"};
+    const auto result = withOverrideMetadata({ServiceCommandStatus::Completed,
+                                              true,
+                                              true,
+                                              "topology saved"},
+                                             auth);
     m_events.append(ServiceEventKind::CommandFinished, commandTarget, result.message);
     return recordCommandAudit("save-topology", commandTarget, result, request);
 }
@@ -1213,7 +1280,11 @@ ServiceCommandResult ServiceRuntime::applyTopologyChange(std::string command,
                 m_events.append(ServiceEventKind::CommandAccepted, target, command + " accepted");
                 // Keep persist+publish atomic for this slice; move file I/O out only with a durable commit model.
                 if (persist && !topology.save(m_config.topologyPath)) {
-                    result = {ServiceCommandStatus::Failed, true, false, "topology save failed"};
+                    result = withOverrideMetadata({ServiceCommandStatus::Failed,
+                                                   true,
+                                                   false,
+                                                   "topology save failed"},
+                                                  result);
                     m_events.append(ServiceEventKind::CommandFinished, target, result.message);
                 } else {
                     const auto nextRevision = m_topologyRevision + 1;
@@ -1243,7 +1314,11 @@ ServiceCommandResult ServiceRuntime::applyTopologyChange(std::string command,
                         m_events.append(*eventKind, target, std::move(eventText));
                     }
                     m_events.append(ServiceEventKind::CommandFinished, target, completedMessage);
-                    result = {ServiceCommandStatus::Completed, true, true, completedMessage};
+                    result = withOverrideMetadata({ServiceCommandStatus::Completed,
+                                                   true,
+                                                   true,
+                                                   completedMessage},
+                                                  result);
                 }
             }
         }

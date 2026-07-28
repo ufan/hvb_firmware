@@ -1,7 +1,13 @@
 #include "service_core.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <chrono>
 #include <filesystem>
+#include <fstream>
+#include <future>
+#include <iterator>
+#include <sys/stat.h>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -17,6 +23,15 @@ std::unique_ptr<psb::svc::ServiceRuntime> makeCommandRuntime() {
 
     auto topo = psb::TopologyConfig::singleBoard("/dev/does-not-exist", 115200, 1, "bench");
     REQUIRE(topo.save(cfg.topologyPath));
+
+    auto runtime = psb::svc::ServiceRuntime::create(cfg);
+    REQUIRE(runtime.has_value());
+    return std::move(*runtime);
+}
+
+std::unique_ptr<psb::svc::ServiceRuntime> makeCommandRuntimeWithTopologyPath(const std::string& path) {
+    psb::svc::ServiceConfig cfg = psb::svc::ServiceConfig::defaults();
+    cfg.topologyPath = path;
 
     auto runtime = psb::svc::ServiceRuntime::create(cfg);
     REQUIRE(runtime.has_value());
@@ -85,6 +100,17 @@ bool hasEventTextContaining(const psb::svc::EventReplay& replay,
         }
     }
     return false;
+}
+
+void waitForEvent(const psb::svc::ServiceRuntime& runtime, psb::svc::ServiceEventKind kind) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (std::chrono::steady_clock::now() < deadline) {
+        if (hasEvent(runtime.events().replayAfter(0), kind)) {
+            return;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    FAIL("timed out waiting for event");
 }
 
 } // namespace
@@ -356,6 +382,58 @@ TEST_CASE("ServiceRuntime local write during remote lease records override audit
                                   "lease=" + acquired.state.leaseId,
                                   "owner=alice",
                                   "command=disconnect"}));
+}
+
+TEST_CASE("ServiceRuntime local write audit uses override metadata captured at acceptance", "[service_command]") {
+    const auto fifoPath = tempPath("psb_svc_command_topology_fifo.toml");
+    std::filesystem::remove(fifoPath);
+    auto runtime = makeCommandRuntimeWithTopologyPath(fifoPath);
+    REQUIRE(::mkfifo(fifoPath.c_str(), 0600) == 0);
+
+    auto policy = allowLocalWrites();
+    policy.allowRemoteMutatingOperations = true;
+    std::vector<psb::svc::ServiceCommandAuditRecord> records;
+    runtime->setCommandAuditSink([&](const psb::svc::ServiceCommandAuditRecord& record) {
+        records.push_back(record);
+    });
+
+    const auto acquired = runtime->acquireWriteLease(gatewayRequest(), "tab-a");
+    REQUIRE(acquired.allowed);
+    REQUIRE(acquired.state.held);
+
+    auto save = std::async(std::launch::async, [&] {
+        return runtime->saveTopology(policy, localRequest());
+    });
+    waitForEvent(*runtime, psb::svc::ServiceEventKind::CommandAccepted);
+
+    const auto released = runtime->releaseWriteLease(gatewayRequest());
+    REQUIRE(released.allowed);
+    CHECK_FALSE(released.state.held);
+
+    {
+        std::ifstream reader(fifoPath);
+        const std::string contents((std::istreambuf_iterator<char>(reader)),
+                                   std::istreambuf_iterator<char>());
+        CHECK_FALSE(contents.empty());
+    }
+
+    const auto result = save.get();
+    std::filesystem::remove(fifoPath);
+
+    CHECK(result.status == psb::svc::ServiceCommandStatus::Completed);
+    REQUIRE(records.size() == 1);
+    CHECK(records.back().command == "save-topology");
+    CHECK(records.back().leaseId == acquired.state.leaseId);
+    CHECK(records.back().overrideKind == "local_override");
+    CHECK(records.back().previousLeaseOwnerId == "alice");
+
+    const auto replay = runtime->events().replayAfter(0);
+    CHECK(hasEventTextContaining(replay,
+                                 psb::svc::ServiceEventKind::MessageRecord,
+                                 {"local_override",
+                                  "lease=" + acquired.state.leaseId,
+                                  "owner=alice",
+                                  "command=save-topology"}));
 }
 
 TEST_CASE("ServiceRuntime command - connect board requires write policy grant", "[service_command]") {
