@@ -3,6 +3,7 @@ find_package(OpenSSL REQUIRED COMPONENTS Crypto)
 add_library(psb_gateway_core STATIC
     gateway_config.cpp
     gateway_json.cpp
+    gateway_request_json.cpp
     gateway_server.cpp
     operator_auth.cpp
 )

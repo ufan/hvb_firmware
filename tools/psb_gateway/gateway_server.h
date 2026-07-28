@@ -1,6 +1,8 @@
 #pragma once
 
 #include "gateway_config.h"
+#include "operator_auth.h"
+#include "psb_service.pb.h"
 #include "types.h"
 
 #include <grpcpp/support/status_code_enum.h>
@@ -11,6 +13,7 @@
 #include <thread>
 
 namespace httplib {
+struct Request;
 class Server;
 }
 
@@ -37,7 +40,10 @@ struct GatewayWriteRoute {
 
 StaticResponse classifyUnsupportedPath(const std::string& method, const std::string& path);
 StaticResponse classifyWriteGate(bool allowWrites);
+StaticResponse classifyLeaseAcquireAccess(const OperatorIdentity& identity, bool allowSharedWriteLease);
 StaticResponse commandRpcErrorToResponse(grpc::StatusCode code, const std::string& message);
+int leaseResponseStatus(const psb::service::v1::WriteLeaseResponse& lease);
+OperatorAuthResult authenticateRequest(const httplib::Request& req, const GatewayConfig& cfg);
 std::optional<GatewayWriteRoute> parseWriteRoute(const std::string& method, const std::string& path);
 
 class GatewayServer {

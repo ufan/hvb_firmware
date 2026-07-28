@@ -64,3 +64,50 @@ TEST_CASE("Gateway JSON - snapshot projection includes board channels", "[gatewa
     CHECK(json.find("\"targetVoltageRaw\":1000") != std::string::npos);
     CHECK(json.find("\"statusFlags\":3") != std::string::npos);
 }
+
+TEST_CASE("Gateway JSON - operator projection includes identity and roles", "[gateway_json]") {
+    psb::gateway::OperatorIdentity identity;
+    identity.id = "alice";
+    identity.displayName = "Alice Operator";
+    identity.credentialType = psb::gateway::CredentialType::Individual;
+    identity.roles = {psb::gateway::OperatorRole::Viewer, psb::gateway::OperatorRole::Operator};
+
+    const auto json = psb::gateway::operatorToJson(identity);
+
+    CHECK(json.find("\"ok\":true") != std::string::npos);
+    CHECK(json.find("\"id\":\"alice\"") != std::string::npos);
+    CHECK(json.find("\"displayName\":\"Alice Operator\"") != std::string::npos);
+    CHECK(json.find("\"credentialType\":\"individual\"") != std::string::npos);
+    CHECK(json.find("\"roles\":[\"viewer\",\"operator\"]") != std::string::npos);
+}
+
+TEST_CASE("Gateway JSON - write lease projection includes ownership and timing fields", "[gateway_json]") {
+    psb::service::v1::WriteLeaseResponse lease;
+    lease.set_ok(true);
+    lease.set_error("");
+    lease.set_held(true);
+    lease.set_lease_id("lease-1");
+    lease.set_owner_id("alice");
+    lease.set_owner_display_name("Alice Operator");
+    lease.set_credential_type("individual");
+    lease.set_scope("system");
+    lease.set_participant_count(2);
+    lease.set_force_acquired(true);
+    lease.set_expires_at_unix_ms(123456789);
+    lease.set_ttl_ms(30000);
+
+    const auto json = psb::gateway::writeLeaseToJson(lease);
+
+    CHECK(json.find("\"ok\":true") != std::string::npos);
+    CHECK(json.find("\"error\":\"\"") != std::string::npos);
+    CHECK(json.find("\"held\":true") != std::string::npos);
+    CHECK(json.find("\"leaseId\":\"lease-1\"") != std::string::npos);
+    CHECK(json.find("\"ownerId\":\"alice\"") != std::string::npos);
+    CHECK(json.find("\"ownerDisplayName\":\"Alice Operator\"") != std::string::npos);
+    CHECK(json.find("\"credentialType\":\"individual\"") != std::string::npos);
+    CHECK(json.find("\"scope\":\"system\"") != std::string::npos);
+    CHECK(json.find("\"participantCount\":2") != std::string::npos);
+    CHECK(json.find("\"forceAcquired\":true") != std::string::npos);
+    CHECK(json.find("\"expiresAtUnixMs\":123456789") != std::string::npos);
+    CHECK(json.find("\"ttlMs\":30000") != std::string::npos);
+}

@@ -185,4 +185,39 @@ std::string errorToJson(bool ok, const std::string& error) {
     return out.str();
 }
 
+std::string operatorToJson(const OperatorIdentity& identity) {
+    std::ostringstream out;
+    out << "{\"ok\":true";
+    out << ",\"id\":" << quote(identity.id);
+    out << ",\"displayName\":" << quote(identity.displayName);
+    out << ",\"credentialType\":" << quote(toString(identity.credentialType));
+    out << ",\"roles\":[";
+    for (size_t i = 0; i < identity.roles.size(); ++i) {
+        if (i > 0) {
+            out << ",";
+        }
+        out << quote(toString(identity.roles[i]));
+    }
+    out << "]}";
+    return out.str();
+}
+
+std::string writeLeaseToJson(const psb::service::v1::WriteLeaseResponse& lease) {
+    std::ostringstream out;
+    out << "{\"ok\":" << boolText(lease.ok());
+    out << ",\"error\":" << quote(lease.error());
+    out << ",\"held\":" << boolText(lease.held());
+    out << ",\"leaseId\":" << quote(lease.lease_id());
+    out << ",\"ownerId\":" << quote(lease.owner_id());
+    out << ",\"ownerDisplayName\":" << quote(lease.owner_display_name());
+    out << ",\"credentialType\":" << quote(lease.credential_type());
+    out << ",\"scope\":" << quote(lease.scope());
+    out << ",\"participantCount\":" << lease.participant_count();
+    out << ",\"forceAcquired\":" << boolText(lease.force_acquired());
+    out << ",\"expiresAtUnixMs\":" << lease.expires_at_unix_ms();
+    out << ",\"ttlMs\":" << lease.ttl_ms();
+    out << "}";
+    return out.str();
+}
+
 } // namespace psb::gateway

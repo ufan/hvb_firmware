@@ -1,6 +1,7 @@
 #include "gateway_server.h"
 
 #include "gateway_json.h"
+#include "gateway_request_json.h"
 #include "grpc_client.h"
 
 #include <httplib.h>
@@ -29,14 +30,6 @@ const char* kFallbackIndex = R"(<!doctype html>
 <body><pre id="out">PSB Gateway</pre></body>
 </html>
 )";
-
-bool authorized(const httplib::Request& req, const GatewayConfig& cfg) {
-    if (!cfg.requireApiKey) {
-        return true;
-    }
-    const auto header = req.get_header_value("x-psb-api-key");
-    return !cfg.apiKey.empty() && header == cfg.apiKey;
-}
 
 void setJson(httplib::Response& res, int status, const std::string& body) {
     res.status = status;
@@ -120,6 +113,24 @@ int commandStatusToHttp(const psb::service::v1::ServiceCommandResponse& command)
     }
 }
 
+psb::svc::GatewayCommandContext commandContextFromOperator(const OperatorIdentity& identity,
+                                                           const std::string& expectedLeaseId) {
+    psb::svc::GatewayCommandContext ctx;
+    ctx.operatorId = identity.id;
+    ctx.displayName = identity.displayName;
+    ctx.credentialType = toString(identity.credentialType);
+    ctx.expectedLeaseId = expectedLeaseId;
+    ctx.roles.reserve(identity.roles.size());
+    for (const auto role : identity.roles) {
+        ctx.roles.push_back(toString(role));
+    }
+    return ctx;
+}
+
+std::string participantIdFromBody(const std::string& body, const OperatorIdentity& identity) {
+    return optionalStringFromBody(body, "participantId").value_or(identity.id);
+}
+
 } // namespace
 
 StaticResponse classifyUnsupportedPath(const std::string& method, const std::string& path) {
@@ -139,6 +150,13 @@ StaticResponse classifyWriteGate(bool allowWrites) {
     return {0, {}};
 }
 
+StaticResponse classifyLeaseAcquireAccess(const OperatorIdentity& identity, bool allowSharedWriteLease) {
+    if (identity.credentialType == CredentialType::Shared && !allowSharedWriteLease) {
+        return {403, errorToJson(false, "shared credentials cannot acquire write leases")};
+    }
+    return {0, {}};
+}
+
 StaticResponse commandRpcErrorToResponse(grpc::StatusCode code, const std::string& message) {
     switch (code) {
     case grpc::StatusCode::PERMISSION_DENIED:
@@ -152,6 +170,14 @@ StaticResponse commandRpcErrorToResponse(grpc::StatusCode code, const std::strin
     default:
         return {500, errorToJson(false, message)};
     }
+}
+
+int leaseResponseStatus(const psb::service::v1::WriteLeaseResponse& lease) {
+    return lease.ok() ? 200 : 409;
+}
+
+OperatorAuthResult authenticateRequest(const httplib::Request& req, const GatewayConfig& cfg) {
+    return authenticateOperator(cfg, req.get_header_value("x-psb-api-key"));
 }
 
 std::optional<GatewayWriteRoute> parseWriteRoute(const std::string& method, const std::string& path) {
@@ -238,8 +264,13 @@ void GatewayServer::installRoutes() {
     auto readOnly = [this](auto handler) {
         return [this, handler](const httplib::Request& req, httplib::Response& res) {
             res.set_header("Access-Control-Allow-Origin", "*");
-            if (!authorized(req, m_config)) {
+            const auto auth = authenticateRequest(req, m_config);
+            if (!auth.authenticated) {
                 setJson(res, 401, errorToJson(false, "unauthorized"));
+                return;
+            }
+            if (!canRead(auth.identity)) {
+                setJson(res, 403, errorToJson(false, "forbidden"));
                 return;
             }
             try {
@@ -274,12 +305,29 @@ void GatewayServer::installRoutes() {
         const auto limit = sizeParam(req, "limit", 50);
         return eventsToJson(client.events(after, limit, std::chrono::milliseconds(300)));
     }));
+    m_server->Get("/api/me", [this](const httplib::Request& req, httplib::Response& res) {
+        res.set_header("Access-Control-Allow-Origin", "*");
+        const auto auth = authenticateRequest(req, m_config);
+        if (!auth.authenticated) {
+            setJson(res, 401, errorToJson(false, "unauthorized"));
+            return;
+        }
+        setJson(res, 200, operatorToJson(auth.identity));
+    });
+    m_server->Get("/api/write-lease", readOnly([](const httplib::Request&, psb::svc::GrpcClient& client) {
+        return writeLeaseToJson(client.getWriteLease());
+    }));
 
     m_server->Get("/api/events/stream", [this](const httplib::Request& req, httplib::Response& res) {
         res.set_header("Access-Control-Allow-Origin", "*");
         res.set_header("Cache-Control", "no-store");
-        if (!authorized(req, m_config)) {
+        const auto auth = authenticateRequest(req, m_config);
+        if (!auth.authenticated) {
             setJson(res, 401, errorToJson(false, "unauthorized"));
+            return;
+        }
+        if (!canRead(auth.identity)) {
+            setJson(res, 403, errorToJson(false, "forbidden"));
             return;
         }
         try {
@@ -292,11 +340,86 @@ void GatewayServer::installRoutes() {
         }
     });
 
-    m_server->Post(R"(/api/boards/[^/]+/(connect|reconnect|disconnect))",
-                   [this](const httplib::Request& req, httplib::Response& res) {
-        res.set_header("Access-Control-Allow-Origin", "*");
-        if (!authorized(req, m_config)) {
+    auto writerAuth = [this](const httplib::Request& req,
+                             httplib::Response& res) -> std::optional<OperatorAuthResult> {
+        const auto auth = authenticateRequest(req, m_config);
+        if (!auth.authenticated) {
             setJson(res, 401, errorToJson(false, "unauthorized"));
+            return std::nullopt;
+        }
+        if (!canWrite(auth.identity)) {
+            setJson(res, 403, errorToJson(false, "forbidden"));
+            return std::nullopt;
+        }
+        return auth;
+    };
+
+    m_server->Post("/api/write-lease/acquire", [this, writerAuth](const httplib::Request& req,
+                                                                  httplib::Response& res) {
+        res.set_header("Access-Control-Allow-Origin", "*");
+        const auto auth = writerAuth(req, res);
+        if (!auth.has_value()) {
+            return;
+        }
+        const auto shared = classifyLeaseAcquireAccess(auth->identity, m_config.allowSharedWriteLease);
+        if (shared.status != 0) {
+            setJson(res, shared.status, shared.body);
+            return;
+        }
+        try {
+            psb::svc::GrpcClient client(m_config.serviceSocketPath);
+            const auto ctx = commandContextFromOperator(auth->identity, "");
+            const auto lease = client.acquireWriteLease(ctx, participantIdFromBody(req.body, auth->identity));
+            setJson(res, leaseResponseStatus(lease), writeLeaseToJson(lease));
+        } catch (const std::exception& error) {
+            setJson(res, 503, errorToJson(false, std::string("psb-svc unavailable: ") + error.what()));
+        }
+    });
+
+    m_server->Post("/api/write-lease/renew", [this, writerAuth](const httplib::Request& req,
+                                                                httplib::Response& res) {
+        res.set_header("Access-Control-Allow-Origin", "*");
+        const auto auth = writerAuth(req, res);
+        if (!auth.has_value()) {
+            return;
+        }
+        const auto expectedLeaseId = expectedLeaseIdFromBody(req.body);
+        if (expectedLeaseId.empty()) {
+            setJson(res, 409, errorToJson(false, "lease precondition failed: expectedLeaseId is required"));
+            return;
+        }
+        try {
+            psb::svc::GrpcClient client(m_config.serviceSocketPath);
+            const auto ctx = commandContextFromOperator(auth->identity, expectedLeaseId);
+            const auto lease = client.renewWriteLease(ctx, participantIdFromBody(req.body, auth->identity));
+            setJson(res, leaseResponseStatus(lease), writeLeaseToJson(lease));
+        } catch (const std::exception& error) {
+            setJson(res, 503, errorToJson(false, std::string("psb-svc unavailable: ") + error.what()));
+        }
+    });
+
+    m_server->Post("/api/write-lease/release", [this, writerAuth](const httplib::Request& req,
+                                                                  httplib::Response& res) {
+        res.set_header("Access-Control-Allow-Origin", "*");
+        const auto auth = writerAuth(req, res);
+        if (!auth.has_value()) {
+            return;
+        }
+        try {
+            psb::svc::GrpcClient client(m_config.serviceSocketPath);
+            const auto ctx = commandContextFromOperator(auth->identity, expectedLeaseIdFromBody(req.body));
+            const auto lease = client.releaseWriteLease(ctx);
+            setJson(res, leaseResponseStatus(lease), writeLeaseToJson(lease));
+        } catch (const std::exception& error) {
+            setJson(res, 503, errorToJson(false, std::string("psb-svc unavailable: ") + error.what()));
+        }
+    });
+
+    m_server->Post(R"(/api/boards/[^/]+/(connect|reconnect|disconnect))",
+                   [this, writerAuth](const httplib::Request& req, httplib::Response& res) {
+        res.set_header("Access-Control-Allow-Origin", "*");
+        const auto auth = writerAuth(req, res);
+        if (!auth.has_value()) {
             return;
         }
         const auto gate = classifyWriteGate(m_config.allowWrites);
@@ -311,16 +434,32 @@ void GatewayServer::installRoutes() {
         }
         try {
             psb::svc::GrpcClient client(m_config.serviceSocketPath);
+            auto expectedLeaseId = expectedLeaseIdFromBody(req.body);
+            auto ctx = commandContextFromOperator(auth->identity, expectedLeaseId);
+            if (expectedLeaseId.empty()) {
+                const auto shared = classifyLeaseAcquireAccess(auth->identity, m_config.allowSharedWriteLease);
+                if (shared.status != 0) {
+                    setJson(res, shared.status, shared.body);
+                    return;
+                }
+                const auto lease = client.acquireWriteLease(ctx, participantIdFromBody(req.body, auth->identity));
+                if (!lease.ok()) {
+                    setJson(res, 409, writeLeaseToJson(lease));
+                    return;
+                }
+                expectedLeaseId = lease.lease_id();
+                ctx.expectedLeaseId = expectedLeaseId;
+            }
             psb::service::v1::ServiceCommandResponse command;
             switch (route->kind) {
             case GatewayWriteKind::ConnectBoard:
-                command = client.connectBoard(route->boardId);
+                command = client.connectBoard(route->boardId, ctx);
                 break;
             case GatewayWriteKind::ReconnectBoard:
-                command = client.reconnectBoard(route->boardId);
+                command = client.reconnectBoard(route->boardId, ctx);
                 break;
             case GatewayWriteKind::DisconnectBoard:
-                command = client.disconnectBoard(route->boardId);
+                command = client.disconnectBoard(route->boardId, ctx);
                 break;
             case GatewayWriteKind::OutputAction:
                 setJson(res, 404, errorToJson(false, "not found"));
@@ -336,10 +475,10 @@ void GatewayServer::installRoutes() {
     });
 
     m_server->Post(R"(/api/boards/[^/]+/channels/[0-9]+/output/(enable|disable|kill|zero))",
-                   [this](const httplib::Request& req, httplib::Response& res) {
+                   [this, writerAuth](const httplib::Request& req, httplib::Response& res) {
         res.set_header("Access-Control-Allow-Origin", "*");
-        if (!authorized(req, m_config)) {
-            setJson(res, 401, errorToJson(false, "unauthorized"));
+        const auto auth = writerAuth(req, res);
+        if (!auth.has_value()) {
             return;
         }
         const auto gate = classifyWriteGate(m_config.allowWrites);
@@ -354,8 +493,24 @@ void GatewayServer::installRoutes() {
         }
         try {
             psb::svc::GrpcClient client(m_config.serviceSocketPath);
+            auto expectedLeaseId = expectedLeaseIdFromBody(req.body);
+            auto ctx = commandContextFromOperator(auth->identity, expectedLeaseId);
+            if (expectedLeaseId.empty()) {
+                const auto shared = classifyLeaseAcquireAccess(auth->identity, m_config.allowSharedWriteLease);
+                if (shared.status != 0) {
+                    setJson(res, shared.status, shared.body);
+                    return;
+                }
+                const auto lease = client.acquireWriteLease(ctx, participantIdFromBody(req.body, auth->identity));
+                if (!lease.ok()) {
+                    setJson(res, 409, writeLeaseToJson(lease));
+                    return;
+                }
+                expectedLeaseId = lease.lease_id();
+                ctx.expectedLeaseId = expectedLeaseId;
+            }
             const auto command =
-                client.sendOutputAction(route->boardId, route->channelIndex, route->outputAction);
+                client.sendOutputAction(route->boardId, route->channelIndex, route->outputAction, ctx);
             setJson(res, commandStatusToHttp(command), commandToJson(command));
         } catch (const psb::svc::GrpcCommandError& error) {
             const auto response = commandRpcErrorToResponse(error.code(), error.what());

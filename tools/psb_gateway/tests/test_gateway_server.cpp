@@ -46,3 +46,30 @@ TEST_CASE("GatewayServer - maps command RPC failures separately from transport u
     CHECK(psb::gateway::commandRpcErrorToResponse(grpc::StatusCode::FAILED_PRECONDITION, "offline").status == 409);
     CHECK(psb::gateway::commandRpcErrorToResponse(grpc::StatusCode::UNAVAILABLE, "down").status == 503);
 }
+
+TEST_CASE("GatewayServer - maps lease contention responses to conflict", "[gateway_server]") {
+    psb::service::v1::WriteLeaseResponse ok;
+    ok.set_ok(true);
+
+    psb::service::v1::WriteLeaseResponse contended;
+    contended.set_ok(false);
+    contended.set_error("write lease is held by another operator");
+
+    CHECK(psb::gateway::leaseResponseStatus(ok) == 200);
+    CHECK(psb::gateway::leaseResponseStatus(contended) == 409);
+}
+
+TEST_CASE("GatewayServer - rejects shared credentials for write lease when configured",
+          "[gateway_server]") {
+    psb::gateway::OperatorIdentity shared;
+    shared.credentialType = psb::gateway::CredentialType::Shared;
+    shared.roles = {psb::gateway::OperatorRole::Operator};
+
+    psb::gateway::OperatorIdentity individual;
+    individual.credentialType = psb::gateway::CredentialType::Individual;
+    individual.roles = {psb::gateway::OperatorRole::Operator};
+
+    CHECK(psb::gateway::classifyLeaseAcquireAccess(shared, false).status == 403);
+    CHECK(psb::gateway::classifyLeaseAcquireAccess(shared, true).status == 0);
+    CHECK(psb::gateway::classifyLeaseAcquireAccess(individual, false).status == 0);
+}
