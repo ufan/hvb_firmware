@@ -36,6 +36,20 @@ psb::svc::ServiceRequestContext localRequest() {
     };
 }
 
+psb::svc::ServiceRequestContext gatewayRequest() {
+    psb::svc::ServiceRequestContext request{
+        psb::svc::ServiceClientLocation::Remote,
+        psb::svc::ServiceOperationKind::MutatingCommand,
+        "gateway:alice role=operator",
+    };
+    request.clientKind = "gateway";
+    request.operatorId = "alice";
+    request.operatorDisplayName = "Alice";
+    request.credentialType = "individual";
+    request.roles = {"operator"};
+    return request;
+}
+
 bool hasEvent(const psb::svc::EventReplay& replay, psb::svc::ServiceEventKind kind) {
     for (const auto& event : replay.events) {
         if (event.kind == kind) {
@@ -134,6 +148,55 @@ TEST_CASE("ServiceRuntime command - audit sink records client identity", "[servi
     CHECK(result.status == psb::svc::ServiceCommandStatus::Completed);
     REQUIRE(records.size() == 1);
     CHECK(records[0].clientIdentity == "unix:/tmp/psb-svc.sock");
+}
+
+TEST_CASE("ServiceRuntime gateway write requires matching expected lease id", "[service_command]") {
+    auto runtime = makeCommandRuntime();
+    auto policy = allowLocalWrites();
+    policy.allowRemoteMutatingOperations = true;
+    std::vector<psb::svc::ServiceCommandAuditRecord> records;
+    runtime->setCommandAuditSink([&](const psb::svc::ServiceCommandAuditRecord& record) {
+        records.push_back(record);
+    });
+
+    auto acquireReq = gatewayRequest();
+    const auto acquired = runtime->acquireWriteLease(acquireReq, "tab-a");
+    REQUIRE(acquired.allowed);
+    REQUIRE(acquired.state.held);
+
+    auto staleReq = gatewayRequest();
+    staleReq.expectedLeaseId = "stale";
+    const auto stale = runtime->connectBoard(policy, staleReq, "bench");
+
+    CHECK(stale.status == psb::svc::ServiceCommandStatus::Rejected);
+    CHECK_FALSE(stale.accepted);
+    CHECK_FALSE(stale.completed);
+    CHECK(stale.message.find("lease precondition") != std::string::npos);
+    REQUIRE(records.size() == 1);
+    CHECK(records.back().leaseId == "stale");
+
+    auto okReq = gatewayRequest();
+    okReq.expectedLeaseId = acquired.state.leaseId;
+    const auto ok = runtime->connectBoard(policy, okReq, "bench");
+
+    CHECK(ok.status != psb::svc::ServiceCommandStatus::Rejected);
+    REQUIRE(records.size() == 2);
+    CHECK(records.back().leaseId == acquired.state.leaseId);
+}
+
+TEST_CASE("ServiceRuntime local write does not require gateway lease", "[service_command]") {
+    auto runtime = makeCommandRuntime();
+    std::vector<psb::svc::ServiceCommandAuditRecord> records;
+    runtime->setCommandAuditSink([&](const psb::svc::ServiceCommandAuditRecord& record) {
+        records.push_back(record);
+    });
+
+    const auto result = runtime->connectBoard(allowLocalWrites(), localRequest(), "bench");
+
+    CHECK(result.status != psb::svc::ServiceCommandStatus::Rejected);
+    REQUIRE_FALSE(records.empty());
+    CHECK(records.back().clientIdentity.empty());
+    CHECK(records.back().leaseId.empty());
 }
 
 TEST_CASE("ServiceRuntime command - connect board requires write policy grant", "[service_command]") {

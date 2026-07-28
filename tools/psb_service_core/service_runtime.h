@@ -6,6 +6,7 @@
 #include "service_event.h"
 #include "service_policy.h"
 #include "service_snapshot.h"
+#include "write_lease.h"
 
 #include <chrono>
 #include <functional>
@@ -26,6 +27,18 @@ public:
     void setCommandAuditSink(ServiceCommandAuditSink sink);
     void start();
     void stop();
+    WriteLeaseDecision acquireWriteLease(const ServiceRequestContext& request,
+                                         const std::string& participantId);
+    WriteLeaseDecision renewWriteLease(const ServiceRequestContext& request,
+                                       const std::string& participantId);
+    WriteLeaseDecision releaseWriteLease(const ServiceRequestContext& request);
+    WriteLeaseDecision closeWriteLeaseParticipant(const ServiceRequestContext& request,
+                                                  const std::string& participantId);
+    WriteLeaseDecision forceReleaseWriteLease(const ServiceRequestContext& request,
+                                              const std::string& reason);
+    WriteLeaseDecision forceAcquireWriteLease(const ServiceRequestContext& request,
+                                             const std::string& reason);
+    WriteLeaseState writeLeaseStatus();
     ServiceCommandResult connectBoard(const ServiceAccessPolicy& policy,
                                       ServiceRequestContext request,
                                       const std::string& boardId);
@@ -127,6 +140,7 @@ private:
     TopologySnapshot m_topology;
     std::vector<std::unique_ptr<BoardRuntime>> m_boards;
     EventRing m_events;
+    WriteLeaseManager m_writeLease;
     ServiceCommandAuditSink m_commandAuditSink;
     mutable std::mutex m_mutex;
     bool m_started = false;
@@ -140,7 +154,7 @@ private:
     ServiceCommandResult findAuthorizedBoard(const ServiceAccessPolicy& policy,
                                              ServiceRequestContext request,
                                              const std::string& boardId,
-                                             BoardRuntime*& target) const;
+                                             BoardRuntime*& target);
     ServiceCommandResult recordCommandAudit(std::string command,
                                             const std::string& boardId,
                                             ServiceCommandResult result);
@@ -155,8 +169,10 @@ private:
                                              const ServiceRequestContext& request,
                                              std::optional<ServiceEventKind> eventKind,
                                              std::string eventText);
-    static ServiceCommandResult authorizeCommand(const ServiceAccessPolicy& policy,
-                                                 ServiceRequestContext request);
+    ServiceCommandResult authorizeCommand(const ServiceAccessPolicy& policy,
+                                          ServiceRequestContext request);
+    ServiceCommandResult authorizeCommandLocked(const ServiceAccessPolicy& policy,
+                                                ServiceRequestContext request);
 };
 
 } // namespace psb::svc

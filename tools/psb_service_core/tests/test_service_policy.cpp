@@ -62,6 +62,33 @@ TEST_CASE("Service policy - remote mutating operations require remote grant", "[
     CHECK(decision.reason.empty());
 }
 
+TEST_CASE("Service policy - gateway metadata preserves remote mutating grant behavior", "[service_policy]") {
+    psb::svc::ServiceAccessPolicy policy;
+    policy.allowLocalMutatingOperations = true;
+    psb::svc::ServiceRequestContext request{
+        psb::svc::ServiceClientLocation::Remote,
+        psb::svc::ServiceOperationKind::MutatingCommand,
+        "gateway:alice role=operator",
+    };
+    request.clientKind = "gateway";
+    request.operatorId = "alice";
+    request.operatorDisplayName = "Alice";
+    request.credentialType = "individual";
+    request.roles = {"operator"};
+    request.expectedLeaseId = "lease-1";
+
+    auto decision = psb::svc::authorizeServiceOperation(policy, request);
+
+    CHECK_FALSE(decision.allowed);
+    CHECK(decision.reason == "remote mutating operations are disabled");
+
+    policy.allowRemoteMutatingOperations = true;
+    decision = psb::svc::authorizeServiceOperation(policy, request);
+
+    CHECK(decision.allowed);
+    CHECK(decision.reason.empty());
+}
+
 TEST_CASE("Service policy - calibration operations are never exposed", "[service_policy]") {
     psb::svc::ServiceAccessPolicy policy;
     policy.allowLocalMutatingOperations = true;

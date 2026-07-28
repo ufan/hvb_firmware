@@ -28,6 +28,10 @@ struct ServiceCommandAuditRecord {
     bool accepted = false;
     bool completed = false;
     std::string message;
+    std::string leaseId;
+    std::string overrideKind;
+    std::string previousLeaseOwnerId;
+    std::string overrideReason;
 };
 
 } // namespace psb::svc

@@ -16,6 +16,10 @@ namespace psb::svc {
 
 namespace {
 
+using namespace std::chrono_literals;
+
+constexpr auto kDefaultWriteLeaseTtl = 30s;
+
 struct SharedBus {
     std::shared_ptr<psb::PsbSerialBus> bus;
     std::shared_ptr<std::mutex> mutex;
@@ -105,6 +109,24 @@ std::string validateTopologyForService(TopologyConfig& topology) {
     return "";
 }
 
+bool isGatewayWrite(const ServiceRequestContext& request) {
+    return request.location == ServiceClientLocation::Remote &&
+           request.operation == ServiceOperationKind::MutatingCommand &&
+           request.clientKind == "gateway";
+}
+
+OperatorLeaseIdentity leaseIdentityFrom(const ServiceRequestContext& request) {
+    OperatorLeaseIdentity identity;
+    identity.operatorId = request.operatorId;
+    identity.displayName = request.operatorDisplayName;
+    identity.credentialType = request.credentialType;
+    return identity;
+}
+
+bool hasRole(const ServiceRequestContext& request, const std::string& role) {
+    return std::find(request.roles.begin(), request.roles.end(), role) != request.roles.end();
+}
+
 } // namespace
 
 ServiceRuntime::ServiceRuntime(ServiceConfig config)
@@ -188,6 +210,66 @@ void ServiceRuntime::stop() {
     m_started = false;
 }
 
+WriteLeaseDecision ServiceRuntime::acquireWriteLease(const ServiceRequestContext& request,
+                                                     const std::string& participantId) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return m_writeLease.acquire(leaseIdentityFrom(request),
+                                participantId,
+                                std::chrono::system_clock::now(),
+                                kDefaultWriteLeaseTtl);
+}
+
+WriteLeaseDecision ServiceRuntime::renewWriteLease(const ServiceRequestContext& request,
+                                                   const std::string& participantId) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return m_writeLease.renew(leaseIdentityFrom(request),
+                              participantId,
+                              request.expectedLeaseId,
+                              std::chrono::system_clock::now(),
+                              kDefaultWriteLeaseTtl);
+}
+
+WriteLeaseDecision ServiceRuntime::releaseWriteLease(const ServiceRequestContext& request) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return m_writeLease.release(leaseIdentityFrom(request), std::chrono::system_clock::now());
+}
+
+WriteLeaseDecision ServiceRuntime::closeWriteLeaseParticipant(const ServiceRequestContext& request,
+                                                              const std::string& participantId) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return m_writeLease.closeParticipant(leaseIdentityFrom(request),
+                                         participantId,
+                                         std::chrono::system_clock::now());
+}
+
+WriteLeaseDecision ServiceRuntime::forceReleaseWriteLease(const ServiceRequestContext& request,
+                                                          const std::string& reason) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    const auto now = std::chrono::system_clock::now();
+    if (!hasRole(request, "admin")) {
+        return {false, "admin role required", m_writeLease.status(now)};
+    }
+    return m_writeLease.forceRelease(leaseIdentityFrom(request), now, reason);
+}
+
+WriteLeaseDecision ServiceRuntime::forceAcquireWriteLease(const ServiceRequestContext& request,
+                                                          const std::string& reason) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    const auto now = std::chrono::system_clock::now();
+    if (!hasRole(request, "admin")) {
+        return {false, "admin role required", m_writeLease.status(now)};
+    }
+    return m_writeLease.forceAcquire(leaseIdentityFrom(request),
+                                     now,
+                                     kDefaultWriteLeaseTtl,
+                                     reason);
+}
+
+WriteLeaseState ServiceRuntime::writeLeaseStatus() {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return m_writeLease.status(std::chrono::system_clock::now());
+}
+
 BoardRuntime* ServiceRuntime::findBoardLocked(const std::string& boardId) const {
     for (const auto& board : m_boards) {
         if (board->boardId() == boardId) {
@@ -199,10 +281,24 @@ BoardRuntime* ServiceRuntime::findBoardLocked(const std::string& boardId) const 
 
 ServiceCommandResult ServiceRuntime::authorizeCommand(const ServiceAccessPolicy& policy,
                                                       ServiceRequestContext request) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return authorizeCommandLocked(policy, std::move(request));
+}
+
+ServiceCommandResult ServiceRuntime::authorizeCommandLocked(const ServiceAccessPolicy& policy,
+                                                            ServiceRequestContext request) {
     request.operation = ServiceOperationKind::MutatingCommand;
     const auto decision = authorizeServiceOperation(policy, request);
     if (!decision.allowed) {
         return {ServiceCommandStatus::Rejected, false, false, decision.reason};
+    }
+    if (isGatewayWrite(request)) {
+        const auto leaseDecision = m_writeLease.checkGatewayWrite(leaseIdentityFrom(request),
+                                                                  request.expectedLeaseId,
+                                                                  std::chrono::system_clock::now());
+        if (!leaseDecision.allowed) {
+            return {ServiceCommandStatus::Rejected, false, false, leaseDecision.reason};
+        }
     }
     return {ServiceCommandStatus::Completed, true, false, ""};
 }
@@ -233,13 +329,12 @@ ServiceCommandResult ServiceRuntime::connectBoardChecked(BoardRuntime& board,
 ServiceCommandResult ServiceRuntime::findAuthorizedBoard(const ServiceAccessPolicy& policy,
                                                          ServiceRequestContext request,
                                                          const std::string& boardId,
-                                                         BoardRuntime*& target) const {
-    const auto auth = authorizeCommand(policy, request);
+                                                         BoardRuntime*& target) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    const auto auth = authorizeCommandLocked(policy, request);
     if (!auth.accepted) {
         return auth;
     }
-
-    std::lock_guard<std::mutex> lock(m_mutex);
     target = findBoardLocked(boardId);
     if (!target) {
         return {ServiceCommandStatus::NotFound, false, false, "board not found"};
@@ -274,6 +369,7 @@ ServiceCommandResult ServiceRuntime::recordCommandAudit(std::string command,
         record.accepted = result.accepted;
         record.completed = result.completed;
         record.message = result.message;
+        record.leaseId = request.expectedLeaseId;
         sink(record);
     }
     return result;
@@ -282,17 +378,20 @@ ServiceCommandResult ServiceRuntime::recordCommandAudit(std::string command,
 ServiceCommandResult ServiceRuntime::connectBoard(const ServiceAccessPolicy& policy,
                                                   ServiceRequestContext request,
                                                   const std::string& boardId) {
-    const auto auth = authorizeCommand(policy, request);
-    if (!auth.accepted) {
-        return recordCommandAudit("connect", boardId, auth, request);
-    }
-
     BoardRuntime* target = nullptr;
     bool serviceStarted = false;
+    ServiceCommandResult auth;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
-        target = findBoardLocked(boardId);
-        serviceStarted = m_started;
+        auth = authorizeCommandLocked(policy, request);
+        if (auth.accepted) {
+            target = findBoardLocked(boardId);
+            serviceStarted = m_started;
+        }
+    }
+
+    if (!auth.accepted) {
+        return recordCommandAudit("connect", boardId, auth, request);
     }
 
     if (!target) {
@@ -313,17 +412,20 @@ ServiceCommandResult ServiceRuntime::connectBoard(const ServiceAccessPolicy& pol
 ServiceCommandResult ServiceRuntime::reconnectBoard(const ServiceAccessPolicy& policy,
                                                     ServiceRequestContext request,
                                                     const std::string& boardId) {
-    const auto auth = authorizeCommand(policy, request);
-    if (!auth.accepted) {
-        return recordCommandAudit("reconnect", boardId, auth, request);
-    }
-
     BoardRuntime* target = nullptr;
     bool serviceStarted = false;
+    ServiceCommandResult auth;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
-        target = findBoardLocked(boardId);
-        serviceStarted = m_started;
+        auth = authorizeCommandLocked(policy, request);
+        if (auth.accepted) {
+            target = findBoardLocked(boardId);
+            serviceStarted = m_started;
+        }
+    }
+
+    if (!auth.accepted) {
+        return recordCommandAudit("reconnect", boardId, auth, request);
     }
 
     if (!target) {
@@ -345,15 +447,18 @@ ServiceCommandResult ServiceRuntime::reconnectBoard(const ServiceAccessPolicy& p
 ServiceCommandResult ServiceRuntime::disconnectBoard(const ServiceAccessPolicy& policy,
                                                      ServiceRequestContext request,
                                                      const std::string& boardId) {
-    const auto auth = authorizeCommand(policy, request);
-    if (!auth.accepted) {
-        return recordCommandAudit("disconnect", boardId, auth, request);
-    }
-
     BoardRuntime* target = nullptr;
+    ServiceCommandResult auth;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
-        target = findBoardLocked(boardId);
+        auth = authorizeCommandLocked(policy, request);
+        if (auth.accepted) {
+            target = findBoardLocked(boardId);
+        }
+    }
+
+    if (!auth.accepted) {
+        return recordCommandAudit("disconnect", boardId, auth, request);
     }
 
     if (!target) {

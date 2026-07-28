@@ -2,6 +2,7 @@
 
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace psb::svc {
 
@@ -25,6 +26,12 @@ struct ServiceRequestContext {
     ServiceClientLocation location = ServiceClientLocation::Local;
     ServiceOperationKind operation = ServiceOperationKind::ReadSnapshot;
     std::string clientIdentity;
+    std::string clientKind;
+    std::string operatorId;
+    std::string operatorDisplayName;
+    std::string credentialType;
+    std::vector<std::string> roles;
+    std::string expectedLeaseId;
 
     ServiceRequestContext() = default;
     ServiceRequestContext(ServiceClientLocation location_,
