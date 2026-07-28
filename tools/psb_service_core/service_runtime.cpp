@@ -376,9 +376,22 @@ ServiceCommandResult ServiceRuntime::recordCommandAudit(std::string command,
                                                         ServiceCommandResult result,
                                                         const ServiceRequestContext& request) {
     ServiceCommandAuditSink sink;
+    WriteLeaseState activeLease;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         sink = m_commandAuditSink;
+        activeLease = m_writeLease.status(std::chrono::system_clock::now());
+    }
+
+    const bool isLocalOverride = request.location == ServiceClientLocation::Local &&
+                                 request.operation == ServiceOperationKind::MutatingCommand &&
+                                 result.accepted && activeLease.held;
+    const auto auditCommand = command;
+    if (isLocalOverride) {
+        m_events.append(ServiceEventKind::MessageRecord,
+                        boardId,
+                        "local_override lease=" + activeLease.leaseId + " owner=" +
+                            activeLease.ownerId + " command=" + auditCommand);
     }
 
     if (sink) {
@@ -392,6 +405,11 @@ ServiceCommandResult ServiceRuntime::recordCommandAudit(std::string command,
         record.completed = result.completed;
         record.message = result.message;
         record.leaseId = request.expectedLeaseId;
+        if (isLocalOverride) {
+            record.leaseId = activeLease.leaseId;
+            record.overrideKind = "local_override";
+            record.previousLeaseOwnerId = activeLease.ownerId;
+        }
         sink(record);
     }
     return result;

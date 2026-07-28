@@ -69,6 +69,24 @@ int eventCount(const psb::svc::EventReplay& replay, psb::svc::ServiceEventKind k
     return count;
 }
 
+bool hasEventTextContaining(const psb::svc::EventReplay& replay,
+                            psb::svc::ServiceEventKind kind,
+                            const std::vector<std::string>& fragments) {
+    for (const auto& event : replay.events) {
+        if (event.kind != kind) {
+            continue;
+        }
+        bool matched = true;
+        for (const auto& fragment : fragments) {
+            matched = matched && event.text.find(fragment) != std::string::npos;
+        }
+        if (matched) {
+            return true;
+        }
+    }
+    return false;
+}
+
 } // namespace
 
 TEST_CASE("ServiceRuntime command - disconnect board emits command lifecycle events", "[service_command]") {
@@ -193,6 +211,8 @@ TEST_CASE("ServiceRuntime gateway write requires matching expected lease id", "[
     CHECK(ok.status != psb::svc::ServiceCommandStatus::Rejected);
     REQUIRE(records.size() == 2);
     CHECK(records.back().leaseId == acquired.state.leaseId);
+    CHECK(records.back().overrideKind.empty());
+    CHECK(records.back().previousLeaseOwnerId.empty());
     CHECK(hasEvent(runtime->events().replayAfter(0), psb::svc::ServiceEventKind::CommandAccepted));
 }
 
@@ -293,6 +313,49 @@ TEST_CASE("ServiceRuntime local write does not require gateway lease", "[service
     REQUIRE_FALSE(records.empty());
     CHECK(records.back().clientIdentity.empty());
     CHECK(records.back().leaseId.empty());
+    CHECK(records.back().overrideKind.empty());
+    CHECK(records.back().previousLeaseOwnerId.empty());
+}
+
+TEST_CASE("ServiceRuntime local write during remote lease records override audit metadata", "[service_command]") {
+    auto runtime = makeCommandRuntime();
+    auto policy = allowLocalWrites();
+    policy.allowRemoteMutatingOperations = true;
+    std::vector<psb::svc::ServiceCommandAuditRecord> records;
+    runtime->setCommandAuditSink([&](const psb::svc::ServiceCommandAuditRecord& record) {
+        records.push_back(record);
+    });
+
+    const auto acquired = runtime->acquireWriteLease(gatewayRequest(), "tab-a");
+    REQUIRE(acquired.allowed);
+    REQUIRE(acquired.state.held);
+    REQUIRE(acquired.state.ownerId == "alice");
+
+    const auto result = runtime->disconnectBoard(policy, localRequest(), "bench");
+
+    CHECK(result.status == psb::svc::ServiceCommandStatus::Completed);
+    CHECK(result.accepted);
+    CHECK(result.completed);
+    CHECK(result.message == "board disconnected");
+    REQUIRE(records.size() == 1);
+    const auto& record = records.back();
+    CHECK(record.command == "disconnect");
+    CHECK(record.boardId == "bench");
+    CHECK(record.status == psb::svc::ServiceCommandStatus::Completed);
+    CHECK(record.accepted);
+    CHECK(record.completed);
+    CHECK(record.message == "board disconnected");
+    CHECK(record.leaseId == acquired.state.leaseId);
+    CHECK(record.overrideKind == "local_override");
+    CHECK(record.previousLeaseOwnerId == "alice");
+
+    const auto replay = runtime->events().replayAfter(0);
+    CHECK(hasEventTextContaining(replay,
+                                 psb::svc::ServiceEventKind::MessageRecord,
+                                 {"local_override",
+                                  "lease=" + acquired.state.leaseId,
+                                  "owner=alice",
+                                  "command=disconnect"}));
 }
 
 TEST_CASE("ServiceRuntime command - connect board requires write policy grant", "[service_command]") {
