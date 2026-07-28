@@ -1117,7 +1117,7 @@ ServiceCommandResult ServiceRuntime::applyTopologyChange(std::string command,
     }
 
     std::vector<std::shared_ptr<BoardRuntime>> previousBoards;
-    std::vector<BoardRuntime*> replacementBoards;
+    std::vector<std::shared_ptr<BoardRuntime>> replacementBoards;
     bool serviceStarted = false;
     ServiceCommandResult result;
     {
@@ -1146,7 +1146,7 @@ ServiceCommandResult ServiceRuntime::applyTopologyChange(std::string command,
                                                    const std::string& text) {
                             m_events.append(kind, source, text);
                         });
-                        replacementBoards.push_back(board.get());
+                        replacementBoards.push_back(board);
                     }
                 }
                 m_events.append(ServiceEventKind::TopologyLoaded,
@@ -1164,7 +1164,7 @@ ServiceCommandResult ServiceRuntime::applyTopologyChange(std::string command,
     for (auto& board : previousBoards) {
         board->stop();
     }
-    for (auto* board : replacementBoards) {
+    for (const auto& board : replacementBoards) {
         const auto id = board->boardId();
         m_events.append(ServiceEventKind::BoardConnecting, id, "connecting");
         if (board->connect(m_config.connectTimeoutMs)) {
