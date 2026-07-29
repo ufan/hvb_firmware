@@ -58,20 +58,20 @@ public:
         return true;
     }
 
-    bool poll(BoardSnapshot& snapshot, std::string& error) override {
+    bool poll(BoardSnapshot& snapshot, std::string& error, int timeoutMs) override {
         std::lock_guard<std::mutex> busLock(*m_busMutex);
         if (!m_session) {
             error = "not connected";
             return false;
         }
 
-        if (!m_session->readSystemStatus(snapshot.systemInfo, 300)) {
+        if (!m_session->readSystemStatus(snapshot.systemInfo, timeoutMs)) {
             error = m_session->lastError();
             return false;
         }
 
         for (auto& channel : snapshot.channels) {
-            if (m_session->readChannelStatus(channel.channelIndex, channel.capabilityFlags, channel.live, 300)) {
+            if (m_session->readChannelStatus(channel.channelIndex, channel.capabilityFlags, channel.live, timeoutMs)) {
                 channel.online = true;
                 channel.updatedAt = std::chrono::system_clock::now();
             } else {
@@ -165,9 +165,13 @@ private:
 
 BoardRuntime::BoardRuntime(TopologyBoardSnapshot topology,
                            std::shared_ptr<psb::PsbSerialBus> bus,
-                           std::shared_ptr<std::mutex> busMutex)
+                           std::shared_ptr<std::mutex> busMutex,
+                           int pollTimeoutMs,
+                           int pollFailureOfflineThreshold)
     : m_topology(std::move(topology)),
-      m_io(std::make_unique<ModbusBoardRuntimeIo>(std::move(bus), std::move(busMutex))) {
+      m_io(std::make_unique<ModbusBoardRuntimeIo>(std::move(bus), std::move(busMutex))),
+      m_pollTimeoutMs(pollTimeoutMs < 100 ? 100 : pollTimeoutMs),
+      m_pollFailureOfflineThreshold(pollFailureOfflineThreshold < 1 ? 1 : pollFailureOfflineThreshold) {
     m_snapshot.boardId = m_topology.boardId;
     m_snapshot.port = m_topology.port;
     m_snapshot.baudRate = m_topology.baudRate;
@@ -176,9 +180,14 @@ BoardRuntime::BoardRuntime(TopologyBoardSnapshot topology,
     m_snapshot.updatedAt = std::chrono::system_clock::now();
 }
 
-BoardRuntime::BoardRuntime(TopologyBoardSnapshot topology, std::unique_ptr<BoardRuntimeIo> io)
+BoardRuntime::BoardRuntime(TopologyBoardSnapshot topology,
+                           std::unique_ptr<BoardRuntimeIo> io,
+                           int pollTimeoutMs,
+                           int pollFailureOfflineThreshold)
     : m_topology(std::move(topology)),
-      m_io(std::move(io)) {
+      m_io(std::move(io)),
+      m_pollTimeoutMs(pollTimeoutMs < 100 ? 100 : pollTimeoutMs),
+      m_pollFailureOfflineThreshold(pollFailureOfflineThreshold < 1 ? 1 : pollFailureOfflineThreshold) {
     m_snapshot.boardId = m_topology.boardId;
     m_snapshot.port = m_topology.port;
     m_snapshot.baudRate = m_topology.baudRate;
@@ -242,6 +251,7 @@ bool BoardRuntime::connect(int timeoutMs) {
         next.lastError.clear();
         next.updatedAt = std::chrono::system_clock::now();
         m_snapshot = std::move(next);
+        m_consecutivePollFailures = 0;
     }
     return true;
 }
@@ -276,13 +286,21 @@ void BoardRuntime::pollOnce() {
 
         id = m_snapshot.boardId;
         sink = m_eventSink;
-        if (!m_io->poll(m_snapshot, error)) {
-            m_snapshot.state = BoardConnectionState::Offline;
+        if (!m_io->poll(m_snapshot, error, m_pollTimeoutMs)) {
+            ++m_consecutivePollFailures;
             m_snapshot.lastError = error.empty() ? "poll failed" : error;
             m_snapshot.updatedAt = std::chrono::system_clock::now();
-            wentOffline = true;
+            if (m_consecutivePollFailures >= m_pollFailureOfflineThreshold) {
+                m_snapshot.state = BoardConnectionState::Offline;
+                for (auto& channel : m_snapshot.channels) {
+                    channel.online = false;
+                }
+                wentOffline = true;
+            }
             error = m_snapshot.lastError;
         } else {
+            m_consecutivePollFailures = 0;
+            m_snapshot.lastError.clear();
             for (auto& channel : m_snapshot.channels) {
                 channel.updatedAt = std::chrono::system_clock::now();
             }

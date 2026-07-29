@@ -28,7 +28,7 @@ public:
                          int timeoutMs,
                          BoardSnapshot& snapshot,
                          std::string& error) = 0;
-    virtual bool poll(BoardSnapshot& snapshot, std::string& error) = 0;
+    virtual bool poll(BoardSnapshot& snapshot, std::string& error, int timeoutMs) = 0;
     virtual bool writeOperatingMode(psb::OpMode mode, std::string& error) = 0;
     virtual bool writeConfiguredTargetVoltage(int channelIndex, int16_t raw, std::string& error) = 0;
     virtual bool sendOutputAction(int channelIndex, psb::OutputAction action, std::string& error) = 0;
@@ -41,8 +41,13 @@ class BoardRuntime {
 public:
     BoardRuntime(TopologyBoardSnapshot topology,
                  std::shared_ptr<psb::PsbSerialBus> bus,
-                 std::shared_ptr<std::mutex> busMutex);
-    BoardRuntime(TopologyBoardSnapshot topology, std::unique_ptr<BoardRuntimeIo> io);
+                 std::shared_ptr<std::mutex> busMutex,
+                 int pollTimeoutMs = 300,
+                 int pollFailureOfflineThreshold = 1);
+    BoardRuntime(TopologyBoardSnapshot topology,
+                 std::unique_ptr<BoardRuntimeIo> io,
+                 int pollTimeoutMs = 300,
+                 int pollFailureOfflineThreshold = 1);
     ~BoardRuntime();
 
     std::string boardId() const;
@@ -69,6 +74,9 @@ private:
     std::thread m_pollThread;
     std::atomic<bool> m_polling{false};
     BoardEventSink m_eventSink;
+    int m_pollTimeoutMs = 300;
+    int m_pollFailureOfflineThreshold = 1;
+    int m_consecutivePollFailures = 0;
 };
 
 } // namespace psb::svc

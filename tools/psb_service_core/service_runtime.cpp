@@ -25,7 +25,9 @@ struct SharedBus {
     std::shared_ptr<std::mutex> mutex;
 };
 
-std::vector<std::shared_ptr<BoardRuntime>> makeBoardRuntimes(const TopologySnapshot& topology) {
+std::vector<std::shared_ptr<BoardRuntime>> makeBoardRuntimes(const TopologySnapshot& topology,
+                                                             int pollTimeoutMs,
+                                                             int pollFailureOfflineThreshold) {
     std::map<std::string, SharedBus> buses;
     std::vector<std::shared_ptr<BoardRuntime>> boards;
 
@@ -36,7 +38,11 @@ std::vector<std::shared_ptr<BoardRuntime>> makeBoardRuntimes(const TopologySnaps
             shared.bus = std::make_shared<psb::PsbSerialBus>();
             shared.mutex = std::make_shared<std::mutex>();
         }
-        boards.push_back(std::make_shared<BoardRuntime>(board, shared.bus, shared.mutex));
+        boards.push_back(std::make_shared<BoardRuntime>(board,
+                                                        shared.bus,
+                                                        shared.mutex,
+                                                        pollTimeoutMs,
+                                                        pollFailureOfflineThreshold));
     }
 
     return boards;
@@ -178,7 +184,9 @@ std::optional<std::unique_ptr<ServiceRuntime>> ServiceRuntime::create(const Serv
 
     runtime->m_topologyConfig = topology;
     runtime->m_topology = makeTopologySnapshot(topology, runtime->m_topologyRevision);
-    runtime->m_boards = makeBoardRuntimes(runtime->m_topology);
+    runtime->m_boards = makeBoardRuntimes(runtime->m_topology,
+                                          runtime->m_config.pollTimeoutMs,
+                                          runtime->m_config.pollFailureOfflineThreshold);
 
     runtime->m_events.append(ServiceEventKind::ServiceStarted, "psb-svc", "service started");
     runtime->m_events.append(ServiceEventKind::TopologyLoaded,
@@ -1312,7 +1320,9 @@ ServiceCommandResult ServiceRuntime::applyTopologyChange(std::string command,
                 } else {
                     const auto nextRevision = m_topologyRevision + 1;
                     auto nextSnapshot = makeTopologySnapshot(topology, nextRevision);
-                    auto nextBoards = makeBoardRuntimes(nextSnapshot);
+                    auto nextBoards = makeBoardRuntimes(nextSnapshot,
+                                                        m_config.pollTimeoutMs,
+                                                        m_config.pollFailureOfflineThreshold);
 
                     serviceStarted = m_started;
                     previousBoards = std::move(m_boards);

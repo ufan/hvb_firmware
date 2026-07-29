@@ -41,8 +41,9 @@ public:
         return true;
     }
 
-    bool poll(psb::svc::BoardSnapshot& snapshot, std::string& error) override {
+    bool poll(psb::svc::BoardSnapshot& snapshot, std::string& error, int timeoutMs) override {
         ++pollCalls;
+        lastPollTimeoutMs = timeoutMs;
         if (!pollOk) {
             error = pollError;
             return false;
@@ -135,6 +136,7 @@ public:
     bool disconnected = false;
     size_t channelCount = 2;
     int pollCalls = 0;
+    int lastPollTimeoutMs = -1;
     int writeOperatingModeCalls = 0;
     int writeTargetVoltageCalls = 0;
     int sendOutputActionCalls = 0;
@@ -207,6 +209,17 @@ TEST_CASE("BoardRuntime - fake IO poll refreshes cached channel values", "[board
     CHECK(snapshot.state == psb::svc::BoardConnectionState::Online);
 }
 
+TEST_CASE("BoardRuntime - poll uses configured timeout", "[board_runtime]") {
+    auto io = std::make_unique<FakeBoardRuntimeIo>();
+    auto* fake = io.get();
+    psb::svc::BoardRuntime runtime(testTopology(), std::move(io), 1200);
+    REQUIRE(runtime.connect(100));
+
+    runtime.pollOnce();
+
+    CHECK(fake->lastPollTimeoutMs == 1200);
+}
+
 TEST_CASE("BoardRuntime - fake IO poll failure marks board offline", "[board_runtime]") {
     auto io = std::make_unique<FakeBoardRuntimeIo>();
     auto* fake = io.get();
@@ -218,6 +231,30 @@ TEST_CASE("BoardRuntime - fake IO poll failure marks board offline", "[board_run
     runtime.pollOnce();
 
     const auto snapshot = runtime.snapshot();
+    CHECK(snapshot.state == psb::svc::BoardConnectionState::Offline);
+    CHECK(snapshot.lastError == "timeout");
+    REQUIRE(snapshot.channels.size() == 2);
+    CHECK_FALSE(snapshot.channels[0].online);
+    CHECK_FALSE(snapshot.channels[1].online);
+}
+
+TEST_CASE("BoardRuntime - transient poll failures are tolerated until threshold", "[board_runtime]") {
+    auto io = std::make_unique<FakeBoardRuntimeIo>();
+    auto* fake = io.get();
+    psb::svc::BoardRuntime runtime(testTopology(), std::move(io), 300, 2);
+    REQUIRE(runtime.connect(100));
+
+    fake->pollOk = false;
+    fake->pollError = "timeout";
+    runtime.pollOnce();
+
+    auto snapshot = runtime.snapshot();
+    CHECK(snapshot.state == psb::svc::BoardConnectionState::Online);
+    CHECK(snapshot.lastError == "timeout");
+
+    runtime.pollOnce();
+
+    snapshot = runtime.snapshot();
     CHECK(snapshot.state == psb::svc::BoardConnectionState::Offline);
     CHECK(snapshot.lastError == "timeout");
 }
