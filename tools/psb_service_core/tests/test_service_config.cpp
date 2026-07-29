@@ -18,8 +18,7 @@ TEST_CASE("ServiceConfig - defaults match system service paths", "[service_confi
     CHECK(cfg.topologyPath == "/etc/psb/topology.toml");
     CHECK(cfg.socketPath == "/run/psb/psb-svc.sock");
     CHECK(cfg.pollIntervalMs == 1000);
-    CHECK(cfg.pollTimeoutMs == 300);
-    CHECK(cfg.pollFailureOfflineThreshold == 1);
+    CHECK(cfg.pollFailureOfflineThreshold == 3);
     CHECK(cfg.connectTimeoutMs == 3000);
     CHECK(cfg.eventRingCapacity == 500);
     CHECK_FALSE(cfg.allowLocalMutatingOperations);
@@ -44,7 +43,6 @@ TEST_CASE("ServiceConfig - TOML overrides paths and timings", "[service_config]"
     out << "topology_path = '/tmp/topology.toml'\n";
     out << "socket_path = '/tmp/psb-svc.sock'\n";
     out << "poll_interval_ms = 250\n";
-    out << "poll_timeout_ms = 900\n";
     out << "poll_failure_offline_threshold = 3\n";
     out << "connect_timeout_ms = 1200\n";
     out << "event_ring_capacity = 42\n";
@@ -59,7 +57,6 @@ TEST_CASE("ServiceConfig - TOML overrides paths and timings", "[service_config]"
     CHECK(loaded->topologyPath == "/tmp/topology.toml");
     CHECK(loaded->socketPath == "/tmp/psb-svc.sock");
     CHECK(loaded->pollIntervalMs == 250);
-    CHECK(loaded->pollTimeoutMs == 900);
     CHECK(loaded->pollFailureOfflineThreshold == 3);
     CHECK(loaded->connectTimeoutMs == 1200);
     CHECK(loaded->eventRingCapacity == 42);

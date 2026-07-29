@@ -42,12 +42,10 @@ public:
     BoardRuntime(TopologyBoardSnapshot topology,
                  std::shared_ptr<psb::PsbSerialBus> bus,
                  std::shared_ptr<std::mutex> busMutex,
-                 int pollTimeoutMs = 300,
-                 int pollFailureOfflineThreshold = 1);
+                 int pollFailureOfflineThreshold = 3);
     BoardRuntime(TopologyBoardSnapshot topology,
                  std::unique_ptr<BoardRuntimeIo> io,
-                 int pollTimeoutMs = 300,
-                 int pollFailureOfflineThreshold = 1);
+                 int pollFailureOfflineThreshold = 3);
     ~BoardRuntime();
 
     std::string boardId() const;
@@ -74,8 +72,7 @@ private:
     std::thread m_pollThread;
     std::atomic<bool> m_polling{false};
     BoardEventSink m_eventSink;
-    int m_pollTimeoutMs = 300;
-    int m_pollFailureOfflineThreshold = 1;
+    int m_pollFailureOfflineThreshold = 3;
     int m_consecutivePollFailures = 0;
 };
 

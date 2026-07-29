@@ -23,7 +23,6 @@ std::optional<ServiceConfig> ServiceConfig::load(const std::string& path) {
         cfg.topologyPath = tbl["topology_path"].value_or(cfg.topologyPath);
         cfg.socketPath = tbl["socket_path"].value_or(cfg.socketPath);
         cfg.pollIntervalMs = tbl["poll_interval_ms"].value_or(cfg.pollIntervalMs);
-        cfg.pollTimeoutMs = tbl["poll_timeout_ms"].value_or(cfg.pollTimeoutMs);
         cfg.pollFailureOfflineThreshold =
             tbl["poll_failure_offline_threshold"].value_or(cfg.pollFailureOfflineThreshold);
         cfg.connectTimeoutMs = tbl["connect_timeout_ms"].value_or(cfg.connectTimeoutMs);
@@ -36,9 +35,6 @@ std::optional<ServiceConfig> ServiceConfig::load(const std::string& path) {
 
         if (cfg.pollIntervalMs < 100) {
             cfg.pollIntervalMs = 100;
-        }
-        if (cfg.pollTimeoutMs < 100) {
-            cfg.pollTimeoutMs = 100;
         }
         if (cfg.pollFailureOfflineThreshold < 1) {
             cfg.pollFailureOfflineThreshold = 1;

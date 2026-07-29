@@ -209,21 +209,21 @@ TEST_CASE("BoardRuntime - fake IO poll refreshes cached channel values", "[board
     CHECK(snapshot.state == psb::svc::BoardConnectionState::Online);
 }
 
-TEST_CASE("BoardRuntime - poll uses configured timeout", "[board_runtime]") {
+TEST_CASE("BoardRuntime - poll uses fixed 300 ms transaction timeout", "[board_runtime]") {
     auto io = std::make_unique<FakeBoardRuntimeIo>();
     auto* fake = io.get();
-    psb::svc::BoardRuntime runtime(testTopology(), std::move(io), 1200);
+    psb::svc::BoardRuntime runtime(testTopology(), std::move(io));
     REQUIRE(runtime.connect(100));
 
     runtime.pollOnce();
 
-    CHECK(fake->lastPollTimeoutMs == 1200);
+    CHECK(fake->lastPollTimeoutMs == 300);
 }
 
 TEST_CASE("BoardRuntime - fake IO poll failure marks board offline", "[board_runtime]") {
     auto io = std::make_unique<FakeBoardRuntimeIo>();
     auto* fake = io.get();
-    psb::svc::BoardRuntime runtime(testTopology(), std::move(io));
+    psb::svc::BoardRuntime runtime(testTopology(), std::move(io), 1);
     REQUIRE(runtime.connect(100));
 
     fake->pollOk = false;
@@ -241,7 +241,7 @@ TEST_CASE("BoardRuntime - fake IO poll failure marks board offline", "[board_run
 TEST_CASE("BoardRuntime - transient poll failures are tolerated until threshold", "[board_runtime]") {
     auto io = std::make_unique<FakeBoardRuntimeIo>();
     auto* fake = io.get();
-    psb::svc::BoardRuntime runtime(testTopology(), std::move(io), 300, 2);
+    psb::svc::BoardRuntime runtime(testTopology(), std::move(io), 2);
     REQUIRE(runtime.connect(100));
 
     fake->pollOk = false;
@@ -250,7 +250,7 @@ TEST_CASE("BoardRuntime - transient poll failures are tolerated until threshold"
 
     auto snapshot = runtime.snapshot();
     CHECK(snapshot.state == psb::svc::BoardConnectionState::Online);
-    CHECK(snapshot.lastError == "timeout");
+    CHECK(snapshot.lastError.empty());
 
     runtime.pollOnce();
 

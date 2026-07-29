@@ -26,7 +26,6 @@ struct SharedBus {
 };
 
 std::vector<std::shared_ptr<BoardRuntime>> makeBoardRuntimes(const TopologySnapshot& topology,
-                                                             int pollTimeoutMs,
                                                              int pollFailureOfflineThreshold) {
     std::map<std::string, SharedBus> buses;
     std::vector<std::shared_ptr<BoardRuntime>> boards;
@@ -41,7 +40,6 @@ std::vector<std::shared_ptr<BoardRuntime>> makeBoardRuntimes(const TopologySnaps
         boards.push_back(std::make_shared<BoardRuntime>(board,
                                                         shared.bus,
                                                         shared.mutex,
-                                                        pollTimeoutMs,
                                                         pollFailureOfflineThreshold));
     }
 
@@ -185,7 +183,6 @@ std::optional<std::unique_ptr<ServiceRuntime>> ServiceRuntime::create(const Serv
     runtime->m_topologyConfig = topology;
     runtime->m_topology = makeTopologySnapshot(topology, runtime->m_topologyRevision);
     runtime->m_boards = makeBoardRuntimes(runtime->m_topology,
-                                          runtime->m_config.pollTimeoutMs,
                                           runtime->m_config.pollFailureOfflineThreshold);
 
     runtime->m_events.append(ServiceEventKind::ServiceStarted, "psb-svc", "service started");
@@ -1321,7 +1318,6 @@ ServiceCommandResult ServiceRuntime::applyTopologyChange(std::string command,
                     const auto nextRevision = m_topologyRevision + 1;
                     auto nextSnapshot = makeTopologySnapshot(topology, nextRevision);
                     auto nextBoards = makeBoardRuntimes(nextSnapshot,
-                                                        m_config.pollTimeoutMs,
                                                         m_config.pollFailureOfflineThreshold);
 
                     serviceStarted = m_started;

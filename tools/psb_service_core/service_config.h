@@ -12,8 +12,7 @@ struct ServiceConfig {
     std::string topologyPath = "/etc/psb/topology.toml";
     std::string socketPath = "/run/psb/psb-svc.sock";
     int pollIntervalMs = 1000;
-    int pollTimeoutMs = 300;
-    int pollFailureOfflineThreshold = 1;
+    int pollFailureOfflineThreshold = 3;
     int connectTimeoutMs = 3000;
     size_t eventRingCapacity = 500;
     bool allowLocalMutatingOperations = false;

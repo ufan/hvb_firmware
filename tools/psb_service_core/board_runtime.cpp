@@ -11,6 +11,8 @@ namespace psb::svc {
 
 namespace {
 
+constexpr int kPollTransactionTimeoutMs = 300;
+
 bool isNormalParamAction(psb::ParamAction action) {
     return action == psb::ParamAction::Save ||
            action == psb::ParamAction::Load ||
@@ -166,11 +168,9 @@ private:
 BoardRuntime::BoardRuntime(TopologyBoardSnapshot topology,
                            std::shared_ptr<psb::PsbSerialBus> bus,
                            std::shared_ptr<std::mutex> busMutex,
-                           int pollTimeoutMs,
                            int pollFailureOfflineThreshold)
     : m_topology(std::move(topology)),
       m_io(std::make_unique<ModbusBoardRuntimeIo>(std::move(bus), std::move(busMutex))),
-      m_pollTimeoutMs(pollTimeoutMs < 100 ? 100 : pollTimeoutMs),
       m_pollFailureOfflineThreshold(pollFailureOfflineThreshold < 1 ? 1 : pollFailureOfflineThreshold) {
     m_snapshot.boardId = m_topology.boardId;
     m_snapshot.port = m_topology.port;
@@ -182,11 +182,9 @@ BoardRuntime::BoardRuntime(TopologyBoardSnapshot topology,
 
 BoardRuntime::BoardRuntime(TopologyBoardSnapshot topology,
                            std::unique_ptr<BoardRuntimeIo> io,
-                           int pollTimeoutMs,
                            int pollFailureOfflineThreshold)
     : m_topology(std::move(topology)),
       m_io(std::move(io)),
-      m_pollTimeoutMs(pollTimeoutMs < 100 ? 100 : pollTimeoutMs),
       m_pollFailureOfflineThreshold(pollFailureOfflineThreshold < 1 ? 1 : pollFailureOfflineThreshold) {
     m_snapshot.boardId = m_topology.boardId;
     m_snapshot.port = m_topology.port;
@@ -286,11 +284,11 @@ void BoardRuntime::pollOnce() {
 
         id = m_snapshot.boardId;
         sink = m_eventSink;
-        if (!m_io->poll(m_snapshot, error, m_pollTimeoutMs)) {
+        if (!m_io->poll(m_snapshot, error, kPollTransactionTimeoutMs)) {
             ++m_consecutivePollFailures;
-            m_snapshot.lastError = error.empty() ? "poll failed" : error;
             m_snapshot.updatedAt = std::chrono::system_clock::now();
             if (m_consecutivePollFailures >= m_pollFailureOfflineThreshold) {
+                m_snapshot.lastError = error.empty() ? "poll failed" : error;
                 m_snapshot.state = BoardConnectionState::Offline;
                 for (auto& channel : m_snapshot.channels) {
                     channel.online = false;
