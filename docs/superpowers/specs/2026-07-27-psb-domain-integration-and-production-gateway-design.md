@@ -408,7 +408,7 @@ Deployment tests:
 
 ## Implementation Status
 
-Last updated: 2026-07-27
+Last updated: 2026-07-29
 
 ### Implemented
 
@@ -435,12 +435,23 @@ Last updated: 2026-07-27
   - `POST /api/boards/<board>/connect`
   - `POST /api/boards/<board>/reconnect`
   - `POST /api/boards/<board>/disconnect`
+  - `POST /api/boards/<board>/mode/normal`
+  - `POST /api/boards/<board>/mode/automatic`
+  - `POST /api/boards/<board>/channels/<index>/target-voltage`
   - `POST /api/boards/<board>/channels/<index>/output/enable`
   - `POST /api/boards/<board>/channels/<index>/output/disable`
   - `POST /api/boards/<board>/channels/<index>/output/kill`
   - `POST /api/boards/<board>/channels/<index>/output/zero`
-- Topology/config mutating gateway paths return explicit "deferred to
-  write-enabled gateway slice" errors.
+  - `POST /api/boards/<board>/channels/<index>/fault/clear-active`
+  - `POST /api/boards/<board>/channels/<index>/fault/clear-history`
+  - `POST /api/boards/<board>/params/save`
+  - `POST /api/boards/<board>/params/load`
+  - `POST /api/boards/<board>/params/factory-reset`
+  - `POST /api/boards/<board>/channels/<index>/params/save`
+  - `POST /api/boards/<board>/channels/<index>/params/load`
+  - `POST /api/boards/<board>/channels/<index>/params/factory-reset`
+- Topology mutating gateway paths return explicit "deferred to write-enabled
+  gateway slice" errors.
 - Calibration gateway paths return permanent unsupported errors.
 - Linux tarball packages `psb-svc`, `psbctl`, `psb-gateway`, protobuf schema,
   example configs, systemd units, and static gateway UI assets.
@@ -458,11 +469,15 @@ Last updated: 2026-07-27
   `allow_writes = true` accepted `POST /api/boards/hv-up/connect` and
   `POST /api/boards/hv-up/reconnect`, both returned `200`, and post-smoke
   service health reported 4 configured boards and 4 online.
+- Firefly ARM64 safe gateway smoke for board/channel configuration endpoints
+  passed against real boards on `/dev/ttyS4`: target-voltage, operating-mode,
+  fault-clear, and param-action routes reached the service lease gate and
+  returned `409` for stale/no active lease without issuing hardware writes;
+  service health remained 4 configured boards and 4 online.
 
 ### Deferred
 
-- Remaining remote mutating commands through the gateway, including topology
-  and configuration writes.
+- Remaining remote topology mutating commands through the gateway.
 - Role and permission schema.
 - Operator ownership and lock model.
 - TLS termination.

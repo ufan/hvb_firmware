@@ -24,14 +24,22 @@ enum class GatewayWriteKind {
     ConnectBoard,
     ReconnectBoard,
     DisconnectBoard,
+    SetOperatingMode,
+    SetConfiguredTargetVoltage,
     OutputAction,
+    ChannelFaultCommand,
+    ParamAction,
 };
 
 struct GatewayWriteRoute {
     GatewayWriteKind kind = GatewayWriteKind::ConnectBoard;
     std::string boardId;
     int channelIndex = 0;
+    psb::OpMode operatingMode = psb::OpMode::Normal;
     psb::OutputAction outputAction = psb::OutputAction::Enable;
+    psb::ChannelFaultCommand faultCommand = psb::ChannelFaultCommand::ClearActiveFaultBlock;
+    psb::ParamAction paramAction = psb::ParamAction::Save;
+    std::optional<int> paramChannelIndex;
 };
 
 enum class GatewayWriteLeasePlanKind {

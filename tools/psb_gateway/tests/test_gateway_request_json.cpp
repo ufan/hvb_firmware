@@ -41,3 +41,24 @@ TEST_CASE("Gateway request JSON - optional string extracts narrow JSON string ke
     CHECK_FALSE(psb::gateway::optionalStringFromBody(R"({"participantId":42})", "participantId")
                     .has_value());
 }
+
+TEST_CASE("Gateway request JSON - expected lease parser tolerates numeric command fields",
+          "[gateway_request_json]") {
+    const auto lease = psb::gateway::expectedLeaseIdParseFromBody(
+        R"({"expectedLeaseId":"lease-1","targetVoltageRaw":1234})");
+
+    REQUIRE(lease.status == psb::gateway::RequestJsonStringStatus::Present);
+    CHECK(lease.value == "lease-1");
+    CHECK(psb::gateway::optionalIntFromBody(
+              R"({"expectedLeaseId":"lease-1","targetVoltageRaw":-120})",
+              "targetVoltageRaw") == -120);
+}
+
+TEST_CASE("Gateway request JSON - optional int rejects missing non-integer fields",
+          "[gateway_request_json]") {
+    CHECK_FALSE(psb::gateway::optionalIntFromBody(R"({"targetVoltageRaw":"120"})", "targetVoltageRaw")
+                    .has_value());
+    CHECK_FALSE(psb::gateway::optionalIntFromBody(R"({"expectedLeaseId":"lease-1"})", "targetVoltageRaw")
+                    .has_value());
+    CHECK_FALSE(psb::gateway::optionalIntFromBody("not-json", "targetVoltageRaw").has_value());
+}

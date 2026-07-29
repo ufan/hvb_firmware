@@ -256,10 +256,40 @@ psb::service::v1::ServiceCommandResponse GrpcClient::setOperatingMode(const std:
     return finishCommandRpc(status, resp);
 }
 
+psb::service::v1::ServiceCommandResponse GrpcClient::setOperatingMode(
+    const std::string& boardId,
+    psb::OpMode mode,
+    const GatewayCommandContext& command) {
+    grpc::ClientContext ctx;
+    applyGatewayMetadata(ctx, command);
+    psb::service::v1::SetOperatingModeRequest req;
+    req.set_board_id(boardId);
+    req.set_mode(toProto(mode));
+    psb::service::v1::ServiceCommandResponse resp;
+    auto status = m_stub->SetOperatingMode(&ctx, req, &resp);
+    return finishCommandRpc(status, resp);
+}
+
 psb::service::v1::ServiceCommandResponse GrpcClient::setConfiguredTargetVoltage(const std::string& boardId,
                                                                                 int channelIndex,
                                                                                 int16_t raw) {
     grpc::ClientContext ctx;
+    psb::service::v1::SetConfiguredTargetVoltageRequest req;
+    req.set_board_id(boardId);
+    req.set_channel_index(channelIndex);
+    req.set_target_voltage_raw(raw);
+    psb::service::v1::ServiceCommandResponse resp;
+    auto status = m_stub->SetConfiguredTargetVoltage(&ctx, req, &resp);
+    return finishCommandRpc(status, resp);
+}
+
+psb::service::v1::ServiceCommandResponse GrpcClient::setConfiguredTargetVoltage(
+    const std::string& boardId,
+    int channelIndex,
+    int16_t raw,
+    const GatewayCommandContext& command) {
+    grpc::ClientContext ctx;
+    applyGatewayMetadata(ctx, command);
     psb::service::v1::SetConfiguredTargetVoltageRequest req;
     req.set_board_id(boardId);
     req.set_channel_index(channelIndex);
@@ -312,10 +342,47 @@ psb::service::v1::ServiceCommandResponse GrpcClient::sendChannelFaultCommand(
     return finishCommandRpc(status, resp);
 }
 
+psb::service::v1::ServiceCommandResponse GrpcClient::sendChannelFaultCommand(
+    const std::string& boardId,
+    int channelIndex,
+    psb::ChannelFaultCommand command,
+    const GatewayCommandContext& gatewayCommand) {
+    grpc::ClientContext ctx;
+    applyGatewayMetadata(ctx, gatewayCommand);
+    psb::service::v1::SendChannelFaultCommandRequest req;
+    req.set_board_id(boardId);
+    req.set_channel_index(channelIndex);
+    req.set_command(toProto(command));
+    psb::service::v1::ServiceCommandResponse resp;
+    auto status = m_stub->SendChannelFaultCommand(&ctx, req, &resp);
+    return finishCommandRpc(status, resp);
+}
+
 psb::service::v1::ServiceCommandResponse GrpcClient::sendParamAction(const std::string& boardId,
                                                                      std::optional<int> channelIndex,
                                                                      psb::ParamAction action) {
     grpc::ClientContext ctx;
+    psb::service::v1::SendParamActionRequest req;
+    req.set_board_id(boardId);
+    req.set_action(toProto(action));
+    if (channelIndex.has_value()) {
+        req.set_scope(psb::service::v1::PARAM_SCOPE_CHANNEL);
+        req.set_channel_index(*channelIndex);
+    } else {
+        req.set_scope(psb::service::v1::PARAM_SCOPE_SYSTEM);
+    }
+    psb::service::v1::ServiceCommandResponse resp;
+    auto status = m_stub->SendParamAction(&ctx, req, &resp);
+    return finishCommandRpc(status, resp);
+}
+
+psb::service::v1::ServiceCommandResponse GrpcClient::sendParamAction(
+    const std::string& boardId,
+    std::optional<int> channelIndex,
+    psb::ParamAction action,
+    const GatewayCommandContext& command) {
+    grpc::ClientContext ctx;
+    applyGatewayMetadata(ctx, command);
     psb::service::v1::SendParamActionRequest req;
     req.set_board_id(boardId);
     req.set_action(toProto(action));

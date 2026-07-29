@@ -450,6 +450,35 @@ TEST_CASE("gRPC client - gateway disconnect stale lease maps to failed precondit
     CHECK(records.back().leaseId == "stale");
 }
 
+TEST_CASE("gRPC client - gateway set target overload sends lease metadata", "[service_grpc]") {
+    psb::svc::ServiceAccessPolicy policy;
+    policy.allowLocalMutatingOperations = true;
+    policy.allowRemoteMutatingOperations = true;
+    auto running = startServer("psb_svc_grpc_client_target_stale_lease", 500, policy);
+    std::vector<psb::svc::ServiceCommandAuditRecord> records;
+    running->runtime->setCommandAuditSink([&](const psb::svc::ServiceCommandAuditRecord& record) {
+        records.push_back(record);
+    });
+
+    psb::svc::GrpcClient client(running->config.socketPath);
+    const auto acquired = client.acquireWriteLease(aliceGatewayContext(), "tab-a");
+    REQUIRE(acquired.ok());
+
+    auto stale = aliceGatewayContext("stale");
+    try {
+        (void)client.setConfiguredTargetVoltage("bench", 0, 1234, stale);
+        FAIL("stale gateway target command should throw");
+    } catch (const psb::svc::GrpcCommandError& error) {
+        CHECK(error.code() == grpc::StatusCode::FAILED_PRECONDITION);
+        CHECK(std::string(error.what()).find("lease precondition") != std::string::npos);
+    }
+
+    REQUIRE(records.size() == 1);
+    CHECK(records.back().command == "set-channel-target");
+    CHECK(records.back().clientIdentity == "gateway:alice");
+    CHECK(records.back().leaseId == "stale");
+}
+
 TEST_CASE("gRPC server - rename board updates topology", "[service_grpc]") {
     psb::svc::ServiceAccessPolicy policy;
     policy.allowLocalMutatingOperations = true;

@@ -1,6 +1,7 @@
 #include "gateway_request_json.h"
 
 #include <cctype>
+#include <limits>
 #include <regex>
 #include <sstream>
 
@@ -36,7 +37,7 @@ bool isNarrowJsonObject(const std::string& body) {
     }
 
     static const std::regex objectPattern(
-        R"json(^\s*\{\s*(?:(?:"[A-Za-z0-9_]+")\s*:\s*"((?:[^"\\]|\\["\\/bfnrt])*)"\s*(?:,\s*(?:"[A-Za-z0-9_]+")\s*:\s*"((?:[^"\\]|\\["\\/bfnrt])*)"\s*)*)?\}\s*$)json");
+        R"json(^\s*\{\s*(?:(?:"[A-Za-z0-9_]+")\s*:\s*(?:"(?:[^"\\]|\\["\\/bfnrt])*"|-?[0-9]+)\s*(?:,\s*(?:"[A-Za-z0-9_]+")\s*:\s*(?:"(?:[^"\\]|\\["\\/bfnrt])*"|-?[0-9]+)\s*)*)?\}\s*$)json");
     return std::regex_match(body, objectPattern);
 }
 
@@ -106,6 +107,10 @@ RequestJsonStringParse stringParseFromBody(const std::string& body, const std::s
     const std::regex fieldPattern("\"" + key + R"json("\s*:\s*"((?:[^"\\]|\\["\\/bfnrt])*)")json");
     std::smatch match;
     if (!std::regex_search(body, match, fieldPattern)) {
+        const std::regex keyPattern("\"" + key + R"json("\s*:)json");
+        if (std::regex_search(body, keyPattern)) {
+            return {RequestJsonStringStatus::Invalid, {}};
+        }
         return {RequestJsonStringStatus::Missing, {}};
     }
     const auto value = unescapeJsonString(match[1].str());
@@ -129,6 +134,27 @@ std::optional<std::string> optionalStringFromBody(const std::string& body, const
         return std::nullopt;
     }
     return parse.value;
+}
+
+std::optional<int> optionalIntFromBody(const std::string& body, const std::string& key) {
+    if (isBlank(body) || !isSafeKey(key) || !isNarrowJsonObject(body)) {
+        return std::nullopt;
+    }
+
+    const std::regex fieldPattern("\"" + key + R"json("\s*:\s*(-?[0-9]+))json");
+    std::smatch match;
+    if (!std::regex_search(body, match, fieldPattern)) {
+        return std::nullopt;
+    }
+    try {
+        const auto value = std::stoll(match[1].str());
+        if (value < std::numeric_limits<int>::min() || value > std::numeric_limits<int>::max()) {
+            return std::nullopt;
+        }
+        return static_cast<int>(value);
+    } catch (const std::exception&) {
+        return std::nullopt;
+    }
 }
 
 std::string expectedLeaseIdFromBody(const std::string& body) {

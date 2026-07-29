@@ -28,11 +28,47 @@ TEST_CASE("GatewayServer - parses allowed board and output write routes", "[gate
     CHECK(output->boardId == "hv1");
     CHECK(output->channelIndex == 2);
     CHECK(output->outputAction == psb::OutputAction::DisableImmediate);
+
+    const auto mode = psb::gateway::parseWriteRoute("POST", "/api/boards/hv1/mode/automatic");
+    REQUIRE(mode.has_value());
+    CHECK(mode->kind == psb::gateway::GatewayWriteKind::SetOperatingMode);
+    CHECK(mode->boardId == "hv1");
+    CHECK(mode->operatingMode == psb::OpMode::Automatic);
+
+    const auto target =
+        psb::gateway::parseWriteRoute("POST", "/api/boards/hv1/channels/2/target-voltage");
+    REQUIRE(target.has_value());
+    CHECK(target->kind == psb::gateway::GatewayWriteKind::SetConfiguredTargetVoltage);
+    CHECK(target->boardId == "hv1");
+    CHECK(target->channelIndex == 2);
+
+    const auto fault =
+        psb::gateway::parseWriteRoute("POST", "/api/boards/hv1/channels/2/fault/clear-history");
+    REQUIRE(fault.has_value());
+    CHECK(fault->kind == psb::gateway::GatewayWriteKind::ChannelFaultCommand);
+    CHECK(fault->faultCommand == psb::ChannelFaultCommand::ClearFaultHistory);
+
+    const auto channelParam =
+        psb::gateway::parseWriteRoute("POST", "/api/boards/hv1/channels/2/params/save");
+    REQUIRE(channelParam.has_value());
+    CHECK(channelParam->kind == psb::gateway::GatewayWriteKind::ParamAction);
+    CHECK(channelParam->paramAction == psb::ParamAction::Save);
+    CHECK(channelParam->paramChannelIndex.has_value());
+    CHECK(*channelParam->paramChannelIndex == 2);
+
+    const auto systemParam =
+        psb::gateway::parseWriteRoute("POST", "/api/boards/hv1/params/load");
+    REQUIRE(systemParam.has_value());
+    CHECK(systemParam->kind == psb::gateway::GatewayWriteKind::ParamAction);
+    CHECK(systemParam->paramAction == psb::ParamAction::Load);
+    CHECK_FALSE(systemParam->paramChannelIndex.has_value());
 }
 
 TEST_CASE("GatewayServer - rejects unsupported write routes before service call", "[gateway_server]") {
     CHECK_FALSE(psb::gateway::parseWriteRoute("GET", "/api/boards/hv1/connect").has_value());
     CHECK_FALSE(psb::gateway::parseWriteRoute("POST", "/api/boards/hv1/mode").has_value());
+    CHECK_FALSE(psb::gateway::parseWriteRoute("POST", "/api/boards/hv1/mode/calibration").has_value());
+    CHECK_FALSE(psb::gateway::parseWriteRoute("POST", "/api/boards/hv1/params/software-reset").has_value());
     CHECK_FALSE(psb::gateway::parseWriteRoute("POST", "/api/calibration/unlock").has_value());
 
     CHECK(psb::gateway::classifyWriteGate(false).status == 403);

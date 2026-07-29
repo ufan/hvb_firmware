@@ -52,9 +52,16 @@ public:
                                                              const GatewayCommandContext& ctx);
     psb::service::v1::ServiceCommandResponse setOperatingMode(const std::string& boardId,
                                                               psb::OpMode mode);
+    psb::service::v1::ServiceCommandResponse setOperatingMode(const std::string& boardId,
+                                                              psb::OpMode mode,
+                                                              const GatewayCommandContext& ctx);
     psb::service::v1::ServiceCommandResponse setConfiguredTargetVoltage(const std::string& boardId,
                                                                          int channelIndex,
                                                                          int16_t raw);
+    psb::service::v1::ServiceCommandResponse setConfiguredTargetVoltage(const std::string& boardId,
+                                                                         int channelIndex,
+                                                                         int16_t raw,
+                                                                         const GatewayCommandContext& ctx);
     psb::service::v1::ServiceCommandResponse sendOutputAction(const std::string& boardId,
                                                               int channelIndex,
                                                               psb::OutputAction action);
@@ -66,9 +73,18 @@ public:
         const std::string& boardId,
         int channelIndex,
         psb::ChannelFaultCommand command);
+    psb::service::v1::ServiceCommandResponse sendChannelFaultCommand(
+        const std::string& boardId,
+        int channelIndex,
+        psb::ChannelFaultCommand command,
+        const GatewayCommandContext& ctx);
     psb::service::v1::ServiceCommandResponse sendParamAction(const std::string& boardId,
                                                              std::optional<int> channelIndex,
                                                              psb::ParamAction action);
+    psb::service::v1::ServiceCommandResponse sendParamAction(const std::string& boardId,
+                                                             std::optional<int> channelIndex,
+                                                             psb::ParamAction action,
+                                                             const GatewayCommandContext& ctx);
     psb::service::v1::ServiceCommandResponse replaceTopology(const TopologyConfig& topology,
                                                              bool persist);
     psb::service::v1::ServiceCommandResponse renameBoard(const std::string& previousBoardId,

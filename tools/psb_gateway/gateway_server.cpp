@@ -9,6 +9,7 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <optional>
 #include <regex>
 #include <sstream>
@@ -345,6 +346,73 @@ std::optional<GatewayWriteRoute> parseWriteRoute(const std::string& method, cons
         return route;
     }
 
+    static const std::regex modePattern(R"(^/api/boards/([^/]+)/mode/(normal|automatic)$)");
+    if (std::regex_match(path, match, modePattern)) {
+        GatewayWriteRoute route;
+        route.kind = GatewayWriteKind::SetOperatingMode;
+        route.boardId = match[1].str();
+        route.operatingMode = match[2].str() == "automatic" ? psb::OpMode::Automatic : psb::OpMode::Normal;
+        return route;
+    }
+
+    static const std::regex targetPattern(R"(^/api/boards/([^/]+)/channels/([0-9]+)/target-voltage$)");
+    if (std::regex_match(path, match, targetPattern)) {
+        GatewayWriteRoute route;
+        route.kind = GatewayWriteKind::SetConfiguredTargetVoltage;
+        route.boardId = match[1].str();
+        route.channelIndex = std::stoi(match[2].str());
+        return route;
+    }
+
+    static const std::regex faultPattern(
+        R"(^/api/boards/([^/]+)/channels/([0-9]+)/fault/(clear-active|clear-history)$)");
+    if (std::regex_match(path, match, faultPattern)) {
+        GatewayWriteRoute route;
+        route.kind = GatewayWriteKind::ChannelFaultCommand;
+        route.boardId = match[1].str();
+        route.channelIndex = std::stoi(match[2].str());
+        route.faultCommand = match[3].str() == "clear-history"
+                                 ? psb::ChannelFaultCommand::ClearFaultHistory
+                                 : psb::ChannelFaultCommand::ClearActiveFaultBlock;
+        return route;
+    }
+
+    static const std::regex systemParamPattern(R"(^/api/boards/([^/]+)/params/(save|load|factory-reset)$)");
+    if (std::regex_match(path, match, systemParamPattern)) {
+        GatewayWriteRoute route;
+        route.kind = GatewayWriteKind::ParamAction;
+        route.boardId = match[1].str();
+        const auto action = match[2].str();
+        if (action == "save") {
+            route.paramAction = psb::ParamAction::Save;
+        } else if (action == "load") {
+            route.paramAction = psb::ParamAction::Load;
+        } else {
+            route.paramAction = psb::ParamAction::FactoryReset;
+        }
+        route.paramChannelIndex = std::nullopt;
+        return route;
+    }
+
+    static const std::regex channelParamPattern(
+        R"(^/api/boards/([^/]+)/channels/([0-9]+)/params/(save|load|factory-reset)$)");
+    if (std::regex_match(path, match, channelParamPattern)) {
+        GatewayWriteRoute route;
+        route.kind = GatewayWriteKind::ParamAction;
+        route.boardId = match[1].str();
+        route.channelIndex = std::stoi(match[2].str());
+        route.paramChannelIndex = route.channelIndex;
+        const auto action = match[3].str();
+        if (action == "save") {
+            route.paramAction = psb::ParamAction::Save;
+        } else if (action == "load") {
+            route.paramAction = psb::ParamAction::Load;
+        } else {
+            route.paramAction = psb::ParamAction::FactoryReset;
+        }
+        return route;
+    }
+
     return std::nullopt;
 }
 
@@ -600,7 +668,11 @@ void GatewayServer::installRoutes() {
             case GatewayWriteKind::DisconnectBoard:
                 command = client.disconnectBoard(route->boardId, *ctx);
                 break;
+            case GatewayWriteKind::SetOperatingMode:
+            case GatewayWriteKind::SetConfiguredTargetVoltage:
             case GatewayWriteKind::OutputAction:
+            case GatewayWriteKind::ChannelFaultCommand:
+            case GatewayWriteKind::ParamAction:
                 callback(jsonResponse(404, errorToJson(false, "not found")));
                 return;
             }
@@ -663,6 +735,176 @@ void GatewayServer::installRoutes() {
         } catch (const std::exception& error) {
             handleServiceUnavailable(error, callback);
         }
+    }, {drogon::Post});
+
+    app.registerHandler("/api/boards/{1}/mode/{2}",
+                        [this](const drogon::HttpRequestPtr& req,
+                               ResponseCallback&& callback,
+                               const std::string& boardId,
+                               const std::string& mode) {
+        const auto auth = writerAuth(req, m_config, callback);
+        if (!auth.has_value()) {
+            return;
+        }
+        const auto gate = classifyWriteGate(m_config.allowWrites);
+        if (gate.status != 0) {
+            callback(jsonResponse(gate.status, gate.body));
+            return;
+        }
+        const auto route = parseWriteRoute("POST", "/api/boards/" + boardId + "/mode/" + mode);
+        if (!route || route->kind != GatewayWriteKind::SetOperatingMode) {
+            callback(jsonResponse(404, errorToJson(false, "not found")));
+            return;
+        }
+        try {
+            psb::svc::GrpcClient client(m_config.serviceSocketPath);
+            const auto ctx = writeCommandContext(req, m_config, auth->identity, client, callback);
+            if (!ctx.has_value()) {
+                return;
+            }
+            const auto command = client.setOperatingMode(route->boardId, route->operatingMode, *ctx);
+            callback(jsonResponse(commandStatusToHttp(command), commandToJson(command)));
+        } catch (const psb::svc::GrpcCommandError& error) {
+            handleGrpcError(error, callback);
+        } catch (const std::exception& error) {
+            handleServiceUnavailable(error, callback);
+        }
+    }, {drogon::Post});
+
+    app.registerHandler("/api/boards/{1}/channels/{2}/target-voltage",
+                        [this](const drogon::HttpRequestPtr& req,
+                               ResponseCallback&& callback,
+                               const std::string& boardId,
+                               const std::string& channelIndex) {
+        const auto auth = writerAuth(req, m_config, callback);
+        if (!auth.has_value()) {
+            return;
+        }
+        const auto gate = classifyWriteGate(m_config.allowWrites);
+        if (gate.status != 0) {
+            callback(jsonResponse(gate.status, gate.body));
+            return;
+        }
+        const auto route = parseWriteRoute("POST", "/api/boards/" + boardId + "/channels/" + channelIndex +
+                                                       "/target-voltage");
+        if (!route || route->kind != GatewayWriteKind::SetConfiguredTargetVoltage) {
+            callback(jsonResponse(404, errorToJson(false, "not found")));
+            return;
+        }
+        const auto raw = optionalIntFromBody(requestBody(req), "targetVoltageRaw");
+        if (!raw.has_value()) {
+            callback(jsonResponse(400, errorToJson(false, "targetVoltageRaw is required")));
+            return;
+        }
+        if (*raw < std::numeric_limits<int16_t>::min() || *raw > std::numeric_limits<int16_t>::max()) {
+            callback(jsonResponse(400, errorToJson(false, "targetVoltageRaw must fit int16")));
+            return;
+        }
+        try {
+            psb::svc::GrpcClient client(m_config.serviceSocketPath);
+            const auto ctx = writeCommandContext(req, m_config, auth->identity, client, callback);
+            if (!ctx.has_value()) {
+                return;
+            }
+            const auto command = client.setConfiguredTargetVoltage(route->boardId,
+                                                                   route->channelIndex,
+                                                                   static_cast<int16_t>(*raw),
+                                                                   *ctx);
+            callback(jsonResponse(commandStatusToHttp(command), commandToJson(command)));
+        } catch (const psb::svc::GrpcCommandError& error) {
+            handleGrpcError(error, callback);
+        } catch (const std::exception& error) {
+            handleServiceUnavailable(error, callback);
+        }
+    }, {drogon::Post});
+
+    app.registerHandler("/api/boards/{1}/channels/{2}/fault/{3}",
+                        [this](const drogon::HttpRequestPtr& req,
+                               ResponseCallback&& callback,
+                               const std::string& boardId,
+                               const std::string& channelIndex,
+                               const std::string& action) {
+        const auto auth = writerAuth(req, m_config, callback);
+        if (!auth.has_value()) {
+            return;
+        }
+        const auto gate = classifyWriteGate(m_config.allowWrites);
+        if (gate.status != 0) {
+            callback(jsonResponse(gate.status, gate.body));
+            return;
+        }
+        const auto route = parseWriteRoute("POST", "/api/boards/" + boardId + "/channels/" + channelIndex +
+                                                       "/fault/" + action);
+        if (!route || route->kind != GatewayWriteKind::ChannelFaultCommand) {
+            callback(jsonResponse(404, errorToJson(false, "not found")));
+            return;
+        }
+        try {
+            psb::svc::GrpcClient client(m_config.serviceSocketPath);
+            const auto ctx = writeCommandContext(req, m_config, auth->identity, client, callback);
+            if (!ctx.has_value()) {
+                return;
+            }
+            const auto command =
+                client.sendChannelFaultCommand(route->boardId, route->channelIndex, route->faultCommand, *ctx);
+            callback(jsonResponse(commandStatusToHttp(command), commandToJson(command)));
+        } catch (const psb::svc::GrpcCommandError& error) {
+            handleGrpcError(error, callback);
+        } catch (const std::exception& error) {
+            handleServiceUnavailable(error, callback);
+        }
+    }, {drogon::Post});
+
+    auto paramCommand = [this](const drogon::HttpRequestPtr& req,
+                               ResponseCallback&& callback,
+                               const std::string& path) {
+        const auto auth = writerAuth(req, m_config, callback);
+        if (!auth.has_value()) {
+            return;
+        }
+        const auto gate = classifyWriteGate(m_config.allowWrites);
+        if (gate.status != 0) {
+            callback(jsonResponse(gate.status, gate.body));
+            return;
+        }
+        const auto route = parseWriteRoute("POST", path);
+        if (!route || route->kind != GatewayWriteKind::ParamAction) {
+            callback(jsonResponse(404, errorToJson(false, "not found")));
+            return;
+        }
+        try {
+            psb::svc::GrpcClient client(m_config.serviceSocketPath);
+            const auto ctx = writeCommandContext(req, m_config, auth->identity, client, callback);
+            if (!ctx.has_value()) {
+                return;
+            }
+            const auto command =
+                client.sendParamAction(route->boardId, route->paramChannelIndex, route->paramAction, *ctx);
+            callback(jsonResponse(commandStatusToHttp(command), commandToJson(command)));
+        } catch (const psb::svc::GrpcCommandError& error) {
+            handleGrpcError(error, callback);
+        } catch (const std::exception& error) {
+            handleServiceUnavailable(error, callback);
+        }
+    };
+
+    app.registerHandler("/api/boards/{1}/params/{2}",
+                        [paramCommand](const drogon::HttpRequestPtr& req,
+                                       ResponseCallback&& callback,
+                                       const std::string& boardId,
+                                       const std::string& action) {
+        paramCommand(req, std::move(callback), "/api/boards/" + boardId + "/params/" + action);
+    }, {drogon::Post});
+
+    app.registerHandler("/api/boards/{1}/channels/{2}/params/{3}",
+                        [paramCommand](const drogon::HttpRequestPtr& req,
+                                       ResponseCallback&& callback,
+                                       const std::string& boardId,
+                                       const std::string& channelIndex,
+                                       const std::string& action) {
+        paramCommand(req,
+                     std::move(callback),
+                     "/api/boards/" + boardId + "/channels/" + channelIndex + "/params/" + action);
     }, {drogon::Post});
 
     app.registerHandlerViaRegex(R"(^/api/.*)",

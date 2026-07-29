@@ -26,10 +26,22 @@ Initial write endpoints:
 - `POST /api/boards/<board>/connect`
 - `POST /api/boards/<board>/reconnect`
 - `POST /api/boards/<board>/disconnect`
+- `POST /api/boards/<board>/mode/normal`
+- `POST /api/boards/<board>/mode/automatic`
+- `POST /api/boards/<board>/channels/<index>/target-voltage`
 - `POST /api/boards/<board>/channels/<index>/output/enable`
 - `POST /api/boards/<board>/channels/<index>/output/disable`
 - `POST /api/boards/<board>/channels/<index>/output/kill`
 - `POST /api/boards/<board>/channels/<index>/output/zero`
+- `POST /api/boards/<board>/channels/<index>/fault/clear-active`
+- `POST /api/boards/<board>/channels/<index>/fault/clear-history`
+- `POST /api/boards/<board>/params/save`
+- `POST /api/boards/<board>/params/load`
+- `POST /api/boards/<board>/params/factory-reset`
+- `POST /api/boards/<board>/channels/<index>/params/save`
+- `POST /api/boards/<board>/channels/<index>/params/load`
+- `POST /api/boards/<board>/channels/<index>/params/factory-reset`
 
-Topology/config writes still return explicit "deferred to write-enabled gateway
-slice" errors. Calibration paths return permanent unsupported errors.
+`target-voltage` expects a JSON request body containing `targetVoltageRaw`.
+Topology writes still return explicit "deferred to write-enabled gateway slice"
+errors. Calibration paths return permanent unsupported errors.
