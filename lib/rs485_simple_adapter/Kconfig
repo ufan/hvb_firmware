@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+
+config UI_RS485_SIMPLE
+	bool "Simple fixed-frame RS485 UI adapter (FPGA point-to-point)"
+	default n
+	depends on VC_RUNTIME && VC_CHANNEL_CONTROLLER && SERIAL && GPIO
+	depends on !UI_MODBUS_RTU
+	help
+	  Minimal fixed-length-frame RS485 responder for a point-to-point
+	  link to an FPGA that cannot implement Modbus RTU. Exposes exactly
+	  four registers (target/measured voltage x 2 channels) over the
+	  same USART6/DE-GPIO wiring as the Modbus adapter. Forces
+	  AUTOMATIC operating mode and disables current protection on both
+	  channels at init — neither is exposed as a protocol register.
+	  Mutually exclusive with UI_MODBUS_RTU (both would fight over the
+	  UART IRQ callback on the same physical port).

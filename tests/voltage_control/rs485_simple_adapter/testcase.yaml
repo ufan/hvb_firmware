@@ -1,0 +1,6 @@
+tests:
+  voltage_control.rs485_simple_adapter:
+    platform_allow: native_posix
+  voltage_control.rs485_simple_adapter.settings:
+    extra_args: OVERLAY_CONFIG=prj_settings.conf
+    platform_allow: native_posix

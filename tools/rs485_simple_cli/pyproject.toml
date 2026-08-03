@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rs485-simple-adapter-cli"
+version = "0.1.0"
+description = "CLI test tool for the jw_hvb RS485-simple protocol adapter (fixed 4-byte frames, whole-volt units)"
+readme = "README.md"
+requires-python = ">=3.8"
+license = { text = "Apache-2.0" }
+dependencies = [
+    "pyserial>=3.5",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=7"]
+
+[project.scripts]
+rs485 = "rs485_simple_adapter_cli.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
