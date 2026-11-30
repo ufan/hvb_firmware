@@ -12,6 +12,7 @@ same commit/PR as the tag itself. Newest first.
 
 | Tag | Date | Component | Highlights |
 |---|---|---|---|
+| `firmware-v0.92.1-raw-uart` | 2026-11-30 | Firmware (maintenance branch `raw_uart`) | Prototype FPGA integration release based on `firmware-v0.92.0`: build-time-selectable minimal 4-byte fixed-frame RS-485 adapter (`rs485_simple.conf`, mutually exclusive with Modbus), standalone Python `rs485_simple_cli` test tool, and bilingual FPGA integration guide. Not an officially supported `main` protocol; maintained on the `raw_uart` branch for shipped intermediate prototype units. |
 | `psb_demo_tui-v1.3.0` | 2026-07-24 | Host tool | Core-backed message center for action-scoped status/log policy; TUI board and group status bars now clear stale warning/error messages on new actions while preserving message history, with GUI status adapter wired through the same core mechanism. |
 | `psb_modbus_core-v1.0.0` | 2026-07-24 | Host library | First explicit core-library tag, covering topology/group configuration services and the new action-scoped `MessageCenter` used by TUI/GUI status handling. |
 | `psb_demo_tui-v1.2.0` | 2026-07-24 | Host tool | Core-backed topology/group rules and CLI endpoint resolution, TUI test split from core tests, architecture diagrams, board menu cleanup: nickname identity, connected channel/variant summary, and duplicate mode/save controls removed from the board menu. |
