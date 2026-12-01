@@ -33,8 +33,8 @@ The Voltage Control (VC) subsystem has a layered, single-writer architecture bui
 │  - Hardware driver vtable                     │
 │  - Spinlock-protected measurement buffers     │
 ├──────────────────────────────────────────────┤
-│  hvb_vc_channel driver (HW-specific)          │
-│  - DAC + ADC + GPIO hardware                  │
+│  hvb_vc_channel / lvb_vc_channel drivers      │
+│  - DAC / GPIO + ADC hardware                  │
 │  - Async ADC sampling loop                    │
 │  - Publishes to shared vc_channel_buffer      │
 │  - Invokes measurement-ready callback         │
@@ -73,9 +73,9 @@ The runtime engine (`vc_runtime.c`) provides the thread, command queue, and regi
 ### 1.1 Lifecycle
 
 ```
-vc_init()                                              // vc.c:45
-  → vc_runtime_create_static()                         // vc_runtime.c:1
-      → vc_controller_init(wake_fn, wake_user_data)    // vc_controller.c:65
+vc_init()                                              // vc.c
+  → vc_runtime_create_static()                         // vc_runtime.c
+      → vc_controller_init(wake_fn, wake_user_data)    // vc_controller.c
           builds channels[] from DTS
           builds meas_index[] from iterable section
           calls vc_channel_init() for each channel
@@ -102,8 +102,8 @@ vc_runtime_worker(runtime, ...):
             vc_runtime_dispatch_command(runtime, &work.command)
             k_sem_give(work.command.result_sem)    // unblock caller
 
-        // Tick all channels
-        vc_controller_tick(ctrl, dt_ms)             // vc_controller.c:137
+        // Tick all channels (or cal watchdog in Calibration mode)
+        vc_controller_tick(ctrl, dt_ms)             // vc_controller.c
 ```
 
 - **Tick timeout** drives `vc_channel_run()` at the configured interval when no measurement events arrive sooner.
@@ -114,18 +114,18 @@ vc_runtime_worker(runtime, ...):
 External callers (Modbus adapter, shell, register catalog) submit commands through a blocking request-reply pattern:
 
 ```
-vc_runtime_submit_command(runtime, cmd, timeout)     // vc_runtime.h:66
-    1. Populate result_sem and result in cmd
+vc_runtime_submit_command(runtime, cmd, timeout)     // vc_runtime.h
+    1. Populate result_sem and result on caller stack
     2. k_msgq_put(&runtime->command_queue, &work, timeout)
     3. k_sem_give(&runtime->wake)                     // wake worker thread
-    4. k_sem_take(cmd->result_sem, K_FOREVER)         // block until processed
-    5. return *cmd->result
+    4. k_sem_take(&result_sem, K_FOREVER)             // block until processed
+    5. return result
 ```
 
 Convenience wrappers exist for common operations:
 
 ```c
-// vc_runtime.h:70-90
+// vc_runtime.h
 enum vc_status vc_runtime_set_operating_mode(struct vc_runtime *runtime,
                                              enum vc_operating_mode mode,
                                              k_timeout_t timeout);
@@ -173,39 +173,42 @@ The runtime exposes read/write vtable functions (`vc_runtime.c`) that the regist
 ### 1.6 Measurement Pipeline
 
 ```
-HW Driver (hvb_vc_channel.c:98)          Runtime Worker (vc_channel.c:335)
-  ───────────────────────                ────────────────────────────
-  adc_read_async()                       vc_channel_run(ch, dt_ms)
-    → k_work_poll callback                 → vc_channel_buffer_read(ch->meas)
-        → publish_voltage(buf,raw,ts)      → if new timestamp:
-        → publish_current(buf,raw,ts)          → vc_channel_consume_voltage(raw)
-        → meas_cb(ch, user_data)               → vc_channel_consume_current(raw)
-            → runtime_wake()                   → apply calibration
-                → k_sem_give(wake)         → vc_channel_tick_ramp(ch, dt_ms)
+HW Driver (hvb_vc_channel / lvb_vc_channel)   Runtime Worker (vc_channel.c)
+  ──────────────────────────────────────        ─────────────────────────────
+  adc_read_async() / periodic work              vc_channel_run(ch, dt_ms, sys_cfg)
+    → work callback                               → vc_channel_buffer_read(ch->meas)
+        → publish_voltage(buf,raw,ts)             → if new timestamp:
+        → publish_current(buf,raw,ts)                 → vc_channel_consume_voltage(raw)
+        → meas_cb(ch, user_data)                      → vc_channel_consume_current(raw)
+            → runtime_wake()                          → apply calibration + protection
+                → k_sem_give(wake)                → vc_channel_tick_ramp(ch, dt_ms, sys_cfg)
+                                                  → tick_recovery(ch, sys_cfg, dt_ms)
 ```
 
-The worker thread checks timestamps in the measurement buffer to avoid re-consuming stale data. This decouples hardware timing (ADC at 10–100 SPS for ADS1232) from policy timing (runtime tick at 100 ms).
+The worker thread checks timestamps in the measurement buffer to avoid re-consuming stale data. This decouples hardware timing (e.g., ADS1232 at 10–80 SPS on `jw_hvb`, or 64-sample oversampled STM32 ADC on `jw_lvb`) from policy timing (runtime tick at 100 ms).
 
 ---
 
 ## 2. VC Channel State Machine
 
-Each channel has an SMF-based state machine with 6 states, defined in `include/voltage_control/vc_channel.h:19` and implemented in `lib/voltage_control/vc_channel.c:15`.
+Each channel has an SMF-based state machine with **7 states**, defined in `include/voltage_control/vc_channel.h` and implemented in `lib/voltage_control/vc_channel.c`.
 
 ### 2.1 State Enum
 
 ```c
 enum vc_channel_smf_state {
-    VC_CHANNEL_SMF_DISABLED_SAFE,       // Output off, safe state
-    VC_CHANNEL_SMF_ENABLED_HOLDING,     // Output enabled, at target voltage
-    VC_CHANNEL_SMF_RAMPING,             // Ramping between targets
+    VC_CHANNEL_SMF_DISABLED_SAFE,       // Output off (DAC=0, HV_EN de-energized)
+    VC_CHANNEL_SMF_DISABLED_HV_ON,      // Output off (DAC=0), HV_EN kept asserted
+    VC_CHANNEL_SMF_ENABLED_HOLDING,     // Output enabled, steady at target
+    VC_CHANNEL_SMF_RAMPING,             // Ramping (up, down, graceful disable, or retry)
     VC_CHANNEL_SMF_FAULT_LATCHED,       // Protection fault active
-    VC_CHANNEL_SMF_RETRY_COOLDOWN,      // Cooldown before auto-retry
+    VC_CHANNEL_SMF_RETRY_COOLDOWN,      // Cooldown before Automatic-mode retry
     VC_CHANNEL_SMF_CALIBRATION_OUTPUT,  // Calibration session active
+    VC_CHANNEL_SMF_COUNT,
 };
 ```
 
-All SMF states use `SMF_CREATE_STATE(NULL, NULL, NULL, NULL, NULL)` — transitions are driven **manually** by `set_smf_state()` calls rather than automatic SMF entry/run/exit callbacks. See `vc_channel.c:15-22`.
+All SMF states use `SMF_CREATE_STATE(NULL, NULL, NULL, NULL, NULL)` — transitions are driven **manually** by `set_smf_state()` calls rather than automatic SMF entry/run/exit callbacks (`vc_channel.c`).
 
 ### 2.2 State Transition Diagram
 
@@ -214,205 +217,217 @@ All SMF states use `SMF_CREATE_STATE(NULL, NULL, NULL, NULL, NULL)` — transiti
                              │
                              ▼
                     ┌─────────────────┐
-        ┌──────────►│ DISABLED_SAFE   │◄──────────┐
-        │           └────────┬────────┘           │
-        │                    │                    │
-        │     ENABLE (no     │ fault              │ fault
-        │     active fault)  │ (current/hw/       │ clear
-        │                    │  interlock)        │
-        │                    ▼                    │
-        │           ┌─────────────────┐           │
-        │           │ FAULT_LATCHED   │───────────┘
-        │           └────────┬────────┘           │
-        │                    │                    │
-        │                    │ auto-retry
-        │                    │ delay expired
-        │                    ▼                    │
-        │           ┌─────────────────┐           │
-        │           │ RETRY_COOLDOWN  │           │
-        │           └────────┬────────┘           │
-        │                    │                    │
-        │                    │ retry attempt      │
-        │     ┌──────────────┘                    │
-        ▼     ▼                                   │
-   ┌──────────────┐                               │
-   │   RAMPING    │                               │
-   └──────┬───────┘                               │
-          │                                       │
-          │ ramp complete (target reached)        │
-          ▼                                       │
-   ┌──────────────┐                               │
-   │ENABLED_HOLDING│                              │
-   └──────┬───────┘                               │
-          │                                       │
-          │ DISABLE (graceful/immediate)          │
-          ▼                                       │
-        ┌─────────────────┐                       │
-        │ DISABLED_SAFE    │◄──────────────────────┘
-        └─────────────────┘
-              ▲         ▲
-              │         │
-       exit   │         │ enter
-      cal     │         │ cal
-              │         │
-   ┌─────────────────────┐
-   │ CALIBRATION_OUTPUT  │
-   └─────────────────────┘
+        ┌──────────►│  DISABLED_SAFE  │◄───────────────────────────┐
+        │           └────────┬────────┘                            │
+        │                    │                                     │
+        │     ENABLE (no     │ hw/interlock                        │ CLEAR_ACTIVE (safe)
+        │     active fault)  │ fault                               │ or DISABLE_FORCE
+        │                    │                                     │
+        │           ┌────────┴────────┐     DISABLE_IMMEDIATE      │
+        │           │ DISABLED_HV_ON  │◄──────────────────────┐    │
+        │           └────────┬────────┘                       │    │
+        │     ENABLE         │                                │    │
+        │     ┌──────────────┘                                │    │
+        ▼     ▼                                               │    │
+   ┌──────────────┐  ramp_to_disable == true & 0 V reached    │    │
+   │   RAMPING    │───────────────────────────────────────────┼────┤
+   └──────┬───────┘                                           │    │
+          │                                                   │    │
+          │ ramp complete (target reached)                    │    │
+          ▼                                                   │    │
+   ┌───────────────┐  DISABLE_GRACEFUL (ramps to 0 V)         │    │
+   │ENABLED_HOLDING├─────► RAMPING (ramp_to_disable=true)     │    │
+   └──┬─────────┬──┘                                          │    │
+      │         └─────────────────────────────────────────────┘    │
+      │ overcurrent trip (APPLY_OUTPUT_ACTION)                     │
+      ▼                                                            │
+   ┌─────────────────┐                                             │
+   │  FAULT_LATCHED  ├─────────────────────────────────────────────┘
+   └────────┬────────┘
+            │ Automatic mode + VC_FAULT_CURRENT only
+            │ + (AUTO_RETRY | AUTO_DERATE_RETRY)
+            ▼
+   ┌─────────────────┐  budget exhausted or derated target <= 0
+   │ RETRY_COOLDOWN  ├─────► FAULT_LATCHED (+ VC_FAULT_RETRY_EXHAUST)
+   └────────┬────────┘
+            │ delay elapsed + current within safe band
+            ▼
+         RAMPING (recovering = true, toward recovery_target)
+
+   (Calibration mode entry/exit: any ──► CALIBRATION_OUTPUT ──► DISABLED_SAFE)
 ```
 
 ### 2.3 Transition Triggers
 
 | Trigger | Source | From → To |
 |---------|--------|-----------|
-| `vc_channel_output_action(ENABLE)` | `vc_channel.c:530` | DISABLED_SAFE → RAMPING |
-| `vc_channel_output_action(DISABLE_GRACEFUL)` | `vc_channel.c:538` | any → DISABLED_SAFE |
-| `vc_channel_output_action(DISABLE_IMMEDIATE)` | `vc_channel.c:545` | any → DISABLED_SAFE |
-| `tick_current_protection()` overcurrent | `vc_channel.c:239` | *(holding/ramping)* → FAULT_LATCHED |
-| `vc_channel_consume_fault(hw/interlock)` | `vc_channel.c:611` | any → DISABLED_SAFE (via `force_safe_state`) |
-| `vc_channel_fault_command(CLEAR_ACTIVE)` | `vc_channel.c:568` | FAULT_LATCHED → DISABLED_SAFE |
-| Ramp complete (target reached) | `vc_channel.c:682` | RAMPING → ENABLED_HOLDING |
-| Auto-retry attempt | *(not yet implemented)* | RETRY_COOLDOWN → RAMPING |
-| `vc_channel_reset_calibration(true)` | `vc_channel.c:692` | any → CALIBRATION_OUTPUT |
-| `vc_channel_reset_calibration(false)` | `vc_channel.c:711` | CALIBRATION_OUTPUT → DISABLED_SAFE |
+| `vc_channel_output_action(ENABLE)` | `vc_channel.c` | `DISABLED_SAFE` / `DISABLED_HV_ON` → `RAMPING` (rejected with `VC_ERR_UNSAFE_STATE` if `active_fault_cause != 0`) |
+| `vc_channel_output_action(DISABLE_GRACEFUL)` | `vc_channel.c` | DAC channels: any → `RAMPING` (`ramp_to_disable = true`, ramps to `0 V` then → `DISABLED_SAFE`); fixed-voltage channels: collapses to `DISABLE_FORCE` → `DISABLED_SAFE` |
+| `vc_channel_output_action(DISABLE_IMMEDIATE)` | `vc_channel.c` | DAC channels: any → `DISABLED_HV_ON` (`DAC = 0`, `HV_EN` kept active); fixed-voltage channels: collapses to `DISABLE_FORCE` → `DISABLED_SAFE` |
+| `vc_channel_output_action(DISABLE_FORCE)` | `vc_channel.c` | any → `DISABLED_SAFE` (`DAC = 0`, `HV_EN` off) |
+| `tick_current_protection()` overcurrent | `vc_channel.c` | `ENABLED_HOLDING` → `FAULT_LATCHED` (after `apply_protection_action()`) |
+| `vc_channel_consume_fault(hw/interlock)` | `vc_channel.c` | any → `DISABLED_SAFE` (via `force_safe_state()`) |
+| `vc_channel_fault_command(CLEAR_ACTIVE)` | `vc_channel.c` | `FAULT_LATCHED` / `RETRY_COOLDOWN` → `DISABLED_SAFE` (if `is_safe_to_clear_active()`) |
+| Ramp complete (`current == target`) | `vc_channel.c` | `RAMPING` → `DISABLED_SAFE` (if `ramp_to_disable`) or `ENABLED_HOLDING` (normal / recovery) |
+| Auto-retry cooldown entry | `tick_recovery()` in `vc_channel.c` | `FAULT_LATCHED` → `RETRY_COOLDOWN` (`AUTOMATIC` mode, `VC_FAULT_CURRENT` only, `AUTO_RETRY` / `AUTO_DERATE_RETRY`) |
+| Auto-retry attempt / exhaustion | `tick_recovery()` in `vc_channel.c` | `RETRY_COOLDOWN` → `RAMPING` (`recovering = true`, once cooldown=0 & safe band met) or `FAULT_LATCHED` (`VC_FAULT_RETRY_EXHAUST`) |
+| `vc_channel_reset_calibration(true)` | `vc_channel.c` | any → `CALIBRATION_OUTPUT` |
+| `vc_channel_reset_calibration(false)` | `vc_channel.c` | `CALIBRATION_OUTPUT` → `DISABLED_SAFE` |
 
 ### 2.4 Status Bits
 
-Computed by `update_status_bits()` at `vc_channel.c:120`. These bits are visible through Modbus `STATUS_BITS` register and shell `vc status`.
+Computed by `update_status_bits()` in `vc_channel.c`. These bits are visible through Modbus `STATUS_BITS` register and shell `vc status`.
 
 | Bit | Name | Meaning |
 |-----|------|---------|
-| 0x0001 | Enabled | State is ENABLED_HOLDING or RAMPING, or non-zero target/measured voltage |
-| 0x0002 | Output Active | `output_enabled == true` |
-| 0x0004 | Ramping | State is RAMPING |
-| 0x0008 | Faulted | State is FAULT_LATCHED or RETRY_COOLDOWN |
+| 0x0001 | Drive Nonzero | State is `ENABLED_HOLDING` or `RAMPING`, or non-zero operational target / measured voltage |
+| 0x0002 | Output Enabled | `output_enabled == true` |
+| 0x0004 | Ramping | State is `RAMPING` |
+| 0x0008 | Faulted | State is `FAULT_LATCHED` or `RETRY_COOLDOWN` |
 | 0x0010 | Has Fault History | `fault_history_cause != 0` |
-| 0x0020 | Cooldown | State is RETRY_COOLDOWN |
+| 0x0020 | Cooldown | State is `RETRY_COOLDOWN` |
 
 ### 2.5 Ramping Logic
 
-Defined in `vc_channel_tick_ramp()` at `vc_channel.c:619`.
+Defined in `vc_channel_tick_ramp()` in `vc_channel.c`.
 
 ```
-Given: target = config.configured_target_voltage
-       current = ch->operational_target_voltage (current ramp position)
+target = ch->ramp_to_disable ? ch->graceful_ramp_dest       // 0 V
+       : ch->recovering      ? ch->recovery_target          // configured or derated target
+       : config.configured_target_voltage
+current = ch->operational_target_voltage
 
-If current == target: set state → ENABLED_HOLDING and return.
+If current == target:
+    if ch->ramp_to_disable:
+        ch->ramp_to_disable = false; ch->output_enabled = false
+        set state → DISABLED_SAFE; apply_hw(ch)
+    else:
+        ch->recovering = false
+        set state → ENABLED_HOLDING
+    return
 
 direction = current < target ? UP : DOWN
-step = direction == UP ? config.ramp_up_step : config.ramp_down_step
-interval = direction == UP ? config.ramp_up_interval : config.ramp_down_interval
+step      = direction == UP ? config.ramp_up_step : config.ramp_down_step
+interval  = direction == UP ? config.ramp_up_interval : config.ramp_down_interval
 
+interval_ms = (uint32_t)interval * 1000     // intervals are in WHOLE SECONDS (1 s/LSB)
 accum_ms += dt_ms
-while accum_ms >= interval * 100 and current != target:
-    accum_ms -= interval * 100
+while accum_ms >= interval_ms and current != target:
+    accum_ms -= interval_ms
     current += direction == UP ? +step : -step
     clamp current to target
 
 ch->operational_target_voltage = current
-apply_hw(ch)                        // writes DAC via driver vtable
+// (if current == target, finalize state to DISABLED_SAFE or ENABLED_HOLDING as above)
+apply_hw(ch)                                // writes DAC + GPIO via driver vtable
 ```
 
-If `step == 0` or `interval == 0`, the ramp is skipped: `operational_target_voltage` jumps directly to the configured target.
+If `step == 0` or `interval == 0`, the ramp completes in a single tick (`operational_target_voltage` jumps directly to `target`).
 
 ### 2.6 Current Protection
 
-Defined in `tick_current_protection()` at `vc_channel.c:239`.
+Defined in `tick_current_protection()` in `vc_channel.c`.
 
 ```
 Guard: active_fault_cause != 0  → skip (already faulted)
        ramping == true          → skip (no protection during ramp)
-       protection_mode disabled  → skip
-       measured_current > limit → trigger fault
+       protection_mode disabled → skip
+       measured_current <= limit → no trip
 
-On fault:
+On trip (measured_current > current_limit_threshold):
     fault_history_cause |= VC_FAULT_CURRENT
     if protection_mode == APPLY_OUTPUT_ACTION:
         active_fault_cause |= VC_FAULT_CURRENT
         last_fault_timestamp = uptime_ref
         apply_protection_action(ch, config.current_protection_output_action)
-            FORCE_OUTPUT_ZERO  → operational_target = 0, output_enabled = false
-            DISABLE_IMMEDIATE  → output_enabled = false, ramping = false,
-                                 operational_target = 0, raw_dac = 0
-            DISABLE_GRACEFUL   → output_enabled = false, operational_target = 0
+            // (Fixed-voltage channels without CH_CAP_RAW_OUTPUT_DRIVE force DISABLE_FORCE)
+            DISABLE_FORCE     → output_enabled = false, ramping = false,
+                                operational_target = 0, state = DISABLED_SAFE
+            DISABLE_IMMEDIATE → output_enabled = false, ramping = false,
+                                operational_target = 0, state = DISABLED_HV_ON
+            DISABLE_GRACEFUL  → output_enabled = true, ramping = true,
+                                ramp_to_disable = true, graceful_ramp_dest = 0
         set_smf_state → FAULT_LATCHED
 ```
 
-**Safe band**: When clearing a current fault, `is_safe_to_clear_active()` (`vc_channel.c:279`) checks that `measured_current <= limit * (100 - safe_band_pct) / 100`, preventing immediate re-trigger on a borderline reading.
+**Safe band**: When clearing a current fault (manually or via `tick_recovery()`), `is_safe_to_clear_active()` in `vc_channel.c` checks that `measured_current <= limit * (100 - safe_band_pct) / 100`, preventing immediate re-trigger on a borderline reading.
 
 ### 2.7 Hardware Write (`apply_hw`)
 
-Defined at `vc_channel.c:87`. This is the sole function that writes to hardware:
+Defined in `vc_channel.c`. This is the sole function that writes to channel hardware:
 
 ```c
 static void apply_hw(struct vc_channel *ch) {
     if (ch->cal_output_enabled) {
         enable = true;
-        code   = ch->raw_dac_readback;         // raw, no calibration applied
+        code   = ch->raw_dac_readback;         // raw DAC code, bypasses calibration
     } else if (ch->output_enabled) {
         enable = true;
         code   = raw_drive_from_target(ch, ch->operational_target_voltage);
+    } else if (vc_channel_get_smf_state(ch) == VC_CHANNEL_SMF_DISABLED_HV_ON) {
+        enable = true;                         // DISABLE_IMMEDIATE keeps HV_EN asserted at DAC=0
+        code   = 0;
     } else {
         enable = false;
         code   = 0;
     }
-    api->set_output(ch->dev, code);            // driver vtable call
-    api->set_enable(ch->dev, enable);          // driver vtable call
+    if (api->set_output) { api->set_output(ch->dev, code); }
+    if (api->set_enable) { api->set_enable(ch->dev, enable); }
 }
 ```
 
-The `raw_drive_from_target()` function at `vc_channel.c:73` applies the output calibration:
+The `raw_drive_from_target()` helper in `vc_channel.c` applies the output calibration (`target` is in `×100 mV` units):
 ```c
-raw_dac = target_mV * output_calib_k * 10^output_calib_k_exp + output_calib_b
+raw_dac = target_100mV * output_calib_k * 10^output_calib_k_exp + output_calib_b
 ```
 (default `output_calib_k_exp = -4`, equivalent to the pre-v3.1 `/10000` — see
 `docs/guide/channel-capability-model.md` for why a variable exponent exists.)
 
 ### 2.8 Calibration Override
 
-During calibration, `apply_hw` bypasses normal target-to-DAC mapping and uses the raw DAC code directly. See calibration session commands in `vc_channel.c:717-793`:
+During calibration, `apply_hw()` bypasses normal target-to-DAC mapping and drives `raw_dac_readback` directly (`vc_channel.c`):
 
-- `vc_channel_cal_set_output_enable(ch, bool)` — enable/disable cal output, clears raw state on disable
-- `vc_channel_cal_set_raw_dac(ch, code)` — write raw DAC code (must be ≤ `cal_max_raw_dac_limit`, requires cal output enabled)
-- `vc_channel_cal_set_max_raw_dac(ch, limit)` — set DAC ceiling (must be ≥ current code)
-- `vc_channel_cal_sample(ch)` — capture raw ADC snapshot
-- `vc_channel_cal_commit(ch)` — validate commit preconditions
+- `vc_channel_cal_set_output_enable(ch, bool)` — enable/disable cal output (`CH_CAP_RAW_OUTPUT_DRIVE` only; clears raw DAC/ADC state on disable)
+- `vc_channel_cal_set_raw_dac(ch, code)` — write raw DAC code (must be `<= CONFIG_VC_CAL_MAX_RAW_DAC`; non-zero codes require `cal_output_enabled` and no hard safety fault)
+- `vc_channel_cal_sample(ch)` — capture fresh raw ADC snapshot (waits up to `CONFIG_VC_CAL_SAMPLE_TIMEOUT_MS` in `vc_runtime.c`)
+- `vc_channel_cal_commit(ch)` — validate commit preconditions (`!cal_output_enabled && raw_dac_readback == 0` and no hard safety fault) before persisting `vc/chN/cal`
 
 ---
 
 ## 3. System Mode Logic
 
-Three operating modes govern collective channel behavior. Defined in `include/voltage_control/vc_types.h:35`:
+Three operating modes govern collective channel behavior. Defined in `include/voltage_control/vc_types.h`:
 
 ```c
 enum vc_operating_mode {
     VC_OPERATING_MODE_NORMAL      = 0,  // Manual host control
-    VC_OPERATING_MODE_AUTOMATIC   = 1,  // Auto-enable channels with non-zero target
+    VC_OPERATING_MODE_AUTOMATIC   = 1,  // Auto-enable + autonomous current-fault recovery
     VC_OPERATING_MODE_CALIBRATION = 2,  // Factory calibration (volatile)
 };
 ```
 
 ### 3.1 Mode Transitions
 
-Handled by `vc_controller_set_operating_mode()` at `vc_controller.c:154`.
+Handled by `vc_controller_set_operating_mode()` in `vc_controller.c`.
 
 ```
 NORMAL ◄────────────────► AUTOMATIC
-                              │
-                              ▼
+  (N→A rejected if any        │
+   channel is faulted)        ▼
                         CALIBRATION
-                     (volatile, 30s watchdog)
+                     (volatile, 300s watchdog)
 ```
 
 | Transition | Behavior |
 |-----------|----------|
-| AUTO → NORMAL | Gracefully disable all channel outputs (`vc_channel_output_action(DISABLE_GRACEFUL)` on every channel) |
-| * → AUTOMATIC | Enable all non-faulted channels whose `configured_target_voltage != 0` |
-| * → CALIBRATION | Save current mode as `pre_cal_mode`, reset all channels into `CALIBRATION_OUTPUT` state, reset calibration watchdog, clear unlock state |
-| CALIBRATION → * | Reset all channels to `DISABLED_SAFE` state, restore `pre_cal_mode` |
+| `NORMAL → AUTOMATIC` | **Rejected with `VC_ERR_UNSAFE_STATE`** if any channel has `active_fault_cause != 0`. Otherwise, enables every channel wanting output: `configured_target_voltage != 0` on DAC channels (`CH_CAP_RAW_OUTPUT_DRIVE`), or `configured_output_enabled == true` on fixed-voltage channels (`!CH_CAP_RAW_OUTPUT_DRIVE`) |
+| `AUTOMATIC → NORMAL` | **Always allowed** regardless of fault state (safe retreat). Gracefully disables all channel outputs (`vc_channel_output_action(DISABLE_GRACEFUL)` on every channel) |
+| `* → CALIBRATION` | Requires prior two-step unlock. Saves current mode as `pre_cal_mode`, resets all channels into `CALIBRATION_OUTPUT`, resets the 300s calibration watchdog, and clears unlock state |
+| `CALIBRATION → *` | Resets all channels to `DISABLED_SAFE` first, then (if restoring `AUTOMATIC`) auto-enables non-faulted channels wanting output |
 
 ### 3.2 Calibration Mode Entry Guard
 
-Calibration mode requires a two-step unlock sequence before entry is permitted (`vc_controller.c:225`):
+Calibration mode requires a two-step unlock sequence before entry is permitted (`vc_controller.c`):
 
 ```
 Step 1: CAL_UNLOCK_STEP1 (0xCA1B) → cal_unlock_step = 1, cal_unlocked = false
@@ -423,16 +438,16 @@ If step sequence is broken (wrong value or wrong order), both `cal_unlock_step` 
 
 Entry into calibration mode is rejected with `VC_ERR_INVALID_COMMAND` if `cal_unlocked == false`.
 
-On exit from calibration mode, unlock state is cleared.
+On entry to (or exit from) calibration mode, unlock state is cleared.
 
 ### 3.3 Calibration Watchdog
 
-A 30-second inactivity timer prevents indefinite calibration sessions. Managed in `vc_controller_tick()` at `vc_controller.c:137-145`:
+A **300-second** inactivity timer (default) prevents indefinite calibration sessions. Managed in `vc_controller_tick()` in `vc_controller.c`:
 
-- Watchdog is reset on every calibration command (output enable, DAC write, sample, commit, cal field set, max DAC set)
+- Watchdog is reset on every calibration write command (output enable/disable, DAC write, sample command, commit command, cal field set, or re-asserting Calibration mode) — read-only queries (`vc cal status`, `vc cal watch`, FC03/FC04 reads) do **not** reset it
 - Watchdog is decremented each tick while in calibration mode
 - On expiry (0 ms remaining): `vc_controller_cal_exit()` → returns to `pre_cal_mode`
-- Timeout configured via `CONFIG_VC_CAL_WATCHDOG_TIMEOUT_S` (Kconfig)
+- Timeout configured via `CONFIG_VC_CAL_WATCHDOG_TIMEOUT_S` (default `300`)
 
 ### 3.4 Cross-Channel Safety in Calibration
 
@@ -440,7 +455,7 @@ The controller enforces that only one channel may have `cal_output_enabled` or n
 
 ### 3.5 AUTO Mode Channel Auto-Enable
 
-In addition to bulk enable during mode transition, setting a non-zero `configured_target_voltage` in AUTO mode automatically enables the channel. See `vc_controller_channel_set_field()` at `vc_controller.c:126`:
+In addition to bulk enable during mode transition, setting a non-zero `configured_target_voltage` in `AUTOMATIC` mode automatically enables a non-faulted DAC channel (`vc_controller_channel_set_field()` in `vc_controller.c`):
 
 ```c
 if (field == VC_FIELD_CONFIGURED_TARGET_VOLTAGE &&
@@ -453,10 +468,10 @@ if (field == VC_FIELD_CONFIGURED_TARGET_VOLTAGE &&
 
 ### 3.6 Mode Visibility
 
-- **Persisted**: Only NORMAL and AUTOMATIC modes are persisted (`vc_system_config.operating_mode`). CALIBRATION is always volatile.
-- **Snapshot**: `vc_system_snapshot.active_operating_mode` reflects the current runtime mode (including CALIBRATION).
-- **Shell**: `vc mode <normal|auto|cal>`, `vc sys set mode <0|1|2>`
-- **Modbus**: `SYS_OPERATING_MODE` input register (FC04) for read, holding register (FC03/06) for write.
+- **Persisted**: Only `NORMAL` and `AUTOMATIC` modes are persisted (`vc_system_config.operating_mode`). `CALIBRATION` is always volatile.
+- **Snapshot**: `vc_system_snapshot.active_operating_mode` reflects the current runtime mode (including `CALIBRATION`).
+- **Shell**: `vc mode <normal|auto>`, `vc cal unlock` / `vc cal exit`, `vc sys set mode <0|1|2>` (`2` requires prior unlock).
+- **Modbus**: `SYS_ACTIVE_OPERATING_MODE` input register (FC04 offset 12) for live active mode; `SYS_OPERATING_MODE` holding register (FC03/FC06 offset 0) for configured/requested mode.
 
 ---
 
@@ -466,7 +481,7 @@ This section is a step-by-step guide for implementing a new hardware channel dri
 
 ### 4.1 The Driver Vtable (`struct vc_channel_api`)
 
-Defined in `include/voltage_control/vc_channel_api.h:22`. Every channel driver must implement the first six function pointers; `get_dt_defaults` is optional (NULL is fine — it exists purely so a driver can override Kconfig-derived defaults from per-channel DTS properties):
+Defined in `include/voltage_control/vc_channel_api.h`. Every channel driver must implement the first six function pointers; `get_dt_defaults` is optional (NULL is fine — it exists purely so a driver can override Kconfig-derived defaults from per-channel DTS properties):
 
 ```c
 typedef void (*vc_meas_ready_cb_t)(uint8_t channel, void *user_data);
@@ -490,17 +505,17 @@ struct vc_channel_api {
 
 | Function | Called By | Must Do |
 |----------|-----------|---------|
-| `set_output` | `apply_hw()` in `vc_channel.c:87` | Write raw DAC code. Validate `code <= max_raw_dac`. Non-blocking. |
-| `set_enable` | `apply_hw()` in `vc_channel.c:87` | Toggle output gate GPIO. Non-blocking. |
+| `set_output` | `apply_hw()` in `vc_channel.c` | Write raw DAC code. Validate `code <= max_raw_dac`. Non-blocking. |
+| `set_enable` | `apply_hw()` in `vc_channel.c` | Toggle output gate GPIO. Non-blocking. |
 | `start_sampling` | `vc_controller_start_sampling()` | Start async ADC loop. Return 0 on success. |
 | `stop_sampling` | Teardown path | Cancel pending reads. |
 | `get_capabilities` | `vc_channel_init()`, queries | Return DTS-derived `CH_CAP_*` bitmask. |
-| `set_meas_callback` | `vc_channel_init()` in `vc_channel.c:308` | Register measurement-ready callback. |
+| `set_meas_callback` | `vc_channel_init()` in `vc_channel.c` | Register measurement-ready callback. |
 | `get_dt_defaults` (optional) | `vc_channel_init()`, after `cfg`/`cal` are Kconfig-populated | Only touch fields you want to override from a per-channel DTS property (e.g. a factory-default output-enabled flag, or an ADC zero-offset). Leave everything else alone — this runs *after* the Kconfig defaults, not instead of them. |
 
 ### 4.2 Measurement Buffer (`struct vc_channel_buffer`)
 
-Defined in `include/voltage_control/vc_channel_api.h:29`. Each channel has exactly one buffer, allocated in a linker section, shared between the HW driver (producer) and the runtime thread (consumer).
+Defined in `include/voltage_control/vc_channel_api.h`. Each channel has exactly one buffer, allocated in a linker section, shared between the HW driver (producer) and the runtime thread (consumer).
 
 ```c
 struct vc_channel_buffer {
@@ -544,21 +559,22 @@ Defined in `include/dt-bindings/voltage_control/capabilities.h`. Set in DTS, rea
 ```
 
 Typical combinations:
-- **Full HVB channel**: `OUTPUT_ENABLE | RAW_OUTPUT_DRIVE | VOLTAGE_MEASUREMENT | CURRENT_MEASUREMENT`
+- **Full HVB channel (`jw_hvb`)**: `OUTPUT_ENABLE | RAW_OUTPUT_DRIVE | VOLTAGE_MEASUREMENT | CURRENT_MEASUREMENT`
+- **Switchable fixed-voltage LVB channel (`jw_lvb` CH1–CH9)**: `OUTPUT_ENABLE | VOLTAGE_MEASUREMENT | CURRENT_MEASUREMENT`
+- **Locked always-on fixed-voltage LVB channel (`jw_lvb` CH0)**: `VOLTAGE_MEASUREMENT | CURRENT_MEASUREMENT`
 - **Output-only channel**: `OUTPUT_ENABLE | RAW_OUTPUT_DRIVE`
-- **Measurement-only channel**: `VOLTAGE_MEASUREMENT | CURRENT_MEASUREMENT`
 
 ### 4.4 Devicetree Binding
 
 Create a new binding YAML in `dts/bindings/voltage_control/` with a unique compatible string. Must inherit the channel index and capabilities from the parent `vc-controller` child-binding (via `reg` and `capabilities`). Add HW-specific properties (DAC phandle, ADC phandle, GPIOs, etc.).
 
-Example: `dts/bindings/voltage_control/jianwei,hvb-vc-channel.yaml`
+Examples: `dts/bindings/voltage_control/jianwei,hvb-vc-channel.yaml`, `dts/bindings/voltage_control/jianwei,lvb-vc-channel.yaml`
 
 ### 4.5 Step-by-Step Driver Implementation
 
-Reference implementation: `drivers/voltage_control/hvb_vc_channel/hvb_vc_channel.c` (295 lines).
+Reference implementations: `drivers/voltage_control/hvb_vc_channel/hvb_vc_channel.c` and `drivers/voltage_control/lvb_vc_channel/lvb_vc_channel.c`.
 
-Test stub reference: `tests/voltage_control/vc/src/vc_channel_stub.c` (96 lines).
+Test stub reference: `tests/voltage_control/common/vc_channel_stub.c`.
 
 #### Step 1: Define Driver Config and Data Structs
 
@@ -586,7 +602,7 @@ struct my_vc_data {
 
 #### Step 2: Connect to the Measurement Buffer
 
-Use the macros defined in `vc_channel_api.h:72-79`:
+Use the macros defined in `vc_channel_api.h`:
 
 ```c
 // In the DTS instantiation macro:
@@ -597,7 +613,7 @@ static struct my_vc_data my_vc_data_##n = {
 };
 ```
 
-The buffer itself is allocated by the controller's `MEAS_ENTRY` macro (`vc_controller.c:17-23`) in the `vc_channel_buffer` iterable linker section.
+The buffer itself is allocated by the controller's `MEAS_ENTRY` macro (`vc_controller.c`) in the `vc_channel_buffer` iterable linker section.
 
 #### Step 3: Implement the Vtable Functions
 
@@ -694,7 +710,7 @@ common case (every other channel) needs no DTS changes at all.
 
 #### Step 4: Implement Async ADC Sampling
 
-The driver must run an async ADC sampling loop. The canonical pattern (from `hvb_vc_channel.c:96-167`):
+The driver must run an async ADC sampling loop. The canonical pattern (from `hvb_vc_channel.c`):
 
 ```
 my_start_next_cycle(data):
@@ -857,7 +873,7 @@ The native_sim / native_posix test infrastructure provides a shared stub driver 
 | `CONFIG_VC_RUNTIME_TICK_INTERVAL_MS` | Worker thread tick interval (default 100) |
 | `CONFIG_VC_RUNTIME_THREAD_STACK_SIZE` | Worker thread stack size |
 | `CONFIG_VC_RUNTIME_COMMAND_QUEUE_DEPTH` | Max pending commands |
-| `CONFIG_VC_CAL_WATCHDOG_TIMEOUT_S` | Calibration inactivity exit (default 30) |
+| `CONFIG_VC_CAL_WATCHDOG_TIMEOUT_S` | Calibration inactivity exit (default 300) |
 | `CONFIG_VC_CHANNEL_CONTROLLER` | Enable DTS-based channel construction |
 | `CONFIG_VC_SHELL` | Enable `vc` shell command tree |
 | `CONFIG_VC_SETTINGS_PERSISTENCE` | Enable NVS persistence via Zephyr Settings |

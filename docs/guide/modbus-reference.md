@@ -111,11 +111,10 @@ addresses, encoding, and semantics — which is transport-agnostic.
   assumption is 0.1 nA/LSB (raw 10000 = 1000.0 nA); e.g. jw_lvb instead uses
   1 mA/LSB (raw 10000 = 10.0 A). Applies to current threshold and
   measured-current registers alike.
-- **Time intervals**: raw × 0.1 = seconds (i.e. raw is deciseconds — "×10"
-  in field names below means the raw value is ten times the second count).
-  Delay/window fields (auto-retry delay, window) are already in whole
-  seconds with no ×10 factor — check the per-field description, the
-  convention differs between "interval" and "delay/window" fields.
+- **Time intervals and delays**: whole seconds (**1 s/LSB**) across all
+  timing registers (`Ramp Up Interval`, `Ramp Down Interval`, `Auto Retry
+  Delay`, `Auto Retry Window`, `Auto Cooldown Remaining`, `Uptime`, `Last
+  Fault Timestamp`). Raw `1` = `1 second`.
 - **Percentages**: plain `UINT16`, e.g. 10 = 10%. Not scaled.
 - **Calibration coefficients**: see §10's dedicated formula — gain is
   mantissa × decimal exponent, not the simple ×0.1 pattern used elsewhere.
@@ -170,8 +169,8 @@ A minimal client implementation should, in order:
    Flags`, `Supported Channels`, `Active Channel Mask`). Use these to decide
    which channel blocks and which system-level features (Automatic mode,
    environment sensor, Calibration mode) are meaningful for this board —
-   don't hardcode "2 channels" even though that's the only shipping variant
-   today.
+   don't hardcode channel counts (`jw_hvb` populates 2 channels; `jw_lvb`
+   populates 10 channels).
 4. **Per active channel, FC04 read Channel Input offset 9** (`Capability
    Flags`) before touching any capability-gated register (§10) on that
    channel. A register whose guard capability is absent returns exception
@@ -206,8 +205,8 @@ was rejected outright and had no effect.
 | 3 | Capability Flags | UINT16 | FIXED | `0x0001`=Automatic mode, `0x0002`=env sensor, `0x0004`=Calibration mode — see §12 |
 | 4 | Supported Channels | UINT16 | FIXED | Number of channels this variant addresses |
 | 5 | Active Channel Mask | UINT16 | REALTIME | Bit N set ⇒ channel N addressable right now |
-| 6 | Board Temperature | INT16 | REALTIME | ×0.1 °C; 0 if no environment sensor |
-| 7 | Board Humidity | UINT16 | REALTIME | ×0.1 %RH; 0 if no environment sensor |
+| 6 | Board Temperature | INT16 | REALTIME | ×0.1 °C. When `SYS_CAP_ENV_SENSOR` (`0x0002`) is set (`CONFIG_SYS_STATUS=y`, e.g. `jw_hvb`), returns **`0x8000` (`INT16_MIN`)** if the SHT3x sensor is missing, unplugged, or faulted; when `CONFIG_SYS_STATUS=n` (e.g. `jw_lvb`), reads as `0` |
+| 7 | Board Humidity | UINT16 | REALTIME | ×0.1 %RH. When `SYS_CAP_ENV_SENSOR` (`0x0002`) is set (`CONFIG_SYS_STATUS=y`), returns **`0xFFFF`** if the SHT3x sensor is missing, unplugged, or faulted; when `CONFIG_SYS_STATUS=n`, reads as `0` |
 | 8–9 | Uptime HI/LO | UINT32 | REALTIME | Seconds since boot |
 | 10–11 | FW Version HI/LO | UINT32 | FIXED | Packed SemVer (added v3.3): bits 31–24 = major, 23–16 = minor, 15–0 = patch. Sourced from the `firmware-vX.Y.Z` git tag at build time; reads `0.0.0` on an untagged build or a pre-v3.3 firmware (see `docs/guide/version-management-guide.md`) |
 | 12 | Active Operating Mode | UINT16 | REALTIME | See §11.1 |
@@ -243,14 +242,17 @@ was rejected outright and had no effect.
    address/baud.
 ```
 
-> **Note on `Param Action` interaction (ADR 002):** `Param Action = Save (1)`
-> saves `vc/sys` and `vc/chN/cfg` — it is a **no-op** for `"mb/cfg"` because
-> valid FC06 writes to offsets 2/3 already persist immediately. Conversely,
-> `Param Action = Load (2)` reloads `"mb/cfg"` into `boot_cfg`, and `Param
-> Action = Factory Reset (3)` resets `"mb/cfg"` (`boot_cfg`) to compiled
-> Kconfig defaults without altering the live connection until reboot. (By
-> contrast, technician shell `mb set` changes modify `active_cfg` immediately
-> and remain volatile until `mb save`.)
+> **Note on `Param Action` interaction (ADR 002):** System `Param Action =
+> Save (1)` saves **`vc/sys` only** (per-channel `vc/chN/cfg` requires Channel
+> `Param Action = Save (1)` at channel holding offset 2) and is a **no-op**
+> for `"mb/cfg"` because valid FC06 writes to offsets 2/3 already persist
+> immediately. Conversely, System `Param Action = Load (2)` reloads `"mb/cfg"`
+> into `boot_cfg` (alongside `vc/sys`), and System `Param Action = Factory
+> Reset (3)` resets `"mb/cfg"` (`boot_cfg`) to compiled Kconfig defaults
+> without altering the live connection until reboot — **and** erases all `vc/*`
+> NVS keys including calibration (see §11.4). (By contrast, technician shell
+> `mb set` changes modify `active_cfg` immediately and remain volatile until
+> `mb save`.)
 
 ---
 
@@ -291,13 +293,13 @@ power-cycled while calibrating.
 | 3 | Last Protection Output Action | UINT16 | REALTIME | — | See §11.2 |
 | 4 | Auto Retry Count | UINT16 | REALTIME | — | Retries counted inside the current sliding retry window |
 | 5 | Auto Cooldown Remaining | UINT16 | REALTIME | — | Seconds until a retry is next allowed, 0 if not cooling down |
-| 6–7 | Last Fault Timestamp HI/LO | INT32 | REALTIME | — | Board uptime (seconds) when the last fault was recorded |
+| 6–7 | Last Fault Timestamp HI/LO | UINT32 | REALTIME | — | Board uptime (seconds) when the last fault was recorded |
 | 8 | Operational Target Voltage | INT16 | REALTIME | — | Live target, ramps toward Configured Target Voltage; ×0.1 V |
 | 9 | Capability Flags | UINT16 | FIXED | — | Read this before touching any guarded register on this channel — see §12.2 |
 | 10 | Measured Voltage | INT16 | REALTIME | VOLTAGE_MEASUREMENT | Calibrated, ×0.1 V |
 | 11 | Measured Current | INT16 | REALTIME | CURRENT_MEASUREMENT | Calibrated; unit is board-specific — see Current Unit Exp (§6 offset 15) |
-| 12–13 | Raw ADC Voltage HI/LO | INT32 | REALTIME | VOLTAGE_MEASUREMENT | Uncalibrated ADC code — only meaningful in Calibration mode |
-| 14–15 | Raw ADC Current HI/LO | INT32 | REALTIME | CURRENT_MEASUREMENT | Uncalibrated ADC code — only meaningful in Calibration mode |
+| 12–13 | Raw ADC Voltage HI/LO | INT32 | REALTIME | VOLTAGE_MEASUREMENT + Calibration mode | Uncalibrated ADC code. **Readable in Calibration mode only** — FC04 reads outside Calibration mode return exception `0x02` (normal-mode block reads must stop at offset `11`, count `12`) |
+| 14–15 | Raw ADC Current HI/LO | INT32 | REALTIME | CURRENT_MEASUREMENT + Calibration mode | Uncalibrated ADC code. **Readable in Calibration mode only** — FC04 reads outside Calibration mode return exception `0x02` |
 | 16–39 | Reserved | — | — | — | Read as 0, reject writes |
 
 ## 10. Channel Holding Block (FC03/FC06, base `CH_BASE(ch)`, offsets 0–39)
@@ -308,27 +310,28 @@ power-cycled while calibrating.
 |---:|---|---|---|
 | 0 | Output Action | COMMAND | See §11.2 for valid values and host/protection context rules |
 | 1 | Fault Command | COMMAND | 1=Clear Active Fault Block, 2=Clear Fault History — see §11.3 |
-| 2 | Param Action | COMMAND | 1=Save, 2=Load, 3=Factory Reset for this channel only. **255 (Software Reset) is invalid here** — that's a system-block-only value; sending it at the channel level returns exception `0x03` |
+| 2 | Param Action | COMMAND | 1=Save, 2=Load, 3=Factory Reset for this channel only — see §11.4. **255 (Software Reset) is invalid here** — that's a system-block-only value; sending it at the channel level returns exception `0x03` |
 
-### Operational configuration (offsets 3–16)
+### Operational configuration (offsets 3–17)
 
 | Offset | Register | Guard | Description |
 |---:|---|---|---|
-| 3 | Configured Target Voltage | RAW_OUTPUT_DRIVE | ×0.1 V. What the channel ramps toward when enabled |
-| 4 | Ramp Up Step | RAW_OUTPUT_DRIVE | ×0.1 V per interval |
-| 5 | Ramp Up Interval | RAW_OUTPUT_DRIVE | ×0.1 s per step (deciseconds) |
-| 6 | Ramp Down Step | RAW_OUTPUT_DRIVE | ×0.1 V per interval |
-| 7 | Ramp Down Interval | RAW_OUTPUT_DRIVE | ×0.1 s per step |
+| 3 | Configured Target Voltage | RAW_OUTPUT_DRIVE | ×0.1 V (`0..CONFIG_VC_MAX_TARGET_VOLTAGE`, default max 20000 = 2000.0 V). What the channel ramps toward when enabled |
+| 4 | Ramp Up Step | RAW_OUTPUT_DRIVE | ×0.1 V per interval (default 150 = 15.0 V) |
+| 5 | Ramp Up Interval | RAW_OUTPUT_DRIVE | Whole seconds per step (`1 s/LSB`, default 1) |
+| 6 | Ramp Down Step | RAW_OUTPUT_DRIVE | ×0.1 V per interval (default 150 = 15.0 V) |
+| 7 | Ramp Down Interval | RAW_OUTPUT_DRIVE | Whole seconds per step (`1 s/LSB`, default 1) |
 | 8 | Recovery Policy Mode | — | 0=ManualLatch, 1=AutoRetry, 2=AutoDerateRetry, 3=NeverRetry — see §11.5 |
-| 9 | Auto Retry Delay | — | Seconds (no ×10 — whole seconds), cooldown before a retry attempt |
-| 10 | Auto Retry Max Count | — | Max retries allowed inside the sliding window before latching `RETRY_EXHAUST` |
-| 11 | Auto Retry Window | — | Seconds (no ×10), sliding-window width for counting retries |
+| 9 | Auto Retry Delay | — | Whole seconds (`1 s/LSB`), cooldown before a retry attempt |
+| 10 | Auto Retry Max Count | — | Max retries allowed inside the sliding window (`0..CONFIG_VC_MAX_RETRY_HISTORY`, default ceiling 8) before latching `RETRY_EXHAUST` |
+| 11 | Auto Retry Window | — | Whole seconds (`1 s/LSB`), sliding-window width for counting retries |
 | 12 | Current Safe Band % | — | `UINT16` percent. Firmware does not range-clamp this field; 0–50 is the conventional/documented range (see `parameter-reference.md`) and values above 100 make the clear-eligibility formula (`threshold × (100−pct)/100`) go negative |
 | 13 | Current Protection Mode | CURRENT_MEASUREMENT | 0=Disabled, 1=FlagOnly, 2=ApplyOutputAction — see §11.6 |
 | 14 | Current Protection Output Action | CURRENT_MEASUREMENT | Same enum as offset 0, evaluated in **Protection** context (§11.2) |
 | 15 | Current Limit Threshold | CURRENT_MEASUREMENT | Same board-specific unit as Measured Current (§6 offset 15), compared directly against it |
 | 16 | Auto Derate Step | RAW_OUTPUT_DRIVE + VOLTAGE_MEASUREMENT | ×0.1 V subtracted from target per retry attempt under AutoDerateRetry |
-| 17–19 | Reserved | — | Read as 0, reject writes |
+| 17 | Configured Output Enabled | `!RAW_OUTPUT_DRIVE` + `OUTPUT_ENABLE` | `UINT16` (`0`=off, `1`=on). Desired startup / Automatic-mode output state for switchable fixed-voltage channels (e.g. `jw_lvb` CH1–CH9). Returns `0x02` on DAC channels (`RAW_OUTPUT_DRIVE`) and on locked always-on channels lacking `OUTPUT_ENABLE` (`jw_lvb` CH0) |
+| 18–19 | Reserved | — | Read as 0, reject writes |
 
 ### Calibration coefficients (offsets 20–28)
 
@@ -398,12 +401,21 @@ covered in [`calibration-guide.md`](calibration-guide.md).
 | 1 | Enable | yes | **no** |
 | 2 | Disable Graceful | yes | yes |
 | 3 | Disable Immediate | yes | yes |
-| 4 | Force Output Zero | **no** | yes |
+| 4 | Disable Force (`Force Output Zero`) | yes | yes |
 
-Writing a value invalid for its context (e.g. `Enable` at the protection
-action offset 14, or `Force Output Zero` as a host command at offset 0)
-returns exception `0x03`. This context split is enforced by firmware, not
-just convention — do not assume both offsets accept the same value set.
+Firmware accepts values `0..4` as a Host command at channel holding offset `0`
+(`VC_OUTPUT_ACTION_*` in `vc_channel.c`): on DAC channels, `Disable Graceful (2)`
+ramps `Operational Target Voltage` down to `0 V` and then de-energizes `HV_EN`
+(`DisabledSafe`); `Disable Immediate (3)` sets DAC to `0` immediately while
+leaving `HV_EN` asserted (`DisabledHvOn`); and `Disable Force (4)` immediately
+sets DAC to `0` **and** de-energizes `HV_EN` (`DisabledSafe`). On fixed-voltage
+channels (`!RAW_OUTPUT_DRIVE`), all three disable actions collapse to `Disable
+Force` (and are rejected on locked always-on channels lacking `OUTPUT_ENABLE`).
+
+At Protection action offset `14`, writing `1` (`Enable`) is rejected with
+exception `0x03`. *(Note: the in-repo `psb_modbus_core` C++ client library
+additionally restricts its host `sendOutputAction()` helper to `0..3`
+client-side, even though firmware accepts `4` at offset `0`.)*
 
 ### 11.3 Channel Fault Command
 
@@ -419,16 +431,22 @@ silently no-oping.
 
 ### 11.4 Param Action
 
-| Value | Name | Valid at |
-|---:|---|---|
-| 0 | None (readback value after execution) | system + channel |
-| 1 | Save | system + channel |
-| 2 | Load | system + channel |
-| 3 | Factory Reset | system + channel |
-| 255 | Software Reset | **system only** — invalid at channel offset 2, returns exception `0x03` |
+| Value | Name | System Holding offset 39 (`SYS_PARAM_ACTION`) | Channel Holding offset 2 (`CH_PARAM_ACTION`) |
+|---:|---|---|---|
+| 0 | None | No-op (readback value) | No-op (readback value) |
+| 1 | Save | Saves **`vc/sys` only** (`operating_mode`, `startup_channel_policy`). Does **not** save `vc/chN/cfg` or `vc/chN/cal`; no-op for `"mb/cfg"` | Saves **this channel's `vc/chN/cfg` only** (never writes `vc/chN/cal` — use `Cal Commit Command` at offset 33) |
+| 2 | Load | Reloads `vc/sys` and `"mb/cfg"` (`boot_cfg`) from NVS | Reloads this channel's `vc/chN/cfg` and `vc/chN/cal` from NVS |
+| 3 | Factory Reset | **Erases `vc/sys`, ALL `vc/chN/cfg`, and ALL `vc/chN/cal`** in NVS (`erase_all()`), resets RAM `sys_cfg` to defaults (`Normal` mode), and resets `"mb/cfg"` (`boot_cfg`) to Kconfig defaults | Resets **only this channel's RAM operational config** (`vc_channel_config`) to firmware defaults and reloads `vc/chN/cal` from NVS — **preserves NVS `vc/chN/cal`** (and does not erase `vc/chN/cfg` in NVS) |
+| 255 | Software Reset | Acknowledges FC06 write, then reboots the MCU | **Invalid** — returns exception `0x03` |
 
-Software Reset acknowledges the write (so the FC06 response is transmitted)
-before the board reboots.
+> [!WARNING]
+> **System `Factory Reset (3)` wipes factory calibration!** Writing `3` to
+> System Holding offset `39` deletes every channel's `vc/chN/cal` NVS key,
+> reverting calibration coefficients to uncalibrated Kconfig/DTS nominals on
+> next load or reboot. To reset a channel's operational parameters without
+> touching its calibration, write `3` (`Factory Reset`) to **Channel Holding
+> offset `2`** instead (followed by `1` (`Save`) at Channel Holding offset `2`
+> if you want the default op-config persisted to `vc/chN/cfg`).
 
 ### 11.5 Recovery Policy Mode
 
@@ -520,25 +538,41 @@ exhausted, the signature of an auto-retry policy giving up).
 
 ---
 
-## 14. Variant profile — HVB (id=1)
+## 14. Variant profiles
+
+### 14.1 HVB (`jw_hvb`, Variant ID = 1)
 
 | Field | Value |
 |---|---|
-| Variant ID | 1 |
-| Physical channels | 2, fixed by hardware |
-| Voltage scale | 0.1 V/LSB (100 mV/LSB) |
-| Current scale | 0.1 nA/LSB |
-| Default operating mode | Normal |
-| Default recovery policy | Manual Latch |
-| Default current safe band | 10% |
-| Default calibration coefficients | Output K=32768 B=0; Voltage/Current K/B are board-specific, set during factory calibration — see [`calibration-guide.md`](calibration-guide.md) |
+| Variant ID | `1` |
+| Supported channels | `2` default (`1` with `jw_hvb_1ch.overlay`) |
+| Channel capabilities | `0x000F` (`OUTPUT_ENABLE \| RAW_OUTPUT_DRIVE \| VOLTAGE_MEASUREMENT \| CURRENT_MEASUREMENT`) |
+| System capabilities | `0x0007` (`AUTOMATIC_MODE \| ENV_SENSOR \| CALIBRATION_MODE`) |
+| Voltage scale | `0.1 V/LSB` (`100 mV/LSB`, max target `20000` = `2000.0 V`) |
+| Current scale | `0.1 nA/LSB` (`Current Unit Exp = -10`, default limit `10000` = `1000.0 nA`) |
+| Default ramp | Step `150` (`15.0 V`) per `1 s` interval |
+| Default operating mode | `Normal` (`0`) |
+| Default recovery / safe band | `Manual Latch` (`0`) / `10%` |
+| Default calibration nominals | Output `K=32768, K_EXP=-4, B=0`; Voltage `K=2387, K_EXP=-6, B=0`; Current `K=14901, K_EXP=-6, B=0` (superseded by per-board NVS calibration — see [`calibration-guide.md`](calibration-guide.md)) |
 
-Other variant IDs (e.g. a future multi-channel LVB variant) will use the
-same protocol structure with different `Variant ID`, `Supported Channels`,
-and possibly different capability flags per channel — never hardcode
-channel count or capability assumptions from this table; always derive them
-from `Supported Channels`/`Active Channel Mask`/`Capability Flags` at
-runtime (§5).
+### 14.2 LVB (`jw_lvb`, Variant ID = 2)
+
+| Field | Value |
+|---|---|
+| Variant ID | `2` |
+| Supported channels | `10` (fixed `12 V` isolated outputs, no DAC) |
+| Channel capabilities | CH0: `0x000C` (`VOLTAGE_MEASUREMENT \| CURRENT_MEASUREMENT` — locked always-on); CH1–CH9: `0x000D` (`OUTPUT_ENABLE \| VOLTAGE_MEASUREMENT \| CURRENT_MEASUREMENT` — switchable) |
+| System capabilities | `0x0005` (`AUTOMATIC_MODE \| CALIBRATION_MODE`; no onboard env sensor) |
+| Voltage scale | `0.1 V/LSB` (`100 mV/LSB`) |
+| Current scale | `1 mA/LSB` (`Current Unit Exp = -3`, default limit `6000` = `6.000 A`) |
+| Default operating mode | `Automatic` (`1`), with `Configured Output Enabled = 1` on CH1–CH9 so all 10 channels power up active at boot |
+| Default recovery / safe band | `Manual Latch` (`0`) / `10%` |
+| Default calibration nominals | Voltage `K=45177, K_EXP=-6, B=0`; Current `K=16113, K_EXP=-3` with per-channel DTS `B` zero-offsets (`~-27000..-27950`, superseded by per-board NVS calibration — see [`calibration-guide.md`](calibration-guide.md)) |
+
+Never hardcode channel count, current scale, or capability assumptions from
+these tables; always derive them dynamically from `Supported Channels`,
+`Active Channel Mask`, `Current Unit Exp`, and `Capability Flags` at connect
+time (§5).
 
 ---
 
@@ -547,9 +581,9 @@ runtime (§5).
 | Code | Name | Returned when |
 |---:|---|---|
 | 0x01 | Illegal Function | Function code other than 0x03/0x04/0x06 |
-| 0x02 | Illegal Data Address | Reserved register, unsupported channel, capability-guarded register on a channel lacking that capability, or write to immutable/read-only register (`REG_STATUS_NOT_FOUND`, `REG_STATUS_UNSUPPORTED`, `REG_STATUS_READ_ONLY`, `VC_STATUS_INVALID_CHANNEL`, `VC_STATUS_UNSUPPORTED`) |
-| 0x03 | Illegal Data Value | Out-of-range value, invalid enum, wrong-context Output Action, unsafe fault clear, calibration write outside Calibration mode, channel-level Software Reset (`REG_STATUS_INVALID_VALUE`, `REG_STATUS_REJECTED`, `VC_STATUS_INVALID_ARG`, `VC_STATUS_REJECTED_STATE`, `VC_STATUS_REJECTED_FAULT`, `VC_STATUS_REJECTED_MODE`, `VC_STATUS_REJECTED_SAFETY`) |
-| 0x04 | Slave Device Failure | Internal runtime/storage failure — e.g. NVS write failure or worker queue timeout (`REG_STATUS_IO_ERROR`, `VC_STATUS_BUSY`, `VC_STATUS_STORAGE_ERROR`) |
+| 0x02 | Illegal Data Address | Address outside valid block range, unsupported channel, capability-guarded register on a channel lacking that capability, calibration-only register (`Raw ADC` FC04 `12–15` or `Cal Session` FC06 `30–33`) accessed outside Calibration mode, or read-only/write-only access violation (`REG_NOT_FOUND`, `REG_UNSUPPORTED`, `REG_READ_ONLY`, `REG_WRITE_ONLY`, `VC_ERR_UNSUPPORTED_CHANNEL`, `VC_ERR_UNSUPPORTED_CAPABILITY`) |
+| 0x03 | Illegal Data Value | Write to reserved holding offset, out-of-range value, invalid enum, wrong-context Output Action (`Enable` at protection offset 14), unsafe fault clear or `Normal → Automatic` switch while faulted, calibration coefficient write (`20–28`) outside Calibration mode, or channel-level Software Reset (`REG_INVALID_VALUE`, `REG_INVALID_ARGUMENT`, `VC_ERR_INVALID_VALUE`, `VC_ERR_INVALID_COMMAND`, `VC_ERR_UNSAFE_STATE`) |
+| 0x04 | Slave Device Failure | Internal runtime/storage failure — e.g. NVS read/write failure or catalog busy (`REG_IO_ERROR`, `REG_BUSY`, `VC_ERR_STORAGE`) |
 
 ---
 
@@ -606,17 +640,20 @@ is the exception code, Illegal Data Address.)
       channel exists; read each channel's `Capability Flags` before
       touching a guarded register on it.
 - [ ] Treat exception `0x02` on a guarded register as "not supported here,"
-      not as an error to retry.
+      not as an error to retry — and stop normal-mode Channel Input (FC04)
+      block reads at offset `11` (count `12`), since Raw ADC offsets `12–15`
+      return `0x02` outside Calibration mode (§9).
 - [ ] Don't poll `COMMAND`-category registers — they're write-only triggers
       and read back 0 immediately after a successful write (§5).
 - [ ] Apply the correct scale per field: 0.1 V/LSB for voltage (universal),
       10^Current Unit Exp amperes/LSB for current (§6 offset 15, v3.2+ —
-      **board-specific, read it rather than assuming 0.1 nA/LSB**), the
+      **board-specific, read it rather than assuming 0.1 nA/LSB**), 1 s/LSB
+      (whole seconds) for ramp intervals and retry delays/windows, the
       calibration-specific mantissa/exponent for Cal K (§10), plain integer
       percent for safe band — don't assume one universal scale.
-- [ ] Respect the Output Action host/protection context split (§11.2) — the
-      same enum, two different valid subsets depending on which offset
-      you're writing.
+- [ ] Respect the Output Action host/protection context split (§11.2) —
+      `Enable (1)` is valid at channel offset `0` only and rejected at
+      protection offset `14`.
 - [ ] Remember FC06 Slave Address / Baud Rate writes persist immediately to
       next-boot config (`boot_cfg`), keep the live bus unchanged, and take
       effect only after a reset (`Param Action = 255` or power cycle) (§7).

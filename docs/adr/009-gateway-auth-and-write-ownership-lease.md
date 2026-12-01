@@ -1,11 +1,11 @@
 # ADR 009: `psb-gateway` Auth and Service-Owned Write Ownership Lease
 
 Date: 2026-07-28
-Status: Accepted (Implemented — Slices 2A, 2B, Drogon migration, and login-first UI complete)
+Status: Accepted (Implemented)
 
 ## Purpose
 
-An early `psb-gateway` proof slice had only a coarse guard (`x-psb-api-key` + `allow_writes = true`).
+An early `psb-gateway` prototype had only a coarse guard (`x-psb-api-key` + `allow_writes = true`).
 This ADR defines the production operator authorization contract:
 authenticated operator identity, role-based write permission,
 time-limited service-owned write ownership lease, and audit attribution.
@@ -35,12 +35,12 @@ This ADR extends:
   by the gateway operator lease.
 - Do not expose calibration through the gateway under any role, lock, or local
   override.
-- Use a Power Supply Service Instance-wide write ownership lease for the first
-  production slice. Per-board or per-Operator-Channel-Group leases are
+- Use a Power Supply Service Instance-wide write ownership lease
+  (`service_instance`). Per-board or per-Operator-Channel-Group leases are
   deferred.
-- `psb-gateway` has migrated from `cpp-httplib` to **Drogon** (`tools/psb_gateway/`).
-- Treat API keys (`sha256:<hex>`) as bootstrap credentials for this slice, not as the final
-  human user-management model.
+- `psb-gateway` runs on **Drogon** (`tools/psb_gateway/`).
+- Treat static API keys (`sha256:<hex>`) as bootstrap credentials until external
+  identity providers or site-wide user management are required.
 
 ## Ubiquitous Language
 
@@ -57,7 +57,8 @@ This ADR extends:
 - **Lease Participant**: one active browser tab/session authenticated as the
   Operator Identity that owns the current Write Ownership Lease.
 - **Write Scope**: the target range controlled by a Write Ownership Lease.
-  Slice 2 uses one Power Supply Service Instance scope.
+  The current contract uses one Power Supply Service Instance scope
+  (`service_instance`).
 - **Power Supply Service Instance**: one running `psb-svc` daemon with its own
   service identity, config, topology file, local API socket, event stream, and
   board ownership boundary.
@@ -148,7 +149,7 @@ objects, not an instance boundary.
 
 ## Operator Identity
 
-Slice 2 config defines a static operator table in `psb-gateway` config:
+`psb-gateway` configuration defines a static operator table:
 
 ```toml
 [[operator]]
@@ -195,7 +196,7 @@ OIDC, mTLS, reverse-proxy identity headers, or another site identity system.
 
 API-key hash format:
 
-- Slice 2 supports `sha256:<hex>` for static operator keys.
+- Static operator keys use `sha256:<hex>` digests.
 - Hash comparison must be constant-time.
 - Raw API keys must not appear in audit logs, service events, or normal gateway
   logs.
@@ -215,12 +216,12 @@ Legacy compatibility:
   - roles are `["operator"]` when `allow_writes = true`
 - The synthesized shared identity may not acquire a write lease unless
   `allow_shared_write_lease = true`.
-- Legacy API-key identity mode is retained only for the transition slice and
-  should produce a startup warning.
+- Legacy API-key identity mode is retained only for backward compatibility with
+  single-key configs and emits a startup warning.
 
 ## Roles And Permissions
 
-Initial roles:
+Operator roles:
 
 | Role | Read | Acquire Lease | Force Lease | Board Connect | Board Disconnect | Channel Output | Topology Write | Calibration |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -229,13 +230,15 @@ Initial roles:
 | `maintainer` | yes | yes | no | yes | yes | yes | yes | no |
 | `admin` | yes | yes | yes | yes | yes | yes | yes | no |
 
-Slice 2 implements:
+Enforced role behavior:
 
-- viewer read access
-- operator write access for the already-implemented gateway write endpoints
-- admin force-release and force-acquire of remote gateway leases
-- maintainer/admin roles parsed and surfaced, but topology writes may remain
-  deferred until a later slice
+- `viewer` provides authenticated read-only access.
+- `operator` grants operational board/channel write access and normal lease
+  acquire/renew/release.
+- `admin` grants operational write access plus `force-release` and
+  `force-acquire` of active remote gateway leases.
+- `maintainer` and `admin` roles are parsed and surfaced in operator identity
+  metadata, while gateway topology-write routes remain deferred (`501`).
 
 Calibration remains permanently denied for every role.
 
@@ -350,8 +353,8 @@ Rules:
 - `psb-svc` restart clears the lease.
 - Gateway restart does not clear the lease unless it is the only process
   supervising and restarting the matching `psb-svc` instance.
-- Lease state is in-memory in `psb_service_core` for Slice 2. Persistent lease
-  recovery after service restart is deferred.
+- Lease state is held in memory in `psb_service_core`. Persistent lease recovery
+  across service restarts is deferred.
 - The lease gates command acceptance, not command completion. If a mutating
   command is accepted while the lease is valid, it may complete after the lease
   expires.
@@ -495,68 +498,77 @@ parameters in the same JSON object.
   ownership
 - browser UI must distinguish deployment-disabled writes from unauthorized
   writes and lease-missing writes
-- `allow_writes` is not changeable through the browser API in this slice
+- `allow_writes` is a static configuration setting and cannot be modified
+  through the HTTP/browser API
 
 ## Service Identity Propagation
 
-`psb_service_grpc` should propagate gateway identity into gRPC metadata for
-mutating RPCs:
+`psb_service_grpc` propagates gateway identity into gRPC metadata for mutating
+RPCs:
 
 - `x-psb-operator-id`
 - `x-psb-operator-role`
-- `x-psb-client-kind`, initially `gateway`
+- `x-psb-client-kind` (`gateway`)
 
 `psb-svc` maps metadata into `ServiceRequestContext.clientIdentity`.
 
-Initial audit identity format:
+Audit identity format:
 
 ```text
 gateway:bench-operator role=operator
 ```
 
-This preserves source compatibility for current `GrpcClient` users while
-making gateway-originated commands distinguishable from `psbctl` commands.
+This preserves source compatibility for `GrpcClient` users while making
+gateway-originated commands distinguishable from `psbctl` commands.
 
 ## Browser UI
 
-The static browser UI should add:
+The static browser UI (`tools/psb_gateway/static/index.html`) uses a
+login-first, automatic-lease operator UX:
 
-- current Operator Identity and role display
-- lease status display
-- lease participant count when greater than one
-- acquire/renew/release controls
-- force-release/force-acquire controls for admin identities
-- admin force-acquire changes lease ownership without implicitly adding the
-  admin tab to participant tracking
-- force-acquired zero-participant lease remains valid until explicit release or
-  TTL expiry
-- `forceAcquired` remains true until the force-acquired lease ends
-- explicit Release acts on the whole identity-owned lease, not only the current
-  tab
-- auto-acquire on first write attempt when the lease is free and the current
-  operator is eligible
-- write buttons disabled unless:
-  - local UI write mode is on
-  - gateway says the current operator has write permission
-  - current operator holds the lease or can attempt auto-acquire
-- clear command feedback for:
-  - unauthenticated
-  - unauthorized
-  - lease held by another operator
-  - auto-acquire failed
-  - service policy denied
-  - board offline or command failed
-- active notification when a Local Override occurs while the current browser
-  operator holds the lease
-- active notification when an admin force-releases or force-acquires the
-  current operator's lease
-- same-identity browser sessions may continue using an existing lease without
-  forcing a second acquire
-- authenticated browser sessions that do not hold the lease may see Local
-  Override records in normal event/audit history, but do not receive the active
-  notification
-
-> **UI evolution note (2026-07-30):** The browser UI (`tools/psb_gateway/static/`) was subsequently streamlined to a login-first operator UX where manual lease acquire/renew/release buttons are hidden from normal operator workflows and handled automatically on login, write, renew timer, and tab unload, while preserving all underlying HTTP `/api/write-lease/*` endpoints, `expectedLeaseId` preconditions, and admin override notifications.
+- **Login-first session header**: opens signed out and prompts for an operator
+  credential (supplied as `x-psb-api-key`), validating identity via `GET /api/me`
+  and displaying the active Operator Identity, credential type (`individual` vs.
+  `shared`), assigned roles, and live session/lease status.
+- **Automatic lease lifecycle**: normal browser workflows hide manual
+  acquire/renew/release buttons and manage the service-owned Write Ownership
+  Lease automatically:
+  - acquires or joins the lease on sign-in (and before write attempts when
+    eligible) via `POST /api/write-lease/acquire` with a per-tab `participantId`;
+  - renews in the background while the session remains open via
+    `POST /api/write-lease/renew` (`expectedLeaseId` + `participantId`);
+  - sends a best-effort release via `POST /api/write-lease/release`
+    (`keepalive: true` on `pagehide` or explicit Logout).
+  - API/batch clients and administrative tools retain direct access to all
+    `/api/write-lease/{acquire,renew,release,force-release,force-acquire}`
+    endpoints.
+- **Multi-tab Lease Participants and admin overrides**:
+  - same-identity browser tabs share an active lease as Lease Participants
+    without forcing a new lease generation;
+  - closing a single tab leaves the lease active while other same-identity Lease
+    Participants remain open, whereas explicit release acts on the operator's
+    lease;
+  - admin `force-acquire` transfers lease ownership (`forceAcquired = true` for
+    that lease generation) without implicitly adding an admin browser tab to
+    participant tracking, and a zero-participant force-acquired lease remains
+    valid until explicit release, admin `force-release`, or TTL expiry.
+- **Write-control gating and feedback**:
+  - board and channel action buttons remain disabled unless the operator is
+    signed in, actively participates in the current lease, and has no command in
+    flight for that action;
+  - every mutating command carries `expectedLeaseId` in its JSON request body;
+  - status messaging clearly distinguishes signed-out sessions, read-only
+    sessions when another operator holds the lease, lost lease ownership on
+    renewal failure, deployment-disabled writes (`allow_writes = false`), and
+    board offline or command failures.
+- **Active override notifications**:
+  - displays an active banner notification when a Local Override (`psbctl` /
+    local Unix-socket write) occurs while the current browser operator holds the
+    matching `leaseId` (sessions not holding the lease may observe Local
+    Override events in history without receiving an active banner);
+  - displays an active banner notification and refreshes lease state when an
+    admin `force-release` or `force-acquire` displaces the current operator's
+    lease.
 
 ## Error Handling
 
@@ -580,7 +592,8 @@ All errors use the existing JSON shape:
 
 ## Audit
 
-Slice 2 extends audit attribution but does not add a persistent audit database.
+Gateway-to-service identity propagation extends command audit attribution
+without introducing a separate persistent audit database.
 
 Required audit behavior:
 
@@ -608,91 +621,23 @@ Persistent command audit retention and query APIs remain deferred.
 
 ## Security Notes
 
-This slice improves command attribution and conflict control, but it is not the
-complete Internet-exposed security story.
+Operator authentication and write ownership leases establish command attribution
+and write coordination, while outer network hardening remains a deployment
+responsibility.
 
 Production deployments still need:
 
 - TLS termination or mTLS
 - secret provisioning and rotation
 - rate limiting
-- CSRF protection if cookie sessions are introduced. API-key-header auth does
-  not use cookies in Slice 2, so CSRF-specific controls are deferred until
-  cookie/session auth exists.
+- CSRF protection if cookie-based sessions are introduced (header-based
+  `x-psb-api-key` authentication does not use ambient browser cookies, so
+  CSRF-specific controls remain deferred until cookie/session auth exists)
 - hardened systemd user/group/file permissions
 - persistent audit retention
 - deployment-specific user management
 
-## Testing
-
-Unit tests:
-
-- operator config parser rejects duplicate IDs and empty keys
-- operator config parser rejects entries that define both `api_key` and
-  `api_key_hash`
-- hashed API keys authenticate valid callers and reject invalid callers
-- auth resolves valid keys and rejects invalid keys
-- role policy allows viewer reads and rejects viewer writes
-- write lease acquire/renew/release/expiry behavior
-- `leaseId` remains stable across renewals and participant changes
-- `leaseId` changes after release/reacquire and after admin force-acquire
-- gateway write command with missing/stale/mismatched `expectedLeaseId` is
-  rejected as a lease precondition failure
-- gateway write command reads `expectedLeaseId` from the JSON request body
-- admin force-release and force-acquire behavior
-- force lease endpoints reject non-admin roles
-- previous lease holder receives active notification after admin force-release
-  or force-acquire
-- admin force-acquire does not implicitly add the admin browser tab as a Lease
-  Participant
-- force-acquired zero-participant lease does not release immediately
-- `forceAcquired` is immutable for one lease generation
-- same Operator Identity can participate in the existing lease from a second
-  browser session
-- closing one browser session does not release the lease while another
-  same-identity Lease Participant remains active
-- explicit Release from one Lease Participant releases the whole lease for that
-  Operator Identity
-- write command gate rejects writes without lease
-- local `psbctl` mutating commands are not rejected merely because no gateway
-  lease exists
-- local `psbctl` mutating commands accepted during an active remote lease emit
-  local override audit metadata
-- active browser session for the remote lease holder receives a Local Override
-  notification
-- two Gateway Processes pointing at one `psb-svc` observe the same lease owner
-- gRPC client sends operator metadata on mutating calls
-- gRPC server maps metadata into command audit identity
-
-Integration tests:
-
-- gateway `GET /api/me`
-- gateway lease acquire/release flow
-- gateway write attempt auto-acquires free lease for eligible operator
-- gateway write attempt executes the original command immediately after a
-  successful auto-acquire
-- auto-acquire flow uses the newly returned `leaseId` as `expectedLeaseId`
-- browser request supplies `expectedLeaseId` explicitly for normal writes
-- browser request supplies `expectedLeaseId` in the JSON body, not a header
-- browser tab/session close attempts best-effort lease release
-- lease expires by TTL when close-time release does not arrive
-- write endpoint returns `403` without lease
-- write endpoint reaches service with lease
-- command denial from service remains command-level error, not `503`
-
-Hardware smoke (target Linux edge appliance or bench host):
-
-- connect target RS-485 bus using an existing `<topology.toml>`
-- run isolated packaged `psb-svc` with local mutating operations enabled
-- run packaged `psb-gateway` with writes enabled
-- acquire lease as an `operator` identity
-- call non-energizing `connect` and `reconnect` for a configured `<board-id>`
-- verify service health reports configured boards and online count
-- optionally issue a local `psbctl` write during the active lease and verify
-  the browser reports a Local Override notification
-- do not issue channel output actions unless explicitly approved
-
-## Deferrals
+## Deferred Scope
 
 - Persistent sessions.
 - Password login.
@@ -701,33 +646,3 @@ Hardware smoke (target Linux edge appliance or bench host):
 - Per-board, per-Operator-Channel-Group, or per-domain write leases.
 - Topology/config write endpoints through gateway.
 - TLS packaging.
-
-## Implementation Status
-
-Last updated: 2026-07-28
-
-### Proposed
-
-#### Slice 2A
-
-- Static operator identity config.
-- Gateway auth context and role policy.
-- Power Supply Service Instance-wide write ownership lease in
-  `psb_service_core`.
-- Gateway `/api/me` and `/api/write-lease/*` endpoints.
-- Gateway write endpoints gated by role and lease.
-- Browser-supplied JSON-body `expectedLeaseId` command preconditions.
-- Hashed API-key support for production operator config.
-- Gateway-to-service operator identity metadata.
-- Audit attribution for gateway commands.
-
-#### Slice 2B
-
-- Admin force-release/force-acquire lease endpoints.
-- Lease Participant tracking and same-identity multi-tab behavior.
-- Local Override audit metadata.
-- Active browser notifications for Local Override and Admin Lease Override.
-
-### Implemented
-
-- Slices 2A & 2B implemented in `psb_service_core`, `psb_service_grpc`, `psb-svc`, and Drogon-based `psb-gateway` (including hashed operator identities, roles, service-owned Write Ownership Lease with `expectedLeaseId` preconditions, Lease Participant tracking, admin `force-release`/`force-acquire`, Local Override audit & SSE notifications, and login-first browser UI).

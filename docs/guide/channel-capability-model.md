@@ -47,16 +47,16 @@ for real examples, and §7 below for what each board actually declares.
 
 ### What each bit does *not* imply
 
-These are the mistakes this model exists to prevent — each was a real bug
-found this session before this doc existed:
+These are the mistakes this model exists to prevent — each caused a real bug
+in practice before this contract was written down:
 
 - **`OUTPUT_ENABLE` is not "has a DAC."** A channel can be switchable
   on/off (`OUTPUT_ENABLE` set) with no way to set an output *level*
   (`RAW_OUTPUT_DRIVE` absent) — LVB's channels 1–9 are exactly this. Gating
   DAC-only UI (target voltage, ramp settings) on `OUTPUT_ENABLE` instead of
-  `RAW_OUTPUT_DRIVE` is wrong and was a real bug (`tools/psb_demo_app/tui/tab_monitor.h`,
-  fixed this session — invisible on HVB where both bits always coincide,
-  wrong on LVB where they don't).
+  `RAW_OUTPUT_DRIVE` is wrong (`tools/psb_demo_app/tui/tab_monitor.h` —
+  invisible on HVB where both bits always coincide, wrong on LVB where they
+  don't).
 - **`RAW_OUTPUT_DRIVE` does not imply `OUTPUT_ENABLE`.** A DAC channel that
   lacks `OUTPUT_ENABLE` would be a DAC that's locked permanently on — not a
   combination any current board uses, but nothing in the firmware assumes
@@ -157,16 +157,17 @@ rather than whether it's reachable at all:
 
 ## 4. Everywhere this has to be re-derived correctly
 
-The firmware enforces all of the above independently in five places
-(`vc_runtime.c`'s catalog gate, `vc_channel_set_field()`'s inline checks,
-`validate_capability_config()`, `vc_channel_output_action()`, and
-`vc_controller.c`'s mode-transition handler) — and every host tool that
-touches channel config has to *agree* with those five without being able
+The firmware enforces all of the above independently in six places
+(`vc_runtime.c`'s catalog gate, `lib/modbus_adapter/modbus_register.c`'s
+`ch_input_supported()`/`ch_holding_supported()` guards, `vc_channel_set_field()`'s
+inline checks, `validate_capability_config()`, `vc_channel_output_action()`,
+and `vc_controller.c`'s mode-transition handler) — and every host tool that
+touches channel config has to *agree* with those six without being able
 to ask the firmware "is this allowed" ahead of time for anything beyond a
 single register probe. As of this writing, that's:
 
 - `tools/psb_modbus_core` — `ChannelConfig`/`ChannelCalConfig` read batching
-  (`psb_modbus_client.cpp`) has to request only capability-supported ranges
+  (`psb_board_session.cpp`) has to request only capability-supported ranges
   or a single unsupported register in a batch fails the whole FC03/FC04
   transaction.
 - `tools/psb_demo_app/cli` — capability pre-checks before `voltage`/

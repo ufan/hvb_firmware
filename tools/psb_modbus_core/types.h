@@ -159,9 +159,9 @@ struct ChannelConfig {
     OutputAction outputAction = OutputAction::None;
     ChannelFaultCommand faultCommand = ChannelFaultCommand::None;
     uint16_t rampUpStepRaw = 0;       // UINT16, raw LSB
-    uint16_t rampUpInterval = 0;      // UINT16, seconds x10
+    uint16_t rampUpInterval = 0;      // UINT16, whole seconds (1 s/LSB)
     uint16_t rampDownStepRaw = 0;     // UINT16, raw LSB
-    uint16_t rampDownInterval = 0;    // UINT16, seconds x10
+    uint16_t rampDownInterval = 0;    // UINT16, whole seconds (1 s/LSB)
     /* v3: recovery fields moved from system to per-channel */
     RecoveryPolicy recoveryPolicyMode = RecoveryPolicy::ManualLatch;
     uint16_t autoRetryDelay = 0;      // seconds

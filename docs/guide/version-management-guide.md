@@ -71,7 +71,12 @@ git describe --tags --match "firmware-v*" --always --dirty
 # A specific host tool's version this commit would build
 git describe --tags --match "psb_demo_tui-v*" --always --dirty
 git describe --tags --match "psb_demo_cli-v*" --always --dirty
+git describe --tags --match "psb_demo_gui-v*" --always --dirty
 git describe --tags --match "psb_factory_tui-v*" --always --dirty
+git describe --tags --match "psb_factory_gui-v*" --always --dirty
+git describe --tags --match "psb-svc-v*" --always --dirty
+git describe --tags --match "psb-gateway-v*" --always --dirty
+git describe --tags --match "psbctl-v*" --always --dirty
 ```
 
 Each resolves independently — cutting a tag for one tool doesn't move the
@@ -123,8 +128,11 @@ independently-maintained reference table rather than inline here.
 
 ## 4. Host-tool compatibility behavior
 
-Every host tool (CLI, TUI, factory REPL, both GUIs) connects through the
-shared `PsbModbusClient::connect()`, which enforces:
+Every direct-Modbus host tool and service connects through the shared
+compatibility check in `tools/psb_modbus_core` — single-board tools via
+`PsbModbusClient::connect()`, and multi-board `psb_demo_tui` / `psb-svc`
+sessions via `PsbBoardSession::verifyProtocol()` (both delegating to
+`register_map.h::protocolCompatible()`), which enforces:
 
 - **Protocol major must match exactly.** A firmware reporting a different
   major version speaks an incompatible wire format — the tool refuses to
@@ -174,10 +182,12 @@ backward-compatible additions, **PATCH** for fixes.
 git tag -a psb_demo_tui-vX.Y.Z -m "psb_demo_tui-vX.Y.Z — <one-line summary>"
 ```
 
-Repeat per tool (`psb_demo_cli`, `psb_factory_tui`, ...) — each is tagged
-independently, on its own release cadence. `psb_modbus_core` (the shared
-client library) is **not** tagged separately — it's never distributed
-standalone, only linked into the tools above.
+Repeat per tool (`psb_demo_cli`, `psb_demo_tui`, `psb_demo_gui`,
+`psb_factory_tui`, `psb_factory_gui`, `psb-svc`, `psb-gateway`, `psbctl`) — each
+is tagged independently, on its own release cadence. Internal static libraries
+(`psb_modbus_core`, `psb_service_core`, `psb_service_grpc`, `psb_gateway_core`)
+are **not** tagged separately — they are never distributed standalone, only
+linked into the executables above.
 
 ### After tagging
 
@@ -187,9 +197,10 @@ Tags are local until pushed:
 git push origin firmware-vX.Y.Z psb_demo_tui-vX.Y.Z ...
 ```
 
-`tools/deploy_linux.sh`/`deploy_windows.sh` automatically pick up each
-tool's own tag the next time they're run (`git describe --tags --match
-"<tool>-v*"` per tool, not a shared repo-wide version) — no script changes
+`tools/deploy_linux.sh`, `tools/deploy_windows.sh`, and
+`tools/deploy_psb_svc_linux.sh` automatically pick up the matching tag the next
+time they're run (`git describe --tags --match "<tool>-v*"` per tool for
+CLI/TUI archives, and `psb-svc-v*` for the service bundle) — no script changes
 needed after tagging.
 
 **Record it**: add a row to [`../../CHANGELOG.md`](../../CHANGELOG.md) in
@@ -206,9 +217,9 @@ the same commit/PR as the tag.
 | Board HW revision register | `lib/voltage_control/Kconfig` (`CONFIG_VC_BOARD_HW_REVISION`), `include/reg_store/vc_global_regs.def`, `include/reg_store/modbus_view.def`, `lib/voltage_control/vc_runtime.c` |
 | Protocol version constants | `include/reg_store/reg_map.h` (`VC_PROTOCOL_MAJOR/MINOR`) |
 | Channel-count build overlays | `boards/jianwei/jw_hvb/jw_hvb_1ch.overlay`, documented in `README.md` |
-| Host-tool version resolution (packaging) | `tools/deploy_linux.sh`, `tools/deploy_windows.sh` (`resolve_version()`) |
+| Host-tool version resolution (packaging) | `tools/deploy_linux.sh`, `tools/deploy_windows.sh`, `tools/deploy_psb_svc_linux.sh` (`resolve_version()`) |
 | Host-tool version resolution (embedded in binary) | `tools/cmake/tool_version.cmake`, `tools/cmake/tool_version.h.in` — call `tool_version(<target>)` in a tool's `CMakeLists.txt`; use `TOOL_VERSION_STRING` in its C++ |
-| Host-tool compat-check | `tools/psb_modbus_core/psb_modbus_client.cpp` (`connect()`), `register_map.h` (`protocolCompatible()`) |
+| Host-tool compat-check | `tools/psb_modbus_core/psb_board_session.cpp` (`verifyProtocol()`), `tools/psb_modbus_core/psb_modbus_client.cpp` (`connect()`), `register_map.h` (`protocolCompatible()`) |
 | Board/variant/revision lookup table | `tools/psb_modbus_core/board_catalog.h` |
 | Firmware version formatting | `tools/psb_modbus_core/register_map.h` (`formatFwVersion()`) |
 | Release history | [`../../CHANGELOG.md`](../../CHANGELOG.md) |

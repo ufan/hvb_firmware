@@ -29,18 +29,15 @@ condition itself — behaves identically in both modes. The only thing
 ## 2. What actually happens when you switch modes
 
 `vc_controller_set_operating_mode()` (`lib/voltage_control/vc_controller.c`)
-does two things beyond just recording the new mode:
+enforces transition safety and applies collective channel side effects:
 
-| Transition | Side effect |
+| Transition | Behavior & Side Effects |
 |---|---|
-| Automatic → Normal | Every channel gets `DisableGraceful` — outputs ramp down to zero and turn off. Automatic mode never leaves an output silently running once you step back to Normal. |
-| → Automatic | Every channel with a non-zero `configured_target_voltage` **and no active fault** is auto-enabled and starts ramping toward its target. Faulted channels are skipped — the mode switch does not touch them. |
-| → Normal (from Automatic) or plain re-entry | No auto-enable. In Normal mode you always explicitly send `Output Action = Enable` yourself. |
+| **Normal → Automatic** | **Rejected (`VC_ERR_UNSAFE_STATE` / Modbus `0x03`) if any channel on the board has an active fault** (`active_fault_cause != 0`), preventing a fault latched in Normal mode from silently riding along into Automatic recovery eligibility. When no channel is faulted, every channel configured to run — non-zero `configured_target_voltage` on DAC channels (`CH_CAP_RAW_OUTPUT_DRIVE`), or `configured_output_enabled == true` on switchable fixed-voltage channels (`!CH_CAP_RAW_OUTPUT_DRIVE`, e.g. `jw_lvb` CH1–CH9) — is auto-enabled (`VC_OUTPUT_ACTION_ENABLE`). |
+| **Automatic → Normal** | **Always allowed regardless of fault state**, providing an unconditional safe retreat to fully supervised mode. Every channel receives `VC_OUTPUT_ACTION_DISABLE_GRACEFUL` — DAC outputs ramp down to `0 V` and turn off, and switchable fixed-voltage outputs turn off (locked always-on channels lacking `CH_CAP_OUTPUT_ENABLE`, such as `jw_lvb` CH0, ignore host disable commands). Automatic mode never leaves a controllable output running after stepping back to Normal. |
+| **Calibration → Normal / Automatic** | Resets all channels out of `CalibrationOutput` to `DisabledSafe` first; if restoring `Automatic`, non-faulted channels that want output (`configured_target_voltage != 0` on DAC channels or `configured_output_enabled == true` on fixed-voltage channels) are then auto-enabled. Entering `Normal` performs no auto-enable — you always explicitly send `Output Action = Enable` yourself. |
 
-Note the asymmetry already built into `→ Automatic`: it **skips** faulted
-channels rather than rejecting the whole mode switch. Section 6 below
-discusses why that specific design choice creates a real gap, and a proposal
-to close it.
+> **System-wide fault gate note:** The `Normal → Automatic` check is board-wide (any single faulted channel blocks the mode switch for the entire board), even though `recovery_policy_mode` is configured per channel. Operators must clear active faults (`Fault Command = Clear Active`) before entering Automatic mode.
 
 ---
 
@@ -53,7 +50,7 @@ Protection is armed per channel via three fields, all part of
 |---|---|
 | `current_protection_mode` | `DISABLED` \| `FLAG_ONLY` \| `APPLY_OUTPUT_ACTION` |
 | `current_protection_output_action` | What to do when it fires, if mode is `APPLY_OUTPUT_ACTION`: `DISABLE_GRACEFUL` \| `DISABLE_IMMEDIATE` \| `DISABLE_FORCE` |
-| `current_limit_threshold` | Trip point, ×0.1 nA (default 10000 = 1000 nA) |
+| `current_limit_threshold` | Trip point in `10^CURRENT_UNIT_EXP A/LSB` (`jw_hvb` default: `10000` × `0.1 nA` = `1000 nA`; `jw_lvb` default: `6000` × `1 mA` = `6 A`) |
 
 The trip condition itself has **no hysteresis**:
 
@@ -184,94 +181,3 @@ machinery as any other enable, so a recovery is a normal graceful ramp-up,
 not an instant jump. If no slot remains, it latches with
 `VC_FAULT_RETRY_EXHAUST` instead, and stays there — Automatic mode does not
 retry forever.
-
----
-
-## 7. Known gap, and the fix (implemented)
-
-The design intent (`docs/archive/specs/2026-06-15-voltage-control-domain-behavior.md`)
-states automatic recovery should apply *"only to faults detected while
-Automatic Mode is already active"* — a fault that latched in Normal mode
-should not become retryable just because the system later switches to
-Automatic.
-
-**The current implementation doesn't make that distinction.**
-`tick_recovery()`'s mode gate checks only the *current* operating mode on
-each tick, not the mode that was active when the fault was first detected.
-Combined with `→ Automatic`'s behavior of skipping (not rejecting) faulted
-channels on mode entry (Section 2), the actual sequence today is:
-
-1. Channel faults in Normal mode → latches, as expected.
-2. Operator switches the whole system to Automatic (for unrelated reasons —
-   e.g. bringing up other channels).
-3. The faulted channel is silently now eligible for `AUTO_RETRY` /
-   `AUTO_DERATE_RETRY`, even though the fault predates Automatic mode
-   entirely.
-
-### The proposal: block Normal ↔ Automatic transitions while any channel is faulted
-
-You asked whether disallowing mode switches (Normal/Automatic, excluding
-Calibration) while any channel is in a fault state — requiring manual
-intervention first — conflicts with the existing spec, and for my opinion.
-
-**Yes, it directly conflicts with the spec text as written today.** The same
-spec section says: *"Existing Active Fault Blocks do not become retryable
-just because the mode changes to Automatic"* — which is only meaningful if
-the mode change is *allowed to happen* while faulted; it's explicitly
-describing and permitting that scenario, then clarifying the existing fault
-doesn't retroactively benefit from it. Blocking the transition outright
-supersedes that clause rather than implementing it. That's not
-disqualifying — the spec already has a known gap here, so revising it is the
-natural next step — but it is a real, direct conflict with the current text,
-worth calling out explicitly rather than glossing over.
-
-**My opinion: the idea is right, but I'd narrow it to one direction.** A
-strict bidirectional block — reject *any* Normal↔Automatic switch while any
-channel is faulted — has a real downside: it also blocks Automatic → Normal,
-which is exactly the *"retreat to the safer, fully-supervised mode"* move an
-operator would want to make **because** something just faulted. Normal mode
-is intentionally the more conservative state (nothing happens without an
-explicit command); trapping an operator in Automatic mode until they clear a
-fault first seems backwards from a safety standpoint.
-
-I'd implement it as: **block Normal → Automatic while any channel has an
-active fault; always allow transitions into Normal regardless of fault
-state.** This closes the exact gap above — a Normal-mode fault can never
-"ride along" into Automatic eligibility, because you can't enter Automatic
-while it's still active — while preserving the ability to retreat to Normal
-at any time. It's also considerably simpler to implement than the
-alternative I'd originally scoped (threading a mode-transition timestamp
-through `vc_channel_consume_current()` and comparing it against
-`last_fault_timestamp`): a single check at the top of
-`vc_controller_set_operating_mode()`, no new state, no signature changes.
-
-```c
-if (mode == VC_OPERATING_MODE_AUTOMATIC &&
-    ctrl->operating_mode == VC_OPERATING_MODE_NORMAL) {
-    for (size_t i = 0; i < ctrl->channel_count; i++) {
-        if (ctrl->channels[i].active_fault_cause != 0) {
-            return VC_ERR_UNSAFE_STATE;
-        }
-    }
-}
-```
-
-One secondary consideration worth flagging: this check is system-wide (any
-one faulted channel blocks the whole board's transition), while
-`recovery_policy_mode` itself is per-channel. On this 2-channel HVB variant
-that's a minor concern; on a future 16-channel LVB variant, one faulted
-channel blocking Automatic entry for fifteen healthy ones is a more visible
-tradeoff worth a deliberate decision, not an accident of implementation. This
-was implemented as-is (system-wide), matching the recommendation above — if
-the LVB variant needs per-channel granularity instead, that's a deliberate
-follow-up decision, not something this change silently precluded.
-
-**Implemented** in `vc_controller_set_operating_mode()`
-(`lib/voltage_control/vc_controller.c`), guarded by three new tests in
-`tests/voltage_control/vc_controller/src/main.c`:
-`test_normal_to_automatic_rejected_when_channel_faulted`,
-`test_normal_to_automatic_allowed_when_no_channel_faulted`, and
-`test_automatic_to_normal_allowed_when_channel_faulted`. No existing test
-exercised "switch to Automatic while a channel is already faulted and expect
-`VC_OK`," so this was additive — nothing already committed changed
-behavior.

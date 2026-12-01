@@ -48,7 +48,7 @@ Two things are deliberately **not** version dimensions:
   number would be a duplicate, driftable source of truth.
 - **On-device NVS config/calibration schema version** is a real, separate
   concern, scoped as Tier 2 of
-  `docs/archive/specs/2026-07-16-board-lifecycle-state-management.md`
+  `docs/archive/plans/2026-07-16-board-lifecycle-state-management.md`
   (deferred). It's a persistence-format detail
   nested inside "firmware," not a peer of the five dimensions above. This
   document cross-references it and does not re-design it.
@@ -156,28 +156,23 @@ boards/jianwei/jw_hvb/
 Build — only the DTC overlay flag changes:
 
 ```sh
-west build -b jw_hvb applications/psb_controller                                                # 2ch (base)
-west build -b jw_hvb applications/psb_controller -- -DEXTRA_DTC_OVERLAY_FILE=jw_hvb_1ch.overlay  # 1ch
+../.venv/bin/west build -b jw_hvb -d build/jw_hvb applications/psb_controller
+../.venv/bin/west build -b jw_hvb -d build/jw_hvb applications/psb_controller \
+  -- -DEXTRA_DTC_OVERLAY_FILE=boards/jianwei/jw_hvb/jw_hvb_1ch.overlay
 ```
 
-A 4-channel overlay is **not** included here — see the 2026-07-19
-implementation note below.
+Flashing (`../.venv/bin/west flash -d build/jw_hvb`) is identical in both cases
+— only the build step differs. This is why channel count isn't part of the
+identity hierarchy in §3: it's an ordinary, additive, non-sequential DTS build
+parameter, the same idiomatic mechanism Zephyr uses for any
+optional-hardware-population case.
 
-Flashing is identical in both cases — `west flash` doesn't care about
-channel count; only the build step differs. This is why channel count isn't
-part of the identity hierarchy in §3: it's an ordinary, additive,
-non-sequential DTS build parameter, the same idiomatic mechanism Zephyr uses
-for any optional-hardware-population case.
-
-**Implementation note**: `jw_hvb_1ch.overlay` is implemented in
-`boards/jianwei/jw_hvb/jw_hvb_1ch.overlay` (disables HV2's DAC/ADC/logical channel).
-A `jw_hvb_4ch.overlay` was **not**
-implemented: `board_design.md` §10 documents a real `SYS_MOD0`/`SYS_MOD1`
-DIP switch with a 4-channel mode entry, but no HV3/HV4 SPI bus, ADS1232
-GPIO set, or isolator part numbers are documented anywhere in this repo.
-Writing `channel@2`/`channel@3` DTS nodes without that schematic data
-would mean fabricating pin assignments. Blocked on real hardware
-documentation for HV3/HV4 before a 4ch overlay can be written correctly.
+Only `2ch` (base `jw_hvb.dts`) and `1ch` (`jw_hvb_1ch.overlay`) configurations
+exist until HV3/HV4 schematics exist: although `ref/jw_hvb/board_design.md` §10
+documents a `SYS_MOD0`/`SYS_MOD1` DIP-switch entry for 4-channel mode, no
+HV3/HV4 SPI bus, ADS1232 GPIO mapping, or isolator part assignments exist in
+the hardware documentation, so a `4ch` overlay is omitted rather than
+fabricating pin mappings.
 
 ## 6. Compatibility rules
 
@@ -221,21 +216,23 @@ psb_demo_tui-vX.Y.Z
 psb_demo_cli-vX.Y.Z
 psb_demo_gui-vX.Y.Z
 psb_factory_tui-vX.Y.Z
+psb_factory_gui-vX.Y.Z
 psb-svc-vX.Y.Z
+psbctl-vX.Y.Z
 psb-gateway-vX.Y.Z
 ```
 (`psb_modbus_core` and `psb_service_core` are internal libraries and are not tagged standalone; `psb_service_core` carries source-level `PSB_SERVICE_API_VERSION` constants.)
 
 Tags are annotated (`git tag -a`); a root `CHANGELOG.md` summarizes user-visible changes alongside annotated tag messages.
 
-Each packaging script (`tools/deploy_linux.sh`, `tools/deploy_windows.sh`, `tools/deploy_psb_svc_linux.sh`, `tools/deploy_raw_uart_release.sh`) resolves its own component version via `git describe --tags --match '<component>-v*'`.
+Each packaging script (`tools/deploy_linux.sh`, `tools/deploy_windows.sh`, `tools/deploy_psb_svc_linux.sh`) resolves its own component version via `git describe --tags --match '<component>-v*'`.
 
 The legacy `v0.90`/`v0.91` tags predate this scheme and are kept as historical markers without retagging.
 
 ## 8. Non-goals
 
 - NVS/config schema versioning is not designed here — see
-  `docs/archive/specs/2026-07-16-board-lifecycle-state-management.md`
+  `docs/archive/plans/2026-07-16-board-lifecycle-state-management.md`
   Tier 2.
 - Persisted per-unit provisioning/lifecycle state (unprovisioned →
   calibrated → production-locked) is not designed here — see the same

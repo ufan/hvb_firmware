@@ -42,11 +42,11 @@ reach.
 **Factory (pre-calibration) defaults** — the board ships with these; your job
 is to replace them with real per-unit numbers:
 
-| Field | Default | Note |
-|---|---|---|
-| `out_cal_k` / `out_cal_k_exp` / `out_cal_b` | 32768 / -4 / 0 | Nominal 1:1-ish DAC gain, uncalibrated |
-| `v_cal_k` / `v_cal_k_exp` / `v_cal_b` | 1 / -6 / 0 (jw_hvb: 2387 / -6 / 0) | Deliberately near-zero until calibrated |
-| `i_cal_k` / `i_cal_k_exp` / `i_cal_b` | 1 / -6 / 0 (jw_hvb: 14901 / -6 / 0) | Deliberately near-zero until calibrated |
+| Field | Generic Kconfig default | `jw_hvb` default | `jw_lvb` default | Note |
+|---|---|---|---|---|
+| `out_cal_k` / `out_cal_k_exp` / `out_cal_b` | `32768 / -4 / 0` | `32768 / -4 / 0` | *(unused — no DAC)* | Nominal ~1:1 DAC gain, uncalibrated |
+| `v_cal_k` / `v_cal_k_exp` / `v_cal_b` | `1 / -6 / 0` | `2387 / -6 / 0` | `45177 / -6 / 0` | Schematic-nominal divider gain until calibrated |
+| `i_cal_k` / `i_cal_k_exp` / `i_cal_b` | `1 / -6 / 0` | `14901 / -6 / 0` | `16113 / -3 / per-ch DTS` | `jw_lvb` uses `1 mA/LSB` (`Current Unit Exp = -3`) and per-channel `calib-current-b` in `jw_lvb.dts` — see §7 |
 
 ---
 
@@ -66,8 +66,8 @@ is to replace them with real per-unit numbers:
 ## 3. Build and launch
 
 ```bash
-cmake -S tools -B tools/build       # BUILD_FACTORY is ON by default
-cmake --build tools/build --target psb_factory_tui -j
+cmake --preset linux-release -S tools       # BUILD_FACTORY is ON by default
+cmake --build tools/build/linux-release --target psb_factory_tui -j
 tools/bin/psb_factory_tui -p /dev/ttyUSB0
 ```
 
@@ -95,14 +95,15 @@ Commands are used at the `factory>` prompt after launch.
 |---|---|
 | `info` | Protocol/firmware/variant/mode/uptime summary |
 | `ch <n>` | Select the active channel (shared by all per-channel commands below) |
-| `target <V>` | Set configured target voltage on the active channel |
-| `output on\|off\|immed\|zero` | Enable / graceful-disable / immediate-disable / force-zero |
+| `target <V>` | Set configured target voltage on the active channel (`CH_CAP_RAW_OUTPUT_DRIVE` DAC channels only) |
+| `enable-cfg <0\|1>` | Set startup / Automatic-mode desired on/off state (`CFG_OUTPUT_ENABLED`) on the active channel (switchable fixed-voltage channels such as `jw_lvb` CH1–CH9 only) |
+| `output on\|off\|immed\|zero` | Enable / graceful-disable / immediate-disable (`zero` maps to `ForceOutputZero`, which `PsbBoardSession` rejects in host context; use `off` or `immed`) |
 | `fault clear\|clear-history` | Clear active fault block / clear fault history |
 | `measure` | Read Vmeas, Imeas, target, status on the active channel |
 | `sys status` | Mode + per-channel one-line overview |
 | `sys mode normal\|auto` | Set operating mode |
-| `sys save` / `sys load` | Save / load all configuration (op-config + cal) to/from NVS |
-| `sys factory-reset` | Reset all configuration to firmware defaults |
+| `sys save` / `sys load` | Save / load **system** configuration (`vc/sys` only) to/from NVS — **never** writes `vc/chN/cfg` or `vc/chN/cal` (see §9) |
+| `sys factory-reset` | **WARNING:** Erases ALL NVS keys (`erase_all()`), **wiping every channel's `vc/chN/cal` calibration coefficients** and resetting system config to defaults |
 | `sys reset` | Software reset the board, then disconnect |
 
 ### Calibration submenu (`cal ...`, requires unlock)
@@ -378,16 +379,24 @@ points.
 
 ## 9. Persistence
 
-| Command | Scope | Effect |
-|---|---|---|
-| `cal commit` | Cal config, active channel only | **Sole NVS write path for `vc/chN/cal`** — persists that channel's calibration coefficients to NVS |
-| `sys save` / `ch save` | Operational config (`vc/sys`, `vc/chN/cfg`) | Saves operational config only — **never** writes `vc/chN/cal` |
-| `sys load` / `ch load` | Operational config + `vc/chN/cal` | Reloads saved operational config and saved `vc/chN/cal` from NVS |
-| `ch factory-reset` | One channel's operational config | Resets `vc/chN/cfg` to defaults; **preserves `vc/chN/cal` in NVS** |
-| `sys factory-reset` | **Entire NVS (`storage->erase_all()`)** | **WARNING: Wipes ALL NVS keys — including every channel's `vc/chN/cal` calibration coefficients — and reverts everything to uncalibrated defaults!** |
+`psb_factory_tui` exposes `cal commit` and `sys save|load|factory-reset`. Note
+that per-channel `CH_PARAM_ACTION` (`Save`/`Load`/`Factory Reset` at channel
+holding offset 2) is a protocol/TUI/CLI action (`psb_demo_tui` `CHn` panel or
+`psb_demo_cli`), **not** a `psb_factory_tui` REPL command (`ch <n>` in
+`psb_factory_tui` only selects the active channel):
 
-- **`cal commit` is the ONLY command that saves calibration coefficients to NVS.** `Param Action = Save` (`sys save` / `ch save`) never persists `vc/chN/cal`.
-- **Trial-coefficient session behavior:** If you edit `k`/`b`/`k_exp` in Calibration Mode and exit Calibration Mode *without* running `cal commit`, those edited coefficients remain active in RAM for the current power cycle (allowing live Normal-mode verification before committing), but will revert to the last `cal commit`ted NVS values on `load` or reboot.
+| Action / Command | Where Exposed | Scope | Effect |
+|---|---|---|---|
+| `cal commit` | `psb_factory_tui` | `vc/chN/cal` (active channel) | **Sole NVS write path for `vc/chN/cal`** — persists that channel's calibration coefficients to NVS |
+| `sys save` (`SYS_PARAM_ACTION = SAVE`) | `psb_factory_tui`, Modbus/TUI | `vc/sys` only | Saves system config (`vc/sys`) only — **never** writes `vc/chN/cfg` or `vc/chN/cal` |
+| `sys load` (`SYS_PARAM_ACTION = LOAD`) | `psb_factory_tui`, Modbus/TUI | `vc/sys` (+ `mb/cfg`) | Reloads saved system config from NVS |
+| Channel `Save` (`CH_PARAM_ACTION = SAVE`) | Modbus / `psb_demo_tui` / `psb_demo_cli` | `vc/chN/cfg` (one channel) | Saves that channel's operational config only — **never** writes `vc/chN/cal` |
+| Channel `Load` (`CH_PARAM_ACTION = LOAD`) | Modbus / `psb_demo_tui` / `psb_demo_cli` | `vc/chN/cfg` + `vc/chN/cal` | Reloads that channel's saved op-config and saved `vc/chN/cal` from NVS |
+| Channel `Factory Reset` (`CH_PARAM_ACTION = FACTORY_RESET`) | Modbus / `psb_demo_tui` / `psb_demo_cli` | One channel's RAM op-config | Resets RAM op-config to defaults and reloads saved `vc/chN/cal`; **preserves `vc/chN/cal` in NVS** |
+| `sys factory-reset` (`SYS_PARAM_ACTION = FACTORY_RESET`) | `psb_factory_tui`, Modbus/TUI | **Entire NVS (`storage->erase_all()`)** | **WARNING: Wipes ALL NVS keys — including every channel's `vc/chN/cal` calibration coefficients — and reverts system config to defaults!** |
+
+- **`cal commit` is the ONLY command that saves calibration coefficients to NVS.** `Param Action = Save` (whether system-level or channel-level) never persists `vc/chN/cal`.
+- **Trial-coefficient session behavior:** If you edit `k`/`b`/`k_exp` in Calibration Mode and exit Calibration Mode *without* running `cal commit`, those edited coefficients remain active in RAM for the current power cycle (allowing live Normal-mode verification before committing), but will revert to the last `cal commit`ted NVS values on channel `Load` or reboot.
 
 ---
 
@@ -408,8 +417,13 @@ points.
 - Hardware/interlock faults block any non-zero calibration output,
   regardless of mode.
 - An inactivity watchdog (default 300 s, `CONFIG_VC_CAL_WATCHDOG_TIMEOUT_S`)
-  auto-exits Calibration Mode if no `cal` command is issued — any `cal`
-  command, including `cal watch`, resets the timer.
+  auto-exits Calibration Mode if no **calibration write** is received — only
+  mutating calibration commands (`cal enable`/`cal disable`, `cal dac`, `cal
+  sample`, `cal coeff <type> ...`, `cal commit`) reset the firmware timer.
+  Read-only inspection commands (`cal watch`, `cal read`, `cal status`, `cal
+  coeff show`) issue only FC03/FC04 reads and **do not** reset the watchdog, so
+  leaving `cal watch` running unattended for >300 s will auto-exit Calibration
+  Mode.
 - Calibration Mode is volatile and never persists across a reboot; you
   always start Normal or Automatic mode on power-up.
 
@@ -423,7 +437,7 @@ points.
 | `Error: no active channel (use 'cal ch <n>')` | Run `ch <n>` (or `cal ch <n>`) before any per-channel command. |
 | `cal enable` fails | Another channel still has calibration output active — `cal disable` it, or run `cal safe` to clear all channels. |
 | `cal commit` fails | Output still enabled or DAC code non-zero — run `cal disable` first. |
-| Calibration Mode exited on its own | Inactivity watchdog fired (default 300 s of no `cal` commands) — run `cal unlock` again. |
+| Calibration Mode exited on its own | Inactivity watchdog fired (default 300 s with no calibration writes — note `cal watch`/`cal read`/`cal status` are read-only and don't reset it) — run `cal unlock` again. |
 | `cal dac <code>` rejected above some value | The build's `CONFIG_VC_CAL_MAX_RAW_DAC` ceiling (project/fixture safety limit) — check with your firmware build config, not adjustable at runtime. |
 
 ---

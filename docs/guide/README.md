@@ -57,8 +57,8 @@ Zephyr RTOS internals, adding board variants or channel drivers, PCB/sensor inte
 | [vc-runtime-execution.md](vc-runtime-execution.md) | Single-writer `vc_runtime` worker, `vc_channel` SMF state machine, `reg_store` catalog lifecycle, and step-by-step guide to writing a new hardware channel driver |
 | [api-reference.md](api-reference.md) | Internal C firmware APIs (`vc_runtime`, `vc_controller`, `vc_channel_api`, `reg_store`, `modbus_adapter`, `sys_status`) and NVS storage layout |
 | [version-management-guide.md](version-management-guide.md) | Cutting `firmware-vX.Y.Z` and `<tool>-vX.Y.Z` tags, bumping `VC_PROTOCOL_MINOR`, and adding board revisions/variants |
-| [bme280-micromegas-integration-guide.md](bme280-micromegas-integration-guide.md) | Hardware/PCB milling, HV creepage/clearance, shielded `J7` grounding, and Zephyr BME280 `P/T/H` integration for Micromegas gas gain stabilization |
-| [mcu-requirements-16ch.md](mcu-requirements-16ch.md) | Pin, SPI/GPIO/UART, flash/RAM, and MCU selection analysis for scaling to 16-channel boards |
+| [bme280-micromegas-integration-guide.md](bme280-micromegas-integration-guide.md) | Hardware/PCB milling, HV creepage/clearance, and shielded `J7` grounding guide, plus a **proposed (unimplemented) Protocol v3.4 firmware specification** for BME280 `P/T/H` Micromegas gas gain stabilization |
+| [mcu-requirements-16ch.md](mcu-requirements-16ch.md) | **Exploratory 16-channel MCU scaling study**: pin, SPI/GPIO/UART, flash/RAM, isolator, and BOM trade-off analysis for a hypothetical 16-channel board redesign (not an active firmware spec) |
 
 ---
 

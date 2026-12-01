@@ -24,7 +24,7 @@ Host (Modbus / Shell / CAN)
   vc_channel_api (vtable)           ← vc_channel_api.h (hardware abstraction)
         │
         ▼
-  hvb_vc_channel / stub             ← driver implementations
+  hvb_vc_channel / lvb_vc_channel / stub  ← driver implementations
 ```
 
 **Data flow:**
@@ -116,11 +116,14 @@ Register IDs encode module, channel instance, and field into a single `uint32_t`
 #define REG_ID_FIELD(id)    ((id) & 0xffffU)
 ```
 
-Convenience macros for VC domain (`include/reg_store/reg_map.h`):
+Convenience macros for semantic register IDs (`include/reg_store/reg_schema.h`; wire-address constants live in `include/reg_store/reg_map.h`):
 
 ```c
-// Per-channel register:  REG_VC_ID(channel, REG_VC_FIELD_*)
-// Global register:       REG_VC_GLOBAL_ID(REG_VC_GLOBAL_FIELD_*)
+#include "reg_store/reg_schema.h"
+
+// Per-channel VC register: REG_VC_ID(channel, REG_VC_FIELD_*)
+// Global VC register:      REG_VC_GLOBAL_ID(REG_VC_GLOBAL_FIELD_*)
+// System status register:  REG_SYS_STATUS_ID(REG_SYS_STATUS_FIELD_*)
 // Modbus adapter register: REG_MODBUS_ID(REG_MODBUS_FIELD_*)
 ```
 
@@ -158,14 +161,14 @@ enum reg_status {
 union reg_value val;
 enum reg_status st = reg_read(REG_VC_ID(0, REG_VC_FIELD_MEASURED_VOLTAGE), &val);
 if (st == REG_OK) {
-    int16_t voltage_mV = val.s16;
+    int16_t voltage_100mV = val.s16;  // ×100 mV (0.1 V/LSB)
 }
 ```
 
 ### Example: Set Channel Target
 
 ```c
-union reg_value val = { .u16 = 5000 };  // 5000 mV
+union reg_value val = { .u16 = 5000 };  // 500.0 V (5000 × 100 mV)
 enum reg_status st = reg_write(
     REG_VC_ID(0, REG_VC_FIELD_CFG_TARGET_VOLTAGE),
     val, K_SECONDS(1));
@@ -212,7 +215,6 @@ enum vc_runtime_command_type {
     VC_RUNTIME_CMD_CALIBRATION_RAW_DAC,
     VC_RUNTIME_CMD_CALIBRATION_SAMPLE,
     VC_RUNTIME_CMD_CALIBRATION_COMMIT,
-    VC_RUNTIME_CMD_CALIBRATION_MAX_RAW_DAC,
     VC_RUNTIME_CMD_CALIBRATION_EXIT,
     VC_RUNTIME_CMD_SYSTEM_PARAM_ACTION,
     VC_RUNTIME_CMD_CHANNEL_PARAM_ACTION,
@@ -230,7 +232,7 @@ struct vc_runtime_command {
         enum vc_channel_fault_command fault_command;
         uint16_t                      calibration_unlock_value;
         bool                          calibration_output_enable;
-        uint16_t                      calibration_raw_dac;
+        uint32_t                      calibration_raw_dac;
         uint16_t                      calibration_max_raw_dac;
         enum vc_param_action          param_action;
         struct vc_field_write         field_write;
@@ -264,7 +266,7 @@ Note: The register catalog in the current codebase is a descriptor-based catalog
 
 ### Layer 2: Measurement Snapshot
 
-Defined by `struct vc_channel_buffer` in `include/voltage_control/vc_channel_api.h:29`:
+Defined by `struct vc_channel_buffer` in `include/voltage_control/vc_channel_api.h`:
 
 ```c
 struct vc_channel_buffer {
@@ -277,7 +279,7 @@ struct vc_channel_buffer {
 };
 ```
 
-- **Who writes:** Hardware driver (`hvb_vc_channel`) via async ADC sampling work loop, using `vc_channel_buffer_publish_voltage()` / `vc_channel_buffer_publish_current()` inline helpers.
+- **Who writes:** Hardware channel drivers (`hvb_vc_channel`, `lvb_vc_channel`) via their async ADC sampling work loops, using `vc_channel_buffer_publish_voltage()` / `vc_channel_buffer_publish_current()` inline helpers.
 - **Who reads:** The domain runtime (`vc_channel_run()`) via `vc_channel_buffer_read()`. Timestamp comparison detects fresh vs. stale data.
 - **Memory:** Iterable linker section — one buffer per channel, statically allocated by DTS macros. Accessed via `VC_CHANNEL_BUFFER_EXTERN()` / `VC_CHANNEL_BUFFER_PTR()`.
 - **Concurrency:** Spinlock-protected for ISR-safe producer access.
@@ -290,24 +292,24 @@ The authoritative mutable state owned by the runtime worker thread. Consists of:
 |-----------|--------|----------|----------|
 | System config | `vc_system_config` | `vc_controller.sys_cfg` | Operating mode, startup policy |
 | System runtime | — | `vc_controller` | `cal_unlocked`, `cal_unlock_step`, `pre_cal_mode`, `cal_watchdog_ms` |
-| Channel config | `vc_channel_config` | `vc_channel.config` | Target, ramp, recovery, protection, derate |
-| Cal config | `vc_channel_cal_config` | `vc_channel.cal_config` | 6 calibration k/b coefficients |
+| Channel config | `vc_channel_config` | `vc_channel.config` | Target / startup enable, ramp, recovery, protection, derate |
+| Cal config | `vc_channel_cal_config` | `vc_channel.cal_config` | 9 calibration fields (3 `k` mantissas + 3 `b` offsets + 3 `*_k_exp` decimal exponents) |
 | Channel runtime | — | `vc_channel` | `measured_voltage`, `measured_current`, `raw_adc_voltage`, `raw_adc_current`, `operational_target_voltage`, `raw_dac_readback`, `output_enabled`, `cal_output_enabled`, `active_fault_cause`, `fault_history_cause`, `status_bits`, SMF state, ramp accumulator, retry state |
 
 **Lifecycle:**
-- **System + channel config** loaded from NVS on boot (3-phase auto-load: sys config → channel configs → apply mode). Persisted on `VC_PARAM_ACTION_SAVE`.
-- **Cal config** loaded from NVS per-channel on boot or `VC_PARAM_ACTION_LOAD`. **Persisted ONLY on `CAL_COMMIT_CMD` (`vc cal commit`)** — `VC_PARAM_ACTION_SAVE` never writes `vc/chN/cal`.
-- **Channel runtime** derived from config + hardware input at every tick (`vc_channel_run()` in `vc_channel.c:335`):
+- **System + channel config** loaded from NVS on boot (3-phase auto-load: sys config → channel configs → apply mode). System `VC_PARAM_ACTION_SAVE` persists `vc/sys`; per-channel `VC_PARAM_ACTION_SAVE` persists `vc/chN/cfg`.
+- **Cal config** loaded from NVS per-channel on boot or channel `VC_PARAM_ACTION_LOAD`. **Persisted ONLY on `CAL_COMMIT_CMD` (`vc cal <ch> commit`)** — `VC_PARAM_ACTION_SAVE` never writes `vc/chN/cal`.
+- **Channel runtime** derived from config + hardware input at every tick (`vc_channel_run()` in `vc_channel.c`):
   1. Consume fresh raw ADC data from measurement buffer (Layer 2) via timestamp comparison
-  2. Apply calibration: `measured = raw × k × 10^k_exp + b` (default k_exp: -6 measurement axes, -4 output axis — see `channel-capability-model.md`)
-  3. Run current protection check (`tick_current_protection()` at `vc_channel.c:239`)
-  4. Advance ramping state machine (`vc_channel_tick_ramp()` at `vc_channel.c:619`)
-  5. Apply output to hardware via `apply_hw()` (`vc_channel.c:87`)
-- In **calibration mode**, the tick skips normal processing. Raw DAC writes go direct to hardware through `vc_channel_cal_set_raw_dac()` → `apply_hw()`.
+  2. Apply calibration: `measured = raw × k × 10^k_exp + b` (default `k_exp`: `-6` measurement axes, `-4` output axis — see `channel-capability-model.md`)
+  3. Run current protection check (`tick_current_protection()`) on fresh current samples when not ramping
+  4. Advance ramping state machine (`vc_channel_tick_ramp()`, applying `apply_hw()`)
+  5. Evaluate Automatic-mode fault recovery (`tick_recovery()`, applying `apply_hw()` on retry)
+- In **calibration mode**, `vc_controller_tick()` decrements the 300s inactivity watchdog (`CONFIG_VC_CAL_WATCHDOG_TIMEOUT_S`) and skips normal channel ticks. Raw DAC writes go direct to hardware through `vc_channel_cal_set_raw_dac()` → `apply_hw()`.
 
 **Key distinction — Config vs. Runtime:**
-- `configured_target_voltage` (config) — host-provided target, persisted.
-- `operational_target_voltage` (runtime) — what the channel is *currently* driving toward. Can differ from config during ramping, auto-derate, or protection.
+- `configured_target_voltage` (config) — host-provided target (`×100 mV`), persisted in `vc/chN/cfg`.
+- `operational_target_voltage` (runtime) — what the channel is *currently* driving toward (`×100 mV`). Can differ from config during ramping, auto-derate, or protection.
 
 ### Persistent Storage
 
@@ -315,19 +317,19 @@ Config and cal config persist to NVS flash via Zephyr Settings (`vc_storage_sett
 
 | NVS Key | Contents | Loaded on | Saved on | Factory Reset behavior |
 |---------|----------|-----------|----------|------------------------|
-| `vc/sys` | `vc_system_config` | Boot (phase 1), Sys Load | `VC_PARAM_ACTION_SAVE` (sys) | Erased by `SYS_PARAM_ACTION = FACTORY_RESET` |
-| `vc/chN/cfg` | `vc_channel_config` | Boot (phase 2), Sys/Ch Load | `VC_PARAM_ACTION_SAVE` (sys/ch) | Erased by `CH_PARAM_ACTION` or `SYS_PARAM_ACTION = FACTORY_RESET` |
-| `vc/chN/cal` | `vc_channel_cal_config` | Boot (phase 2), Sys/Ch Load | **`CAL_COMMIT_CMD` (`vc cal commit`) ONLY** | **Preserved** by `CH_PARAM_ACTION = FACTORY_RESET`, **WIPED** by `SYS_PARAM_ACTION = FACTORY_RESET` (`storage->erase_all()`) |
-| `mb/cfg` | `mb_adapter_config` | Boot, `mb load`, Sys Load | Immediate on Modbus FC06 write to offset 2/3, or `mb save` | Reset to compiled Kconfig defaults (`boot_cfg` on FC06, live+`boot_cfg` on `mb factory`) |
+| `vc/sys` | `vc_system_config` | Boot (phase 1), Sys Load | `SYS_PARAM_ACTION = SAVE` | Erased by `SYS_PARAM_ACTION = FACTORY_RESET` (`erase_all()`) |
+| `vc/chN/cfg` | `vc_channel_config` | Boot (phase 2), Ch Load | **`CH_PARAM_ACTION = SAVE` ONLY** (`SYS_PARAM_ACTION = SAVE` does **not** save `vc/chN/cfg`) | **RAM-only reset** on `CH_PARAM_ACTION = FACTORY_RESET` (NVS `vc/chN/cfg` is not deleted); erased in NVS by `SYS_PARAM_ACTION = FACTORY_RESET` (`erase_all()`) |
+| `vc/chN/cal` | `vc_channel_cal_config` | Boot (phase 2), Ch Load, Ch Factory Reset | **`CAL_COMMIT_CMD` (`vc cal <ch> commit`) ONLY** | **Preserved** by `CH_PARAM_ACTION = FACTORY_RESET`, **WIPED** by `SYS_PARAM_ACTION = FACTORY_RESET` (`erase_all()`) |
+| `mb/cfg` | `mb_adapter_config` | Boot, `mb load`, Sys Load | Immediate on Modbus FC06 write to offset 2/3 (`boot_cfg`), or `mb save` (`active_cfg`) | Reset to compiled Kconfig defaults (`boot_cfg` on FC06 Sys Factory Reset, live+`boot_cfg` on `mb factory`) |
 
 **Startup auto-load sequence:**
-1. **Phase 1:** Load system config (for `startup_channel_policy`). Do not apply yet.
-2. **Phase 2:** Load channel op-config + cal-config per startup policy (`0` = load config from NVS, `1` = factory reset op-config then load cal from NVS).
-3. **Phase 3:** Apply system config — if mode is AUTO, non-faulted channels with non-zero targets are auto-enabled.
+1. **Phase 1:** Load system config (`vc/sys`) for `startup_channel_policy`. Do not apply `operating_mode` yet.
+2. **Phase 2:** Load channel op-config + cal-config per startup policy (`0` = load `vc/chN/cfg` + `vc/chN/cal` from NVS, `1` = factory reset RAM op-config then load `vc/chN/cal` from NVS).
+3. **Phase 3:** Apply system config — if `operating_mode` is `AUTOMATIC`, every non-faulted channel wanting output (non-zero `configured_target_voltage` on `CH_CAP_RAW_OUTPUT_DRIVE` channels, or `configured_output_enabled == true` on switchable fixed-voltage channels) is auto-enabled.
 
 ## VC Channel Hardware API (`vc_channel_api.h`)
 
-The vtable that hardware channel drivers must implement. See `include/voltage_control/vc_channel_api.h:22`. The first six functions are required; `get_dt_defaults` is optional (NULL means the channel uses Kconfig defaults only — see `docs/guide/vc-runtime-execution.md` §4, Step 3b for how to implement it).
+The vtable that hardware channel drivers must implement (`include/voltage_control/vc_channel_api.h`). The first six functions are required; `get_dt_defaults` is optional (NULL means the channel uses Kconfig defaults only — see `docs/guide/vc-runtime-execution.md` §4, Step 3b for how to implement it).
 
 ```c
 typedef void (*vc_meas_ready_cb_t)(uint8_t channel, void *user_data);
@@ -376,7 +378,7 @@ These are also accessible via `reg_read()` with the appropriate semantic registe
 
 ### vc_status (error codes)
 
-Defined in `include/voltage_control/vc_types.h:25`:
+Defined in `include/voltage_control/vc_types.h`:
 
 ```c
 enum vc_status {
@@ -408,7 +410,7 @@ enum vc_output_action {
     VC_OUTPUT_ACTION_ENABLE            = 1,
     VC_OUTPUT_ACTION_DISABLE_GRACEFUL  = 2,
     VC_OUTPUT_ACTION_DISABLE_IMMEDIATE = 3,
-    VC_OUTPUT_ACTION_FORCE_OUTPUT_ZERO = 4,  /* protection only */
+    VC_OUTPUT_ACTION_DISABLE_FORCE     = 4,
 };
 ```
 
@@ -476,6 +478,7 @@ enum vc_config_field {
 
     /* Channel fields */
     VC_FIELD_CONFIGURED_TARGET_VOLTAGE,
+    VC_FIELD_CONFIGURED_OUTPUT_ENABLED,
     VC_FIELD_RAMP_UP_STEP,
     VC_FIELD_RAMP_UP_INTERVAL,
     VC_FIELD_RAMP_DOWN_STEP,
@@ -502,6 +505,9 @@ enum vc_cal_field {
     VC_CAL_FIELD_MEASURED_V_B,
     VC_CAL_FIELD_MEASURED_I_K,
     VC_CAL_FIELD_MEASURED_I_B,
+    VC_CAL_FIELD_OUTPUT_K_EXP,
+    VC_CAL_FIELD_MEASURED_V_K_EXP,
+    VC_CAL_FIELD_MEASURED_I_K_EXP,
 };
 ```
 
@@ -518,6 +524,7 @@ struct vc_system_snapshot {
     enum vc_operating_mode active_operating_mode;
     uint16_t system_status;           /* System status bitmask */
     uint16_t system_fault_cause;      /* System fault bitmask */
+    uint32_t cal_watchdog_remaining_ms;
 };
 ```
 
@@ -525,22 +532,21 @@ struct vc_system_snapshot {
 
 ```c
 struct vc_channel_snapshot {
-    int16_t measured_voltage;              /* Calibrated voltage (mV) */
-    int16_t measured_current;              /* Calibrated current (raw ADC) */
-    int16_t operational_target_voltage;    /* Current ramp target (mV) */
+    int16_t measured_voltage;              /* Calibrated voltage (×100 mV) */
+    int16_t measured_current;              /* Calibrated current (10^CURRENT_UNIT_EXP A/LSB) */
+    int16_t operational_target_voltage;    /* Current ramp target (×100 mV) */
     uint16_t status_bits;                  /* Status bitmask */
     uint16_t active_fault_cause;           /* Active blocking faults */
     uint16_t fault_history_cause;          /* Recorded fault history */
     enum vc_output_action last_protection_output_action;
     uint16_t auto_retry_count;
     uint16_t auto_cooldown_remaining;      /* Seconds */
-    uint32_t last_fault_timestamp;
+    uint32_t last_fault_timestamp;         /* Uptime seconds */
     uint16_t channel_capability_flags;     /* CH_CAP_* bitmask */
     int32_t raw_adc_voltage;               /* Raw ADC voltage reading */
     int32_t raw_adc_current;               /* Raw ADC current reading */
-    uint16_t raw_dac_readback;             /* Last DAC code written */
+    uint16_t raw_dac_readback;             /* Last DAC code written (cal session) */
     uint16_t cal_output_enabled;           /* Calibration output active */
-    uint16_t cal_max_raw_dac_limit;        /* Calibration DAC ceiling */
 };
 ```
 
@@ -557,20 +563,21 @@ struct vc_system_config {
 
 ```c
 struct vc_channel_config {
-    int16_t configured_target_voltage;            /* mV */
-    uint16_t ramp_up_step;                        /* mV per interval */
-    uint16_t ramp_up_interval;                    /* ×100 ms */
-    uint16_t ramp_down_step;                      /* mV per interval */
-    uint16_t ramp_down_interval;                  /* ×100 ms */
+    int16_t configured_target_voltage;            /* ×100 mV (CH_CAP_RAW_OUTPUT_DRIVE) */
+    bool configured_output_enabled;               /* startup/AUTO on/off (fixed-voltage ch) */
+    uint16_t ramp_up_step;                        /* ×100 mV per interval */
+    uint16_t ramp_up_interval;                    /* seconds (1 s/LSB) */
+    uint16_t ramp_down_step;                      /* ×100 mV per interval */
+    uint16_t ramp_down_interval;                  /* seconds (1 s/LSB) */
     enum vc_recovery_policy_mode recovery_policy_mode;
     uint16_t auto_retry_delay;                    /* seconds */
-    uint16_t auto_retry_max_count;
+    uint16_t auto_retry_max_count;                /* 0..CONFIG_VC_MAX_RETRY_HISTORY */
     uint16_t auto_retry_window;                   /* seconds */
-    uint16_t current_safe_band_pct;               /* 0–100 */
+    uint16_t current_safe_band_pct;               /* 0–100 % */
     enum vc_protection_mode current_protection_mode;
     enum vc_output_action current_protection_output_action;
-    int16_t current_limit_threshold;              /* raw ADC counts */
-    uint16_t auto_derate_step;                    /* mV per derate */
+    int16_t current_limit_threshold;              /* 10^CURRENT_UNIT_EXP A/LSB */
+    uint16_t auto_derate_step;                    /* ×100 mV per derate */
 };
 ```
 
@@ -626,30 +633,19 @@ Defined in `include/dt-bindings/voltage_control/capabilities.h`:
 
 ## Modbus Adapter C API
 
+Defined in `include/modbus_adapter/modbus_adapter.h`:
+
 ```c
 #include "modbus_adapter/modbus_adapter.h"
 
-/* Init the Modbus RTU server (USART6) */
-int modbus_adapter_init(struct vc_ctx *ctx);
+struct vc_mb_adapter;
 
-/* Config accessors */
-void modbus_adapter_get_config(struct mb_adapter_config *cfg);
-int  modbus_adapter_set_slave_address(uint16_t addr);    /* 1–247 */
-int  modbus_adapter_set_baud_rate_code(uint16_t code);   /* 0=115200, 1=9600 */
-
-/* Persistence */
-int  modbus_adapter_config_save(void);
-int  modbus_adapter_config_load(void);
-void modbus_adapter_config_factory(void);
-
-/* Apply pending config changes (restart server) */
-void modbus_adapter_apply_config(void);
-```
-
-```c
-struct mb_adapter_config {
-    uint16_t slave_address;
-    uint16_t baud_rate_code;
+enum vc_mb_result {
+    VC_MB_OK               = 0,
+    VC_MB_ILLEGAL_FUNCTION = 1,
+    VC_MB_ILLEGAL_ADDRESS  = 2,
+    VC_MB_ILLEGAL_VALUE    = 3,
+    VC_MB_DEVICE_FAILURE   = 4,
 };
 
 enum vc_baud_rate_code {
@@ -658,42 +654,56 @@ enum vc_baud_rate_code {
     VC_BAUD_RATE_19200  = 2,
     VC_BAUD_RATE_38400  = 3,
 };
+
+struct mb_adapter_config {
+    uint16_t slave_address;
+    uint16_t baud_rate_code;
+};
+
+/* Create adapter state and start the Zephyr Modbus RTU server from DTS */
+int modbus_adapter_init(void);
+
+/* Direct wire-level PDU dispatchers (used by modbus_adapter_init and unit tests) */
+struct vc_mb_adapter *vc_mb_adapter_create(void);
+enum vc_mb_result vc_mb_input_rd(struct vc_mb_adapter *a, uint16_t addr, uint16_t *reg);
+enum vc_mb_result vc_mb_holding_rd(struct vc_mb_adapter *a, uint16_t addr, uint16_t *reg);
+enum vc_mb_result vc_mb_holding_wr(struct vc_mb_adapter *a, uint16_t addr, uint16_t val);
 ```
 
+Active and next-boot Modbus slave address / baud rate configuration (`REG_MODBUS_FIELD_*`) is read and written through the Register Catalog (`reg_read(REG_MODBUS_ID(...), ...)` / `reg_write(REG_MODBUS_ID(...), ...)`), not through separate C setter functions (see ADR 004).
+
 ## System Status C API
+
+Defined in `include/sys_status/sys_status.h`:
 
 ```c
 #include "sys_status/sys_status.h"
 
-struct sys_status_snapshot sys_status_get(void);
+/* Schedule a delayed cold reboot (CONFIG_SYS_RESET_DELAY_MS, default 250 ms) */
+int sys_status_request_reset(void);
+
+/* Platform-specific immediate reboot hook (weakly overridable in tests) */
+void sys_status_platform_reset(void);
 ```
 
-```c
-struct sys_status_snapshot {
-    int16_t board_temperature;     /* deci-°C */
-    uint16_t board_humidity;       /* deci-%RH */
-    uint32_t uptime;               /* seconds */
-    uint16_t fw_version_high;
-    uint16_t fw_version_low;
-};
-```
+Telemetry and identity fields (`REG_SYS_STATUS_FIELD_UPTIME`, `REG_SYS_STATUS_FIELD_FW_VERSION`, `REG_SYS_STATUS_FIELD_BOARD_TEMPERATURE`, `REG_SYS_STATUS_FIELD_BOARD_HUMIDITY`) and reset requests (`REG_SYS_STATUS_FIELD_RESET`) are accessed through the Register Catalog via `REG_SYS_STATUS_ID(...)` (`include/reg_store/reg_schema.h`).
 
 ## Thread Safety
 
 | Operation | Thread Model |
 |-----------|-------------|
-| `reg_read()` | Non-blocking. Copies from controller/channel state under `runtime->lock` mutex. |
-| `reg_write()` | Blocks until worker thread processes. Internally: builds `vc_runtime_command` → `k_msgq_put` → `k_sem_take` on result semaphore. |
-| `vc_runtime_submit_command()` | Same blocking pattern. Result semaphore and status pointer are caller-provided. |
-| `vc_controller_start_sampling()` | Called once from main thread before worker starts. |
-| `sys_status_get()` | Atomic reads of sensor values; `k_uptime_get()` is thread-safe. |
-| `modbus_adapter_*` | Called from shell or Modbus ISR context. `modbus_disable`/`modbus_server_start` are Zephyr Modbus API calls. |
+| `reg_read()` | Non-blocking. Copies from owner state (`runtime->lock` mutex for VC, `mb->lock` mutex for Modbus config, atomic reads for `sys_status`). |
+| `reg_write()` | Synchronous. For VC domain registers, builds `vc_runtime_command` → `k_msgq_put` → `k_sem_take` until the worker thread completes execution. |
+| `vc_runtime_submit_command()` | Same blocking pattern. Result semaphore and status pointer are managed on caller stack. |
+| `vc_ctx_start()` / `vc_controller_start_sampling()` | Called once from `main()` after `vc_init()` to start async ADC work loops. |
+| `vc_mb_input_rd()` / `vc_mb_holding_rd()` / `vc_mb_holding_wr()` | Invoked from the Zephyr Modbus RTU server callback context; delegates to `reg_read()` / `reg_write()`. |
+| `sys_status_request_reset()` | Schedules delayed `k_work_delayable` cold reboot so the caller's response frame drains cleanly first. |
 
 ## Related Documentation
 
 - **VC Runtime & Channel Execution**: `docs/guide/vc-runtime-execution.md` — worker thread, SMF state machine, mode logic, writing HW drivers
 - **Shell Reference**: `docs/guide/shell-reference.md` — complete `vc`, `mb`, `ss` command tree
-- **Modbus Register Map**: `docs/guide/modbus-reference.md` — protocol v3.1 register layout
+- **Modbus Register Map**: `docs/guide/modbus-reference.md` — protocol v3.3 register layout
 - **Calibration Guide**: `docs/guide/calibration-guide.md` — factory calibration procedure
 - **Demo TUI Guide**: `docs/guide/demo-tui-guide.md` — interactive monitoring/control dashboard user guide
 - **Operating Mode Guide**: `docs/guide/operating-mode-guide.md` — Normal vs. Automatic mode, protection and recovery policy

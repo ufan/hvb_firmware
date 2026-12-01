@@ -20,10 +20,15 @@ with a generous overall timeout.
 
 ## 1. Shared foundation: `psb_modbus_core`
 
-`psb_demo_cli`, `psb_demo_tui`, and `psb_demo_gui` all wrap the same
-`PsbModbusClient` (`tools/psb_modbus_core/psb_modbus_client.{h,cpp}`). Every
-lesson in this section applies to all three, and to any new client — the bugs
-lived in the shared library, not in any one UI.
+`psb_demo_cli`, `psb_demo_tui`, `psb_demo_gui`, `psb_factory_tui`, and `psb-svc`
+all build on `tools/psb_modbus_core`: **`PsbSerialBus`**
+(`psb_serial_bus.{h,cpp}`, owning one physical RS-485 port and its Modbus RTU
+framing/locking), **`PsbBoardSession`** (`psb_board_session.{h,cpp}`, per-slave
+protocol verification and capability-gated register batching), and
+**`PsbModbusClient`** (`psb_modbus_client.{h,cpp}`, thin single-board facade
+composing one `PsbSerialBus` + one `PsbBoardSession`). Every lesson in this
+section applies to all clients — the bugs lived in the shared library, not in
+any one UI.
 
 ### 1.1 Two read-function contracts — know which one you're calling
 
@@ -49,7 +54,8 @@ one-shot reads (a CLI command that reads once and exits).
 
 ### 1.2 The inter-byte timeout formula — the big one
 
-`PsbModbusClient::connect()` configures two *conceptually unrelated* serial
+`PsbSerialBus::connect()` (called directly by multi-board runtimes and via
+`PsbModbusClient::connect()`) configures two *conceptually unrelated* serial
 timeouts:
 
 ```cpp
@@ -83,12 +89,12 @@ consistently ~6x slower than necessary. A ~60-transaction connect scan
 once fixed.
 
 **The fix:** hardcode `timeoutInterByte` to a small constant independent of
-`timeoutMs` — 50ms in the current code (`psb_modbus_client.cpp`, `connect()`).
-That's generous margin over both the Modbus RTU spec's frame-silence
-threshold (~0.3ms at 115200 baud) and real USB-serial adapter buffering
-behavior (CH340 and similar commonly have several-ms latency timers) —
-small enough to detect a genuinely stalled/corrupted frame quickly, nowhere
-near large enough to matter for a healthy one.
+`timeoutMs` — 50ms in the current code (`psb_serial_bus.cpp`,
+`PsbSerialBus::connect()`). That's generous margin over both the Modbus RTU
+spec's frame-silence threshold (~0.3ms at 115200 baud) and real USB-serial
+adapter buffering behavior (CH340 and similar commonly have several-ms latency
+timers) — small enough to detect a genuinely stalled/corrupted frame quickly,
+nowhere near large enough to matter for a healthy one.
 
 **If you write your own client against raw ModbusLib or a different library
 entirely: never derive an inter-byte/inter-character timeout from an overall
@@ -98,11 +104,13 @@ timeout should NOT pay that patience on every single healthy transaction.
 
 ### 1.3 The non-blocking busy-wait — real, but not the bottleneck you'd guess
 
-`readRegsInternal`/`writeRegsInternal` drive the port in non-blocking mode via:
+`PsbSerialBus::readRegsInternal()` and `PsbSerialBus::writeRegs()`
+(`psb_serial_bus.cpp`) drive the port in non-blocking mode via:
 
 ```cpp
 do {
-    s = m_impl->port->readInputRegisters(...);
+    s = m_impl->port->readInputRegisters(unit, addr, count, out);
+    if (Modbus::StatusIsProcessing(s)) std::this_thread::sleep_for(kNonBlockingPollInterval);
 } while (Modbus::StatusIsProcessing(s));
 ```
 
@@ -159,7 +167,8 @@ succeeds, maybe doesn't" case — 0 is a strong anomaly signal), and (b)
 self-heal during ongoing polling: if a channel is still stuck at `0`,
 opportunistically re-probe just that one register (`readChannelCapabilities()`,
 cheap — a single register) every poll cycle until it succeeds. See
-`doFullScan()`/`doPollScan()` in `tools/psb_demo_app/tui/main.cpp`.
+`doFullScan()`/`doPollScan()` in `tools/psb_demo_app/tui/board_session.h`
+(invoked by `board_dashboard.h` and `tui/main.cpp`).
 
 ---
 
@@ -171,16 +180,18 @@ cheap — a single register) every poll cycle until it succeeds. See
 ┌─────────────────────────────────────────────────────────────────┐
 │ Main / render thread (screen.Loop(root))                         │
 │  - FTXUI event loop: keyboard/mouse input, redraws               │
-│  - Reads ScannedData `data` directly (no lock — see §2.2)         │
-│  - Button callbacks push write jobs onto workQueue, return        │
-│    immediately (never block the UI on I/O)                        │
+│  - Reads each board's ScannedData `data` directly (no lock — §2.2)│
+│  - Button callbacks push write jobs onto that board's            │
+│    BusWorker::workQueue, return immediately (never block UI)     │
 └─────────────────────────────────────────────────────────────────┘
 ┌─────────────────────────────────────────────────────────────────┐
-│ modbusWorker thread — the ONLY thread that touches the serial port│
-│  loop:                                                             │
-│    wait_for(workCv, ...)               // see §2.4 for the wait   │
-│    drain workQueue (writes, queued from UI thread)                 │
-│    if connected: doPollScan(...)        // periodic status poll   │
+│ BusWorker thread (1 per PsbSerialBus, runBusWorkerLoop() in      │
+│ tui/main.cpp) — the ONLY thread that touches that serial port    │
+│  loop:                                                           │
+│    wait_for(bw.workCv, ...)            // see §2.4 for the wait  │
+│    drain bw.workQueue (writes/connects queued from UI thread)    │
+│    for each connected BoardSession on this bus:                  │
+│      doPollScan(...)                   // periodic status poll   │
 └─────────────────────────────────────────────────────────────────┘
 ┌─────────────────────────────────────────────────────────────────┐
 │ animThread — sleeps 80ms, PostEvent(Custom) to drive the ~12Hz    │
@@ -189,10 +200,14 @@ cheap — a single register) every poll cycle until it succeeds. See
 └─────────────────────────────────────────────────────────────────┘
 ```
 
-A serial line is inherently single-writer/half-duplex — the one-thread rule
-for `modbusWorker` isn't a stylistic choice, it's the only correct design.
+An RS-485 serial line is inherently single-writer/half-duplex — dedicating
+exactly **one `BusWorker` thread per physical `PsbSerialBus`** (shared by all
+`BoardSession`s daisy-chained on that bus) isn't a stylistic choice, it's the
+only correct design (ADR 006). Separate buses run concurrently on separate
+`BusWorker` threads, while sibling boards on the same bus are naturally
+serialized on their shared `BusWorker`.
 The subtlety that *did* need real design work is everything about what
-happens on top of that one thread: how much work it does per wake, how often
+happens on top of each bus worker thread: how much work it does per wake, how often
 it wakes, and how it hands results back to the render thread. That's §2.3-2.6.
 
 ### 2.2 Shared data model — informal, not lock-free by accident
@@ -254,13 +269,14 @@ fighting with in-progress user keystrokes.
 
 ### 2.4 Poll-loop wake cadence
 
-The worker's `wait_for` uses a short floor (50ms) while connected, falling
-back to the configured `-s` interval only when idle/disconnected — **not**
-because polling should literally happen every 50ms, but because the *actual*
-pacing should come from how long a real sweep takes (bounded by genuine
-serial round-trip time), not from an artificial extra delay stacked on top of
-it. An earlier version waited up to a full second between poll cycles
-*regardless of how long the previous sweep took* — meaning on top of the
+The worker's `wait_for` uses a short floor (50ms) while any board on that bus is
+connected, falling back to `g_pollInterval` (configured via `[Preferences]` in
+`~/.psb_demo_app/preferences.toml`) only when all boards on the bus are
+idle/disconnected — **not** because polling should literally happen every 50ms,
+but because the *actual* pacing should come from how long a real sweep takes
+(bounded by genuine serial round-trip time), not from an artificial extra delay
+stacked on top of it. An earlier version waited up to a full second between poll
+cycles *regardless of how long the previous sweep took* — meaning on top of the
 inter-byte timeout bug (§1.2), there was a second, independent source of
 needless latency. Both needed fixing; neither alone was sufficient.
 
@@ -344,27 +360,28 @@ indistinguishable from "read succeeded with a boring value."**
 
 ### 2.8 One race worth remembering: `data.valid` must reflect user intent, not just the connection object's state
 
-`doDisconnect()` sets `data.valid = false` synchronously on the UI thread.
-But the worker thread's poll loop, if already mid-sweep when Disconnect is
-clicked, would finish that sweep and then execute
-`data.valid = g_client.isConnected();` — and `isConnected()` can still read
-`true` at that exact moment, because the queued `g_client.disconnect()` job
-hasn't drained yet (it's behind the in-flight sweep on the same worker
-thread). Net effect: `data.valid` gets silently reasserted `true` right after
-the user explicitly disconnected, and the Monitor table gets stuck showing
-the old connection's data indefinitely (nothing else will ever revisit
-`data.valid` until the next connect). The `bConnToggle` button itself looked
-fine throughout (it reads `g_connected` directly, a plain flag set
-synchronously) — only the table content was stuck, which made this
+`doDisconnect()` (`board_dashboard.h`) sets `board.connected = false` and
+`board.data.valid = false` synchronously on the UI thread. But the `BusWorker`
+thread's poll loop (`runBusWorkerLoop()` in `tui/main.cpp`), if already
+mid-sweep when Disconnect is clicked, would finish that sweep and then execute
+`b->data.valid = b->client->isConnected();` — and `isConnected()` on
+`PsbBoardSession` can still read `true` at that exact moment, because the queued
+`b->client->disconnect()` job hasn't drained yet (it's behind the in-flight
+sweep on the same `BusWorker` thread). Net effect: `data.valid` gets silently
+reasserted `true` right after the user explicitly disconnected, and the Monitor
+table gets stuck showing the old connection's data indefinitely (nothing else
+will ever revisit `data.valid` until the next connect). The `bConnToggle` button
+itself looked fine throughout (it reads `board.connected` directly, an atomic
+flag set synchronously) — only the table content was stuck, which made this
 confusing to diagnose from the symptom alone.
 
-**Fix:** gate every `data.valid` assignment on `g_connected.load() &&
-g_client.isConnected()`, not `isConnected()` alone — `g_connected` is the
-authoritative, synchronously-set user intent, immune to the queued-job
-timing race. **General lesson: when a background worker's "am I still
-supposed to be doing this?" check reads from an object whose state changes
-asynchronously relative to the check, prefer a plain flag the initiating
-action sets synchronously over asking the object itself.**
+**Fix:** gate every `data.valid` assignment on
+`b->connected.load() && b->client->isConnected()`, not `isConnected()` alone —
+`board.connected` is the authoritative, synchronously-set user intent, immune to
+the queued-job timing race. **General lesson: when a background worker's "am I
+still supposed to be doing this?" check reads from an object whose state changes
+asynchronously relative to the check, prefer a plain flag the initiating action
+sets synchronously over asking the object itself.**
 
 ### 2.9 Capability-aware status — one function, not one-per-view
 
@@ -382,9 +399,9 @@ literally cannot express the same field twice with different rules.
 displayed in more than one place belongs in exactly one function, not
 copy-pasted-and-adapted.**
 
-### 2.10 Multi-board `Runtime` lifecycle invariants (`tui/runtime.h`)
+### 2.10 Multi-board `Runtime` lifecycle invariants (`tui/main.cpp`)
 
-When `psb_demo_tui` generalized to multi-bus/multi-board topologies (ADR 006), two lifecycle invariants became load-bearing:
+When `psb_demo_tui` generalized to multi-bus/multi-board topologies (ADR 006), two lifecycle invariants in `tools/psb_demo_app/tui/main.cpp` (`struct Runtime`, `PendingRemoval`, `applyNewBoardsLive()`, `removeBoardLive()`) became load-bearing:
 
 1. **`board.connected` gating on full initial scan:** `board.connected` is set `true` **only after** `doFullScan()` finishes with `allChannelsLoaded() && !abortConnect`. Setting it earlier lets `doPollScan()` or UI write handlers observe half-populated capability masks (`caps == 0`) or race an aborted connect.
 2. **Two-phase `Runtime::pendingRemovals` teardown:** Removing a board or bus from the live setup wizard never destroys a `BoardSession` synchronously from the FTXUI render thread while a `BusWorker` thread may still hold a reference mid-transaction. Instead, removals are staged into `Runtime::pendingRemovals`, the affected `BusWorker` drains/detaches cleanly (shutting down its worker thread if the bus now has zero boards), and the `BoardSession` is destroyed only in phase two once no worker thread can touch it.

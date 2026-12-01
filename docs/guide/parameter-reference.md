@@ -13,31 +13,48 @@ audiences:
 
 ## Quick-Reference Table
 
-| Parameter | Kconfig symbol | Default | Unit | Range |
-|-----------|---------------|---------|------|-------|
-| Max target voltage (validation bound) | `CONFIG_VC_MAX_TARGET_VOLTAGE` | 20000 | ×100 mV | 1–32767 |
+| Parameter | Kconfig symbol | Generic Default | Unit | Range |
+|-----------|---------------|-----------------|------|-------|
+| Default operating mode | `CONFIG_VC_DEFAULT_OPERATING_MODE` | 0 (`NORMAL`) | enum | 0–2 |
+| Board variant ID | `CONFIG_VC_VARIANT_ID` | 1 (`jw_hvb`) | id | 1–255 |
+| Board HW revision index | `CONFIG_VC_BOARD_HW_REVISION` | 0 (`revA`) | index | 0–65535 |
+| Current register unit exponent | `CONFIG_VC_CURRENT_UNIT_EXP` | -10 (`0.1 nA/LSB`) | decimal exponent | -15..0 |
+| Max target voltage (validation bound) | `CONFIG_VC_MAX_TARGET_VOLTAGE` | 20000 (`2000.0 V`) | ×100 mV | 1–32767 |
+| Default fixed-ch output enabled | `CONFIG_VC_DEFAULT_OUTPUT_ENABLED` | `n` (`false`) | bool | `y`/`n` |
 | Cal DAC ceiling (build-time) | `CONFIG_VC_CAL_MAX_RAW_DAC` | 65535 | raw DAC count | 1–65535 |
+| Cal sample freshness timeout | `CONFIG_VC_CAL_SAMPLE_TIMEOUT_MS` | 1000 | ms | 1–60000 |
 | Output cal gain mantissa | `CONFIG_VC_DEFAULT_OUTPUT_CAL_K` | 32768 | mantissa | 1–65535 |
 | Output cal gain exponent | `CONFIG_VC_DEFAULT_OUTPUT_CAL_K_EXP` | -4 | decimal exponent | -9..4 |
 | Voltage measurement cal gain mantissa | `CONFIG_VC_DEFAULT_MEASURED_V_CAL_K` | 1 | mantissa | 1–65535 |
 | Voltage measurement cal gain exponent | `CONFIG_VC_DEFAULT_MEASURED_V_CAL_K_EXP` | -6 | decimal exponent | -9..4 |
 | Current measurement cal gain mantissa | `CONFIG_VC_DEFAULT_MEASURED_I_CAL_K` | 1 | mantissa | 1–65535 |
 | Current measurement cal gain exponent | `CONFIG_VC_DEFAULT_MEASURED_I_CAL_K_EXP` | -6 | decimal exponent | -9..4 |
-| Current limit threshold | `CONFIG_VC_DEFAULT_CURRENT_LIMIT` | 10000 | ×0.1 nA (post-cal) | 1–32767 |
-| Ramp step | `CONFIG_VC_DEFAULT_RAMP_STEP` | 50000 | ×100 mV | 1–65535 |
-| Ramp interval | — (hardcoded) | 1 | seconds | — |
+| Current limit threshold | `CONFIG_VC_DEFAULT_CURRENT_LIMIT` | 10000 | `10^CURRENT_UNIT_EXP A` | 1–32767 |
+| Ramp step | `CONFIG_VC_DEFAULT_RAMP_STEP` | 150 (`15.0 V`) | ×100 mV | 1–65535 |
+| Ramp interval | — (hardcoded) | 1 | seconds | 0–65535 |
 | Current safe-band | `CONFIG_VC_DEFAULT_CURRENT_SAFE_BAND_PCT` | 10 | % | 0–100 |
+| Max retry history ceiling | `CONFIG_VC_MAX_RETRY_HISTORY` | 8 | attempts | 1–32 |
 | Cal watchdog timeout | `CONFIG_VC_CAL_WATCHDOG_TIMEOUT_S` | 300 | seconds | 1–3600 |
 
-The output cal b-offset and measurement b-offsets default to 0 (no Kconfig symbol;
-set at factory calibration time only).
+### Board-Specific Overrides (`boards/jianwei/*/Kconfig.defconfig` & DTS)
+
+| Symbol / Property | `jw_hvb` (2ch HV DAC) | `jw_lvb` (10ch 12 V Fixed) |
+|---|---|---|
+| `CONFIG_VC_VARIANT_ID` | `1` | `2` |
+| `CONFIG_VC_DEFAULT_OPERATING_MODE` | `0` (`NORMAL`) | `1` (`AUTOMATIC`) |
+| `CONFIG_VC_DEFAULT_OUTPUT_ENABLED` | `n` *(unused on DAC ch)* | `y` *(CH1–CH9 start ON; CH0 locked always-on)* |
+| `CONFIG_VC_CURRENT_UNIT_EXP` | `-10` (`0.1 nA/LSB`) | `-3` (`1 mA/LSB`) |
+| `CONFIG_VC_DEFAULT_CURRENT_LIMIT` | `10000` (`1000.0 nA` = `1 µA`) | `6000` (`6000 mA` = `6.000 A`) |
+| `CONFIG_VC_DEFAULT_MEASURED_V_CAL_K` / `_EXP` | `2387` / `-6` | `45177` / `-6` |
+| `CONFIG_VC_DEFAULT_MEASURED_I_CAL_K` / `_EXP` | `14901` / `-6` | `16113` / `-3` |
+| Calibration `b` offsets | `0` (set during factory calibration) | `v_cal_b = 0`; `i_cal_b` seeded per-channel from `jw_lvb.dts` `calib-current-b` (`~-27000..-27950` for ACS712 zero-current bias), superseded by NVS calibration |
 
 ---
 
 ## Unit Conventions
 
 All voltage quantities in the firmware use a fixed-point encoding of
-**×100 mV per count** (100 mV resolution):
+**×100 mV per count** (100 mV resolution, universal across all variants):
 
 | Value | Encoding | Physical meaning |
 |-------|----------|-----------------|
@@ -45,9 +62,11 @@ All voltage quantities in the firmware use a fixed-point encoding of
 | 1000 | 1000 | 100 V |
 | 20000 | 20000 | 2000 V |
 
-Current values are in **×0.1 nA per count** after factory calibration (see §4)
-— the same ×0.1 scaling convention as voltage. There is no unity-gain default
-for this axis; see below.
+Current values (`measured_current`, `current_limit_threshold`, and `i_cal_b`)
+use a board-specific decimal scale of **`10^CONFIG_VC_CURRENT_UNIT_EXP` amperes
+per LSB** (reported over Modbus in System Input offset 15, `CURRENT_UNIT_EXP`):
+- **`jw_hvb`**: `CONFIG_VC_CURRENT_UNIT_EXP = -10` → **`0.1 nA/LSB`** (`10000` = `1000.0 nA` = `1 µA`).
+- **`jw_lvb`**: `CONFIG_VC_CURRENT_UNIT_EXP = -3` → **`1 mA/LSB`** (`6000` = `6000 mA` = `6.000 A`).
 
 Calibration gain is a decimal floating-point value, `gain = k × 10^k_exp` —
 a `uint16_t` mantissa (`k`, 1–65535) paired with an `int16_t` decimal
@@ -85,8 +104,8 @@ board does) in a 16-bit mantissa — see "Why a variable exponent" below.
   65535. See "Measurement Calibration" below for the derivation.
 
 Offset (b) terms are unaffected by this change — output axis in raw DAC
-counts, measurement axes in the same units as the calibrated output (×100 mV
-or ×0.1 nA).
+counts, measurement axes in the same units as the calibrated output (`×100 mV`
+for voltage, `10^CONFIG_VC_CURRENT_UNIT_EXP A/LSB` for current).
 
 ### Why a variable exponent
 
@@ -172,7 +191,7 @@ After factory calibration, `k` is adjusted to remove hardware gain error and
 ### Cal Mode DAC Ceiling
 
 `CONFIG_VC_CAL_MAX_RAW_DAC` (default 65535) is a **build-time** hard limit on
-the raw DAC code accepted during calibration mode (`vc cal dac <ch> <code>`).
+the raw DAC code accepted during calibration mode (`vc cal <ch> dac <code>`).
 It is not adjustable at runtime. Set it lower in the project Kconfig if the
 calibration fixture imposes a voltage safety ceiling lower than the hardware
 maximum.
@@ -216,18 +235,19 @@ ratio and offset.
 
 ### Current Measurement
 
-| Field | Type | Default | Notes |
-|-------|------|---------|------|
-| `i_cal_k` | `uint16_t` | 1 | mantissa |
-| `i_cal_k_exp` | `int16_t` | -6 | decimal exponent; -6 ⟺ pre-v3.1 ÷1000000 |
-| `i_cal_b` | `int16_t` | 0 | ×0.1 nA |
+| Field | Type | Generic Default | Board Nominal Overrides | Notes |
+|-------|------|-----------------|-------------------------|------|
+| `i_cal_k` | `uint16_t` | 1 | `14901` (`jw_hvb`), `16113` (`jw_lvb`) | mantissa |
+| `i_cal_k_exp` | `int16_t` | -6 | `-6` (`jw_hvb`), `-3` (`jw_lvb`) | decimal exponent; `-6` ⟺ pre-v3.1 `÷1000000` |
+| `i_cal_b` | `int16_t` | 0 | `0` (`jw_hvb`), per-ch DTS `calib-current-b` (`jw_lvb`) | `10^CONFIG_VC_CURRENT_UNIT_EXP A/LSB` |
 
-Factory calibration adjusts k to match the shunt resistor value and ADC
+Factory calibration adjusts `k` and `b` to match the sense network and ADC
 scaling. The physical unit of `measured_current` (and therefore
-`current_limit_threshold`) is **×0.1 nA after calibration** — the same ×0.1
-per-count convention as voltage. There is no unity-gain default; every
-channel needs a real per-unit `i_cal_k` before `measured_current` is
-meaningful.
+`current_limit_threshold` and `i_cal_b`) is **`10^CONFIG_VC_CURRENT_UNIT_EXP`
+amperes per LSB** (`0.1 nA/LSB` on `jw_hvb`, `1 mA/LSB` on `jw_lvb`). Board
+`Kconfig.defconfig` and DTS provide schematic-nominal defaults so uncalibrated
+boards report plausible ballpark telemetry, superseded once per-unit factory
+calibration is committed to `vc/chN/cal`.
 
 ---
 
@@ -255,14 +275,15 @@ as a complete, consistent set before the next evaluation.
 
 | Parameter | Kconfig | Default | Unit | Notes |
 |-----------|---------|---------|------|-------|
-| `current_limit_threshold` | `CONFIG_VC_DEFAULT_CURRENT_LIMIT` | 10000 | ×0.1 nA | 10000 = 1000 nA (1 µA) |
+| `current_limit_threshold` | `CONFIG_VC_DEFAULT_CURRENT_LIMIT` | 10000 (`jw_hvb`), 6000 (`jw_lvb`) | `10^CONFIG_VC_CURRENT_UNIT_EXP A/LSB` | `1000 nA` (`1 µA`) on `jw_hvb`; `6000 mA` (`6 A`) on `jw_lvb` |
 | `current_safe_band_pct` | `CONFIG_VC_DEFAULT_CURRENT_SAFE_BAND_PCT` | 10 | % | Hysteresis band below limit, for re-clearing only |
 | `current_protection_mode` | — | `DISABLED` | enum | Set to `FLAG_ONLY` or `APPLY_OUTPUT_ACTION` to activate |
 | `current_protection_output_action` | — | `DISABLE_IMMEDIATE` | enum | Action taken when protection fires |
 
-**Default behavior:** the current limit defaults to 1000 nA (1 µA). Set
+**Default behavior:** `current_protection_mode` defaults to `DISABLED`. Set
 `current_protection_mode` to `FLAG_ONLY` or `APPLY_OUTPUT_ACTION` via Modbus or
-shell to activate protection at that limit.
+shell to activate protection at `current_limit_threshold` (`1 µA` default on
+`jw_hvb`, `6 A` default on `jw_lvb`).
 
 ---
 
@@ -277,47 +298,49 @@ wins" behavior of manual host commands.
 |---|---|
 | `MANUAL_LATCH` (default) | Fault always latches; manual clear required. |
 | `NEVER_RETRY` | Same as `MANUAL_LATCH` in this implementation. |
-| `AUTO_RETRY` | After `auto_retry_delay` seconds and once `measured_current` is back within the current safe band, clears the fault and ramps back to `configured_target_voltage`. |
-| `AUTO_DERATE_RETRY` | Same as `AUTO_RETRY`, but each retry targets `configured_target_voltage - (attempt_number × auto_derate_step)`. If that would reach zero or below, the channel exhausts immediately instead of retrying at an invalid target. |
+| `AUTO_RETRY` | After `auto_retry_delay` seconds and once `measured_current` is back within the current safe band, clears the fault and re-enables (ramping back to `configured_target_voltage` on DAC channels). |
+| `AUTO_DERATE_RETRY` | Same as `AUTO_RETRY` (`RAW_OUTPUT_DRIVE + VOLTAGE_MEASUREMENT` channels only), but each retry targets `configured_target_voltage - (attempt_number × auto_derate_step)`. If that would reach zero or below, the channel exhausts immediately instead of retrying at an invalid target. |
 
 Only `VC_FAULT_CURRENT` is auto-recoverable — hardware, interlock, measurement,
 and stale-data faults always require a manual clear, because this codebase
 only has a "safe now?" check (the current safe-band) for current faults.
 
-Retry attempts are counted in a sliding window: attempts older than
-`auto_retry_window` seconds age out and don't count against
-`auto_retry_max_count`. Exceeding the max count (or, for derate retry,
-derating to zero or below) latches the channel with `VC_FAULT_RETRY_EXHAUST`
-in addition to the original fault cause — that combination means "auto-retry
-gave up," not "still faulted, waiting for a retry."
+Retry attempts are counted in a fixed-size sliding window (`CONFIG_VC_MAX_RETRY_HISTORY`,
+default `8` — writes to `auto_retry_max_count` above this ceiling are rejected
+with `REG_INVALID_VALUE`): attempts older than `auto_retry_window` seconds age
+out and don't count against `auto_retry_max_count`. Exceeding the max count
+(or, for derate retry, derating to zero or below) latches the channel with
+`VC_FAULT_RETRY_EXHAUST` in addition to the original fault cause — that
+combination means "auto-retry gave up," not "still faulted, waiting for a retry."
 
-**Known gap:** this does not distinguish "fault detected while already in
-Automatic mode" from "fault detected in Normal mode, then switched to
-Automatic" — the spec calls for only the former to be retryable. The current
-gate checks only the operating mode at evaluation time, not the mode at the
-moment the fault was detected. See
-`docs/archive/plans/2026-07-03-automatic-recovery-policy.md` for what
-fixing this would require.
+**Mode-transition fault gate:** Switching from `Normal → Automatic` is
+**rejected with `VC_ERR_UNSAFE_STATE`** if any channel on the board currently
+has a non-zero `active_fault_cause` (`vc_controller_set_operating_mode()`),
+ensuring a fault latched in Normal mode can never silently become eligible for
+Automatic recovery. Conversely, `Automatic → Normal` is always permitted
+regardless of fault state so operators can always retreat to supervised mode.
 
 ---
 
 ## Ramp Control
 
 The ramp controller steps `operational_target_voltage` toward
-`configured_target_voltage` on each tick.
+`configured_target_voltage` on DAC channels (`CH_CAP_RAW_OUTPUT_DRIVE`).
 
 | Parameter | Kconfig | Default | Unit | Notes |
 |-----------|---------|---------|------|-------|
-| `ramp_up_step` | `CONFIG_VC_DEFAULT_RAMP_STEP` | 50000 | ×100 mV | Per interval |
-| `ramp_up_interval` | — (hardcoded) | 1 | seconds | |
-| `ramp_down_step` | `CONFIG_VC_DEFAULT_RAMP_STEP` | 50000 | ×100 mV | Per interval |
-| `ramp_down_interval` | — (hardcoded) | 1 | seconds | |
+| `ramp_up_step` | `CONFIG_VC_DEFAULT_RAMP_STEP` | 150 | ×100 mV | `15.0 V` per interval |
+| `ramp_up_interval` | — (hardcoded) | 1 | seconds | Whole seconds (`1 s/LSB`) |
+| `ramp_down_step` | `CONFIG_VC_DEFAULT_RAMP_STEP` | 150 | ×100 mV | `15.0 V` per interval |
+| `ramp_down_interval` | — (hardcoded) | 1 | seconds | Whole seconds (`1 s/LSB`) |
 
-**Default behavior:** step size 50000 ×100 mV = 5000 V exceeds the 2000 V
-full-scale range, so the default ramp is effectively instant — the output
-reaches its target in a single tick. Set a smaller step to enforce a controlled
-ramp rate. Example: `ramp_up_step = 200` (20 V per second) with a 1 s interval
-ramps from 0 to 2000 V in 100 seconds.
+**Default behavior:** `ramp_up_step` and `ramp_down_step` default to **`150`
+(`15.0 V`)** per **`1 s`** interval (`15.0 V/s`), so ramping from `0 V` to the
+`2000 V` HVB full-scale ceiling takes `~134 seconds`. Adjust `ramp_*_step` and
+`ramp_*_interval` to tune slew rate — for example, `ramp_up_step = 200` (`20.0 V`)
+with `ramp_up_interval = 1` (`1 s`) ramps from `0` to `2000 V` in `100 seconds`,
+while setting `step = 0` or `interval = 0` bypasses ramping and jumps directly
+to target.
 
 The policy tick interval is `CONFIG_VC_RUNTIME_TICK_INTERVAL_MS` (default
 100 ms). Ramp intervals are in whole seconds regardless of tick rate.
@@ -394,8 +417,9 @@ exponent" above) and recompute `k` with the new `D`; this is the case a fixed
 divisor couldn't handle before v3.1 (a super-unity measurement front-end, or
 an output stage needing far more DAC-code resolution per volt than a 2000 V
 board does). `b` must fit in `int16_t` (−32768 to 32767) — unaffected by
-`k_exp`. For output calibration, ref is in ×100 mV and raw is the DAC code;
-for measurement calibration, ref is in ×0.1 nA or ×100 mV depending on axis,
+`k_exp`. For output calibration, ref is in `×100 mV` and raw is the DAC code;
+for measurement calibration, ref is in `10^CONFIG_VC_CURRENT_UNIT_EXP A/LSB`
+(`0.1 nA` on `jw_hvb`, `1 mA` on `jw_lvb`) or `×100 mV` depending on axis,
 and raw is the ADC reading.
 
 ---
@@ -406,11 +430,15 @@ and raw is the ADC reading.
   (`include/voltage_control/vc_types.h`).
 - All operational parameters live in `struct vc_channel_config`.
 - Default values are applied in `vc_channel_default_config()` and
-  `default_cal_config()` in `lib/voltage_control/vc_channel.c`.
-- The b-offsets default to 0 (C struct zero-initialization); only the k gains
-  have Kconfig options.
+  `default_cal_config()` in `lib/voltage_control/vc_channel.c`, followed by
+  optional per-channel devicetree overrides via `api->get_dt_defaults()`.
+- The `b`-offsets default to `0` unless a channel driver overrides them from
+  devicetree (`jw_lvb` seeds `measured_current_calib_b` from `calib-current-b`
+  in `jw_lvb.dts`); only the `k` mantissas and `k_exp` exponents have Kconfig
+  options.
 - `CONFIG_VC_CAL_MAX_RAW_DAC` is enforced in `vc_channel_cal_set_raw_dac()`
   and is not a runtime field — there is no register for it.
-- The vc_types.h comments on `configured_target_voltage` and related fields say
-  "mV" but the actual unit is ×100 mV (100 mV per count). Do not confuse the
-  two; always treat the stored integer as a ×100 mV count.
+- The `vc_types.h` comments on `configured_target_voltage` and related fields say
+  "mV" in legacy shorthand, but the actual unit is `×100 mV` (`0.1 V` per count).
+  Always treat stored voltage integers as `×100 mV` counts and stored current
+  integers as `10^CONFIG_VC_CURRENT_UNIT_EXP A/LSB` counts.

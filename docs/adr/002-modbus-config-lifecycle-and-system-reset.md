@@ -110,11 +110,14 @@ The technician command is `ss reset`. The existing `ss` command continues to pri
 system status. The legacy `vc reset` and `vc sys reset` commands are removed rather
 than retained as aliases.
 
-The Modbus Adapter handles system parameter action value `255` directly through
-the system-reset API after persisting any Next-Boot Modbus Configuration. It does
-not route reset through `vc_dispatch()`. Channel parameter action value `255` is
-rejected because reset has no channel scope. The software-reset member is removed
-from the voltage-control parameter-action type and its controller handlers.
+The Modbus Adapter handles system parameter action value `255`
+(`SYS_PARAM_ACTION_SOFTWARE_RESET`) by writing
+`REG_SYS_STATUS_ID(REG_SYS_STATUS_FIELD_RESET)` through `reg_write(...)` (any
+Next-Boot Modbus Configuration changes were already persisted on their
+individual FC06 writes). Reset never routes through the voltage-control domain.
+Channel parameter action value `255` is rejected because reset has no channel
+scope. The software-reset member is excluded from the voltage-control
+parameter-action type and its controller handlers.
 
 To avoid coupling reset availability to heartbeat or environmental-sensor
 hardware, reset support is a separately selectable source within the
@@ -160,22 +163,11 @@ Modbus Defaults and replaces the invalid stored value.
 
 ## Tests
 
-Native Zephyr tests cover:
-
-- settings-enabled startup from stored configuration and fallback to compiled
-  defaults;
-- shell live changes, explicit save, load, factory reset, and status output;
-- Modbus writes updating persisted/FC03 values without changing active values;
-- automatic persistence of each valid Modbus write and rollback on save failure;
-- Modbus factory reset staging and persisting compiled defaults;
-- settings-disabled Modbus write rejection and volatile shell changes;
-- `ss reset` registration and removal of both legacy `vc` reset commands;
-- direct Modbus system-reset scheduling and channel reset rejection;
-- delayed system-reset scheduling without executing an inline reboot;
-- default Twister builds with `-Werror` when Modbus is disabled.
-
-The `psb_controller` application builds cleanly for `jw_hvb` and `jw_lvb`, and the
-voltage-control, Modbus-adapter, and shell suites verify this lifecycle.
+Native Zephyr suites (`tests/voltage_control/modbus_adapter`,
+`tests/voltage_control/mb_shell`, and `tests/voltage_control/ss_shell`) verify
+`active_cfg` vs. `boot_cfg` isolation, per-write FC06 persistence and rollback,
+volatile vs. saved `mb` shell mutations, settings-disabled immutability, and
+delayed `ss reset` / Modbus system-reset scheduling.
 
 ## Out of Scope
 

@@ -225,8 +225,8 @@ int cmdChannelConfig(int ch) {
     printSep("Output Action:", psb::outputActionName(cfg.outputAction));
     printSep("Fault Command:", psb::faultCommandName(cfg.faultCommand));
     if (caps & CH_CAP_RAW_OUTPUT_DRIVE) {
-        printSep("Ramp Up:", std::to_string(cfg.rampUpStepRaw) + " raw / " + std::to_string(cfg.rampUpInterval) + " x10s");
-        printSep("Ramp Down:", std::to_string(cfg.rampDownStepRaw) + " raw / " + std::to_string(cfg.rampDownInterval) + " x10s");
+        printSep("Ramp Up:", std::to_string(cfg.rampUpStepRaw) + " raw / " + std::to_string(cfg.rampUpInterval) + " s");
+        printSep("Ramp Down:", std::to_string(cfg.rampDownStepRaw) + " raw / " + std::to_string(cfg.rampDownInterval) + " s");
     } else {
         printSep("Ramp Up/Down:", "n/a — no DAC");
     }
@@ -481,14 +481,14 @@ int main(int argc, char** argv) {
         std::cout << (g_client->writeOutputEnabled(ch, ch_enable_cfg != 0)?"OK\n":g_client->lastError()+"\n");
     });
 
-    auto* chRampUp = chCmd->add_subcommand("ramp-up", "Set ramp up (raw step, interval x10s)");
+    auto* chRampUp = chCmd->add_subcommand("ramp-up", "Set ramp up (raw step, interval in seconds)");
     chRampUp->add_option("step", ch_ramp_up_step, "Raw LSB")->required();
-    chRampUp->add_option("interval", ch_ramp_up_interval, "Interval x10s")->required();
+    chRampUp->add_option("interval", ch_ramp_up_interval, "Interval in seconds")->required();
     chRampUp->callback([&]() { std::cout << (g_client->writeRampUp(ch,ch_ramp_up_step,ch_ramp_up_interval)?"OK\n":g_client->lastError()+"\n"); });
 
-    auto* chRampDn = chCmd->add_subcommand("ramp-down", "Set ramp down (raw step, interval x10s)");
+    auto* chRampDn = chCmd->add_subcommand("ramp-down", "Set ramp down (raw step, interval in seconds)");
     chRampDn->add_option("step", ch_ramp_dn_step, "Raw LSB")->required();
-    chRampDn->add_option("interval", ch_ramp_dn_interval, "Interval x10s")->required();
+    chRampDn->add_option("interval", ch_ramp_dn_interval, "Interval in seconds")->required();
     chRampDn->callback([&]() { std::cout << (g_client->writeRampDown(ch,ch_ramp_dn_step,ch_ramp_dn_interval)?"OK\n":g_client->lastError()+"\n"); });
 
     auto* chRecovery = chCmd->add_subcommand("recovery", "Set channel recovery policy");

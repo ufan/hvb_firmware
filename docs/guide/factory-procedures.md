@@ -6,10 +6,11 @@ being soldered, from first flash to final calibration. Each step lives in
 through the sequence once, branching per step where jw_hvb and jw_lvb
 diverge.
 
-*Prerequisite: firmware built for the target board (`west build -b
-jw_hvb|jw_lvb applications/psb_controller -d <build-dir>`) and, for the
-host-tool steps, `tools/build` built (`cmake -S tools -B tools/build &&
-cmake --build tools/build`) — see [`build-tools.md`](build-tools.md).*
+*Prerequisite: firmware built for the target board (`../.venv/bin/west build
+-b jw_hvb -d build/jw_hvb applications/psb_controller` or `-b jw_lvb -d
+build/jw_lvb`) and, for the host-tool steps, host tools built (`cmake --preset
+linux-release -S tools && cmake --build tools/build/linux-release -j`) — see
+[`build-tools.md`](build-tools.md).*
 
 ---
 

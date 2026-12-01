@@ -2,7 +2,7 @@
 
 ## Overview
 
-The firmware exposes three shell command trees via the Zephyr shell (USART3 console, 115200 8N1):
+The firmware exposes three shell command trees via the Zephyr shell — over the UART console (`USART3`, `115200 8N1`) on `jw_hvb`, or over **Segger RTT** (`CONFIG_SHELL_BACKEND_RTT=y`) on boards without an accessible debug UART such as `jw_lvb`:
 
 | Tree | Purpose | Config | Source |
 |------|---------|--------|--------|
@@ -36,13 +36,16 @@ vc mode auto
 
 ### `vc param <save|load|reset>`
 
-Apply param action to system and all channels (writes to NVS flash via Zephyr Settings).
+Apply param action to both the system (`vc/sys`) and every channel (`vc/chN/cfg`) sequentially via Zephyr Settings NVS.
 
 ```
-vc param save       # persist to NVS
-vc param load       # reload from NVS
-vc param reset      # factory reset
+vc param save       # persist vc/sys and all vc/chN/cfg to NVS (never writes vc/chN/cal)
+vc param load       # reload vc/sys and all vc/chN/cfg + vc/chN/cal from NVS
+vc param reset      # system + channel factory reset (WARNING: wipes vc/chN/cal!)
 ```
+
+> [!WARNING]
+> `vc param reset` (and `vc sys param reset`) triggers `VC_PARAM_ACTION_FACTORY_RESET` at system scope, which calls `erase_all()` and **permanently deletes all `vc/chN/cal` factory calibration coefficients** alongside `vc/sys` and `vc/chN/cfg`. To reset only a channel's operational config while preserving its calibration, use `vc ch <n> param reset`.
 
 ### `vc watch [<ch>] [<interval_ms>]`
 
@@ -60,7 +63,7 @@ Detailed system snapshot.
 
 ```
 uart:~$ vc sys status
-Protocol:    3.1
+Protocol:    3.3
 Variant:     1
 Caps:        0x0007
 Channels:    2
@@ -83,12 +86,12 @@ System Configuration
 
 ### `vc sys param <save|load|reset>`
 
-System-only param action.
+System-scope param action (`REG_VC_GLOBAL_FIELD_PARAM_ACTION`).
 
 ```
-vc sys param save
-vc sys param load
-vc sys param reset
+vc sys param save   # save vc/sys ONLY (does NOT save vc/chN/cfg)
+vc sys param load   # reload vc/sys from NVS
+vc sys param reset  # WARNING: erases vc/sys, ALL vc/chN/cfg, AND ALL vc/chN/cal!
 ```
 
 ### `vc sys set <field> <value>`
@@ -119,20 +122,22 @@ Channel 0 Status
 
 ### `vc ch <n> config`
 
-Show channel configuration.
+Show channel configuration (fields displayed adapt to the channel's capability flags).
 
 ```
 uart:~$ vc ch 0 config
 Channel 0 Configuration
   target:       5000
-  ramp_up:      step=50000 interval=10
-  ramp_down:    step=50000 interval=10
+  ramp_up:      step=150 interval=1
+  ramp_down:    step=150 interval=1
   recovery:     MANUAL
   retry:        delay=0 max=0 window=0
   safe_band:    10%
   protection:   mode=OFF action=IMMEDIATE limit=10000
   derate_step:  0
 ```
+
+On fixed-voltage channels without `CH_CAP_RAW_OUTPUT_DRIVE` (e.g. `jw_lvb`), `target` / `ramp_up` / `ramp_down` / `derate_step` are replaced by `startup: on|off` (or `startup: locked-on` when `CH_CAP_OUTPUT_ENABLE` is absent, such as `jw_lvb` CH0).
 
 ### `vc ch <n> enable`
 
@@ -142,22 +147,23 @@ Enable channel output (rejected while active fault blocks).
 vc ch 0 enable
 ```
 
-### `vc ch <n> disable [graceful]`
+### `vc ch <n> disable [imd|frc]`
 
-Disable channel output. Default: immediate. Add `graceful` to use graceful disable.
+Disable channel output. **Defaults to graceful disable** (`VC_OUTPUT_ACTION_DISABLE_GRACEFUL` — ramps down to `0 V`, then turns `HV_EN` off). Pass `imd` for immediate disable (`VC_OUTPUT_ACTION_DISABLE_IMMEDIATE` — sets DAC to `0` immediately while keeping `HV_EN` asserted) or `frc` for force disable (`VC_OUTPUT_ACTION_DISABLE_FORCE` — sets DAC to `0` and turns `HV_EN` off immediately).
 
 ```
-vc ch 0 disable
-vc ch 0 disable graceful
+vc ch 0 disable           # graceful ramp-down to 0 V (default)
+vc ch 0 disable imd       # immediate DAC=0 (HV_EN stays on)
+vc ch 0 disable frc       # force DAC=0 and HV_EN off immediately
 ```
 
 ### `vc ch <n> target <voltage>`
 
-Set the configured target voltage (mV).
+Set the configured target voltage in **`×100 mV` (`0.1 V/LSB`)** units (DAC channels only).
 
 ```
-vc ch 0 target 5000       # set target to 5V
-vc ch 0 target 0          # set target to 0V
+vc ch 0 target 5000       # set target to 500.0 V
+vc ch 0 target 0          # set target to 0.0 V
 ```
 
 ### `vc ch <n> fault <clear|clear-history>`
@@ -171,7 +177,7 @@ vc ch 0 fault clear-history
 
 ### `vc ch <n> param <save|load|reset>`
 
-Channel-only param action.
+Channel-only param action (`vc/chN/cfg`). `reset` restores only this channel's RAM operational config to defaults and reloads `vc/chN/cal` from NVS (preserving factory calibration).
 
 ```
 vc ch 0 param save
@@ -185,45 +191,49 @@ Set a channel config field. Available fields:
 
 | Shell Field | Description | Unit |
 |-------------|-------------|------|
-| `target` | Configured target voltage | mV |
-| `ramp_up_step` | Ramp-up step size | mV/interval |
-| `ramp_up_int` | Ramp-up interval | ×100 ms |
-| `ramp_dn_step` | Ramp-down step size | mV/interval |
-| `ramp_dn_int` | Ramp-down interval | ×100 ms |
+| `target` | Configured target voltage (`RAW_OUTPUT_DRIVE` only) | ×100 mV (`0.1 V/LSB`) |
+| `startup` | Startup / Automatic-mode desired state (`!RAW_OUTPUT_DRIVE + OUTPUT_ENABLE` only) | `0`=off, `1`=on |
+| `ramp_up_step` | Ramp-up step size | ×100 mV/interval |
+| `ramp_up_int` | Ramp-up interval | seconds (`1 s/LSB`) |
+| `ramp_dn_step` | Ramp-down step size | ×100 mV/interval |
+| `ramp_dn_int` | Ramp-down interval | seconds (`1 s/LSB`) |
 | `recovery` | Recovery policy mode | enum (0–3) |
 | `retry_delay` | Delay between retry attempts | seconds |
-| `retry_max` | Max retry attempts | count |
-| `retry_window` | Retry count reset window | seconds |
+| `retry_max` | Max retry attempts (`≤ CONFIG_VC_MAX_RETRY_HISTORY`, default 8) | count |
+| `retry_window` | Retry count sliding window | seconds |
 | `safe_band` | Current safe band for clear | percent |
 | `prot_mode` | Current protection mode | enum (0–2) |
-| `prot_action` | Protection output action | enum |
-| `i_limit` | Current limit threshold | raw ADC counts |
-| `derate_step` | Auto-derate step size | mV |
+| `prot_action` | Protection output action | enum (0, 2–4) |
+| `i_limit` | Current limit threshold | `10^CURRENT_UNIT_EXP A/LSB` (`0.1 nA` on `jw_hvb`, `1 mA` on `jw_lvb`) |
+| `derate_step` | Auto-derate step size | ×100 mV (`0.1 V/LSB`) |
 
 ```
-vc ch 0 set target       5000
-vc ch 0 set ramp_up_step 100
-vc ch 0 set ramp_up_int  5
-vc ch 0 set ramp_dn_step 100
-vc ch 0 set ramp_dn_int  5
+vc ch 0 set target       5000   # 500.0 V (DAC channels)
+vc ch 1 set startup      1      # 1=on at boot/Auto (fixed-voltage switchable channels)
+vc ch 0 set ramp_up_step 150    # 15.0 V per interval
+vc ch 0 set ramp_up_int  1      # 1 second per step
+vc ch 0 set ramp_dn_step 150    # 15.0 V per interval
+vc ch 0 set ramp_dn_int  1      # 1 second per step
 vc ch 0 set recovery     0      # 0=Manual, 1=Retry, 2=Derate, 3=Never
 vc ch 0 set retry_delay  5      # seconds
 vc ch 0 set retry_max    3
 vc ch 0 set retry_window 60     # seconds
 vc ch 0 set safe_band    10     # percent
 vc ch 0 set prot_mode    2      # 0=Off, 1=Flag, 2=Apply
-vc ch 0 set prot_action  3      # 0=None, 2=Graceful, 3=Immediate, 4=ForceZero
-vc ch 0 set i_limit      30000  # raw ADC counts
-vc ch 0 set derate_step  500    # mV per derate
+vc ch 0 set prot_action  3      # 0=None, 2=Graceful, 3=Immediate, 4=Force
+vc ch 0 set i_limit      10000  # 10^CURRENT_UNIT_EXP A/LSB (1000 nA on jw_hvb)
+vc ch 0 set derate_step  500    # 50.0 V per derate
 ```
 
 ---
 
 ## `vc cal` — Calibration Commands
 
+> **Syntax rule:** Global session commands take no channel (`vc cal <unlock|exit|status|watch>`), whereas **every per-channel calibration command places `<ch>` BEFORE `<subcmd>`**: `vc cal <ch> <output|dac|sample|commit|config|set> ...`.
+
 ### `vc cal unlock`
 
-Two-step calibration unlock (0xCA1B → 0xA11B) followed immediately by mode transition into calibration mode. Prints a session guide on success. The unlock flag self-clears once calibration mode is active.
+Two-step calibration unlock (`0xCA1B` → `0xA11B`) followed immediately by mode transition into calibration mode. Prints a session guide on success. The unlock flag self-clears once calibration mode is active.
 
 ```
 vc cal unlock
@@ -233,12 +243,11 @@ Example output:
 ```
 Calibration session started.
   vc cal status              -- session overview
-  vc cal max_dac <ch> <lim>  -- set safety DAC cap first
-  vc cal output <ch> on      -- enable output
-  vc cal dac <ch> <code>     -- set raw DAC code
-  vc cal sample <ch>         -- read raw ADC (blocking)
-  vc cal set <ch> <fld> <v>  -- adjust cal coefficients
-  vc cal commit <ch>         -- save to NVS
+  vc cal <ch> output on      -- enable output
+  vc cal <ch> dac <code>     -- set raw DAC code
+  vc cal <ch> sample         -- read raw ADC (blocking)
+  vc cal <ch> set <fld> <v>  -- adjust cal coefficients
+  vc cal <ch> commit         -- save to NVS
   vc cal exit                -- end session
 ```
 
@@ -250,114 +259,100 @@ Exit calibration mode, returning to the previous operating mode.
 vc cal exit
 ```
 
-### `vc cal output <ch> <on|off>`
+### `vc cal <ch> output <on|off>`
 
-Enable/disable calibration output. Only one channel may have cal output active at a time.
-
-```
-vc cal output 0 on
-vc cal output 0 off
-```
-
-### `vc cal dac <ch> <code>`
-
-Write raw 16-bit DAC code (0–65535). Requires cal output enabled and code ≤ `max_dac` ceiling.
+Enable/disable calibration output on channel `<ch>` (`RAW_OUTPUT_DRIVE` channels only). Only one channel board-wide may have calibration output active (or a non-zero DAC code) at a time.
 
 ```
-vc cal dac 0 32767
-vc cal dac 0 0
+vc cal 0 output on
+vc cal 0 output off
 ```
 
-### `vc cal sample <ch>`
+### `vc cal <ch> dac <code>`
 
-Trigger an ADC sample capture (blocking). Waits for the snapshot to complete, then prints `dac=`, `raw_v=`, and `raw_i=` values directly in the shell. Raw ADC values are also available via Modbus input registers `CH_RAW_ADC_VOLTAGE` (offset 12–13) and `CH_RAW_ADC_CURRENT` (offset 14–15).
+Write raw 16-bit DAC code (`0–65535`). Non-zero codes require `vc cal <ch> output on` and `code <= CONFIG_VC_CAL_MAX_RAW_DAC` (build-time ceiling, default `65535`).
 
 ```
-vc cal sample 0
+vc cal 0 dac 32767
+vc cal 0 dac 0
+```
+
+### `vc cal <ch> sample`
+
+Trigger an ADC sample capture (blocking up to `CONFIG_VC_CAL_SAMPLE_TIMEOUT_MS`, default `1000 ms`, for a fresh reading). Prints `dac=`, `raw_v=`, and `raw_i=` values (for capabilities supported by `<ch>`) directly in the shell. Raw ADC values are also exposed in Calibration mode via Modbus input registers `CH_RAW_ADC_VOLTAGE` (offsets 12–13) and `CH_RAW_ADC_CURRENT` (offsets 14–15).
+
+```
+vc cal 0 sample
 ```
 
 Example output:
 ```
-  dac=1000
-  raw_v=1023
-  raw_i=0
-hint: vc cal set 0 <field> <val>  or  vc cal commit 0
+  dac=1000 (0x03e8)
+  raw_v=1023 (0x000003ff)
+  raw_i=0 (0x00000000)
+hint: vc cal 0 set <field> <val>  or  vc cal 0 commit
 ```
 
-### `vc cal max_dac <ch> <limit>`
+### `vc cal <ch> config`
 
-Set the calibration DAC ceiling. Default is 65535. Must be ≥ current DAC code.
-
-```
-vc cal max_dac 0 50000
-```
-
-### `vc cal config <ch>`
-
-Show calibration coefficients.
+Show calibration coefficients (`k`, `exp`, `b`) for the axes supported by channel `<ch>`.
 
 ```
-uart:~$ vc cal config 0
+uart:~$ vc cal 0 config
 Channel 0 Calibration Config
-  out_cal:  k=10000 b=0
-  v_cal:    k=1 b=0
-  i_cal:    k=1 b=0
+  out_cal:  k=32768 exp=-4 b=0
+  v_cal:    k=2387 exp=-6 b=0
+  i_cal:    k=14901 exp=-6 b=0
 ```
 
-`v_cal`/`i_cal` default to `k=1` — the smallest representable measurement
-gain, an intentionally near-zero placeholder until a real per-unit
-calibration is written (see below; unity gain is not representable on these
-two axes).
+### `vc cal <ch> set <field> <value>`
 
-### `vc cal set <ch> <field> <value>`
-
-Set a calibration coefficient field. Only writable in calibration mode. Available fields:
+Set a calibration coefficient field in RAM. Writable only in Calibration mode (persist to NVS afterward with `vc cal <ch> commit`). Available fields:
 
 | Shell Field | Description | Formula |
 |-------------|-------------|---------|
-| `out_cal_k` | DAC gain mantissa | DAC = target × k × 10^exp + b |
-| `out_cal_k_exp` | DAC gain decimal exponent (default -4, valid -9..4) | |
-| `out_cal_b` | DAC offset | |
-| `v_cal_k` | Voltage measurement gain mantissa | Measured = raw_adc × k × 10^exp + b |
-| `v_cal_k_exp` | Voltage measurement decimal exponent (default -6, valid -9..4) | |
-| `v_cal_b` | Voltage measurement offset | |
-| `i_cal_k` | Current measurement gain mantissa | Measured = raw_adc × k × 10^exp + b |
-| `i_cal_k_exp` | Current measurement decimal exponent (default -6, valid -9..4) | |
-| `i_cal_b` | Current measurement offset | |
-| `max_dac` | Safety DAC ceiling (uint16) | Same as `vc cal max_dac <ch> <limit>` |
+| `out_cal_k` | DAC gain mantissa (`1–65535`) | DAC = target × k × 10^exp + b |
+| `out_cal_k_exp` | DAC gain decimal exponent (default `-4`, valid `-9..4`) | |
+| `out_cal_b` | DAC offset (raw DAC counts) | |
+| `v_cal_k` | Voltage measurement gain mantissa (`1–65535`) | Measured = raw_adc × k × 10^exp + b |
+| `v_cal_k_exp` | Voltage measurement decimal exponent (default `-6`, valid `-9..4`) | |
+| `v_cal_b` | Voltage measurement offset (`×100 mV`) | |
+| `i_cal_k` | Current measurement gain mantissa (`1–65535`) | Measured = raw_adc × k × 10^exp + b |
+| `i_cal_k_exp` | Current measurement decimal exponent (`jw_hvb` `-6`, `jw_lvb` `-3`, valid `-9..4`) | |
+| `i_cal_b` | Current measurement offset (`10^CURRENT_UNIT_EXP A/LSB`) | |
 
 Gain is a decimal floating-point value (`k × 10^exp`), not a fixed divisor —
 each axis's default exponent reproduces the pre-v3.1 fixed-divisor formula
-exactly (`-4` ⟺ `÷10000`, `-6` ⟺ `÷1000000`); leave `*_k_exp` untouched unless
-calibrating a board whose gain the old fixed divisor couldn't reach. See
-`docs/guide/channel-capability-model.md`.
+exactly (`-4` ⟺ `÷10000`, `-6` ⟺ `÷1000000`); adjust `*_k_exp` only when
+calibrating a board whose gain doesn't fit `uint16_t` at the default exponent.
+See `docs/guide/channel-capability-model.md`.
 
 ```
-vc cal set 0 out_cal_k 10000
-vc cal set 0 out_cal_k_exp -4
-vc cal set 0 out_cal_b 0
-vc cal set 0 v_cal_k   2387
-vc cal set 0 v_cal_k_exp -6
-vc cal set 0 v_cal_b   0
-vc cal set 0 i_cal_k   14901
-vc cal set 0 i_cal_k_exp -6
-vc cal set 0 i_cal_b   0
+vc cal 0 set out_cal_k 32768
+vc cal 0 set out_cal_k_exp -4
+vc cal 0 set out_cal_b 0
+vc cal 0 set v_cal_k   2387
+vc cal 0 set v_cal_k_exp -6
+vc cal 0 set v_cal_b   0
+vc cal 0 set i_cal_k   14901
+vc cal 0 set i_cal_k_exp -6
+vc cal 0 set i_cal_b   0
 ```
 
 ### `vc cal status`
 
-Show the current calibration session state for all channels: active mode, per-channel output enabled flag, raw DAC readback, and raw ADC values.
+Show the current calibration session state for all channels: active mode, remaining watchdog timeout, per-channel output enabled flag, raw DAC readback, and raw ADC values.
 
 ```
 uart:~$ vc cal status
-Cal status  mode=CAL
-  CH0: out=ON dac=1000 raw_v=1023 raw_i=0
-  CH1: out=OFF dac=0 raw_v=0 raw_i=0
+Cal status  mode=CAL  timeout_in=295s
+  CH0: out=ON dac=1000 (0x03e8) raw_v=1023 (0x000003ff) raw_i=0 (0x00000000)
+  CH1: out=OFF dac=0 (0x0000) raw_v=0 (0x00000000) raw_i=0 (0x00000000)
 ```
 
 ### `vc cal watch [<ch>] [<interval_ms>]`
 
-Continuous raw DAC/ADC monitor. Default interval is 1000 ms. Prints one line per channel per tick. Press any key to stop.
+Continuous raw DAC/ADC monitor. Default interval is 1000 ms (minimum 100 ms). Prints one line per channel per tick. Press any key to stop. *(Read-only: does not reset the 300s calibration inactivity watchdog.)*
 
 ```
 vc cal watch            # watch all channels, 1s interval
@@ -365,12 +360,12 @@ vc cal watch 0          # watch channel 0, 1s interval
 vc cal watch 0 500      # watch channel 0, 500ms interval
 ```
 
-### `vc cal commit <ch>`
+### `vc cal <ch> commit`
 
-Persist calibration coefficients to NVS. Rejected if cal output is enabled or DAC code is non-zero.
+Persist channel `<ch>`'s calibration coefficients to NVS (`vc/chN/cal`). Rejected if calibration output is enabled, DAC code is non-zero, or a hard safety fault is active.
 
 ```
-vc cal commit 0
+vc cal 0 commit
 ```
 
 ---
@@ -379,18 +374,18 @@ vc cal commit 0
 
 ### `mb status`
 
-Show both the Active (live server) and Next-Boot (persisted `"mb/cfg"`) Modbus adapter configurations, marking `(restart pending)` when they differ.
+Show both the active (live server) and next-boot (persisted `"mb/cfg"`) Modbus adapter configurations, appending ` — restart required` when they differ.
 
 ```
 uart:~$ mb status
 Modbus Adapter
-  Active:    slave=1 baud=0 (115200 Hz)
-  Next boot: slave=1 baud=0 (115200 Hz)
+  active:    slave=1 baud=0 (115200 Hz)
+  next boot: slave=1 baud=0 (115200 Hz)
 ```
 
 ### `mb set slave <1-247>`
 
-Set Active Modbus slave address. Applied immediately — Modbus server restarts with new address. Volatile until `mb save`. Shell console (separate UART) is unaffected.
+Set Active Modbus slave address. Applied immediately — Modbus server restarts with new address. Volatile until `mb save`. Shell console (separate UART or RTT) is unaffected.
 
 ```
 mb set slave 10
@@ -409,7 +404,7 @@ mb set baud 3     # 38400
 
 ### `mb save`
 
-Persist current adapter config to NVS.
+Persist current active adapter config to NVS (`"mb/cfg"`).
 
 ```
 mb save
@@ -417,7 +412,7 @@ mb save
 
 ### `mb load`
 
-Reload adapter config from NVS. Applied immediately.
+Reload adapter config from NVS and apply immediately to the live server.
 
 ```
 mb load
@@ -425,7 +420,7 @@ mb load
 
 ### `mb factory`
 
-Reset adapter config to Kconfig build-time defaults. Clears NVS entry, applies immediately.
+Reset adapter config to Kconfig build-time defaults, writing defaults to `"mb/cfg"` in NVS and applying immediately to the live server.
 
 ```
 mb factory
@@ -437,19 +432,19 @@ mb factory
 
 ### `ss`
 
-Display uptime, board temperature, humidity, and firmware version.
+Display uptime, firmware SemVer (`major.minor.patch`), and — when `CONFIG_SYS_STATUS=y` (e.g. `jw_hvb`) — board temperature and humidity (`temp:`/`humid:` are omitted when `CONFIG_SYS_STATUS=n`, such as on `jw_lvb`).
 
 ```
 uart:~$ ss
 uptime:  3600 s
 temp:    25.5 C
 humid:   45.0 %RH
-fw:      0.1
+fw:      0.92.0
 ```
 
 ### `ss reset`
 
-Perform a software reset of the system.
+Perform a delayed software reset of the system (requires `CONFIG_SYS_RESET=y`).
 
 ```
 ss reset
@@ -460,11 +455,11 @@ ss reset
 ## Enum Reference
 
 ### Operating Mode
-| Shell | Value |
-|-------|-------|
-| `normal` | 0 |
-| `auto` | 1 |
-| `cal` | 2 |
+| Shell (`vc mode`) | Numeric (`vc sys set mode`) | Name |
+|-------------------|-----------------------------|------|
+| `normal` | 0 | Normal |
+| `auto` | 1 | Automatic |
+| *(use `vc cal unlock`)* | 2 *(requires prior unlock)* | Calibration |
 
 ### Recovery Policy Mode (`recovery`)
 | Shell | Value | Name |
@@ -487,18 +482,20 @@ ss reset
 | `0` | 0 | None |
 | `2` | 2 | Disable Graceful |
 | `3` | 3 | Disable Immediate |
-| `4` | 4 | Force Output Zero |
+| `4` | 4 | Disable Force (`Force Output Zero`) |
 
 ### Baud Rate Code
 | Shell | Value | Rate |
 |-------|-------|------|
 | `0` | 0 | 115200 |
 | `1` | 1 | 9600 |
+| `2` | 2 | 19200 |
+| `3` | 3 | 38400 |
 
 ### System Config Fields
 | Shell Field | Value | Description |
 |-------------|-------|-------------|
-| `mode` | 0/1/2 | Operating mode |
+| `mode` | 0/1/2 | Operating mode (`2` requires prior calibration unlock) |
 | `startup_policy` | 0/1 | 0=load op-config from NVS, 1=factory reset op-config |
 
 ## Fault Bitmask Display
@@ -529,11 +526,13 @@ Capabilities shown as comma-separated letters:
 
 ## Safety Notes
 
-- `vc cal unlock` performs unlock and mode entry in one step; `vc mode cal` is not a valid path. 30s inactivity watchdog auto-exits calibration mode.
-- `vc cal output on` only one channel at a time; cross-channel enforced by controller.
-- `vc cal dac` with non-zero code requires cal output enabled.
-- `vc cal commit` rejected while cal output enabled or DAC code non-zero.
-- `vc ch <n> enable` rejected while active fault blocks present.
-- Hard safety faults (HW/Interlock) block any non-zero calibration output.
-- `mb set slave/baud` restarts Modbus server; any connected Modbus clients must reconnect.
-- Modbus config persistence is separate from VC domain config (stored under `mb/cfg` NVS key).
+- `vc cal unlock` performs the two-step unlock and mode entry in one step; `vc mode cal` is rejected. A **300s inactivity watchdog** (`CONFIG_VC_CAL_WATCHDOG_TIMEOUT_S`) auto-exits calibration mode if no calibration write command is issued.
+- `vc cal <ch> output on` allows only one channel board-wide at a time; cross-channel exclusivity is enforced by `vc_controller`.
+- `vc cal <ch> dac` with a non-zero code requires `vc cal <ch> output on` and `code <= CONFIG_VC_CAL_MAX_RAW_DAC`.
+- `vc cal <ch> commit` is rejected while calibration output is enabled or the DAC code is non-zero.
+- `vc param reset` and `vc sys param reset` erase **all** `vc/*` NVS keys including `vc/chN/cal` factory calibration; use `vc ch <n> param reset` for non-destructive per-channel op-config reset.
+- `vc mode auto` (`Normal → Automatic`) is rejected if any channel on the board has an active fault; `vc mode normal` (`Automatic → Normal`) is always permitted.
+- `vc ch <n> enable` is rejected while an active fault block is present.
+- Hard safety faults (`HW` / `LOCK`) block any non-zero calibration output.
+- `mb set slave/baud` restarts the live Modbus server immediately; any connected Modbus clients must reconnect (volatile until `mb save`).
+- Modbus config persistence (`mb/cfg`) is separate from VC domain config (`vc/sys`, `vc/chN/cfg`, `vc/chN/cal`).

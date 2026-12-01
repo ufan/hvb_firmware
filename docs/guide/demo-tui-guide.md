@@ -13,49 +13,51 @@ see [`calibration-guide.md`](calibration-guide.md).
 ## 1. Build and launch
 
 ```bash
-cmake -S tools -B tools/build
-cmake --build tools/build --target psb_demo_tui -j
+cmake --preset linux-release -S tools
+cmake --build tools/build/linux-release --target psb_demo_tui -j
 tools/bin/psb_demo_tui
 ```
 
-The TUI starts with a mode selector:
+`psb_demo_tui` accepts only `--version` and `--help` (no `-p`/`-b`/`-i`/`-t`/`-s`
+command-line connection flags). Every launch opens the interactive mode
+selector:
 
 | Mode | Use it for | Saved file |
 |---|---|---|
-| `Single Board` | Quick bring-up of one board on one serial port. | `~/.psb_demo_app/last_single.toml` |
+| `Single Board` | Quick bring-up of one board on one serial port (opens the Quick Connect form immediately and auto-connects). | `~/.psb_demo_app/last_single.toml` |
 | `Multi-Board Topology` | A named topology of buses, boards, and optional channel groups. | `~/.psb_demo_app/topology.toml`, or a file selected in the topology wizard |
 
 App-level runtime preferences, such as connection timeout and poll interval,
 are saved separately in `~/.psb_demo_app/preferences.toml` from the
-Preferences button.
+`[Preferences]` button.
 
 ---
 
 ## 2. Screen layout
 
 ```
-┌ [Topology] [Group] [Preferences]       PSB Demo TUI (vX.Y.Z)                              [Quit] ┐
-├──────────────────────────────────────────────────────────────────────────────────────────────────┤
-│ Groups       │ PSB │ 2 Channels │ [Normal ▾] │ [ Save ]   ● 20m 34s | T:24.1C H:41.2% [Disconnect] │
-│  detector    ├───────────────────────────────────────────────────────────────────────────────────┤
-│ Boards       │ Monitor    CH0    CH1                                                            │
-│  board1      ├───────────────────────────────────────────────────────────────────────────────────┤
-│              │                                                                                   │
-│              │              (selected board tab, or selected group dashboard)                     │
-│              │                                                                                   │
-├──────────────────────────────────────────────────────────────────────────────────────────────────┤
-│ OK: Target V                                  FW:0x0102  Proto:1.0  /dev/ttyUSB0 @115200 #1 [Setting] │
-└──────────────────────────────────────────────────────────────────────────────────────────────────┘
+┌ [Topology] [Group] [Preferences] [Connect All] [Disconnect All]  PSB Demo TUI (vX.Y.Z)          [Quit] ┐
+├────────────────────────────────────────────────────────────────────────────────────────────────────────┤
+│ Groups       │  board1  │ 2 Ch @ jw_hvb         ● 20m 34s  |  T: 24.1C  H: 41.2%  [Disconnect] [Remove]│
+│  detector    ├─────────────────────────────────────────────────────────────────────────────────────────┤
+│ Boards       │ Monitor    CH0    CH1                                                                   │
+│  board1      ├─────────────────────────────────────────────────────────────────────────────────────────┤
+│  board2      │                                                                                         │
+│              │              (selected board tab, or selected group dashboard)                          │
+│              │                                                                                         │
+├────────────────────────────────────────────────────────────────────────────────────────────────────────┤
+│ OK: Target V                                    FW:v0.92.0  Proto:3.3   /dev/ttyUSB0 @115200 #1 [Setting]│
+└────────────────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
 | Region | Contents |
 |---|---|
-| App menu bar | Top-level actions: Topology, Group, Preferences, optional multi-board connect/disconnect actions, centered app title/version, Quit |
+| App menu bar | Top-level actions: `Topology`, `Group`, `Preferences`, multi-board `Connect All` / `Disconnect All`, centered app title/version, `Quit` |
 | Sidebar | Group dashboards first, then board dashboards; hidden when there is only one board and no groups |
-| Board menu bar | Board-local title, channel count, Working Mode selector, Save button, connection indicator, uptime, temperature/humidity, Connect/Disconnect/Abort toggle |
+| Board menu bar | Editable board nickname (Enter to rename), channel/variant summary (`N Ch @ <variant>`, `-- --` while offline), live connection indicator + uptime + temperature/humidity (when `ENV_SENSOR` present), `[ Connect / Disconnect / Abort ]` toggle, and `[ Remove ]` (when >1 board exists). *(Working Mode and system `Save` live in the `[Setting]` popup, not on the board menu bar.)* |
 | Tab bar | `Monitor` + one `CHn` tab per channel the selected board reports |
 | Main content | The selected board Monitor table, selected board channel tab, or selected group dashboard |
-| Status bar | Last operation's result message; board dashboards also show firmware/protocol version, connection string, and `[Setting]` |
+| Status bar | Last operation's result message; board dashboards also show `FW:vX.Y.Z`, `Proto:M.m`, connection string, and `[Setting]` |
 
 Navigation: **Tab** moves focus between controls, arrow keys move within a
 row and cycle selector values, **Enter** commits a text field or a cycler,
@@ -66,8 +68,11 @@ row and cycle selector values, **Enter** commits a text field or a cycler,
 
 ## 3. Connecting
 
-In `Single Board` mode, click **[ Connect ]** on the board menu bar to open
-the Connection Settings modal:
+Choosing **`Single Board`** at launch opens the Quick Connect form immediately
+(pre-filled from `~/.psb_demo_app/last_single.toml`) and **auto-connects** as
+soon as you click **[ Connect ]**. If you later disconnect (or reconnect to a
+different port/baud/slave mid-session), click **[ Connect ]** on the board menu
+bar to open the board's `Connection Settings` modal:
 
 ```
 ┌ Connection Settings ─────────────┐
@@ -79,18 +84,20 @@ the Connection Settings modal:
 └───────────────────────────────────┘
 ```
 
-- **Rescan** re-lists available serial ports.
-- Fill in Baud/Slave, then **[ Connect ]**. The button reads **[ Abort ]**
-  while a connection attempt is in flight, and **[ Disconnect ]** once
-  connected — it's the same button throughout.
+- **Rescan** re-lists available serial ports (`/dev/ttyUSB*`, `/dev/ttyACM*`, `/dev/ttyS*` on Linux; `COM*` on Windows).
+- Fill in Baud/Slave, then **[ Connect ]**. The board menu-bar button reads
+  **[ Abort ]** while a connection attempt is in flight, and **[ Disconnect ]**
+  once connected — it's the same button throughout.
 - The connection indicator dot: hollow gray = offline, yellow hourglass =
-  connecting, breathing green = connected.
+  connecting, breathing green = connected (turns solid red if system status polls
+  go stale for >10 s).
 - On disconnect, all channel tabs collapse back to just `Monitor` — they
   reappear after the next successful connect and channel scan.
 
-In multi-board topology mode, each board has the same board-local connection
-button. The app menu also exposes `Connect All` / `Disconnect All` when more
-than one board is configured.
+In **`Multi-Board Topology`** mode, clicking `Connect Now` in the launch wizard
+likewise auto-connects every configured board. Each board has its own
+board-local connection toggle, and the app menu bar exposes `Connect All` /
+`Disconnect All` when more than one board is configured.
 
 ---
 
@@ -105,7 +112,7 @@ the selected board's menu, even in single-board mode.
 |---|---|
 | `[Topology]` | Opens the topology wizard for single-board or multi-board hardware configuration |
 | `[Group]` | Opens the group wizard for operator-facing channel groups |
-| `[Preferences]` | Edits app runtime preferences such as timeout and poll interval |
+| `[Preferences]` | Edits app runtime preferences such as timeout and poll interval (`~/.psb_demo_app/preferences.toml`) |
 | `[Connect All]` / `[Disconnect All]` | Multi-board mode only; starts or stops every board session |
 | Center title | App title and TUI version |
 | `[Quit]` | Exits the application |
@@ -114,11 +121,13 @@ the selected board's menu, even in single-board mode.
 
 | Element | Behavior |
 |---|---|
-| `N Channels` | Channel count reported by the board (`--` until connected) |
-| Working Mode `[Normal ▾]` / `[Automatic ▾]` | Click, Space, or ←/→ to cycle — **commits immediately on every change**, unlike the per-channel cyclers described below. See [`operating-mode-guide.md`](operating-mode-guide.md) for what each mode actually changes. |
-| `[ Save ]` | Same as `sys save` in the factory tool: persists op-config + system config for **all** channels to NVS. Dim/inactive while disconnected. |
-| Center group | Connection dot, human-readable uptime, board temperature, humidity — only shown when connected |
-| `[ Connect / Disconnect / Abort ]` | See §3 |
+| Board nickname | Editable inline input (press **Enter** to rename the board across the topology and groups) |
+| `N Ch @ <variant>` | Channel count and variant name reported by the board (e.g. `2 Ch @ jw_hvb` or `10 Ch @ jw_lvb`; `-- --` until connected) |
+| Center telemetry | Connection dot, human-readable uptime, and (on boards with `SYS_CAP_ENV_SENSOR` such as `jw_hvb`) board temperature and humidity — shown when connected |
+| `[ Connect / Disconnect / Abort ]` | Starts, aborts, or closes this board's session (see §3) |
+| `[ Remove ]` | Shown only when more than one board exists; removes this board from the live topology cleanly |
+
+*(Working Mode `[Normal ▾]` / `[Automatic ▾]` and system-level `[Save]` / `[Load]` / `[Factory]` live in the `[Setting]` (`System Config`) popup — see §7.)*
 
 ---
 
@@ -129,40 +138,39 @@ the firmware-reported channel index (`CH0`, `CH1`, ...) as the channel's
 canonical name.
 
 ```
-┌────┬────────┬────────┬────────┬────────┬─────────┬─────┬─────┬───────┬───────┬───────┬──────┐
-│    │  Vset  │ Status │  Vop   │  V (V) │  I (nA) │ Ru  │ Rd  │ Limit │ Fault │ Clear │ Save │
-╞════╪════════╪════════╪════════╪════════╪═════════╪═════╪═════╪═══════╪═══════╪═══════╪══════╡
-│CH0 │ +500.0 │ [ ON ] │ +500.0 │ +499.8 │  +12.3  │ 5.0 │ 5.0 │ 1000  │  --   │ Clear │ Save │
-│CH1 │  +0.0  │ [ OFF ]│  +0.0  │  +0.0  │  +0.0   │ 5.0 │ 5.0 │ 1000  │  --   │ Clear │ Save │
-└────┴────────┴────────┴────────┴────────┴─────────┴─────┴─────┴───────┴───────┴───────┴──────┘
+┌────┬──────────┬────────┬────────┬───────┬────────┬─────┬─────┬────────────┬───────┬───────┬──────┐
+│    │ Vset (V) │ Status │  Vop   │ V (V) │ I (nA) │ Ru  │ Rd  │ Limit (nA) │ Fault │ Clear │ Save │
+╞════╪══════════╪════════╪════════╪═══════╪════════╪═════╪═════╪════════════╪═══════╪═══════╪══════╡
+│CH0 │  +500.0  │ [ ON ] │ +500.0 │+499.8 │ +12.3  │ 5.0 │ 5.0 │    1000    │  --   │ Clear │ Save │
+│CH1 │   +0.0   │ [ OFF ]│  +0.0  │ +0.0  │  +0.0  │ 5.0 │ 5.0 │    1000    │  --   │ Clear │ Save │
+└────┴──────────┴────────┴────────┴───────┴────────┴─────┴─────┴────────────┴───────┴───────┴──────┘
 ```
 
 | Column | Meaning | Editable? |
 |---|---|---|
-| `Vset` | Configured target voltage (V) | Type a value, **Enter** to write |
-| `Status` | `[ OFF ]` / `[ ON ]` / `[ RAMP ]` — see click behavior below | Click to toggle |
-| `Vop` | Operational target voltage (live, ramps toward `Vset`) | read-only |
+| `Vset (V)` / `En` | On DAC channels (`CH_CAP_RAW_OUTPUT_DRIVE`, e.g. `jw_hvb`): configured target voltage (V), type + **Enter** to write. On switchable fixed-voltage channels (`CH_CAP_OUTPUT_ENABLE` only, e.g. `jw_lvb` CH1–CH9): `Off`/`On` auto-committing startup/Automatic-mode cycler (`CFG_OUTPUT_ENABLED`). On locked always-on channels (`jw_lvb` CH0): `n/a`. | Yes (when supported) |
+| `Status` | `[ OFF ]` / `[  ON  ]` / `[ RAMP ]` — see click behavior below (`n/a` if locked always-on) | Click to toggle |
+| `Vop` | Operational target voltage (live, ramps toward `Vset`; `n/a` on fixed-voltage channels) | read-only |
 | `V (V)` | Measured voltage | read-only |
-| `I (nA)` | Measured current | read-only |
-| `Ru` / `Rd` | Ramp-up / ramp-down step (V per interval) | Type, **Enter** to write |
-| `Limit` | Current-protection threshold (nA) | Type, **Enter** to write |
+| `I (<unit>)` | Measured current — column unit (`nA`, `uA`, `mA`, or `A`) is derived automatically from the board's `CurrentUnitExp` (`nA` on `jw_hvb`, `mA` on `jw_lvb`) | read-only |
+| `Ru` / `Rd` | Ramp-up / ramp-down step (V per interval; `n/a` on fixed-voltage channels) | Type, **Enter** to write |
+| `Limit (<unit>)` | Current-protection threshold in the same board-specific current unit (`nA`, `uA`, `mA`, or `A`) | Type, **Enter** to write |
 | `Fault` | See mode-dependent semantics below | read-only |
 | `Clear` | Clears a fault — target depends on protection mode, see below | Click |
-| `Save` | Persists this channel's op-config to NVS (`param save`, this channel only) | Click |
+| `Save` | Persists **this channel's** operational config (`vc/chN/cfg`) to NVS (`CH_PARAM_ACTION = SAVE`) | Click |
 
-A column shows a dimmed `--` instead of a control when the channel lacks the
-underlying capability (e.g. no current measurement → no `I (nA)`, `Limit`,
-`Fault`, or `Clear`).
+A cell shows `n/a` instead of a control when the channel lacks the underlying
+capability (e.g. no `RAW_OUTPUT_DRIVE` → `n/a` for `Vop`, `Ru`, `Rd`; no
+`CURRENT_MEASUREMENT` → `n/a` for `I`, `Limit`, `Fault`, `Clear`).
 
-**Status button click behavior** — a single click either enables or
-gracefully disables, depending on current state:
+**Status button click behavior** — a single click toggles between enable and
+graceful disable based on capability-aware `channelIsOn()`:
 
 | Current state | Click does |
 |---|---|
-| Off, target voltage is 0 | Nothing (no-op) |
-| Off, target voltage is non-zero | Enable |
+| Off (`!channelIsOn`) | Sends `Enable` (on DAC channels with `Vset = 0`, output enables at 0 V; on fixed-voltage channels, closes the output switch) |
 | Ramping | Nothing (no-op — wait for it to settle) |
-| On (output drive nonzero) | Disable, gracefully |
+| On (`channelIsOn`) | Sends `DisableGraceful` (ramps down on DAC channels; switches off immediately on fixed-voltage channels) |
 
 **Fault column** is mode-dependent — it shows different things depending on
 that channel's current-protection mode (set on the channel tab, §6):
@@ -206,7 +214,9 @@ count in the sliding window. `[Enable]` / `[Disable]` / `[Kill]` send
 if the channel has no output capability.
 
 ### Startup Policy panel
-- `Vset`, `Ramp up`, `Ramp dn` — text fields, **Enter** to commit each.
+- **DAC channels** (`CH_CAP_RAW_OUTPUT_DRIVE`, e.g. `jw_hvb`): `Vset`, `Ramp up`, `Ramp dn` — text fields, **Enter** to commit each.
+- **Switchable fixed-voltage channels** (`CH_CAP_OUTPUT_ENABLE` without `RAW_OUTPUT_DRIVE`, e.g. `jw_lvb` CH1–CH9): `Startup : [Off/On ▾] (AUTOMATIC-mode desired state)` — auto-commits `CFG_OUTPUT_ENABLED` on change.
+- **Locked always-on channels** (`jw_lvb` CH0): displays `"fixed output, always on — no configurable setpoint"`.
 
 ### Name control
 Shown at the end of the Live row when this board channel belongs to a group.
@@ -216,12 +226,13 @@ Ungrouped board channels do not show a group jump button.
 
 ### Protection Policy panel
 Shown only if the channel has both voltage and current measurement
-capability. `Limit` is a text field (Enter to commit). `Mode` and `Action`
-are cyclers: click, Space, or ←/→ steps through the options, but **unlike
-the board menu-bar mode selector, these do not auto-commit** — press **Enter**
-after cycling to actually write the change. `[ClrActive]` / `[ClrHist]`
-clear the active fault block / fault history directly, independent of the
-Monitor tab's mode-dependent Clear button.
+capability. `Limit` is a text field in the board's `CurrentUnitExp`-derived
+unit (`nA` on `jw_hvb`, `mA` on `jw_lvb`; **Enter** to commit). `Mode` and
+`Action` are cyclers: click, Space, or ←/→ steps through the options, and
+**unlike Working Mode in `[Setting]` (or fixed-voltage `Startup`), these do not
+auto-commit** — press **Enter** after cycling to actually write the change.
+`[ClrActive]` / `[ClrHist]` clear the active fault block / fault history
+directly, independent of the Monitor tab's mode-dependent Clear button.
 
 ### Recovery Policy panel
 `Policy` cycles through `ManualLatch` / `AutoRetry` / `AutoDerate` /
@@ -232,10 +243,11 @@ each field controls — the UI here is a direct mirror of that model, with no
 extra behavior of its own.
 
 ### Setting panel
-`[Save]` / `[Load]` / `[Factory]` — per-channel op-config persistence
-(`param save|load|factory-reset`, this channel only). Distinct from the
-board menu-bar `[ Save ]`, which covers every channel plus system config at
-once.
+`[Save]` / `[Load]` / `[Factory]` — per-channel operational config persistence
+(`CH_PARAM_ACTION = SAVE | LOAD | FACTORY_RESET`, **this channel only**):
+- `[Save]` persists this channel's `vc/chN/cfg` to NVS (never touches `vc/chN/cal`).
+- `[Load]` reloads this channel's `vc/chN/cfg` and `vc/chN/cal` from NVS.
+- `[Factory]` resets only this channel's RAM operational config to defaults and reloads its saved `vc/chN/cal` (**preserves calibration in NVS**).
 
 ---
 
@@ -244,29 +256,32 @@ once.
 Opened via **[Setting]** on the status bar (bottom-right):
 
 ```
-┌ System Config ────────────────┐
-│ Working Mode  : [Normal ▾]    │
-│ Startup Policy: [Load NVS ▾]  │
-│                                │
-│   [Save]  [Load]  [Factory]   │
-│                                │
-│  Modbus (next boot)           │
-│ Slave Address : [1]           │
-│ Baud Rate     : [115200 ▾]    │
-│      [ Save Modbus ]          │
-│                                │
-│           [ Reset ]           │
-│           [ Close ]           │
-└────────────────────────────────┘
+┌──────────── System Config — board1 ────────────┐
+│ Working Mode  : [Normal ▾]                     │
+│ Startup Policy: [Load NVS Config ▾]            │
+│────────────────────────────────────────────────│
+│          [Save]    [Load]    [Factory]         │
+│────────────────────────────────────────────────│
+│              Modbus (next boot)                │
+│ Slave Address : [1       ]                     │
+│ Baud Rate     : [115200 ▾]                     │
+│                 [ Save Modbus ]                │
+│────────────────────────────────────────────────│
+│                   [ Reset ]                    │
+│────────────────────────────────────────────────│
+│                   [ Close ]                    │
+└────────────────────────────────────────────────┘
 ```
 
 | Control | Effect |
 |---|---|
-| Working Mode | Same selector as the board menu bar (shared state) |
-| Startup Policy | `Load NVS Config` or `Factory Default` — what the board loads on the *next* boot |
-| `[Save]` / `[Load]` / `[Factory]` | System-wide, all channels — same as the board menu-bar Save plus load/factory-reset |
-| Slave Address / Baud Rate + `[ Save Modbus ]` | Writes new Modbus comm settings. **Takes effect only after a reset** — you'll need to reconnect at the new address/baud afterward. |
-| `[ Reset ]` | Sends a software reset and disconnects. Reconnect manually once the board has rebooted. |
+| Working Mode | `[Normal ▾]` / `[Automatic ▾]` — **auto-commits immediately on change**. See [`operating-mode-guide.md`](operating-mode-guide.md) |
+| Startup Policy | `Load NVS Config` or `Factory Default` (press **Enter** to commit) — what the board loads on the *next* boot |
+| `[Save]` | Sends `SYS_PARAM_ACTION = SAVE`: persists **system config (`vc/sys`) only** (operating mode & startup policy) to NVS. **Does NOT save per-channel `vc/chN/cfg`** — use each channel's `[Save]` button (§5/§6) for channel op-configs! |
+| `[Load]` | Sends `SYS_PARAM_ACTION = LOAD`: reloads `vc/sys` (and next-boot `mb/cfg`) from NVS |
+| `[Factory]` | **CAUTION:** Sends `SYS_PARAM_ACTION = FACTORY_RESET`, which calls `erase_all()` in firmware and **wipes ALL NVS keys — including every channel's `vc/chN/cal` factory calibration coefficients**! Use per-channel `[Factory]` (§6) instead if you only want to reset channel op-config |
+| Slave Address / Baud Rate + `[ Save Modbus ]` | Writes new Modbus comm settings (`boot_cfg`, persisted immediately to `"mb/cfg"` in NVS). **Takes effect only after a reset** — reconnect at the new address/baud afterward |
+| `[ Reset ]` | Sends a software reset (`SYS_PARAM_ACTION = 255`) and disconnects. Reconnect manually once the board has rebooted |
 | `[ Close ]` / Esc | Closes the popup without further action |
 
 ---
@@ -460,15 +475,14 @@ daemon does not depend on an interactive user's home directory.
 
 ## 13. Typical workflow
 
-Bring channel 0 up to 500 V, watch it, then take it back down:
+Bring channel 0 up to 500 V on a `jw_hvb` board, watch it, then take it back down:
 
-1. `[ Connect ]` → fill in port → `[ Connect ]` in the modal.
+1. Launch `psb_demo_tui` → select `Single Board` → fill in port in Quick Connect → click `[ Connect ]` (auto-connects and scans channels).
 2. Select the `Monitor` tab (or `CH0` for the full control/protection view).
-3. Type `500.0` into `Vset` for CH0, press **Enter**.
-4. Click the `Status` button (`[ OFF ]` → enables since target is now
-   non-zero). It shows `[ RAMP ]` while ramping, then `[ ON ]` once
-   `Vop` reaches `Vset`.
-5. Watch `V (V)` / `I (nA)` update on the configured poll interval.
+3. Type `500.0` into `Vset (V)` for CH0, press **Enter**.
+4. Click the `Status` button (`[ OFF ]` → enables). It shows `[ RAMP ]` while
+   ramping, then `[  ON  ]` once `Vop` reaches `Vset`.
+5. Watch `V (V)` / `I (<unit>)` update continuously.
 6. If `Fault` shows a code: check the channel tab's Protection Policy panel
    for the mode, then use the matching Clear button (§5) once the
    underlying condition is resolved.
@@ -498,7 +512,7 @@ hardening it against real hardware.
 |---|---|
 | Connect fails immediately | Wrong port, board not powered, or another process (e.g. `psb_demo_cli`, `psb_factory_tui`) already holds the serial port. Only one tool can hold the port at a time. |
 | A field reverts after you type a new value | You navigated away or the field lost focus before pressing **Enter** — nothing was sent. Re-enter the value and press Enter. |
-| Cycler shows a new value but nothing happened on the board | You cycled the Mode/Action/Policy selector but never pressed Enter — cyclers other than the board menu-bar mode selector don't auto-commit (see §6). |
+| Cycler shows a new value but nothing happened on the board | You cycled a Mode/Action/Policy/Startup Policy selector without pressing **Enter** — only Working Mode (in `[Setting]`) and fixed-voltage `En`/`Startup` cyclers auto-commit on change (see §6–§7). |
 | Channel tabs disappear | The connection dropped. Reconnect; channel tabs reappear after a successful channel scan. |
 | Single-board port/baud/slave do not match a previous multi-board setup | Single-board quick-connect and multi-board topology are deliberately stored in separate files: `last_single.toml` and `topology.toml`. |
 | Changed slave address or baud but board stopped responding | Those changes only take effect after a reset (§7) — reconnect using the *new* settings once it reboots. |

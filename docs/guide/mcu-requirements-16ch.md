@@ -1,9 +1,12 @@
 # MCU Requirements — 16-Channel HVB Controller
 
+> [!NOTE]
+> **Exploratory Next-Generation Hardware Scaling Study:** This document is a forward-looking MCU, GPIO-budget, digital-isolation, and BOM trade-off analysis for a hypothetical future 16-channel HVB redesign. It is **not** an as-built specification of the shipping 2-channel `jw_hvb` (STM32F429) or 10-channel `jw_lvb` (STM32F103) boards — see `ref/jw_hvb/` and `ref/jw_lvb/` for current hardware definitions.
+
 ## 1. Firmware Resource Estimate (16 channels)
 
 Based on current `psb_controller` build (STM32F429, 2ch) with per-channel scaling
-analysis of `struct vc_channel` (138 B), `vc_catalog_channel_regs[40]` (24 B each),
+analysis of `struct vc_channel` (138 B), `vc_catalog_channel_regs[37]` (24 B each),
 and `vc_channel_buffer` (24 B each). All other structures are shared/constant.
 
 | Resource | Current 2ch | 16ch Estimate | Delta |

@@ -1,8 +1,8 @@
 # PSB Demo TUI 用户指南
 
-`psb_demo_tui` 是一个交互式终端面板，用于通过 Modbus RTU 对 Jianwei 高压控制板进行
-实时监控和控制，本文是它的快速上手参考。这是一款**工程调试 / 上电联调 / 演示
-工具**，不是出厂校准工具——它没有校准模式界面。板卡校准请参阅
+`psb_demo_tui` 是面向工程调试、上电联调与系统演示的交互式终端面板，支持通过 Modbus
+RTU 同时监控和控制一块或多块 Jianwei 电压控制板（`jw_hvb` / `jw_lvb`）。它**不是**
+出厂校准工具，不包含校准模式界面；校准流程请参阅
 [`calibration-guide.zh.md`](calibration-guide.zh.md)。
 
 *(English version: [../demo-tui-guide.md](../demo-tui-guide.md))*
@@ -12,58 +12,62 @@
 ## 1. 编译与启动
 
 ```bash
-cmake -S tools -B tools/build
-cmake --build tools/build --target psb_demo_tui -j
-tools/bin/psb_demo_tui [-p PORT] [-b BAUD] [-i SLAVE_ID] [-t TIMEOUT_MS] [-s POLL_S]
+cmake --preset linux-release -S tools
+cmake --build tools/build/linux-release --target psb_demo_tui -j
+tools/bin/psb_demo_tui
 ```
 
-| 参数 | 含义 | 默认值 |
-|---|---|---|
-| `-p` | 串口设备，如 `/dev/ttyUSB0`。给定后启动时自动连接。 | 需在界面中手动连接 |
-| `-b` | 波特率 | 115200 |
-| `-i` | Modbus 从站地址 | 1 |
-| `-t` | 连接超时（毫秒） | 3000 |
-| `-s` | 后台轮询间隔（秒） | 1 |
+`psb_demo_tui` 仅接受 `--version` 与 `--help`（不再支持 `-p`/`-b`/`-i`/`-t`/`-s` 等
+命令行连接参数）。每次启动都会打开模式选择弹窗：
 
-如果 `~/.psb_demo_app.toml` 已存在（由配套的 CLI 工具 `psb_demo_cli --save`
-写入），其中的 `[connection]` 部分会为你未在命令行传入的参数提供默认值。
-**TUI 本身从不写入该文件**——你在连接弹窗中输入的连接参数只对当前会话有效，
-下次启动不会自动记住，除非你再次传入 `-p`/`-b`/`-i`，或用其他方式维护该
-TOML 文件。
+| 模式 | 适用场景 | 持久化文件 |
+|---|---|---|
+| `Single Board` | 单串口单板快速联调（立即弹出 Quick Connect 表单并在确认后自动连接）。 | `~/.psb_demo_app/last_single.toml` |
+| `Multi-Board Topology` | 由多条串口总线、多块板卡及可选操作员通道分组组成的命名拓扑。 | `~/.psb_demo_app/topology.toml`（或在拓扑向导中指定的任意文件） |
+
+连接超时（Timeout）和空闲轮询间隔（Poll Interval）等应用级运行偏好通过顶部菜单栏的
+`[Preferences]` 按钮编辑，独立保存在 `~/.psb_demo_app/preferences.toml` 中。
 
 ---
 
 ## 2. 界面布局
 
 ```
-┌ PSB │ 2 Channels │ [Normal ▾] │ [ Save ]      ● 1234s | T:24.1C H:41.2%      [ Connect ] [ Quit ] ┐
-├──────────────────────────────────────────────────────────────────────────────────────────────────┤
-│  Monitor    CH0    CH1                                                                             │
-├──────────────────────────────────────────────────────────────────────────────────────────────────┤
-│                                                                                                      │
-│                         (当前标签页内容：Monitor 表格，或某个通道的详情面板)                          │
-│                                                                                                      │
-├──────────────────────────────────────────────────────────────────────────────────────────────────┤
-│  OK: Target V                                    FW:0x0102  Proto:1.0    /dev/ttyUSB0 @115200 #1  [Setting] │
-└──────────────────────────────────────────────────────────────────────────────────────────────────┘
+┌ [Topology] [Group] [Preferences] [Connect All] [Disconnect All]  PSB Demo TUI (vX.Y.Z)          [Quit] ┐
+├────────────────────────────────────────────────────────────────────────────────────────────────────────┤
+│ Groups       │  board1  │ 2 Ch @ jw_hvb         ● 20m 34s  |  T: 24.1C  H: 41.2%  [Disconnect] [Remove]│
+│  detector    ├─────────────────────────────────────────────────────────────────────────────────────────┤
+│ Boards       │ Monitor    CH0    CH1                                                                   │
+│  board1      ├─────────────────────────────────────────────────────────────────────────────────────────┤
+│  board2      │                                                                                         │
+│              │                      （所选板卡标签页内容，或所选通道分组面板）                         │
+│              │                                                                                         │
+├────────────────────────────────────────────────────────────────────────────────────────────────────────┤
+│ OK: Target V                                    FW:v0.92.0  Proto:3.3   /dev/ttyUSB0 @115200 #1 [Setting]│
+└────────────────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
 | 区域 | 内容 |
 |---|---|
-| 菜单栏 | 标题、通道数、工作模式选择器、Save 按钮、连接指示与运行时间/温度/湿度（已连接时显示）、Connect/Disconnect/Abort 切换按钮、Quit |
-| 标签栏 | `Monitor` + 板卡上报的每个通道各一个 `CHn` 标签 |
-| 标签内容 | Monitor 表格，或所选通道的详情面板 |
-| 状态栏 | 上一次操作结果、固件/协议版本、连接信息字符串、`[Setting]` 按钮 |
+| 应用菜单栏（顶栏） | 全局操作：`Topology`、`Group`、`Preferences`、多板模式下的 `Connect All` / `Disconnect All`、居中应用标题与版本号、`Quit` |
+| 侧边栏 | 先列出分组面板（`Groups`），再列出单板面板（`Boards`）；当仅有单块板卡且未配置分组时自动隐藏 |
+| 板卡菜单栏 | 可直接编辑的板卡昵称（按 Enter 重命名）、通道数与型号摘要（`N Ch @ <variant>`，离线时为 `-- --`）、连接状态圆点 + 运行时间 + 温湿度（具备 `ENV_SENSOR` 时显示）、`[ Connect / Disconnect / Abort ]` 切换按钮，以及多板模式下的 `[ Remove ]` 按钮。*（工作模式与系统级 `Save` 位于右下角 `[Setting]` 弹窗中，不在板卡菜单栏重复放置。）* |
+| 标签栏 | `Monitor` + 所选板卡上报的每个通道各一个 `CHn` 标签 |
+| 主内容区 | 所选板卡的 `Monitor` 总表、单通道 `CHn` 详情页，或所选分组的总览表 |
+| 状态栏 | 上一次操作的状态提示；单板视图下还会显示 `FW:vX.Y.Z`、`Proto:M.m`、串口连接信息与 `[Setting]` 按钮 |
 
-导航方式：**Tab** 在控件间移动焦点，方向键在同一行内移动并切换选择器取值，
-**Enter** 提交文本框或选择器的修改，**Space**/**←**/**→** 同样可以切换
-选择器。全程支持鼠标点击。**Esc** 关闭当前弹出的对话框。
+导航方式：**Tab** 在控件间移动焦点，方向键在同行内移动并切换选择器，**Enter** 提交文
+本框或非自动提交选择器的修改，**Space**/**←**/**→** 也可切换选择器。全程支持鼠标点
+击。**Esc** 关闭当前打开的弹窗。
 
 ---
 
 ## 3. 建立连接
 
-点击菜单栏右上角的 **[ Connect ]** 打开连接设置弹窗：
+启动时选择 **`Single Board`** 会立即打开 Quick Connect 快速连接窗口（自动回填上次保
+存在 `~/.psb_demo_app/last_single.toml` 中的参数），点击 **[ Connect ]** 后**立即自动
+发起连接并扫描通道**。若会话中途断开连接后再次点击板卡菜单栏上的 **[ Connect ]**，则
+会打开该板的 `Connection Settings` 弹窗：
 
 ```
 ┌ Connection Settings ─────────────┐
@@ -75,161 +79,180 @@ TOML 文件。
 └───────────────────────────────────┘
 ```
 
-- **Rescan** 重新扫描可用串口。
-- 填写 Baud/Slave 后点击 **[ Connect ]**。同一个按钮在连接过程中显示为
-  **[ Abort ]**，连接成功后显示为 **[ Disconnect ]**——它始终是同一个按钮。
-- 连接指示圆点：空心灰色 = 离线，黄色沙漏 = 连接中，呼吸绿色 = 已连接。
-- 启动时带 `-p` 参数会跳过弹窗直接连接。
-- 断开连接后，所有通道标签会收起，只剩下 `Monitor`——下次连接并完成通道
-  扫描后会重新出现。
+- **Rescan** 重新枚举可用串口（Linux 下识别 `/dev/ttyUSB*`、`/dev/ttyACM*`、`/dev/ttyS*`；Windows 下识别 `COM*`）。
+- 填写 Baud/Slave 后点击 **[ Connect ]**。板卡菜单栏上的同一按钮在连接进行中显示为
+  **[ Abort ]**，连接成功后显示为 **[ Disconnect ]**。
+- 连接状态圆点：空心灰点 = 离线，黄色沙漏 = 连接中，绿色呼吸灯 = 正常在线（若系统状
+  态轮询连续超过 10 秒无响应则变为实心红点）。
+- 断开连接后，所有通道标签页会自动收起，仅保留 `Monitor`；下次成功连接并完成通道扫描
+  后重新展开。
+
+在 **`Multi-Board Topology`** 模式下，向导中点击 `Connect Now` 同样会自动连接所有已
+配置板卡；每块板卡保留独立的连接切换按钮，且顶栏额外提供 `Connect All` /
+`Disconnect All`。
 
 ---
 
-## 4. 菜单栏
+## 4. 双层菜单栏
+
+应用菜单栏始终固定在最顶部，即使在单板模式下也不会合并进板卡菜单栏。
+
+### 应用菜单栏
 
 | 元素 | 行为 |
 |---|---|
-| `N Channels` | 板卡上报的通道数（未连接时为 `--`） |
-| 工作模式 `[Normal ▾]` / `[Automatic ▾]` | 点击、Space 或 ←/→ 切换——**每次切换都立即生效**，这一点与下文第 6 节介绍的按通道选择器不同。各模式的具体差异见英文版 [`../operating-mode-guide.md`](../operating-mode-guide.md)。 |
-| `[ Save ]` | 等同于工厂工具中的 `sys save`：把**所有**通道的运行参数 + 系统配置保存到 NVS。未连接时为暗色不可用状态。 |
-| 中间区域 | 连接圆点、运行时间、板载温度、湿度——仅在已连接时显示 |
-| `[ Connect / Disconnect / Abort ]` | 见第 3 节 |
-| `[ Quit ]` | 退出应用 |
+| `[Topology]` | 打开拓扑配置向导，可在运行中新增/移除串口总线与板卡 |
+| `[Group]` | 打开分组向导，管理面向操作员的跨板逻辑通道分组 |
+| `[Preferences]` | 编辑连接超时与轮询间隔，保存到 `~/.psb_demo_app/preferences.toml` |
+| `[Connect All]` / `[Disconnect All]` | 仅在配置了多块板卡时显示；一键连接或断开全部板卡 |
+| 居中标题 | 应用名称与 `psb_demo_tui` 版本号 |
+| `[Quit]` | 退出应用 |
+
+### 板卡菜单栏
+
+| 元素 | 行为 |
+|---|---|
+| 板卡昵称输入框 | 行内直接编辑，按 **Enter** 提交重命名（自动同步更新分组引用与拓扑文件） |
+| `N Ch @ <variant>` | 板卡上报的通道数与变体型号（如 `2 Ch @ jw_hvb` 或 `10 Ch @ jw_lvb`；未连接时为 `-- --`） |
+| 中间遥测区 | 连接指示圆点、可读运行时间，以及板载温湿度（仅在具备 `SYS_CAP_ENV_SENSOR` 的板卡如 `jw_hvb` 上显示） |
+| `[ Connect / Disconnect / Abort ]` | 启动、中止或关闭该板的连接（见第 3 节） |
+| `[ Remove ]` | 仅当拓扑中存在多于 1 块板卡时显示；安全地从运行拓扑中移除该板 |
+
+*（工作模式 `[Normal ▾]` / `[Automatic ▾]` 及系统级 `[Save]` / `[Load]` / `[Factory]` 均位于状态栏右下角的 `[Setting]` 弹窗内——见第 7 节。）*
 
 ---
 
-## 5. Monitor 标签页
+## 5. 板卡 Monitor 标签页
 
-每个通道一行，把关键控制字段都汇总在同一张表里：
+每个通道占一行，通道标识固定使用固件上报的硬件通道号（`CH0`、`CH1`、...）：
 
 ```
-┌────┬────────┬────────┬────────┬────────┬─────────┬─────┬─────┬───────┬───────┬───────┬──────┐
-│    │  Vset  │ Status │  Vop   │  V (V) │  I (nA) │ Ru  │ Rd  │ Limit │ Fault │ Clear │ Save │
-╞════╪════════╪════════╪════════╪════════╪═════════╪═════╪═════╪═══════╪═══════╪═══════╪══════╡
-│CH0 │ +500.0 │ [ ON ] │ +500.0 │ +499.8 │  +12.3  │ 5.0 │ 5.0 │ 1000  │  --   │ Clear │ Save │
-│CH1 │  +0.0  │ [ OFF ]│  +0.0  │  +0.0  │  +0.0   │ 5.0 │ 5.0 │ 1000  │  --   │ Clear │ Save │
-└────┴────────┴────────┴────────┴────────┴─────────┴─────┴─────┴───────┴───────┴───────┴──────┘
+┌────┬──────────┬────────┬────────┬───────┬────────┬─────┬─────┬────────────┬───────┬───────┬──────┐
+│    │ Vset (V) │ Status │  Vop   │ V (V) │ I (nA) │ Ru  │ Rd  │ Limit (nA) │ Fault │ Clear │ Save │
+╞════╪══════════╪════════╪════════╪═══════╪════════╪═════╪═════╪════════════╪═══════╪═══════╪══════╡
+│CH0 │  +500.0  │ [ ON ] │ +500.0 │+499.8 │ +12.3  │ 5.0 │ 5.0 │    1000    │  --   │ Clear │ Save │
+│CH1 │   +0.0   │ [ OFF ]│  +0.0  │ +0.0  │  +0.0  │ 5.0 │ 5.0 │    1000    │  --   │ Clear │ Save │
+└────┴──────────┴────────┴────────┴───────┴────────┴─────┴─────┴────────────┴───────┴───────┴──────┘
 ```
 
 | 列 | 含义 | 是否可编辑 |
 |---|---|---|
-| `Vset` | 设定的目标电压（V） | 输入数值后按 **Enter** 写入 |
-| `Status` | `[ OFF ]` / `[ ON ]` / `[ RAMP ]`——点击行为见下文 | 点击切换 |
-| `Vop` | 当前运行目标电压（实时值，会向 `Vset` 斜坡逼近） | 只读 |
+| `Vset (V)` / `En` | 在 DAC 通道（具备 `CH_CAP_RAW_OUTPUT_DRIVE`，如 `jw_hvb`）上为设定目标电压（V），输入后按 **Enter** 写入；在可开关固定电压通道（仅具备 `CH_CAP_OUTPUT_ENABLE`，如 `jw_lvb` CH1–CH9）上显示为自动提交的 `Off`/`On` 启动状态选择器（`CFG_OUTPUT_ENABLED`）；在常开锁定通道（`jw_lvb` CH0）上显示 `n/a`。 | 是（视能力而定） |
+| `Status` | `[ OFF ]` / `[  ON  ]` / `[ RAMP ]`（常开锁定通道显示 `n/a`） | 点击切换 |
+| `Vop` | 当前运行目标电压（实时向 `Vset` 斜坡逼近；固定电压通道显示 `n/a`） | 只读 |
 | `V (V)` | 测量电压 | 只读 |
-| `I (nA)` | 测量电流 | 只读 |
-| `Ru` / `Rd` | 斜坡上升 / 下降步进（每个间隔的电压变化量） | 输入后按 **Enter** 写入 |
-| `Limit` | 过流保护阈值（nA） | 输入后按 **Enter** 写入 |
-| `Fault` | 与保护模式相关，见下文 | 只读 |
-| `Clear` | 清除故障——具体清除对象取决于保护模式，见下文 | 点击 |
-| `Save` | 把该通道的运行参数保存到 NVS（`param save`，仅该通道） | 点击 |
+| `I (<单位>)` | 测量电流——列头单位（`nA`、`uA`、`mA` 或 `A`）根据板卡上报的 `CurrentUnitExp` 自动决定（`jw_hvb` 为 `nA`，`jw_lvb` 为 `mA`） | 只读 |
+| `Ru` / `Rd` | 斜坡上升 / 下降步进（V/间隔；固定电压通道显示 `n/a`） | 输入后按 **Enter** 写入 |
+| `Limit (<单位>)` | 过流保护阈值，单位与 `I (<单位>)` 列一致 | 输入后按 **Enter** 写入 |
+| `Fault` | 与保护模式相关的故障简码，见下文 | 只读 |
+| `Clear` | 清除故障——目标取决于保护模式，见下文 | 点击 |
+| `Save` | 将**该通道**的运行配置（`vc/chN/cfg`）保存到 NVS（`CH_PARAM_ACTION = SAVE`） | 点击 |
 
-当某通道不具备相应能力时（例如没有电流测量能力），对应列会显示暗色的
-`--` 而不是控件（没有 `I (nA)`、`Limit`、`Fault`、`Clear`）。
+当通道缺少某项硬件能力时，对应单元格显示 `n/a`。
 
-**Status 按钮点击行为**——单次点击会根据当前状态执行使能或平滑关闭：
+**Status 按钮点击行为**——基于能力感知的 `channelIsOn()` 在使能与平滑关断间切换：
 
 | 当前状态 | 点击后的动作 |
 |---|---|
-| 关闭，目标电压为 0 | 无动作 |
-| 关闭，目标电压非零 | 使能 |
-| 正在斜坡中 | 无动作（等待其稳定） |
-| 已开启（输出非零） | 平滑关闭 |
+| 关闭（`!channelIsOn`） | 发送 `Enable`（DAC 通道开启使能并向 `Vset` 斜坡；固定电压通道闭合输出开关） |
+| 正在斜坡中（`RAMP`） | 无动作（等待斜坡完成） |
+| 已开启（`channelIsOn`） | 发送 `DisableGraceful`（DAC 通道平滑降压关断；固定电压通道立即断开开关） |
 
-**Fault 列**与保护模式相关——具体显示什么取决于该通道当前的过流保护模式
-（在通道标签页中设置，见第 6 节）：
+**Fault 列与 Clear 按钮语义**取决于该通道当前的过流保护模式（见第 6 节）：
 
 | 保护模式 | Fault 列显示 | Clear 按钮清除对象 |
 |---|---|---|
-| `Apply-Action` | **当前故障**（保护已实际关闭输出） | 当前故障阻断 |
-| `FlagOnly` | **故障历史**（唯一留下的痕迹——输出从未被动过） | 故障历史 |
-| `Disabled` | 当前故障，暗色显示（对非电流类故障仍有意义） | 当前故障阻断 |
+| `Apply-Action` | **当前故障**（保护已实际切断输出） | 当前故障阻断（Active Fault Block） |
+| `FlagOnly` | **故障历史**（输出未被动过，仅留下历史记录） | 故障历史（Fault History） |
+| `Disabled` | 当前故障，暗色显示（对非过流硬件故障仍有意义） | 当前故障阻断 |
 
-故障代码：`CL` 电流、`MI` 测量、`HW` 硬件、`IL` 联锁、`RE` 重试耗尽、
-`CI` 配置无效、`ST` 数据陈旧。多个代码可能同时出现（例如自动重试耗尽后
-显示 `CL RE`）。
+故障代码：`CL` 过流、`MI` 测量无效、`HW` 硬件故障、`IL` 安全联锁、`RE` 重试耗尽、
+`CI` 配置无效、`ST` 数据陈旧。多个代码可同时出现（如 `CL RE`）。
 
 ---
 
-## 6. 通道标签页（`CHn`）
+## 6. 单通道标签页（`CHn`）
 
 ```
- Live │ Vop: +500.0 V   V: +499.8 V   I: +12.3 nA   Status: ON   Retries: 0
+ Live │ Vop:+500.0 V  V:+499.8 V  I:+12.3 nA  Status:ON  Retries:0 │ Control │ [Enable] [Disable] [Kill] │ Name: [bias] [detector/bias]
 
-┌ Control ─────────────────┐  ┌ Protection Policy ─────────┐
-│ [Enable][Disable][Kill]  │  │ Limit  : 1000        nA    │
-│ Vset    : +500.0      V  │  │ Mode   : [Apply-Action ▾]  │
-│ Ramp up : 5.0        V/s │  │ Action : [Dis-Graceful ▾]  │
-│ Ramp dn : 5.0        V/s │  │ [ClrActive]  [ClrHist]     │
-└───────────────────────────┘  └─────────────────────────────┘
-┌ Setting ──────────────────┐  ┌ Recovery Policy ────────────┐
-│ [Save] [Load] [Factory]  │  │ Policy : [AutoRetry ▾]      │
-└───────────────────────────┘  │ Max    : 3    Win: 60    s │
-                                │ Delay  : 10               s │
-                                │ Derate : 0               LSB│
-                                │ Band   : 10                %│
-                                └─────────────────────────────┘
+┌ Startup Policy ───────────┐  ┌ Recovery Policy ────────────┐
+│ Vset    : +500.0      V  │  │ Policy : [AutoRetry ▾]      │
+│ Ramp up : 5.0        V/s │  │ Max    : 3    Win: 60    s │
+│ Ramp dn : 5.0        V/s │  │ Delay  : 10               s │
+└───────────────────────────┘  │ Derate : 0               LSB│
+┌ Protection Policy ────────┐  │ Band   : 10                %│
+│ Limit  : 1000        nA  │  └─────────────────────────────┘
+│ Mode   : [Apply-Action ▾]│  ┌ Setting ────────────────────┐
+│ Action : [Dis-Graceful ▾]│  │ [Save] [Load] [Factory]    │
+│              [ClrActive] │  └─────────────────────────────┘
+│              [ClrHist]   │
+└───────────────────────────┘
 ```
 
-### Live 面板
-只读：运行目标电压、测量 V/I、状态标签（`OFF` / `ON` / `RAMP` / `ON RAMP` /
-`FAULT` / `COOL` / `STALE`），以及当前滑动窗口内的自动重试次数。
+### Live 行与分组别名控件（`Name`）
+显示运行目标电压、实测电压/电流、状态徽标（`OFF` / `ON` / `RAMP` / `ON RAMP` /
+`FAULT` / `COOL` / `STALE`）与当前滑动窗口重试次数。`[Enable]` / `[Disable]` /
+`[Kill]` 点击即刻发送 `Enable` / `DisableGraceful` / `DisableImmediate`（无输出开关能
+力的通道隐藏此区）。若该通道已加入某个分组，行尾会显示 `Name:` 别名输入框与
+`[group/alias]` 跳转按钮，修改别名会双向同步到分组视图。
 
-### Control 面板
-- `[Enable]` / `[Disable]` / `[Kill]` —— 点击后立即发送 `Enable` /
-  `DisableGraceful` / `DisableImmediate`。若通道不支持输出能力则隐藏。
-- `Vset`、`Ramp up`、`Ramp dn` —— 文本框，各自按 **Enter** 单独提交。
+### Startup Policy 面板
+- **DAC 通道**（`jw_hvb`）：`Vset`、`Ramp up`、`Ramp dn` 文本框，各自按 **Enter** 提交。
+- **可开关固定电压通道**（`jw_lvb` CH1–CH9）：显示 `Startup : [Off/On ▾] (AUTOMATIC-mode desired state)`，切换后自动提交 `CFG_OUTPUT_ENABLED`。
+- **常开锁定通道**（`jw_lvb` CH0）：显示只读说明 `"fixed output, always on — no configurable setpoint"`。
 
 ### Protection Policy 面板
-仅当通道同时具备电压和电流测量能力时显示。`Limit` 为文本框（Enter 提交）。
-`Mode` 和 `Action` 是选择器：点击、Space 或 ←/→ 逐个切换选项，但**与菜单栏
-的工作模式选择器不同，这里切换后不会自动生效**——切换完成后需按 **Enter**
-才会真正写入。`[ClrActive]` / `[ClrHist]` 直接清除当前故障阻断 / 故障历史，
-与 Monitor 标签页中随模式变化的 Clear 按钮相互独立。
+仅当通道同时具备电压与电流测量能力时显示。`Limit` 单位随 `CurrentUnitExp` 自动匹配
+（`jw_hvb` 为 `nA`，`jw_lvb` 为 `mA`），按 **Enter** 提交。`Mode` 与 `Action` 选择器
+切换后**不会自动写入**——必须按 **Enter** 提交。`[ClrActive]` 与 `[ClrHist]` 分别直
+接清除当前故障阻断与故障历史。
 
 ### Recovery Policy 面板
-`Policy` 在 `ManualLatch` / `AutoRetry` / `AutoDerate` / `NeverRetry` 之间
-切换（提交规则与上面的 Mode/Action 相同，需按 Enter）。`Max`、`Win`、
-`Delay`、`Derate`、`Band` 均为文本框，各自独立按 Enter 提交。各字段的具体
-含义见 [`../operating-mode-guide.md`](../operating-mode-guide.md) 第 4 节——这里
-的界面只是那个模型的直接映射，本身不附加任何额外行为。
+`Policy` 在 `ManualLatch` / `AutoRetry` / `AutoDerate` / `NeverRetry` 间切换（按
+**Enter** 提交）；`Max`、`Win`、`Delay`、`Derate`、`Band` 各自按 **Enter** 提交。行
+为定义详见 [`../operating-mode-guide.md`](../operating-mode-guide.md) 第 4 节。
 
-### Setting 面板
-`[Save]` / `[Load]` / `[Factory]` —— 按通道的运行参数持久化操作
-（`param save|load|factory-reset`，仅该通道）。与菜单栏的 `[ Save ]`
-（一次性覆盖所有通道 + 系统配置）是两回事。
+### Setting 面板（单通道持久化）
+`[Save]` / `[Load]` / `[Factory]` 发送单通道级 `CH_PARAM_ACTION`：
+- `[Save]`：仅将该通道的 `vc/chN/cfg` 保存到 NVS（不影响其他通道，也不触碰 `vc/chN/cal`）。
+- `[Load]`：从 NVS 重新加载该通道的 `vc/chN/cfg` 与 `vc/chN/cal`。
+- `[Factory]`：仅将该通道 RAM 中的运行参数恢复默认并重读 NVS 中的 `vc/chN/cal`（**保留出厂校准系数**）。
 
 ---
 
-## 7. System Config 弹窗
+## 7. System Config 弹窗（`[Setting]`）
 
-通过状态栏（右下角）的 **[Setting]** 打开：
+通过状态栏右下角的 **[Setting]** 打开：
 
 ```
-┌ System Config ────────────────┐
-│ Working Mode  : [Normal ▾]    │
-│ Startup Policy: [Load NVS ▾]  │
-│                                │
-│   [Save]  [Load]  [Factory]   │
-│                                │
-│  Modbus (next boot)           │
-│ Slave Address : [1]           │
-│ Baud Rate     : [115200 ▾]    │
-│      [ Save Modbus ]          │
-│                                │
-│           [ Reset ]           │
-│           [ Close ]           │
-└────────────────────────────────┘
+┌──────────── System Config — board1 ────────────┐
+│ Working Mode  : [Normal ▾]                     │
+│ Startup Policy: [Load NVS Config ▾]            │
+│────────────────────────────────────────────────│
+│          [Save]    [Load]    [Factory]         │
+│────────────────────────────────────────────────│
+│              Modbus (next boot)                │
+│ Slave Address : [1       ]                     │
+│ Baud Rate     : [115200 ▾]                     │
+│                 [ Save Modbus ]                │
+│────────────────────────────────────────────────│
+│                   [ Reset ]                    │
+│────────────────────────────────────────────────│
+│                   [ Close ]                    │
+└────────────────────────────────────────────────┘
 ```
 
 | 控件 | 作用 |
 |---|---|
-| Working Mode | 与菜单栏是同一个选择器（共享状态） |
-| Startup Policy | `Load NVS Config` 或 `Factory Default`——决定板卡*下次*启动时加载哪套配置 |
-| `[Save]` / `[Load]` / `[Factory]` | 系统级操作，覆盖所有通道——效果等同于菜单栏 Save，外加加载/恢复出厂 |
-| Slave Address / Baud Rate + `[ Save Modbus ]` | 写入新的 Modbus 通信参数。**仅在复位后生效**——之后需要用新的地址/波特率重新连接。 |
-| `[ Reset ]` | 发送软件复位并断开连接。板卡重启完成后需手动重新连接。 |
-| `[ Close ]` / Esc | 关闭弹窗，不做其他操作 |
+| Working Mode | `[Normal ▾]` / `[Automatic ▾]` —— **切换后立即自动提交生效** |
+| Startup Policy | `Load NVS Config` 或 `Factory Default`（切换后按 **Enter** 提交）——决定板卡下次启动时加载哪套通道运行参数 |
+| `[Save]` | 发送 `SYS_PARAM_ACTION = SAVE`：**仅将系统级配置（`vc/sys`：工作模式与启动策略）保存到 NVS，不会保存各通道的 `vc/chN/cfg`**——通道运行配置请使用第 5/6 节中的按通道 `[Save]`！ |
+| `[Load]` | 发送 `SYS_PARAM_ACTION = LOAD`：从 NVS 重新加载 `vc/sys`（及下次启动的 `mb/cfg`） |
+| `[Factory]` | **严重警告：**发送 `SYS_PARAM_ACTION = FACTORY_RESET`，固件会执行 `erase_all()` **擦除整块 NVS 的所有键值——包括所有通道的 `vc/chN/cal` 出厂校准系数**！若只需重置通道运行参数，请使用第 6 节中的单通道 `[Factory]` |
+| Slave Address / Baud Rate + `[ Save Modbus ]` | 写入下次启动生效的 Modbus 从站地址与波特率（FC06 写入时即持久化到 NVS `"mb/cfg"`）。**当前连接保持旧参数不变，复位后才切换为新参数** |
+| `[ Reset ]` | 发送软件复位（`SYS_PARAM_ACTION = 255`）并断开当前会话；待板卡重启后手动重连 |
+| `[ Close ]` / Esc | 关闭弹窗 |
 
 ---
 
@@ -237,47 +260,145 @@ TOML 文件。
 
 | 元素 | 含义 |
 |---|---|
-| 消息 | 上一次写操作的结果，绿色表示成功（`OK: ...`），红色表示失败（`Error: ...`） |
-| `FW:` / `Proto:` | 固件版本与协议版本（仅连接时显示） |
-| 连接信息字符串 | `<port> @<baud> #<slave>`、`Connecting...` 或 `offline` |
-| `[Setting]` | 打开 System Config 弹窗（见第 7 节） |
+| 消息区 | 最近一次操作结果，成功为绿色（`OK: ...`），错误/警告为红色（`Error: ...`） |
+| `FW:` / `Proto:` | 固件 SemVer 版本与协议版本（仅在单板视图已连接时显示，如 `FW:v0.92.0  Proto:3.3`） |
+| 连接字符串 | `<port> @<baud> #<slave>`、`Connecting...` 或 `offline`（单板视图显示） |
+| `[Setting]` | 打开第 7 节的 System Config 弹窗（单板视图显示） |
+
+分组面板（Group Dashboard）可能聚合了来自多块板卡的通道，因此只显示状态消息，不显示单板专属的固件版本或串口字符串。
 
 ---
 
-## 9. 典型操作流程
+## 9. 多板拓扑机制（Topology）
 
-把通道 0 升到 500 V，观察运行状态，再关闭：
+拓扑定义了硬件连接关系：有哪些串口总线（Bus）、每条总线上挂载了哪些板卡（Board），以及每块板卡的唯一昵称。
 
-1. 点击 `[ Connect ]` → 填写串口 → 弹窗中点击 `[ Connect ]`。
-2. 选择 `Monitor` 标签页（或 `CH0` 标签页以查看完整的控制/保护视图）。
-3. 在 CH0 的 `Vset` 中输入 `500.0`，按 **Enter**。
-4. 点击 `Status` 按钮（此时目标电压已非零，`[ OFF ]` 会触发使能）。斜坡
-   过程中显示 `[ RAMP ]`，`Vop` 到达 `Vset` 后变为 `[ ON ]`。
-5. 观察 `V (V)` / `I (nA)` 按轮询间隔（`-s`，默认 1 秒）刷新。
-6. 若 `Fault` 出现代码：先在通道标签页的 Protection Policy 面板确认保护
-   模式，待触发条件消除后再点击对应的 Clear 按钮（见第 5 节）。
-7. 再次点击 `Status` 平滑关闭，或使用 `CH0` 标签页的 `[Disable]` /
-   `[Kill]` 分别执行平滑 / 立即停止。
+| 概念 | 含义 |
+|---|---|
+| Bus（总线） | 一个物理串口设备加波特率。同一 RS-485 总线上的多块板卡共享唯一的工作线程串行化收发。 |
+| Board（板卡） | 总线上的一个 Modbus 从站，在界面中以唯一昵称标识。 |
+| Channel（通道） | 板卡固件上报的硬件通道索引，单板视图中固定显示为 `CHn`。 |
+
+推荐配置顺序：**先配拓扑，再建分组**——先连接板卡让固件上报真实通道数，再用 `[Group]` 向导把具体板卡通道编入业务分组。
 
 ---
 
-## 10. 与其他工具的关系
+## 10. 操作员通道分组（Group）
+
+分组是在硬件拓扑之上构建的操作员逻辑视图，不会额外发起重复轮询；每一行直接映射到底层某块板卡的某个通道。分组 Monitor 表第一列显示组内通道别名，最后一列 `Go` 按钮显示硬件标识 `board_nickname/CHn`，点击即可跳转到对应的单板通道页。组内添加通道采用“先选板卡、再选通道”的两级选择器，已被任意分组占用的通道会自动隐藏。
+
+---
+
+## 11. 命名规则
+
+| 名称 | 唯一性范围 | 规则 |
+|---|---|---|
+| 板卡昵称（Board nickname） | 整个拓扑全局唯一 | 必填且不可重复 |
+| 板卡通道 ID | 整个拓扑全局唯一 | `board_nickname/CHn`（`CHn` 为固件通道号） |
+| 分组名（Group name） | 整个拓扑全局唯一 | 必填且不可重复 |
+| 组内通道别名（Alias） | 单个分组内唯一 | 同一分组内不可重名；不同分组间允许使用相同名称 |
+| 分组通道 ID | 整个拓扑全局唯一 | `group_name/alias` |
+
+每个硬件通道最多只能归属一个分组（也可以不加入任何分组）；未自定义别名时默认为 `CHn`。
+
+---
+
+## 12. 拓扑配置文件格式与 `psb-svc` 协同
+
+默认路径：
+
+| 文件 | 用途 |
+|---|---|
+| `~/.psb_demo_app/topology.toml` | 多板拓扑默认保存路径 |
+| `~/.psb_demo_app/last_single.toml` | 单板快速连接记忆文件 |
+| `~/.psb_demo_app/preferences.toml` | 超时与轮询间隔等运行偏好 |
+| `/etc/psb/topology.toml` | `psb-svc` 守护进程 systemd 部署推荐路径（与 TUI 使用完全相同的 TOML 格式） |
+
+拓扑文件示例：
+
+```toml
+[[bus]]
+name = "rack-a"
+port = "/dev/ttyUSB0"
+baud_rate = 115200
+
+  [[bus.board]]
+  nickname = "hvb-left"
+  slave_id = 1
+
+  [[bus.board]]
+  nickname = "hvb-right"
+  slave_id = 2
+
+[[bus]]
+name = "rack-b"
+port = "/dev/ttyUSB1"
+baud_rate = 115200
+
+  [[bus.board]]
+  nickname = "lvb-aux"
+  slave_id = 1
+
+[[group]]
+name = "detector"
+
+  [[group.channel]]
+  board = "hvb-left"
+  channel = 0
+  alias = "bias"
+
+  [[group.channel]]
+  board = "hvb-right"
+  channel = 1
+  alias = "guard"
+```
+
+### 将 TUI 编排好的拓扑交付给 `psb-svc`
+
+`psb-svc`、`psb_demo_tui` 与 `psb_demo_cli` 共用 `psb_modbus_core` 中的同一套 TOML 解析与校验规则：
+
+```sh
+sudo install -m 0644 ~/.psb_demo_app/topology.toml /etc/psb/topology.toml
+sudo systemctl restart psb-svc
+psbctl topology
+psbctl health
+```
+
+---
+
+## 13. 典型操作流程
+
+在 `jw_hvb` 上将通道 0 升压至 500 V，观察运行后再平滑关断：
+
+1. 启动 `psb_demo_tui` → 选择 `Single Board` → 在 Quick Connect 中确认串口并点击 `[ Connect ]`（自动连接并扫描通道）。
+2. 在 `Monitor` 标签页（或 `CH0` 标签页）的 CH0 `Vset (V)` 中输入 `500.0`，按 **Enter**。
+3. 点击 `Status` 按钮（`[ OFF ]` → 触发使能），斜坡期间显示 `[ RAMP ]`，`Vop` 到达 `Vset` 后变为 `[  ON  ]`。
+4. 实时观察 `V (V)` 与 `I (<单位>)`。
+5. 若 `Fault` 出现故障码：排查外部原因后按第 5/6 节规则点击 `Clear` / `[ClrActive]`。
+6. 再次点击 `Status` 平滑降压关断，或在 `CH0` 页使用 `[Disable]` / `[Kill]`。
+
+---
+
+## 14. 与其他工具的关系
 
 | 工具 | 可执行文件 | 用途 |
 |---|---|---|
-| Demo TUI（本文档） | `psb_demo_tui` | 交互式监控/控制，用于工程调试与演示 |
-| Demo CLI | `psb_demo_cli` | 可脚本化的一次性命令；`--save` 会写入 `~/.psb_demo_app.toml` |
-| Factory TUI | `psb_factory_tui` | 出厂校准——见 [`calibration-guide.zh.md`](calibration-guide.zh.md) |
+| Demo TUI（本文档） | `psb_demo_tui` | 交互式多板监控、控制与拓扑/分组可视化编排 |
+| Demo CLI | `psb_demo_cli` | 可脚本化单次命令工具；支持 `--topology`/`--board` 或 `-p`/`-b`/`-i`，`--save` 可将连接写入拓扑文件 |
+| Factory TUI | `psb_factory_tui` | 出厂校准工具——见 [`calibration-guide.zh.md`](calibration-guide.zh.md) |
+| PSB Service / Gateway | `psb-svc` / `psbctl` / `psb-gateway` | 生产环境后台守护进程、本地控制 CLI 与 Web 网关 |
+
+若需开发或维护主机端客户端，请一并阅读 [`../client-architecture-and-pitfalls.md`](../client-architecture-and-pitfalls.md)。
 
 ---
 
-## 11. 故障排查
+## 15. 故障排查
 
 | 现象 | 原因 / 处理方法 |
 |---|---|
-| 连接立即失败 | 端口错误、板卡未上电，或另一个进程（如 `psb_demo_cli`、`psb_factory_tui`）已占用该串口——同一时刻只能有一个工具占用该端口。 |
-| 输入新值后又变回原值 | 在按 **Enter** 之前切换了焦点，导致修改未被发送。重新输入并按 Enter。 |
-| 选择器显示了新值，但板卡上没有任何变化 | 切换了 Mode/Action/Policy 选择器却没有按 Enter——除菜单栏的工作模式选择器外，其他选择器都不会自动生效（见第 6 节）。 |
-| 通道标签页消失 | 连接已断开——`reconcileDisconnectedTabs` 会收起为只剩 `Monitor`。重新连接即可。 |
-| 启动时输入的端口/波特率/从站地址下次没有记住 | TUI 从不写入 `~/.psb_demo_app.toml`——请再次传入 `-p`/`-b`/`-i`，或通过 `psb_demo_cli --save` 维护该文件。 |
-| 修改了从站地址或波特率后板卡失去响应 | 这些修改仅在复位后生效（见第 7 节）——板卡重启后请使用*新*参数重新连接。 |
+| 连接立即失败 | 串口选错、板卡未上电，或另一进程（如 `psb-svc`、`psb_demo_cli`、`psb_factory_tui`）已持有串口锁——同一物理串口同一时刻只能由一个进程独占。 |
+| 输入新数值后又跳回原值 | 未按 **Enter** 就移开了焦点，修改未发送。重新输入后按 Enter。 |
+| 切换了选择器但板卡未变化 | 切换了 Mode/Action/Policy/Startup Policy 选择器但未按 **Enter**——只有 `[Setting]` 中的 Working Mode 和固定电压通道的 `En`/`Startup` 会自动提交（见第 6–7 节）。 |
+| 通道标签页消失 | 连接已断开，自动收起为仅剩 `Monitor`；重连并完成扫描后会恢复。 |
+| 单板模式的串口参数与此前多板配置不一致 | 单板快速连接与多板拓扑刻意分离存储在 `last_single.toml` 与 `topology.toml` 两个文件中。 |
+| 修改从站地址或波特率后板卡无响应 | 新通信参数在执行复位后生效（第 7 节）——板卡重启后请改用*新*地址/波特率重新连接。 |

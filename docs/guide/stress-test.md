@@ -1,7 +1,9 @@
-# Modbus Stress Test — Jianwei Voltage-Control Board
+# Modbus Stress Test — Jianwei Voltage-Control Boards
 
 Tools for measuring Modbus communication deadtime, blocking time, and throughput
-against real HVB hardware. Two distinct purposes are supported via the same script.
+against real `jw_hvb` and `jw_lvb` hardware (`stress_test.py` discovers channel
+count and `CH_CAP_*` capability flags at runtime). Two distinct purposes are
+supported via the same script.
 
 ## Purposes
 
@@ -28,8 +30,8 @@ CI checks:
 |------|-----------|--------|---------|
 | Connectivity | PROTOCOL_MAJOR, SUPPORTED_CH | 1 | Board present, protocol OK |
 | Single read | SYS_STATUS (addr=13, FC04) | 200 | Modbus read integrity |
-| Block read | sys input block (addr=0-14, FC04) | 100 | Multi-register read integrity |
-| Config write | CFG_TARGET_VOLTAGE (addr=43, FC06) | 3 values | Write + readback verify |
+| Block read | sys input front block (addr=0-14, FC04) | 100 | Multi-register read integrity |
+| Config write | CFG_TARGET_VOLTAGE (DAC) or CFG_OUTPUT_ENABLED (fixed-V) | 3 values | Write + readback verify |
 | Cmd write | OUTPUT_ACTION, FAULT_CMD, PARAM_ACTION | 1 each | WO self-clear behavior |
 | Sustained burst | SYS_STATUS | 5 s | Throughput stability, no drift |
 
@@ -51,12 +53,12 @@ QA checks cover:
 
 | Category | Scope |
 |----------|-------|
-| System input (FC04) | All 15 defined registers (addr 0-14), reserved range |
+| System input (FC04) | Core front block (addr 0-14; protocol v3.3 defines 17 registers at offsets 0-16) and reserved range |
 | System holding (FC03/FC06) | All 5 defined offsets, reserved read/write rejection |
 | Extension holding | CAL_UNLOCK, CAL_EXIT read/write, reserved rejection |
-| Per-channel input (FC04) | Block + individual reads offsets 0-11, cal-only exclusion |
-| Per-channel holding (FC03/FC06) | All 23 RW offsets, all 5 WO offsets, self-clear verify |
-| Per-channel config write | CFG_TARGET_VOLTAGE, RECOVERY_POLICY, CURRENT_SAFE_BAND cycle |
+| Per-channel input (FC04) | Block + individual reads offsets 0-11, cal-only exclusion (offsets 12-15 reject with `0x02` outside Calibration mode) |
+| Per-channel holding (FC03/FC06) | Capability-gated RW config/calibration offsets + all 5 WO command offsets, self-clear verify |
+| Per-channel config write | CFG_TARGET_VOLTAGE (DAC) or CFG_OUTPUT_ENABLED (fixed-V), RECOVERY_POLICY, CURRENT_SAFE_BAND cycle |
 | Per-channel NVS | PARAM_ACTION Save/Load |
 | Sustained burst | 10–30s continuous polling, latency drift check |
 
@@ -68,7 +70,7 @@ Total: ~117 register-level checks per channel. Exit 0 on all-pass, exit 1 otherw
 |--------|--------|------------|-----|
 | `stress_test.py --mode ci` | `minimalmodbus` (Python) | Persistent | CI pipeline |
 | `stress_test.py --mode qa` | `minimalmodbus` (Python) | Persistent | Production QA |
-| `stress_test_native.sh` | `psb_demo_cli` (C++ / libmodbus) | Per-invocation | Functional smoke test |
+| `stress_test_native.sh` | `psb_demo_cli` (C++ / serhmarch `ModbusLib` v0.4.8) | Per-invocation | Functional smoke test |
 
 The Python script uses a persistent connection for accurate latency measurement. The
 native CLI wrapper uses the project's own `psb_demo_cli` binary but adds ~50ms
@@ -152,7 +154,7 @@ CI report example:
 
 | Test | Result | Detail |
 |------|--------|--------|
-| connectivity | PASS | v3.0 ch=1 |
+| connectivity | PASS | v3.3 ch=2 |
 | single_read | PASS | 200 reads, avg=6685us, 0 err |
 | block_read | PASS | 100 reads, avg=9655us, 0 err |
 | config_write | PASS | 0 errors |
@@ -185,7 +187,7 @@ QA report includes every check:
 
 | Aspect | Python (`stress_test.py`) | Native CLI (`stress_test_native.sh`) |
 |--------|---------------------------|--------------------------------------|
-| Modbus library | `minimalmodbus` v2.x | `libmodbus` (via ModbusLib) |
+| Modbus library | `minimalmodbus` v2.x | serhmarch `ModbusLib` v0.4.8 |
 | Connection model | Single persistent `serial.Serial` | Open/close per invocation |
 | Process overhead | ~0 us | ~50 ms |
 | Typical single-reg latency | ~6.7 ms | ~60 ms |
@@ -213,6 +215,6 @@ Results from a 1-channel HVB board at 115200 baud over USB-serial:
 ## Prerequisites
 
 - Python 3.10+ with `minimalmodbus` and `pyserial`
-- HVB board connected via USB-serial at `/dev/ttyUSB0`
+- `jw_hvb` or `jw_lvb` board connected via USB-serial / RS-485 (e.g. `/dev/ttyUSB0`)
 - Board flashed with `applications/psb_controller` firmware
 - For native CLI: pre-built `psb_demo_cli` binary in `tools/bin/`

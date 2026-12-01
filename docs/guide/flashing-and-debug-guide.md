@@ -10,7 +10,20 @@ either of the two supported SWD probes:
 
 Both runners are wired up per-board in `boards/jianwei/jw_hvb/board.cmake` and
 `boards/jianwei/jw_lvb/board.cmake`. Nothing below changes which one runs by
-default — plain `west flash` / `west debug` still use J-Link.
+default — plain `../.venv/bin/west flash` / `../.venv/bin/west debug` still use
+J-Link (always invoke `../.venv/bin/west` from the workspace virtualenv rather
+than a global `west`, which may lack `pyelftools`).
+
+> [!CAUTION]
+> **Preserve NVS calibration on calibrated boards (Flash Bank 2):**
+> Never run a full-chip erase (`west flash --erase`, OpenOCD/J-Link `mass_erase`,
+> or `factory_bringup.sh`) on an already-calibrated board unless you explicitly
+> intend to wipe its calibration. On `jw_hvb` (`STM32F429BI`), per-channel NVS
+> calibration coefficients (`vc/chN/cal`) live in `storage_partition` at the
+> start of **Flash Bank 2 (`0x08100000`, offset `0x100000`, 48 KiB)**; plain
+> `../.venv/bin/west flash` erases only the Bank 1 application sectors and
+> leaves Bank 2 NVS intact, whereas `--erase` / `mass_erase` destroys all stored
+> calibration data across both banks.
 
 ## J-Link (default)
 
@@ -18,8 +31,8 @@ No extra setup beyond a working SEGGER J-Link install and USB access to the
 probe (SEGGER's installer sets up its own udev rules, `/etc/udev/rules.d/99-jlink.rules`).
 
 ```bash
-west flash -d <build-dir>              # -r jlink is the default, can be omitted
-west debug -d <build-dir>
+../.venv/bin/west flash -d build/jw_hvb   # -r jlink is the default, can be omitted (or -d build/jw_lvb)
+../.venv/bin/west debug -d build/jw_hvb
 ```
 
 `board.cmake` passes `--device=STM32F429BI` (jw_hvb) / `--device=STM32F103ZE`
@@ -83,22 +96,23 @@ tools/factory/03_feature_test/board_test.sh --port /dev/ttyACM0 --read-only | gr
 ### Flashing
 
 ```bash
-west flash -d <build-dir> -r openocd
+../.venv/bin/west flash -d build/jw_hvb -r openocd
 ```
 
 Uses `boards/jianwei/<board>/support/openocd.cfg`, which sources
 `interface/cmsis-dap.cfg` and the matching target config
 (`target/stm32f4x.cfg` for jw_hvb, `target/stm32f1x.cfg` for jw_lvb) at
-4000 kHz SWD. `factory_bringup.sh` also accepts this runner:
+4000 kHz SWD. For **brand-new uncalibrated boards only** (mass-erases NVS!),
+`factory_bringup.sh` also accepts this runner:
 
 ```bash
-tools/factory/02_bringup/factory_bringup.sh --runner openocd --build-dir <build-dir> --port /dev/ttyACM0
+tools/factory/02_bringup/factory_bringup.sh --runner openocd --build-dir build/jw_lvb --port /dev/ttyACM0
 ```
 
 ### Debugging
 
 ```bash
-west debug -d <build-dir> -r openocd
+../.venv/bin/west debug -d build/jw_lvb -r openocd
 ```
 
 This starts OpenOCD as a gdbserver and attaches `arm-zephyr-eabi-gdb` from

@@ -20,10 +20,8 @@ This ADR extends, but does not replace, the canonical
 
 ## Source Context
 
-The Muon platform context comes from `https://github.com/ufan/muon_docs` at
-commit `126d0810cefa4f2c7d39a428a86884c04a581931`.
-
-Relevant platform constraints:
+Within the broader Muon muography instrument platform architecture, the power
+supply subsystem operates under the following platform constraints:
 
 - The instrument is a modular scientific platform, not a generic IoT device.
 - High voltage, gas, DAQ, pose, health, configuration, reconstruction, and
@@ -131,18 +129,20 @@ together.
 
 ### Production Gateway
 
-The production gateway is a separate process, tentatively named
-`psb-gateway`.
+The production gateway is a separate process named `psb-gateway`
+(`tools/psb_gateway/`).
 
 Responsibilities:
 
-- Serve the standalone browser UI and web API.
-- Translate browser/session identity into service-core identity metadata.
-- Provide HTTP read APIs for snapshots, topology, health, versions, and recent
-  events.
-- Provide WebSocket or Server-Sent Events for live service updates.
-- Provide controlled write APIs only after authentication, authorization, and
-  deployment policy are defined.
+- Serve the standalone browser UI and HTTP/SSE web API.
+- Authenticate operators and propagate browser/API caller identity into
+  service-core request metadata (ADR 009).
+- Provide HTTP read APIs for snapshots, topology, health, versions, operator
+  identity, write-lease status, and bounded recent events.
+- Provide non-blocking Server-Sent Events (`/api/events/stream`) for live
+  service updates.
+- Provide role- and lease-gated operational write APIs backed by
+  `psb_service_core` policy and `expectedLeaseId` enforcement (ADR 009).
 - Expose deployment-safe diagnostics for operators.
 - Preserve the same topology and naming rules used by `psb-svc`, demo TUI, and
   CLI.
@@ -156,13 +156,13 @@ Non-responsibilities:
 - no hidden board runtime cache that diverges from `psb-svc`
 - no replacement for the Muon system integration API
 
-### Gateway Technology Direction
+### Gateway Technology
 
-Gateway Slice 1 initially used `cpp-httplib` as a read-only proof dependency,
-and subsequently passed the Drogon decision gate: **`psb-gateway` now uses
-Drogon** (`tools/psb_gateway/`) for HTTP routing, SSE streaming, static asset
-serving, operator authentication, and write-lease integration (see
-`docs/adr/009-gateway-auth-and-write-ownership-lease.md`).
+`psb-gateway` is implemented in C++ on **Drogon** (`tools/psb_gateway/`) for
+HTTP routing, non-blocking SSE streaming, static asset serving, operator
+authentication, and service-owned Write Ownership Lease integration (see
+`docs/adr/009-gateway-auth-and-write-ownership-lease.md`; an early read-only
+`cpp-httplib` prototype was retired in favor of Drogon).
 
 ### Muon Domain Integration
 
@@ -247,21 +247,24 @@ Compatible minor releases should preserve source-level API compatibility for
 
 ### Gateway API
 
-The gateway API is a product-facing web API. It may evolve independently from
-the service API, but it must be a projection of service API data and commands.
+The gateway API is a product-facing web API (`tools/psb_gateway/README.md`). It
+may evolve independently from the service API, but remains a strict projection
+of `psb-svc` data, leases, and commands:
 
-Initial production gateway scope:
-
-- read-only health and version endpoint
-- read-only topology endpoint
-- read-only full snapshot endpoint
-- board and group detail endpoints
-- event streaming endpoint
-- static browser UI
-- explicit unsupported response for calibration and disabled write APIs
-
-Write APIs are deferred until identity, roles, operator ownership, and
-deployment policy are specified.
+- Read and event endpoints: `GET /api/health`, `GET /api/topology`,
+  `GET /api/snapshot`, `GET /api/events` (unary bounded replay), and
+  `GET /api/events/stream` (non-blocking SSE).
+- Identity and lease endpoints: `GET /api/me` and
+  `/api/write-lease/{acquire,renew,release,force-release,force-acquire}`
+  (defined in `docs/adr/009-gateway-auth-and-write-ownership-lease.md`).
+- Operational write endpoints: board `connect`/`reconnect`/`disconnect`,
+  operating mode (`normal`/`automatic`), channel `target-voltage`, channel
+  `output` actions, channel `fault` clear commands, and system/channel `params`
+  persistence actions, gated behind `allow_writes = true`, role authorization,
+  and `expectedLeaseId` preconditions.
+- Static login-first browser UI (`/`, `/index.html`).
+- Explicit `501` responses for deferred gateway topology-mutation routes and
+  permanently unsupported calibration routes.
 
 ## Security
 
@@ -352,68 +355,11 @@ Gateway failure must not stop `psb-svc` board monitoring or local control.
 `psb-svc` failure must make gateway state clearly unavailable rather than
 serving stale data as if it were live.
 
-## Testing Strategy
+## Deferred Scope
 
-Core/service tests:
-
-- service API version and protobuf version are published
-- read-only snapshot APIs expose service instance identity
-- write policy receives gateway-provided identity metadata
-- calibration is absent from service and gateway-accessible APIs
-
-Gateway tests:
-
-- gateway starts without owning serial ports
-- health endpoint reflects `psb-svc` reachable and unreachable states
-- HTTP snapshot output matches service snapshot input
-- event stream reconnects and resumes from retained service sequence numbers
-- disabled write endpoints return explicit errors
-- unauthenticated production-mode requests are rejected
-
-Deployment tests:
-
-- systemd units can run `psb-svc` and `psb-gateway` separately
-- instance-specific `psb-svc@hv` and `psb-svc@lv` paths do not collide
-- Linux ARM64 package includes binaries, units, configs, static UI assets, and
-  README
-- package smoke test runs on a target Linux ARM64 edge appliance against
-  attached PSB boards
-
-## Implementation Status
-
-### Implemented
-
-- Service instance identity is loaded from `psb-svc` config and published
-  through service-core snapshots, gRPC health, and gRPC service snapshots.
-- `psb-svc@.service` provides an instance-safe systemd template for separated
-  HV/LV deployments.
-- `psb-gateway` runs as a separate Drogon-based C++ HTTP/SSE process above
-  `psb-svc`, with operator roles and service-owned Write Ownership Leases
-  (extended in `docs/adr/009-gateway-auth-and-write-ownership-lease.md`).
-- Gateway read APIs (`GET /api/health`, `/api/topology`, `/api/snapshot`,
-  `/api/events`, `/api/events/stream`) and static login-first browser UI are
-  implemented.
-- Gateway operational write endpoints are implemented behind `allow_writes = true`,
-  operator role authorization, and `expectedLeaseId` preconditions:
-  - `POST /api/boards/<board>/connect`, `reconnect`, `disconnect`
-  - `POST /api/boards/<board>/mode/normal`, `mode/automatic`
-  - `POST /api/boards/<board>/channels/<index>/target-voltage`
-  - `POST /api/boards/<board>/channels/<index>/output/{enable,disable,kill,zero}`
-  - `POST /api/boards/<board>/channels/<index>/fault/{clear-active,clear-history}`
-  - `POST /api/boards/<board>/params/{save,load,factory-reset}`
-  - `POST /api/boards/<board>/channels/<index>/params/{save,load,factory-reset}`
-- Topology mutating gateway routes return explicit deferred (`501`) errors;
-  calibration gateway routes return permanent unsupported (`501`) errors.
-- Linux x86_64 and ARM64 deployment tarballs package `psb-svc`, `psbctl`,
-  `psb-gateway`, protobuf schema, example configs, systemd units, and static UI
-  assets, verified end-to-end against multi-board RS-485 hardware on Linux
-  ARM64 edge appliances.
-
-### Deferred
-
-- Remote topology mutating commands through the gateway.
-- Gateway integration with multiple simultaneous `psb-svc@hv` and `psb-svc@lv`
-  instances from one UI process.
-- TCP gRPC listener policy, Zenoh adapter, and D-Bus adapter scope.
+- Remote topology mutating commands through `psb-gateway`.
+- Aggregating multiple simultaneous `psb-svc@hv` and `psb-svc@lv` instances
+  behind a single `psb-gateway` process.
+- Direct TCP gRPC listener policy, Zenoh adapter, and D-Bus adapter scope.
 - TLS termination packaging, Debian (`.deb`) packaging, and RAUC/Mender OTA
   integration.

@@ -1,5 +1,8 @@
 # BME280 Stamp Module on Micromegas Detector (`jw_hvb` `1v1_rev_b`) — Mutual Evaluation, Design & Implementation Guide
 
+> [!IMPORTANT]
+> **Implementation Status:** **Sections 1–3** (and the hardware checks in **Section 5**) provide active hardware, grounding, creepage, and inline-protection engineering guidance for deploying `jw_bme280_breakout_v2` with `jw_hvb`. **Section 4 is a proposed / not-yet-implemented firmware & protocol specification** (`board.yml` rev `A`/`B`, `&i2c3` `bme280@76`, `sys_status` BME280 polling, and Modbus **Protocol v3.4** `CHAMBER_*` registers at System Input offsets 17–19). Current shipping firmware implements **Protocol v3.3** (offsets 17–39 reserved; see [`modbus-reference.md`](modbus-reference.md)).
+
 ## 1. Scope & Physical Deployment Topology
 
 This guide documents the physics/electrical mutual-coupling evaluation, hardware protection rules, grounding architecture, and Zephyr firmware implementation plan for integrating the **`jw_bme280_breakout_v2`** castellated stamp PCB (`ref/jw_hvb/bme280_breakout_design.md`) with **`jw_hvb` `1v1_rev_b`** (`ref/jw_hvb/schematic_1v1_rev_b.pdf`) inside a **Micromegas gaseous particle detector**.
@@ -108,7 +111,10 @@ Because `jw_hvb` `1v1_rev_b` (`schematic_1v1_rev_b.pdf` p. 8) connects `J7` dire
 
 ---
 
-## 4. Firmware Design & Implementation Guide (`jw_hvb` `1v1_rev_b`)
+## 4. Firmware Design & Implementation Guide (`jw_hvb` `1v1_rev_b`) — *Proposed*
+
+> [!IMPORTANT]
+> **Proposed / Not Yet Implemented:** None of the Zephyr board revisions (`jw_hvb@A`/`B`), `&i2c3` `bme280@76` devicetree nodes, `sys_status` BME280 polling changes, or **Protocol v3.4** registers (`CHAMBER_TEMPERATURE`, `CHAMBER_HUMIDITY`, `CHAMBER_PRESSURE` at System Input offsets 17–19, `SYS_CAP_EXT_ENV_SENSOR = 0x0008`) described in §4.1–§4.3 (or the firmware-dependent bench checks at the end of §5) exist in the tree yet. Current firmware ships **Protocol v3.3** with `board.yml` unrevisioned and System Input offsets 17–39 reserved.
 
 ### 4.1 Zephyr Board & Devicetree Architecture (`jw_hvb@A` / `jw_hvb@B`)
 

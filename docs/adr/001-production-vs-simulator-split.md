@@ -13,7 +13,7 @@ The Modbus register adapter is shared library code under `lib/modbus_adapter/` w
 
 `applications/psb_controller` is the production app. It initializes the hardware-backed domain and Modbus server, updates uptime and environmental sensors, and keeps the heartbeat LED alive. It never links or invokes randomized telemetry simulation.
 
-`demos/modbus_sim` is the explicit Modbus simulator. It uses RS-485 and the normal Modbus adapter, then drives simulated telemetry updates (`domain_tick()` / synthetic channel updates) with randomized noise. Host tools can use it as a real-wire simulator without polluting production firmware.
+`demos/modbus_sim` is the explicit Modbus simulator. It uses RS-485 and the normal Modbus adapter, starts the voltage-control runtime (`vc_init()` / `vc_ctx_start()`), and publishes synthetic noisy telemetry samples into each channel's `vc_channel_buffer` via `vc_channel_buffer_publish_voltage()` and `vc_channel_buffer_publish_current()`. Host tools can use it as a real-wire simulator without polluting production firmware.
 
 ## Verification
 
