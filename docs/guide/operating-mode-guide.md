@@ -121,7 +121,7 @@ auto-retry could safely proceed.
 
 ## 5. Channel state machine
 
-![Channel state machine](operating-mode-channel-states.png)
+![Channel state machine](assets/operating-mode-channel-states.png)
 
 The states relevant to Normal/Automatic operation (Calibration's own state is
 omitted — it's a separate, exclusive mode entered only via the calibration
@@ -160,7 +160,7 @@ the next `Enable`.
 
 ### Normal mode: fault always requires a manual clear
 
-![Normal mode fault sequence](operating-mode-normal-fault.png)
+![Normal mode fault sequence](assets/operating-mode-normal-fault.png)
 
 The `tick_recovery()` step (`lib/voltage_control/vc_channel.c`) checks the
 current operating mode first, before anything else. In Normal mode, that
@@ -172,7 +172,7 @@ unsafe) followed by `Output Action = Enable`.
 
 ### Automatic mode: `AUTO_RETRY` / `AUTO_DERATE_RETRY` can self-heal
 
-![Automatic mode fault sequence](operating-mode-automatic-fault.png)
+![Automatic mode fault sequence](assets/operating-mode-automatic-fault.png)
 
 Same trip, same `FaultLatched` entry — but on the very next
 `tick_recovery()` call, the mode check now passes. The channel moves into

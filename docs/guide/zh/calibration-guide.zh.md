@@ -4,12 +4,12 @@
 生产/技术人员，是快速上手参考。仓库中也有 Qt 工厂 GUI，但尚未达到发布状态——
 请使用本文介绍的 TUI 工具。
 
-*(English version: [calibration-guide.md](calibration-guide.md))*
+*(English version: [../calibration-guide.md](../calibration-guide.md))*
 
 > **⚠ 内容已过期 (outdated):** 固件 v3.1 将校准增益公式从固定除数
 > `y = x × k/D + b` 改为十进制浮点形式 `y = x × k × 10^exp + b`（新增
 > `*_cal_k_exp` 寄存器/字段）。本翻译尚未更新，请以英文版
-> [calibration-guide.md](calibration-guide.md) 为准。
+> [../calibration-guide.md](../calibration-guide.md) 为准。
 
 ---
 
@@ -115,7 +115,7 @@ Usage: psb_factory_tui -p <port> [-b <baud>] [-i <slaveId>]
 
 ## 5. 校准流程走查
 
-![校准会话](calibration-session-zh.png)
+![校准会话](../assets/calibration-session-zh.png)
 
 1. **解锁**：`cal unlock` —— 两步解锁与进入校准模式作为一条原子命令执行，
    成功后会打印一份简要的会话内命令提示。
@@ -199,7 +199,7 @@ b = 5000 − 335000 × 14896 / 1000000 ≈ 10
 
 提交并退出校准模式后，可用根级命令（无需解锁）验证结果：
 
-![校准后验证](calibration-verify-zh.png)
+![校准后验证](../assets/calibration-verify-zh.png)
 
 ```
 factory> ch 0

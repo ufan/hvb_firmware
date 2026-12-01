@@ -5,7 +5,7 @@ the **factory TUI** (`psb_factory_tui`), the host-side tool intended for
 production/technician use. The Qt factory GUI exists in this repo but is not
 yet release-ready — use the TUI described here.
 
-*(中文版本: [calibration-guide.zh.md](calibration-guide.zh.md))*
+*(中文版本: [zh/calibration-guide.zh.md](zh/calibration-guide.zh.md))*
 
 ---
 
@@ -128,7 +128,7 @@ Commands are used at the `factory>` prompt after launch.
 
 ## 5. Calibration session walkthrough
 
-![Calibration session](calibration-session-en.png)
+![Calibration session](assets/calibration-session-en.png)
 
 1. **Unlock**: `cal unlock` — two-step unlock and entry happen as one atomic
    command; the tool prints a short in-session command summary on success.
@@ -354,7 +354,7 @@ to running it on every board before it ships.
 After committing and exiting calibration mode, verify the result using the
 root-level commands (no unlock needed):
 
-![Post-calibration verification](calibration-verify-en.png)
+![Post-calibration verification](assets/calibration-verify-en.png)
 
 ```
 factory> ch 0

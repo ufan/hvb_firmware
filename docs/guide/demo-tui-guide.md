@@ -6,7 +6,7 @@ Modbus RTU. This is an **engineering / bring-up / demo tool**, not the factory
 calibration tool — it has no calibration-mode UI. For calibrating a board,
 see [`calibration-guide.md`](calibration-guide.md).
 
-*(中文版本: [demo-tui-guide.zh.md](demo-tui-guide.zh.md))*
+*(中文版本: [zh/demo-tui-guide.zh.md](zh/demo-tui-guide.zh.md))*
 
 ---
 

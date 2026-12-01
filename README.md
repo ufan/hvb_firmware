@@ -108,6 +108,8 @@ cmake --build tools/build/linux-service --target psb-svc psb-gateway psbctl -j
 ctest --test-dir tools/build/linux-service --output-on-failure
 ```
 
-See [`docs/guide/build-tools.md`](docs/guide/build-tools.md) and
-[`tools/psb_svc/README.md`](tools/psb_svc/README.md) for packaging and service
-deployment details.
+See [`docs/guide/README.md`](docs/guide/README.md) for the complete documentation
+index organized by role (operators, factory technicians, client integrators, and
+firmware engineers), and [`docs/guide/build-tools.md`](docs/guide/build-tools.md)
+plus [`tools/psb_svc/README.md`](tools/psb_svc/README.md) for packaging and
+service deployment details.

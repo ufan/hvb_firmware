@@ -74,7 +74,7 @@ flowchart LR
 
 ## 3. Hardware Design & Protection Guidelines
 
-![Micromegas Anode PCB Layout, Milling, Bleed/RF-Clamp, and Shielded J7 Grounding](bme280-micromegas-pcb-layout.png)
+![Micromegas Anode PCB Layout, Milling, Bleed/RF-Clamp, and Shielded J7 Grounding](assets/bme280-micromegas-pcb-layout.png)
 
 ### 3.1 Anode PCB & Mechanical Layout Rules
 

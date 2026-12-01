@@ -12,7 +12,7 @@ aimed at third-party client implementers, see
 document goes one level deeper: the firmware-internal behavioral contract
 that §12's register-guard table is generated from.
 
-*(中文版本: none yet — see modbus-reference.zh.md for the wire-level
+*(中文版本: none yet — see [zh/modbus-reference.zh.md](zh/modbus-reference.zh.md) for the wire-level
 translation.)*
 
 ## Source of truth

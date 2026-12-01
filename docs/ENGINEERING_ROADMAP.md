@@ -73,8 +73,8 @@ flowchart LR
 ### 2.2 Critical `.gitignore` Bugs Discovered
 
 1. **Unanchored `build-*` silently hides real documentation (`docs/guide/build-tools.md`)**:
-   - [`hvb_firmware.git/.gitignore`](hvb_firmware.git/.gitignore) line 4 has `build-*` (without a leading `/`).
-   - `git check-ignore -v docs/guide/build-tools.md` confirms `.gitignore:4:build-*` **silently blocks `docs/guide/build-tools.md` from git**, even though [`README.md`](hvb_firmware.git/README.md) line 110 links directly to it! Every GitHub reader or fresh clone gets a broken link.
+   - [`.gitignore`](../.gitignore) line 4 has `build-*` (without a leading `/`).
+   - `git check-ignore -v docs/guide/build-tools.md` confirms `.gitignore:4:build-*` **silently blocks `docs/guide/build-tools.md` from git**, even though [`README.md`](../README.md) line 110 links directly to it! Every GitHub reader or fresh clone gets a broken link.
 2. **Unanchored `*.html` silently hides web UI assets**:
    - Line 1 of `.gitignore` has `*.html` (intended for generated Twister/coverage HTML reports), which blocks any new HTML files under `tools/psb_gateway/static/` or `tools/psb_web_demo/` unless `git add -f` is used.
 
@@ -96,7 +96,7 @@ flowchart LR
 1. **Production Services Living Under `tools/`**
    - `tools/` now contains core libraries (`psb_modbus_core`, `psb_service_core`, `psb_service_grpc`), production daemons (`psb-svc`, `psb-gateway`), operator CLI/TUI/GUI apps, and factory scripts. Long-term, grouping deployable host software under `host/` (or `service/` + `tools/`) clarifies architectural status and avoids default indexer exclusions.
 2. **Offline-Hostile `FetchContent` & In-Place Source Mutation in `tools/CMakeLists.txt`**
-   - [`tools/CMakeLists.txt`](hvb_firmware.git/tools/CMakeLists.txt) clones 7 external GitHub repos (`ModbusLib`, `CLI11`, `toml++`, `FTXUI`, `Catch2`, `jsoncpp`, `Drogon`) at configure time and mutates `ModbusLib` source files in place + symlinks `/usr/x86_64-w64-mingw32` system libraries for MinGW builds.
+   - [`tools/CMakeLists.txt`](../tools/CMakeLists.txt) clones 7 external GitHub repos (`ModbusLib`, `CLI11`, `toml++`, `FTXUI`, `Catch2`, `jsoncpp`, `Drogon`) at configure time and mutates `ModbusLib` source files in place + symlinks `/usr/x86_64-w64-mingw32` system libraries for MinGW builds.
    - Supporting a local dependency cache (`FETCHCONTENT_BASE_DIR` / vendor archive) avoids manual `_deps` seeding on air-gapped or SBC targets (e.g., Firefly).
 3. **103 Flat Specs & Plans Without Lifecycle Metadata**
    - `docs/superpowers/specs/` (43 files) and `docs/superpowers/plans/` (60 files) mix unstarted plans (such as the two untracked `2026-07-26-cobs-nanopb-*.md` plans), completed plans, and outdated spec headers (`Status: not yet implemented` on shipped features). Moving shipped plans to `docs/superpowers/archive/` and maintaining a short `docs/superpowers/INDEX.md` makes active work obvious.
@@ -106,17 +106,17 @@ flowchart LR
 ## 4. Architecture Design (Firmware & Host/Service)
 
 1. **`psb-gateway` Thread-Pool Starvation & Per-Request `GrpcClient` Churn**
-   - [`gateway_server.cpp`](hvb_firmware.git/tools/psb_gateway/gateway_server.cpp) runs Drogon with **2 I/O threads** (`app.setThreadNum(2)`), constructs a new `psb::svc::GrpcClient` (fresh gRPC channel) on **every HTTP request**, and blocks the Drogon event-loop thread synchronously.
+   - [`gateway_server.cpp`](../tools/psb_gateway/gateway_server.cpp) runs Drogon with **2 I/O threads** (`app.setThreadNum(2)`), constructs a new `psb::svc::GrpcClient` (fresh gRPC channel) on **every HTTP request**, and blocks the Drogon event-loop thread synchronously.
    - `/api/events/stream` blocks a Drogon I/O thread for up to **1,000 ms** (`client.events(after, 50, 1000ms)`) before returning a single batch response. **Two concurrent browser tabs** can stall 100% of `psb-gateway`'s HTTP worker threads for up to 1 second at a time.
 2. **Regex JSON Parser (`gateway_request_json.cpp`) Alongside Linked `jsoncpp`**
-   - [`gateway_request_json.cpp`](hvb_firmware.git/tools/psb_gateway/gateway_request_json.cpp) enforces a custom regex (`isNarrowJsonObject`) left over from `cpp-httplib`, rejecting valid JSON shapes even though `jsoncpp` is now built and linked for Drogon.
+   - [`gateway_request_json.cpp`](../tools/psb_gateway/gateway_request_json.cpp) enforces a custom regex (`isNarrowJsonObject`) left over from `cpp-httplib`, rejecting valid JSON shapes even though `jsoncpp` is now built and linked for Drogon.
 3. **Firmware `reg_catalog.h` Coupling & $O(N)$ Lookup**
-   - [`reg_catalog.h`](hvb_firmware.git/include/reg_store/reg_catalog.h) pulls `<zephyr/kernel.h>` and `<zephyr/sys/iterable_sections.h>` into the same header as `reg_id_t`, preventing host C++ tools from sharing `reg_schema.h` directly.
-   - [`reg_catalog.c`](hvb_firmware.git/lib/reg_store/reg_catalog.c) `reg_describe(id)` linearly scans all descriptors — fine for Modbus static handles, but $O(N)$ per access (~600+ descriptors on 16-ch boards) for `reg_id_t`-dispatched protocols (shell, COBS+nanopb). Sorting descriptors for `bsearch` ($O(\log N)$) keeps lookup cost negligible.
+   - [`reg_catalog.h`](../include/reg_store/reg_catalog.h) pulls `<zephyr/kernel.h>` and `<zephyr/sys/iterable_sections.h>` into the same header as `reg_id_t`, preventing host C++ tools from sharing `reg_schema.h` directly.
+   - [`reg_catalog.c`](../lib/reg_store/reg_catalog.c) `reg_describe(id)` linearly scans all descriptors — fine for Modbus static handles, but $O(N)$ per access (~600+ descriptors on 16-ch boards) for `reg_id_t`-dispatched protocols (shell, COBS+nanopb). Sorting descriptors for `bsearch` ($O(\log N)$) keeps lookup cost negligible.
 4. **Triplicated Channel Capability Gates**
-   - [`vc_runtime.c`](hvb_firmware.git/lib/voltage_control/vc_runtime.c) documents that per-register `CH_CAP_*` rules are manually duplicated across `vc_runtime.c`, `tools/psb_modbus_core/channel_policy.h`, and `docs/guide/channel-capability-model.md`. Encoding capability masks in `vc_regs.def` collapses this to a single source of truth.
+   - [`vc_runtime.c`](../lib/voltage_control/vc_runtime.c) documents that per-register `CH_CAP_*` rules are manually duplicated across `vc_runtime.c`, `tools/psb_modbus_core/channel_policy.h`, and `docs/guide/channel-capability-model.md`. Encoding capability masks in `vc_regs.def` collapses this to a single source of truth.
 5. **Monolithic `service_runtime.cpp` (1,401 LOC)**
-   - [`service_runtime.cpp`](hvb_firmware.git/tools/psb_service_core/service_runtime.cpp) merges topology validation/CRUD, serial bus lifecycle, command dispatch, write-lease checks, and audit logging in one file.
+   - [`service_runtime.cpp`](../tools/psb_service_core/service_runtime.cpp) merges topology validation/CRUD, serial bus lifecycle, command dispatch, write-lease checks, and audit logging in one file.
 
 ---
 
@@ -125,10 +125,10 @@ flowchart LR
 1. **No GitHub Actions / CI Pipeline (`.github/workflows/` Absent)**
    - Non-hardware checks take **<30s total** (`controller_split.sh` <1s, Catch2 <2s, `pytest` <1s, Twister ~22s), yet none run automatically on push/PR.
 2. **`ctest` Discovers 0 Tests**
-   - [`tools/CMakeLists.txt`](hvb_firmware.git/tools/CMakeLists.txt) builds 5 Catch2 test suites (302 cases / 1,729 assertions) without `enable_testing()` or `catch_discover_tests(...)`.
+   - [`tools/CMakeLists.txt`](../tools/CMakeLists.txt) builds 5 Catch2 test suites (302 cases / 1,729 assertions) without `enable_testing()` or `catch_discover_tests(...)`.
 3. **Bit-Rotted Protocol-v2 Integration Suite & `tests/README.md`**
-   - [`tests/integration/modbus/smoke.sh`](hvb_firmware.git/tests/integration/modbus/smoke.sh) asserts `Protocol Major = 2` and pre-v3 register offsets (guaranteed failure on v3.3 firmware).
-   - [`tests/README.md`](hvb_firmware.git/tests/README.md) still references deleted `hvbctrl` and `tools/modbus_debug_tool/tests`, omitting `west twister`, Catch2, and the working factory hardware suites (`board_test.sh`, `stress_test.py`).
+   - `tests/integration/modbus/smoke.sh` (retired) asserted `Protocol Major = 2` and pre-v3 register offsets (guaranteed failure on v3.3 firmware).
+   - [`tests/README.md`](../tests/README.md) previously referenced deleted `hvbctrl` and `tools/modbus_debug_tool/tests`, omitting `west twister`, Catch2, and the working factory hardware suites (`board_test.sh`, `stress_test.py`).
 4. **Zephyr `native_posix` Deprecation & Missing Subprocess Lifecycle Tests**
    - `native_posix` is deprecated in Zephyr 3.7 (replaced by `native_sim` in Zephyr 4.x).
    - Adding one end-to-end process test that spawns `psb-svc` + `psb-gateway` and verifies HTTP + `SIGTERM` exit prevents daemon lifecycle regressions.

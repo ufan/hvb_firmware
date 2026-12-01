@@ -37,7 +37,7 @@ voltage (DAC-capable channels) or on/off state (fixed-voltage channels),
 ramp, current protection, and recovery policy, plus system-level config.
 Full walkthrough (screen layout, every panel, a typical workflow):
 [`docs/guide/demo-tui-guide.md`](../../docs/guide/demo-tui-guide.md) /
-[`.zh.md`](../../docs/guide/demo-tui-guide.zh.md).
+[`.zh.md`](../../docs/guide/zh/demo-tui-guide.zh.md).
 
 ```sh
 tools/bin/psb_demo_tui -p /dev/ttyUSB0

@@ -7,17 +7,17 @@
 `include/reg_store/modbus_view.def` 生成的，它们才是唯一的真实来源；本文档不
 应与它们产生偏差。
 
-*(English version: [modbus-reference.md](modbus-reference.md))*
+*(English version: [../modbus-reference.md](../modbus-reference.md))*
 
 > **⚠ 内容已过期 (outdated):** 协议 v3.1 在通道保持寄存器偏移 26–28 新增了三个
 > 校准十进制指数寄存器（`*_CAL_K_EXP`），并将校准公式从固定除数改为
 > `raw × K × 10^K_EXP + B`。本翻译尚未更新，请以英文版
-> [modbus-reference.md](modbus-reference.md) §10 为准。
+> [../modbus-reference.md](../modbus-reference.md) §10 为准。
 
 建立连接后可能还需要参考：[`calibration-guide.zh.md`](calibration-guide.zh.md)
-（出厂校准流程）、[`operating-mode-guide.md`](operating-mode-guide.md)
+（出厂校准流程）、[`../operating-mode-guide.md`](../operating-mode-guide.md)
 （Normal 与 Automatic 模式、保护/恢复语义）、
-[`parameter-reference.md`](parameter-reference.md)（逐字段默认值与推导过程）。
+[`../parameter-reference.md`](../parameter-reference.md)（逐字段默认值与推导过程）。
 本文档不重复描述产品*行为*——只描述与它通信所需的线协议格式。
 
 ---
@@ -285,7 +285,7 @@ EXT_BASE    = 40 + 16 × 40 = 680
 10000**，在**两条测量轴上均为 1000000**。测量轴需要更精细的除数，是因为
 它们要把一个很小、经过衰减的原始 ADC 增益缩小到物理量——1.0 倍增益在这两条
 轴上无法表示（最大可表示值约为 65535/1000000 ≈ 0.0655）；完整推导见
-[`parameter-reference.md`](parameter-reference.md)。完整的校准操作流程见
+[`../parameter-reference.md`](../parameter-reference.md)。完整的校准操作流程见
 [`calibration-guide.zh.md`](calibration-guide.zh.md)。
 
 ### 校准会话（偏移 30–33）
@@ -313,7 +313,7 @@ EXT_BASE    = 40 + 16 × 40 = 680
 | 2 | Calibration |
 
 Normal 与 Automatic 的行为差异见
-[`operating-mode-guide.md`](operating-mode-guide.md)；Calibration 见
+[`../operating-mode-guide.md`](../operating-mode-guide.md)；Calibration 见
 [`calibration-guide.zh.md`](calibration-guide.zh.md)。
 
 ### 11.2 Output Action
@@ -364,7 +364,7 @@ Software Reset 会先确认该次写入（使 FC06 响应得以发出），然�
 | 3 | Never Retry |
 
 仅在 Automatic 工作模式下有意义；见
-[`operating-mode-guide.md`](operating-mode-guide.md) 第 4 节。
+[`../operating-mode-guide.md`](../operating-mode-guide.md) 第 4 节。
 
 ### 11.6 Protection Mode
 

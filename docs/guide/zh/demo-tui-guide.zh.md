@@ -5,7 +5,7 @@
 工具**，不是出厂校准工具——它没有校准模式界面。板卡校准请参阅
 [`calibration-guide.zh.md`](calibration-guide.zh.md)。
 
-*(English version: [demo-tui-guide.md](demo-tui-guide.md))*
+*(English version: [../demo-tui-guide.md](../demo-tui-guide.md))*
 
 ---
 
@@ -90,7 +90,7 @@ TOML 文件。
 | 元素 | 行为 |
 |---|---|
 | `N Channels` | 板卡上报的通道数（未连接时为 `--`） |
-| 工作模式 `[Normal ▾]` / `[Automatic ▾]` | 点击、Space 或 ←/→ 切换——**每次切换都立即生效**，这一点与下文第 6 节介绍的按通道选择器不同。各模式的具体差异见 [`operating-mode-guide.zh.md`](operating-mode-guide.zh.md)（如无中文版则见英文版 `operating-mode-guide.md`）。 |
+| 工作模式 `[Normal ▾]` / `[Automatic ▾]` | 点击、Space 或 ←/→ 切换——**每次切换都立即生效**，这一点与下文第 6 节介绍的按通道选择器不同。各模式的具体差异见英文版 [`../operating-mode-guide.md`](../operating-mode-guide.md)。 |
 | `[ Save ]` | 等同于工厂工具中的 `sys save`：把**所有**通道的运行参数 + 系统配置保存到 NVS。未连接时为暗色不可用状态。 |
 | 中间区域 | 连接圆点、运行时间、板载温度、湿度——仅在已连接时显示 |
 | `[ Connect / Disconnect / Abort ]` | 见第 3 节 |
@@ -191,7 +191,7 @@ TOML 文件。
 `Policy` 在 `ManualLatch` / `AutoRetry` / `AutoDerate` / `NeverRetry` 之间
 切换（提交规则与上面的 Mode/Action 相同，需按 Enter）。`Max`、`Win`、
 `Delay`、`Derate`、`Band` 均为文本框，各自独立按 Enter 提交。各字段的具体
-含义见 [`operating-mode-guide.md`](operating-mode-guide.md) 第 4 节——这里
+含义见 [`../operating-mode-guide.md`](../operating-mode-guide.md) 第 4 节——这里
 的界面只是那个模型的直接映射，本身不附加任何额外行为。
 
 ### Setting 面板

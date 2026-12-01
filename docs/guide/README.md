@@ -1,0 +1,68 @@
+# Living Guides & Specifications (`docs/guide/`)
+
+Canonical behavioral, protocol, operational, calibration, and developer guides for the Jianwei Power Supply System (`jw_hvb`, `jw_lvb`, host tools, and `psb-svc` / `psb-gateway`).
+
+> **Keeping guides current:** Files in `docs/guide/` are **living specifications** — update them *in place* whenever register semantics, protection policies, CLI/TUI workflows, or hardware integration rules change. For enduring architectural boundary decisions see [`../adr/README.md`](../adr/README.md); for structural PlantUML diagrams see [`../architecture/README.md`](../architecture/README.md).
+
+---
+
+## 1. End Users & System Operators
+
+Day-to-day monitoring, voltage/current configuration, operating modes, and production service deployment:
+
+| Guide | What It Covers |
+| --- | --- |
+| [demo-tui-guide.md](demo-tui-guide.md) *(中文: [zh/demo-tui-guide.zh.md](zh/demo-tui-guide.zh.md))* | Interactive `psb_demo_tui` dashboard: single/multi-board setup wizard, Operator Channel Groups, live telemetry, and channel controls |
+| [operating-mode-guide.md](operating-mode-guide.md) | **Normal vs. Automatic** operating modes, current protection trips, safe-band recovery, auto-derate retry, and channel state machine |
+| [parameter-reference.md](parameter-reference.md) | Per-parameter units, valid ranges, default values, and scaling formulas across HVB and LVB variants |
+| [compatibility-matrix.md](compatibility-matrix.md) | Board variants (`jw_hvb`, `jw_lvb`), hardware revisions, and minimum firmware / protocol version requirements |
+| [`tools/psb_svc/README.md`](../../tools/psb_svc/README.md) & [`tools/psb_gateway/README.md`](../../tools/psb_gateway/README.md) | Running the headless `psb-svc` daemon, `psbctl` CLI, and `psb-gateway` browser UI (operator auth & write ownership leases) |
+
+---
+
+## 2. Factory & Bench Technicians
+
+Board bring-up, flashing, 7-stage manufacturing pipeline, calibration, UART shell diagnostics, and burn-in testing:
+
+| Guide | What It Covers |
+| --- | --- |
+| [factory-procedures.md](factory-procedures.md) | End-to-end 7-stage manufacturing & verification sequence (`tools/factory/01_flash` → `07_instrumental_cal`) |
+| [calibration-guide.md](calibration-guide.md) *(中文: [zh/calibration-guide.zh.md](zh/calibration-guide.zh.md))* | `psb_factory_tui` calibration workflow, two-step unlock, DAC/ADC linear fit, `cal commit` NVS persistence, and safety rules |
+| [flashing-and-debug-guide.md](flashing-and-debug-guide.md) | Flashing and SWD debugging via J-Link or CMSIS-DAP / OpenOCD (`west flash` without wiping Bank 2 NVS calibration) |
+| [shell-reference.md](shell-reference.md) | Technician UART console command reference (`vc`, `mb`, `ss`) |
+| [stress-test.md](stress-test.md) | Automated hardware burn-in, ramp/fault cycling, and RS-485 bus stress testing |
+
+---
+
+## 3. Third-Party Client & Host-Tool Integrators
+
+Implementing a custom Modbus RTU master, integrating against `psb-svc` gRPC, or extending C++ host tools:
+
+| Guide | What It Covers |
+| --- | --- |
+| [modbus-reference.md](modbus-reference.md) *(中文: [zh/modbus-reference.zh.md](zh/modbus-reference.zh.md))* | **Complete Modbus RTU Protocol v3.3 wire specification**: System, Channel (`0..15`), and Extension register blocks, scaling, exceptions, and bring-up sequence |
+| [channel-capability-model.md](channel-capability-model.md) | `CH_CAP_*` bitmask contract, capability-gated registers, and multi-variant client discovery rules |
+| [client-architecture-and-pitfalls.md](client-architecture-and-pitfalls.md) | Hard-won RS-485 timing, single-worker-per-bus serialization, capability self-healing, and atomic UI table publishing lessons |
+| [build-tools.md](build-tools.md) | Building Linux, Windows/MinGW, Qt6 GUI, and `psb-svc` / `psb-gateway` host deliverables from `tools/` |
+| [test-tools.md](test-tools.md) | Host CLI/Python verification utilities and `demos/modbus_sim` wire-level testing |
+
+---
+
+## 4. Firmware & Hardware Engineers
+
+Zephyr RTOS internals, adding board variants or channel drivers, PCB/sensor integration, and release tagging:
+
+| Guide | What It Covers |
+| --- | --- |
+| [vc-runtime-execution.md](vc-runtime-execution.md) | Single-writer `vc_runtime` worker, `vc_channel` SMF state machine, `reg_store` catalog lifecycle, and step-by-step guide to writing a new hardware channel driver |
+| [api-reference.md](api-reference.md) | Internal C firmware APIs (`vc_runtime`, `vc_controller`, `vc_channel_api`, `reg_store`, `modbus_adapter`, `sys_status`) and NVS storage layout |
+| [version-management-guide.md](version-management-guide.md) | Cutting `firmware-vX.Y.Z` and `<tool>-vX.Y.Z` tags, bumping `VC_PROTOCOL_MINOR`, and adding board revisions/variants |
+| [bme280-micromegas-integration-guide.md](bme280-micromegas-integration-guide.md) | Hardware/PCB milling, HV creepage/clearance, shielded `J7` grounding, and Zephyr BME280 `P/T/H` integration for Micromegas gas gain stabilization |
+| [mcu-requirements-16ch.md](mcu-requirements-16ch.md) | Pin, SPI/GPIO/UART, flash/RAM, and MCU selection analysis for scaling to 16-channel boards |
+
+---
+
+## Subdirectories
+
+- [`assets/`](assets/) — Mermaid (`*.mmd`) sources and rendered (`*.png`) diagrams embedded by the guides above.
+- [`zh/`](zh/) — Simplified Chinese translations (`*.zh.md`) of operator, calibration, and Modbus guides.
