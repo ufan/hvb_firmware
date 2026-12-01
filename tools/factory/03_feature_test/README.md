@@ -69,7 +69,7 @@ switchable channel, so no `--expect-disabled` override is needed for that board.
 
 This is a bring-up/dev-loop tool for one bench unit with direct SWD access,
 not a manufacturing-line tool. See
-`docs/superpowers/plans/2026-07-16-board-lifecycle-state-management.md` for
+`docs/archive/plans/2026-07-16-board-lifecycle-state-management.md` for
 the broader board-lifecycle-state roadmap this is the first step of.
 
 ## Behavior

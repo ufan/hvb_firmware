@@ -1,0 +1,48 @@
+@startuml
+!theme plain
+title PSB Demo TUI - Group Alias Edit and Board/Group Synchronization
+
+actor User
+participant "Group Dashboard\ngroup_monitor.h" as GroupDash
+participant "CommitInput" as Input
+participant "saveGroupAlias\nmain.cpp closure" as SaveAlias
+participant "TopologyRules" as Rules
+participant "TopologyConfig" as Topo
+participant "refreshGroupDashboards()" as Refresh
+participant "BoardSwitcher" as Switcher
+participant "Board Dashboard\nchannel tab" as BoardDash
+participant "ScreenInteractive" as Screen
+
+User -> GroupDash : edit Name cell
+User -> Input : press Enter
+Input -> SaveAlias : saveGroupAlias(boardNickname, ch, alias)
+SaveAlias -> Rules : renameGroupChannelAliasForBoardChannel(topo, board, ch, alias)
+
+alt duplicate alias in same group
+  Rules --> SaveAlias : "alias already exists..."
+  SaveAlias --> Input : error string
+  Input -> GroupDash : restore previous alias
+  GroupDash -> Screen : render status error
+else valid alias
+  Rules -> Topo : update matching GroupChannelRef.alias
+  Rules --> SaveAlias : ""
+  SaveAlias -> Topo : save(currentTopologyPath)
+  SaveAlias -> Refresh : rebuild group dashboards
+  Refresh -> GroupDash : makeGroupDashboard(...)
+  Refresh -> Switcher : replaceGroups(new dashboards)
+  Refresh -> Screen : PostEvent(Custom)
+end
+
+User -> BoardDash : open same board channel tab
+BoardDash -> Topo : getGroupMembership(boardNickname, ch)
+Topo --> BoardDash : group name + member alias
+BoardDash -> Screen : render Name field with updated alias
+
+User -> BoardDash : edit Name field
+BoardDash -> SaveAlias : saveGroupAlias(boardNickname, ch, alias)
+SaveAlias -> Rules : renameGroupChannelAliasForBoardChannel(...)
+Rules -> Topo : update same GroupChannelRef.alias
+SaveAlias -> Refresh : rebuild group dashboard rows
+Refresh -> Screen : PostEvent(Custom)
+
+@enduml

@@ -1,0 +1,61 @@
+@startuml
+!theme plain
+title PSB Demo TUI - Board Session State Model
+
+[*] --> LaunchConfigured : BoardSession created from BoardConfig
+
+LaunchConfigured --> IdleDisconnected : dashboard built
+
+IdleDisconnected --> ConnectionModal : Connect button
+ConnectionModal --> IdleDisconnected : Cancel
+ConnectionModal --> Connecting : Connect
+
+Connecting : connecting=true
+Connecting : abortConnect=false
+Connecting : statusMsg="Connecting..."
+
+Connecting --> Scanning : bus connect + verifyProtocol OK
+Connecting --> IdleDisconnected : verify failed / bus failed
+Connecting --> IdleDisconnected : Abort
+
+Scanning : doFullScan()
+Scanning : discover system info
+Scanning : discover channels
+Scanning --> ConnectedPolling : all channels loaded
+Scanning --> IdleDisconnected : scan failed / abort
+
+ConnectedPolling : connected=true
+ConnectedPolling : data.valid=true
+ConnectedPolling : worker performs doPollScan()
+
+ConnectedPolling --> ConnectedStale : repeated poll failures
+ConnectedStale : connected=true
+ConnectedStale : data valid but stale indicators shown
+ConnectedStale --> ConnectedPolling : later poll succeeds
+
+ConnectedPolling --> QueuedWrite : user edits control/config field
+ConnectedStale --> QueuedWrite : user edits control/config field
+QueuedWrite : postWrite() queues work item
+QueuedWrite --> ConnectedPolling : write OK + refresh + syncDataToInputs
+QueuedWrite --> ConnectedPolling : write error + statusMsg
+
+ConnectedPolling --> IdleDisconnected : Disconnect
+ConnectedStale --> IdleDisconnected : Disconnect
+IdleDisconnected --> Removing : removed by dashboard or topology apply
+ConnectedPolling --> Removing : removed by dashboard or topology apply
+ConnectedStale --> Removing : removed by dashboard or topology apply
+
+Removing : removeBoardLive()
+Removing : enqueue detach on owning BusWorker
+Removing --> Removed : drainPendingRemovals()
+Removed --> [*]
+
+state RuntimeTopologyChange {
+  [*] --> WizardOpen
+  WizardOpen --> Apply
+  Apply --> AttachNewBoards : applyNewBoardsLive()
+  Apply --> Removing : removeGoneBoardsLive()
+  AttachNewBoards --> Connecting : queued connect and scan
+}
+
+@enduml

@@ -180,7 +180,7 @@ retry forever.
 
 ## 7. Known gap, and the fix (implemented)
 
-The design intent (`docs/superpowers/specs/2026-06-15-voltage-control-domain-behavior.md`)
+The design intent (`docs/design/2026-06-15-voltage-control-domain-behavior.md`)
 states automatic recovery should apply *"only to faults detected while
 Automatic Mode is already active"* — a fault that latched in Normal mode
 should not become retryable just because the system later switches to

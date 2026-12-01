@@ -138,7 +138,7 @@ inline std::string formatAmpsAuto(double amps, int precision = 3) {
 }
 
 // Formats a packed FW_VERSION register (major:8 | minor:8 | patch:16, see
-// docs/superpowers/specs/2026-07-19-version-management-contract-design.md
+// docs/design/2026-07-19-version-management-contract-design.md
 // §4) as "vMAJOR.MINOR.PATCH". All-zero ("v0.0.0") legitimately means "no
 // real version known" (pre-v3.3 board, or an untagged firmware build) —
 // not a read failure.

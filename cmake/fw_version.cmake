@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Generates include/generated/fw_version.h with FW_VERSION_MAJOR/MINOR/PATCH
-# derived from the firmware-vX.Y.Z git tag. See docs/superpowers/specs/
+# derived from the firmware-vX.Y.Z git tag. See docs/design/
 # 2026-07-19-version-management-contract-design.md sections 2 and 7.
 # Falls back to 0.0.0 when no matching tag is reachable (fresh checkout,
 # shallow clone, or git unavailable) so the build never fails on this step.

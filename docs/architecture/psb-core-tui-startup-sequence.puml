@@ -1,0 +1,74 @@
+@startuml
+!theme plain
+title PSB Demo TUI - Launch, Topology, Runtime, and Polling Sequence
+
+actor User
+participant "main()" as Main
+participant "Mode Select\nmode_select.h" as Mode
+participant "Topology Wizard\nwizard_screen.h" as TopoWizard
+participant "Group Wizard\ngroup_wizard_screen.h" as GroupWizard
+participant "TopologyConfig" as Topo
+participant "TopologyRules" as Rules
+participant "Runtime" as Runtime
+participant "BoardSwitcher" as Switcher
+participant "BusWorker\n(one thread per bus)" as Worker
+participant "BoardSession\n(TUI)" as Board
+participant "PsbBoardSession" as Client
+participant "PsbSerialBus" as Bus
+participant "ScreenInteractive" as Screen
+
+User -> Main : start psb_demo_tui
+Main -> Mode : showModeChoicePopup()
+
+alt Single-board quick connect
+  Mode --> Main : TopologyConfig::singleBoard(...)
+  Main -> Topo : lastSingleConnectPath()
+else Multi-board topology
+  Main -> TopoWizard : makeWizardScreen(WizardState)
+  TopoWizard -> Topo : load(path) / save(path)
+  TopoWizard -> Rules : addBus/addBoard/remove...
+  TopoWizard --> Main : WizardOutcome::ConnectNow
+end
+
+Main -> Runtime : buildRuntime(topo)
+loop for each BusConfig
+  Runtime -> Worker : create BusWorker
+  Worker -> Bus : create shared PsbSerialBus
+  loop for each BoardConfig
+    Runtime -> Board : create BoardSession
+    Board -> Client : create PsbBoardSession(bus, slaveId)
+    Runtime -> Switcher : attach dashboard component
+  end
+  Runtime -> Worker : start thread
+end
+Runtime -> Switcher : makeBoardSwitcher(...)
+Runtime -> Main : refreshGroupDashboards()
+Main -> Screen : Loop(rootWithSetup)
+
+par Initial auto-connect on each bus worker
+  Worker -> Bus : connect(port, baud, timeout)
+  loop each board on this bus
+    Worker -> Client : verifyProtocol()
+    Worker -> Client : doFullScan()
+    Worker -> Board : connected=true, data.valid=true
+    Worker -> Screen : PostEvent(Custom)
+  end
+else UI event loop
+  User -> Switcher : click Topology / Group / board / channel
+  Switcher -> Screen : render selected view
+end
+
+loop while running
+  Worker -> Worker : drain queued work
+  Worker -> Client : doPollScan()
+  Client -> Bus : read/write Modbus registers
+  Worker -> Screen : PostEvent(Custom)
+end
+
+User -> Main : Quit
+Main -> Runtime : joinRuntime()
+Runtime -> Worker : notify stop
+Worker --> Runtime : thread joined
+Runtime -> Bus : disconnect()
+
+@enduml

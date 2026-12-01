@@ -17,7 +17,7 @@ BIN_DIR="${TOOLS_DIR}/bin"
 DEPLOY_DIR="${SCRIPT_DIR}/deploy"
 
 # Each host tool is released independently under its own <tool-name>-vX.Y.Z
-# tag (see docs/superpowers/specs/2026-07-19-version-management-contract-
+# tag (see docs/design/2026-07-19-version-management-contract-
 # design.md §7) — a shared repo-wide tag would conflate unrelated tools'
 # release cadence. --always falls back to the abbreviated commit hash when
 # that tool has no matching tag reachable, same fallback behavior as before.

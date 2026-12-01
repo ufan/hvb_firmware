@@ -17,7 +17,7 @@
 
 #include "fw_version.h"
 
-/* Packed as major:8 | minor:8 | patch:16 — see docs/superpowers/specs/
+/* Packed as major:8 | minor:8 | patch:16 — see docs/design/
  * 2026-07-19-version-management-contract-design.md §4. FW_VERSION_MAJOR/
  * MINOR/PATCH come from the firmware-vX.Y.Z git tag via
  * cmake/fw_version.cmake, falling back to 0.0.0 when untagged. */

@@ -296,7 +296,7 @@ Automatic mode" from "fault detected in Normal mode, then switched to
 Automatic" — the spec calls for only the former to be retryable. The current
 gate checks only the operating mode at evaluation time, not the mode at the
 moment the fault was detected. See
-`docs/superpowers/plans/2026-07-03-automatic-recovery-policy.md` for what
+`docs/archive/plans/2026-07-03-automatic-recovery-policy.md` for what
 fixing this would require.
 
 ---

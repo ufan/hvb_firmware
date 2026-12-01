@@ -1,0 +1,201 @@
+@startuml
+!theme plain
+title PSB Core Library and Demo TUI - Class Structure
+
+skinparam classAttributeIconSize 0
+skinparam packageStyle rectangle
+hide empty members
+
+package "psb_modbus_core" as Core {
+  class PsbSerialBus {
+    +connect(port, baud, timeoutMs) : bool
+    +disconnect()
+    +isConnected() : bool
+    +readInputRegs(slaveId, addr, count, out) : bool
+    +readHoldingRegs(slaveId, addr, count, out) : bool
+    +writeRegs(slaveId, addr, count, values) : bool
+    +scanPorts() : vector<string>
+  }
+
+  class PsbBoardSession {
+    +PsbBoardSession(bus, slaveId)
+    +verifyProtocol(timeoutOverrideMs) : bool
+    +rebind(slaveId)
+    +readSystemInfo() : SystemInfo
+    +readChannelInfo(ch, caps) : ChannelInfo
+    +readChannelConfig(ch, caps) : ChannelConfig
+    +writeOutputEnabled(ch, enabled) : bool
+    +sendOutputAction(ch, action) : bool
+  }
+
+  class PsbModbusClient {
+    +connect(port, baud, slaveId, timeoutMs) : bool
+    +disconnect()
+    +readSystemInfo() : SystemInfo
+    +readChannelConfig(ch, caps) : ChannelConfig
+    +writeReg16(addr, value) : bool
+  }
+
+  class TopologyConfig {
+    +buses : vector<BusConfig>
+    +groups : vector<GroupConfig>
+    +load(path) : optional<TopologyConfig>
+    +save(path) : bool
+    +singleBoard(port, baud, slaveId, nickname) : TopologyConfig
+    +totalBoardCount() : int
+  }
+
+  class BusConfig {
+    +name : string
+    +port : string
+    +baudRate : int
+    +boards : vector<BoardConfig>
+  }
+
+  class BoardConfig {
+    +nickname : string
+    +slaveId : int
+    +channelAliases : vector<string>
+  }
+
+  class GroupConfig {
+    +name : string
+    +channels : vector<GroupChannelRef>
+  }
+
+  class GroupChannelRef {
+    +boardNickname : string
+    +channelIndex : int
+    +alias : string
+  }
+
+  class TopologyRules <<utility>> {
+    +addBus(topo, name, port, baud) : string
+    +addBoard(topo, busIdx, nickname, slaveId) : string
+    +addGroup(topo, name) : string
+    +addChannelToGroup(topo, groupIdx, board, ch, alias) : string
+    +renameGroupChannelAliasForBoardChannel(topo, board, ch, alias) : string
+    +availableGroupChannels(topo, liveBoards) : vector<GroupChannelRef>
+    +resolveBoardEndpoint(topo, boardNickname, out) : string
+  }
+
+  class SystemInfo
+  class ChannelInfo
+  class SystemConfig
+  class ChannelConfig
+}
+
+package "psb_demo_app/tui" as TUI {
+  class Runtime {
+    +busWorkers : vector<unique_ptr<BusWorker>>
+    +boards : vector<unique_ptr<BoardSession>>
+    +switcher : BoardSwitcher
+    +animThread : thread
+    +pendingRemovals : vector<PendingRemoval>
+  }
+
+  class BusWorker {
+    +bus : shared_ptr<PsbSerialBus>
+    +boards : vector<BoardSession*>
+    +workQueue : queue<function<void()>>
+    +thread : thread
+    +stopRequested : atomic<bool>
+  }
+
+  class BoardSession {
+    +nickname : string
+    +bus : shared_ptr<PsbSerialBus>
+    +client : unique_ptr<PsbBoardSession>
+    +connected : atomic<bool>
+    +connecting : atomic<bool>
+    +data : ScannedData
+    +inputs : ConfigInputs
+    +dashboard : Component
+    +connect : function<void()>
+    +disconnect : function<void()>
+  }
+
+  class AppState {
+    +client : PsbBoardSession&
+    +connected : atomic<bool>&
+    +data : ScannedData&
+    +statusMsg : string&
+    +workQueue : queue<function<void()>>&
+    +screen : ScreenInteractive&
+  }
+
+  class BoardSwitcher {
+    +root : Component
+    +attachBoard(nickname, dashboard)
+    +detachBoard(nickname)
+    +replaceGroups(groups)
+    +jumpToBoard(nickname, channelIndex)
+    +jumpToGroup(groupName, memberIndex)
+  }
+
+  class WizardState {
+    +topo : TopologyConfig
+    +topologyPath : string
+    +selectedBus : int
+    +selectedBoard : int
+    +dirty : bool
+  }
+
+  class GroupWizardState {
+    +topo : TopologyConfig
+    +topologyPath : string
+    +selectedGroup : int
+    +selectedChannel : int
+    +dirty : bool
+  }
+
+  class ScannedData
+  class ConfigInputs
+  class Component <<FTXUI>>
+  class ScreenInteractive <<FTXUI>>
+}
+
+TopologyConfig "1" *-- "*" BusConfig
+BusConfig "1" *-- "*" BoardConfig
+TopologyConfig "1" *-- "*" GroupConfig
+GroupConfig "1" *-- "*" GroupChannelRef
+
+PsbModbusClient ..> PsbSerialBus : single-board facade
+PsbModbusClient ..> PsbBoardSession
+PsbBoardSession --> PsbSerialBus : shared bus + slave ID
+PsbBoardSession ..> SystemInfo
+PsbBoardSession ..> ChannelInfo
+PsbBoardSession ..> SystemConfig
+PsbBoardSession ..> ChannelConfig
+TopologyRules ..> TopologyConfig : validates and mutates
+
+Runtime "1" *-- "*" BusWorker
+Runtime "1" *-- "*" BoardSession
+Runtime "1" *-- "1" BoardSwitcher
+BusWorker "1" o-- "1" PsbSerialBus
+BusWorker "1" o-- "*" BoardSession : non-owning worker list
+BoardSession "1" *-- "1" PsbBoardSession
+BoardSession "1" *-- "1" AppState
+BoardSession "1" *-- "1" ScannedData
+BoardSession "1" *-- "1" ConfigInputs
+BoardSwitcher ..> Component
+WizardState --> TopologyConfig
+GroupWizardState --> TopologyConfig
+AppState --> ScreenInteractive
+AppState --> PsbBoardSession
+
+TUI ..> Core : uses public headers only
+
+note right of PsbSerialBus
+One physical serial connection.
+Caller serializes access.
+TUI enforces one worker thread per bus.
+end note
+
+note bottom of TopologyRules
+Core owns naming, topology,
+group membership, alias checks,
+and CLI endpoint resolution.
+end note
+
+@enduml

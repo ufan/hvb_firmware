@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // Host-tool-side lookup table for board variant identity, per
-// docs/superpowers/specs/2026-07-19-version-management-contract-design.md
+// docs/design/2026-07-19-version-management-contract-design.md
 // §4: the wire protocol stays numeric-only (VARIANT_ID, BOARD_HW_REVISION),
 // so translating those into human-readable names/labels is a host-tool
 // concern, not a protocol concern. Extend this table when a new board

@@ -10,13 +10,10 @@
 /tools/**/build/
 /uploads/
 
-# West & local Python/IDE/agent environments
+# West & local Python/IDE environments
 /.west/
-/.agents/
-/ai/
 /.codex/
-/.superpowers/
-/.worktrees/
+/.claude/
 .cache/
 .vscode/
 .qtcreator/

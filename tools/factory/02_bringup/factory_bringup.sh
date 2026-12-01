@@ -28,7 +28,7 @@
 # This is a bring-up/dev-loop tool, not a manufacturing-line tool: it assumes
 # you have direct SWD/jlink access to one bench unit and are OK discarding
 # whatever NVS content is currently on it. See
-# docs/superpowers/plans/2026-07-16-board-lifecycle-state-management.md for
+# docs/archive/plans/2026-07-16-board-lifecycle-state-management.md for
 # the broader lifecycle-state roadmap this is the first (cheapest) step of.
 #
 # Usage: ./factory_bringup.sh --build-dir PATH [--port /dev/ttyUSB0]

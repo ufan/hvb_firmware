@@ -60,7 +60,7 @@ tools/factory/02_bringup/factory_bringup.sh --build-dir build_psb_lvb --port /de
 
 See [`../../tools/factory/03_feature_test/README.md`](../../tools/factory/03_feature_test/README.md#clean-bring-up)
 for flags, and
-[`../superpowers/plans/2026-07-16-board-lifecycle-state-management.md`](../superpowers/plans/2026-07-16-board-lifecycle-state-management.md)
+[`../archive/plans/2026-07-16-board-lifecycle-state-management.md`](../archive/plans/2026-07-16-board-lifecycle-state-management.md)
 for the broader board-lifecycle-state roadmap this is the first step of.
 
 ### Alternative debug probe: CMSIS-DAP / OpenOCD

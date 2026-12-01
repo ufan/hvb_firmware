@@ -1,0 +1,86 @@
+@startuml
+!theme plain
+title PSB Tools - Package Relationship
+
+skinparam componentStyle rectangle
+skinparam packageStyle rectangle
+top to bottom direction
+
+package "External / Generated Inputs" as Inputs {
+  component "Firmware protocol headers\nreg_map.h, capabilities.h" as Firmware
+  component "TOML files\ntopology.toml, last_single.toml" as TomlFiles
+  component "User terminal input" as UserInput
+}
+
+package "tools/psb_modbus_core\nUI-free shared library" as Core {
+  component "Domain model\ntypes.h, register_map.h,\nboard_catalog.h" as Domain
+  component "Transport\nPsbSerialBus" as Transport
+  component "Board API\nPsbBoardSession" as BoardApi
+  component "Single-board facade\nPsbModbusClient" as ClientFacade
+  component "Topology persistence\nTopologyConfig" as TopologyPersistence
+  component "Topology rules\nnaming, validation, mutators,\nendpoint resolution" as Rules
+  component "Preferences and paths" as Prefs
+  component "Monitor rendering helpers" as Monitor
+}
+
+package "tools/psb_demo_app/tui\nFTXUI application" as Tui {
+  component "Launch and runtime orchestration\nmain.cpp" as TuiMain
+  component "Runtime model\nRuntime, BusWorker,\nTUI BoardSession" as TuiRuntime
+  component "Navigation shell\nBoardSwitcher" as Navigation
+  component "Board views\nBoard dashboard,\nMonitor tab, Channel tab" as BoardViews
+  component "Group views\nGroup dashboard" as GroupViews
+  component "Config modals\nTopology wizard,\nGroup wizard,\nPreferences" as Wizards
+  component "Widget helpers\nAppState, ConfigInputs,\npostWrite" as WidgetHelpers
+  component "FTXUI" as Ftxui
+}
+
+package "tools/psb_demo_app/cli\nCLI application" as Cli {
+  component "CLI main.cpp\ncommands and options" as CliMain
+  component "CLI11" as Cli11
+}
+
+Firmware --> Domain : protocol constants
+TomlFiles --> TopologyPersistence : load
+TopologyPersistence --> TomlFiles : save
+Domain --> Transport
+Transport --> BoardApi : serialized register I/O by slave ID
+BoardApi --> Domain : typed reads/writes
+ClientFacade --> Transport : owns one bus
+ClientFacade --> BoardApi : wraps one board
+Rules --> TopologyPersistence : validate/mutate topology
+Monitor --> Domain : display shaping
+
+UserInput --> TuiMain
+TuiMain --> TopologyPersistence : load/save topology
+TuiMain --> Rules : apply topology/group edits
+TuiMain --> TuiRuntime : build and reconcile live boards
+TuiRuntime --> Transport : one shared bus per BusConfig
+TuiRuntime --> BoardApi : one client per BoardConfig
+TuiMain --> Navigation : app menu, side bar, visible dashboard
+Navigation --> BoardViews
+Navigation --> GroupViews
+BoardViews --> WidgetHelpers : shared input/write bindings
+GroupViews --> WidgetHelpers : row widgets over same board state
+Wizards --> Rules : validated mutations
+Wizards --> TopologyPersistence : load/save
+Tui --> Ftxui : render and events
+
+UserInput --> CliMain
+CliMain --> Cli11 : parse args
+CliMain --> TopologyPersistence : optional topology load
+CliMain --> Rules : resolveBoardEndpoint()
+CliMain --> ClientFacade : selected-board commands
+
+note right of Core
+Core is reusable by CLI, TUI,
+tests, and future frontends.
+It has no FTXUI dependency.
+end note
+
+note right of Tui
+TUI owns event routing,
+threading, polling cadence,
+and screen composition.
+end note
+
+@enduml
