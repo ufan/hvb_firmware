@@ -1,17 +1,5 @@
 #include <dt-bindings/voltage_control/capabilities.h>
 
-/*
- * native_posix overlay for ss_shell test.
- *
- * The board already provides gpio0 (gpio_emul) and the led0 alias, so
- * sys_status's heartbeat LED compiles and initialises without errors.
- *
- * sys_status also needs DT_NODELABEL(i2c1) with a sht3xd@44 child for
- * the temperature/humidity sensor.  We add an emulated I2C controller
- * here; the sensor read will return an error at runtime, leaving the
- * atomics at 0, but sys_status_get() is unaffected.
- */
-
 / {
 	vc_controller: vc-controller {
 		compatible = "jianwei,vc-controller";
@@ -31,8 +19,7 @@
 			compatible = "jianwei,vc-channel-stub";
 			reg = <1>;
 			label = "CH1";
-			capabilities = <(CH_CAP_OUTPUT_ENABLE | CH_CAP_RAW_OUTPUT_DRIVE |
-					 CH_CAP_VOLTAGE_MEASUREMENT | CH_CAP_CURRENT_MEASUREMENT)>;
+			capabilities = <CH_CAP_CURRENT_MEASUREMENT>;
 		};
 	};
 
@@ -48,5 +35,12 @@
 			compatible = "sensirion,sht3xd";
 			reg = <0x44>;
 		};
+	};
+};
+
+&uart0 {
+	modbus0 {
+		compatible = "zephyr,modbus-serial";
+		status = "okay";
 	};
 };

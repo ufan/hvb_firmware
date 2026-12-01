@@ -1,0 +1,4 @@
+tests:
+  voltage_control.shell:
+    platform_allow: native_posix
+    tags: voltage_control

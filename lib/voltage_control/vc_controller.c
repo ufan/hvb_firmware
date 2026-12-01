@@ -59,17 +59,17 @@ static bool channel_valid(const struct vc_controller *ctrl, uint8_t ch)
 	return ch < ctrl->channel_count;
 }
 
+#ifdef CONFIG_VC_CHANNEL_CONTROLLER
 static void build_meas_index(struct vc_controller *ctrl)
 {
 	memset(ctrl->meas_index, 0, sizeof(ctrl->meas_index));
-#ifdef CONFIG_VC_CHANNEL_CONTROLLER
 	STRUCT_SECTION_FOREACH(vc_channel_buffer, entry) {
 		if (entry->channel_id < VC_MAX_CHANNELS) {
 			ctrl->meas_index[entry->channel_id] = entry;
 		}
 	}
-#endif
 }
+#endif
 
 struct vc_controller *vc_controller_init(
 	vc_wake_fn_t wake_fn, void *wake_user_data)

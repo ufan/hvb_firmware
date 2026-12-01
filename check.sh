@@ -1,0 +1,104 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+#
+# check.sh — Two-speed local verification gate for Jianwei Power Supply System.
+#
+# Usage:
+#   ./check.sh --quick   # <2s: architecture guard + host CTest (for rapid iteration)
+#   ./check.sh           # ~25s full pre-push gate: arch guard + host CTest +
+#                        #      Zephyr Twister suites + jw_hvb & jw_lvb build checks
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "$0")" && pwd)"
+MODE="full"
+
+usage() {
+    cat <<EOF
+Usage: $(basename "$0") [--quick | --full]
+  --quick   Fast iteration check (<2s): controller_split.sh + host CTest
+  --full    Full pre-push gate (~25s, default): --quick + Zephyr Twister +
+            jw_hvb & jw_lvb firmware build verification
+  -h, --help  Show this help
+EOF
+}
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --quick|-q) MODE="quick" ;;
+        --full|-f)  MODE="full" ;;
+        -h|--help)  usage; exit 0 ;;
+        *) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
+    esac
+    shift
+done
+
+echo "== [1] Architecture boundary check =="
+"${REPO_ROOT}/tests/architecture/controller_split.sh"
+echo "   PASS: controller_split.sh"
+
+echo ""
+echo "== [2] Host & service CTest suites =="
+HOST_BUILD_DIR=""
+for candidate in \
+    "${REPO_ROOT}/tools/build/linux-service" \
+    "${REPO_ROOT}/tools/build-service" \
+    "${REPO_ROOT}/tools/build/linux-release"; do
+    if [[ -f "${candidate}/CTestTestfile.cmake" ]]; then
+        HOST_BUILD_DIR="$candidate"
+        break
+    fi
+done
+
+if [[ -z "$HOST_BUILD_DIR" ]]; then
+    echo "   Configuring & building host tests (linux-service preset)..."
+    HOST_BUILD_DIR="${REPO_ROOT}/tools/build/linux-service"
+    cmake --preset linux-service -S "${REPO_ROOT}/tools"
+fi
+cmake --build "$HOST_BUILD_DIR" \
+    --target psb_tests psb_demo_tui_tests \
+    -j"$(nproc)" >/dev/null
+if grep -q '^BUILD_SERVICE:BOOL=ON' "${HOST_BUILD_DIR}/CMakeCache.txt" 2>/dev/null; then
+    cmake --build "$HOST_BUILD_DIR" \
+        --target psb_service_core_tests psb_service_grpc_tests psbctl_tests psb_gateway_tests \
+        -j"$(nproc)" >/dev/null
+fi
+ctest --test-dir "$HOST_BUILD_DIR" --output-on-failure
+
+if [[ "$MODE" == "quick" ]]; then
+    echo ""
+    echo "== Quick check PASSED =="
+    exit 0
+fi
+
+WEST_BIN="${REPO_ROOT}/../.venv/bin/west"
+if [[ -x "$WEST_BIN" ]]; then
+    WEST_ENV_DIR="$(cd "$(dirname "$WEST_BIN")" && pwd)"
+    export PATH="${WEST_ENV_DIR}:${PATH}"
+    export VIRTUAL_ENV="$(cd "${WEST_ENV_DIR}/.." && pwd)"
+elif command -v west >/dev/null 2>&1; then
+    WEST_BIN="$(command -v west)"
+else
+    echo "ERROR: 'west' not found at ${REPO_ROOT}/../.venv/bin/west or on PATH" >&2
+    exit 1
+fi
+
+echo ""
+echo "== [3] Firmware unit tests (Zephyr Twister) =="
+"$WEST_BIN" twister \
+    --clobber-output \
+    -p native_posix -p native_sim \
+    -T "${REPO_ROOT}/tests/voltage_control" \
+    -T "${REPO_ROOT}/tests/drivers/ads1232" \
+    -O "${REPO_ROOT}/build/twister"
+
+echo ""
+echo "== [4] Firmware board compile checks (jw_hvb & jw_lvb) =="
+"$WEST_BIN" build -p auto -b jw_hvb -d "${REPO_ROOT}/build/check_jw_hvb" \
+    "${REPO_ROOT}/applications/psb_controller" >/dev/null
+echo "   PASS: jw_hvb build"
+"$WEST_BIN" build -p auto -b jw_lvb -d "${REPO_ROOT}/build/check_jw_lvb" \
+    "${REPO_ROOT}/applications/psb_controller" >/dev/null
+echo "   PASS: jw_lvb build"
+
+echo ""
+echo "== Full pre-push check PASSED =="

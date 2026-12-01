@@ -20,7 +20,8 @@ workspace for the embedded firmware portion.
 - Put product behavior above low-level drivers.
 - Keep frontend/protocol translation separate from product behavior.
 - Use PRDs and design specs to define observable behavior, not private implementation details.
-- Use tests to verify public behavior and stable seams, not private helper functions.
+- Use tests to verify public behavior and stable seams (`reg_store`, protocol adapters, `psb_service_core`), not private helper functions. Reuse `tests/voltage_control/common/vc_channel_stub.c` in firmware tests instead of duplicating stubs or adding overlapping internal `vc_controller_*` suites.
+- Match testing ceremony to task scope: for small tweaks, hardware bring-up, and exploratory prototypes, iterate fast with targeted builds/tests (`./check.sh --quick` or a single suite) rather than full spec/TDD ceremony; run the full `./check.sh` gate once before merging/pushing to `main`.
 
 ## Spec-Driven Development Workflow
 
@@ -55,6 +56,7 @@ This project follows a spec-driven process. Do not jump from ref docs straight i
 
 ## Build & Test Environment
 
+- **Two-speed local gate**: `./check.sh --quick` (<2s: architecture guard + host CTest) during iteration; `./check.sh` (~25s: adds Zephyr Twister + `jw_hvb`/`jw_lvb` compile checks) before pushing `main`.
 - **Zephyr west virtualenv**: Always invoke `west` from the parent workspace virtualenv (`../.venv/bin/west` with `PATH="$(cd ../.venv/bin && pwd):$PATH"` and `VIRTUAL_ENV="$(cd ../.venv && pwd)"`). Do not rely on a bare global `west` on `PATH`, which may lack `pyelftools` and Zephyr Python packages.
 - **Firmware build & unit tests**:
   - `../.venv/bin/west build -b jw_hvb applications/psb_controller` (or `-b jw_lvb`)
