@@ -7,6 +7,9 @@ description: End-to-end hardware bench verification runbook for connected jw_hvb
 
 Run hardware build/flash/test inside an isolated `self` subagent (`invoke_subagent`) whenever possible so build logs and multi-thousand-transaction stress outputs stay out of the main conversation context.
 
+## 0. Read Local Bench Inventory First (`tests/bench.local.md`)
+Before probing ports or SSH hosts, check `tests/bench.local.md` (or, inside a `git worktree`, `"$(dirname "$(git rev-parse --git-common-dir)")/tests/bench.local.md"`). It records the live SWD probes, RS-485 `/dev/tty*` port, per-board Slave IDs, power-rail safety constraints (e.g. `jw_lvb` channels powering downstream equipment), and SSH-configured `L3` test hosts. Never copy hostnames or `/home/...` paths from `tests/bench.local.md` into tracked docs or ADRs.
+
 ## 1. Mandatory Safety Invariants
 1. **Never full-chip erase calibrated boards**: Use `tools/factory/01_flash/flash.sh` or plain `../.venv/bin/west flash` (sector-erase only) so Flash Bank 2 NVS calibration (`0x08100000` on `jw_hvb`) is preserved.
 2. **Multi-drop RS-485 bus awareness**: A single `/dev/ttyACM*` adapter may host multiple boards at different slave IDs (check `~/.psb_demo_app/topology.toml` or probe slave IDs `1..5` with `tools/bin/psb_demo_cli -p <PORT> -i <ID> info` and match `VARIANT_ID`: `1 = jw_hvb`, `2 = jw_lvb`).

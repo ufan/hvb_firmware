@@ -44,7 +44,7 @@ Implementing a custom Modbus RTU master, integrating against `psb-svc` gRPC, or 
 | [channel-capability-model.md](channel-capability-model.md) | `CH_CAP_*` bitmask contract, capability-gated registers, and multi-variant client discovery rules |
 | [client-architecture-and-pitfalls.md](client-architecture-and-pitfalls.md) | Hard-won RS-485 timing, single-worker-per-bus serialization, capability self-healing, and atomic UI table publishing lessons |
 | [build-tools.md](build-tools.md) | Building Linux, Windows/MinGW, Qt6 GUI, and `psb-svc` / `psb-gateway` host deliverables from `tools/` |
-| [test-tools.md](test-tools.md) | Host CLI/Python verification utilities and `demos/modbus_sim` wire-level testing |
+| [test-tools.md](test-tools.md) & [`tests/README.md`](../../tests/README.md) | Host CLI/Python verification utilities, `demos/modbus_sim`, 4-tier test/rig architecture (`L0..L3`), and local `tests/bench.local.md` setup |
 
 ---
 

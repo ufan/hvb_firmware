@@ -3,7 +3,7 @@
 An inventory of everything under `tools/` whose job is validating firmware
 or host-tool behavior, rather than being a host application itself
 (`psb_demo_cli`/`tui`/`gui`, `psb_factory_tui`/`gui` — see
-[`build-tools.md`](build-tools.md) for those). Five distinct tools, each
+[`build-tools.md`](build-tools.md) for those). For the full 4-tier test pyramid (`L0..L3`), hardware rig topologies, and local `tests/bench.local.md` inventory setup, see [`../../tests/README.md`](../../tests/README.md). Five distinct tools, each
 answering a different question:
 
 | Tool | Location | Answers | Needs real hardware? |
