@@ -1,4 +1,5 @@
 #include "service_core.h"
+#include "test_temp_dir.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>
@@ -15,7 +16,7 @@
 namespace {
 
 std::string tempPath(const std::string& name) {
-    return (std::filesystem::temp_directory_path() / name).string();
+    return psb::test::tempPath(name);
 }
 
 std::unique_ptr<psb::svc::ServiceRuntime> makeCommandRuntime() {

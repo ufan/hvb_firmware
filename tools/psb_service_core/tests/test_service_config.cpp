@@ -1,4 +1,5 @@
 #include "service_config.h"
+#include "test_temp_dir.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <filesystem>
@@ -6,7 +7,7 @@
 
 namespace {
 std::string tempPath(const std::string& name) {
-    return (std::filesystem::temp_directory_path() / name).string();
+    return psb::test::tempPath(name);
 }
 } // namespace
 

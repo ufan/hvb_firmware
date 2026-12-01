@@ -1,4 +1,5 @@
 #include "app_preferences.h"
+#include "test_temp_dir.h"
 #include "topology_config.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -10,7 +11,7 @@ TEST_CASE("AppPreferences — round trip through TOML preserves both fields", "[
     prefs.timeoutMs = 4500;
     prefs.pollIntervalS = 3;
 
-    const std::string path = "/tmp/psb_app_preferences_test_roundtrip.toml";
+    const std::string path = psb::test::tempPath("psb_app_preferences_test_roundtrip.toml");
     std::remove(path.c_str());
     REQUIRE(prefs.save(path));
 
@@ -23,12 +24,12 @@ TEST_CASE("AppPreferences — round trip through TOML preserves both fields", "[
 }
 
 TEST_CASE("AppPreferences — load returns nullopt for missing file", "[app_preferences]") {
-    auto loaded = psb::AppPreferences::load("/tmp/psb_app_preferences_test_does_not_exist.toml");
+    auto loaded = psb::AppPreferences::load(psb::test::tempPath("psb_app_preferences_test_does_not_exist.toml"));
     CHECK_FALSE(loaded.has_value());
 }
 
 TEST_CASE("AppPreferences — load returns nullopt for malformed TOML", "[app_preferences]") {
-    const std::string path = "/tmp/psb_app_preferences_test_malformed.toml";
+    const std::string path = psb::test::tempPath("psb_app_preferences_test_malformed.toml");
     { std::ofstream ofs(path); ofs << "this is [ not valid toml"; }
     auto loaded = psb::AppPreferences::load(path);
     CHECK_FALSE(loaded.has_value());

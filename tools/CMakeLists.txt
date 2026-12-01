@@ -6,6 +6,7 @@ option(BUILD_FACTORY "Build factory calibration tool" ON)
 option(BUILD_SERVICE "Build psb-svc headless service and psbctl" OFF)
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "Build shared libraries (default OFF → static ModbusLib)")
 
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/deps_cache.cmake)
 include(FetchContent)
 
 # ModbusLib — cross-platform C++ Modbus library (RTU client)

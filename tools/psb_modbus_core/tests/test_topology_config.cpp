@@ -1,8 +1,15 @@
 #include "topology_config.h"
+#include "test_temp_dir.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <cstdio>
 #include <fstream>
+
+namespace {
+std::string tempPath(const std::string& name) {
+    return psb::test::tempPath(name);
+}
+} // namespace
 
 TEST_CASE("TopologyConfig — round trip through TOML preserves all fields", "[topology_config]") {
     psb::TopologyConfig cfg;
@@ -21,7 +28,7 @@ TEST_CASE("TopologyConfig — round trip through TOML preserves all fields", "[t
     bus2.boards.push_back({"lvb-rack3", 1});
     cfg.buses.push_back(bus2);
 
-    const std::string path = "/tmp/psb_topology_test_roundtrip.toml";
+    const std::string path = tempPath("psb_topology_test_roundtrip.toml");
     std::remove(path.c_str());
     REQUIRE(cfg.save(path));
 
@@ -62,7 +69,7 @@ TEST_CASE("TopologyConfig — round trip preserves per-channel aliases", "[topol
     bus.boards.push_back(board);
     cfg.buses.push_back(bus);
 
-    const std::string path = "/tmp/psb_topology_test_aliases.toml";
+    const std::string path = tempPath("psb_topology_test_aliases.toml");
     std::remove(path.c_str());
     REQUIRE(cfg.save(path));
 
@@ -80,7 +87,7 @@ TEST_CASE("TopologyConfig — round trip preserves per-channel aliases", "[topol
 
 TEST_CASE("TopologyConfig — a board with no aliases round-trips with an empty channelAliases", "[topology_config]") {
     auto cfg = psb::TopologyConfig::singleBoard("/dev/ttyUSB0", 115200, 1, "board1");
-    const std::string path = "/tmp/psb_topology_test_no_aliases.toml";
+    const std::string path = tempPath("psb_topology_test_no_aliases.toml");
     std::remove(path.c_str());
     REQUIRE(cfg.save(path));
 
@@ -112,7 +119,7 @@ TEST_CASE("TopologyConfig — round trip preserves groups and their member chann
     group2.name = "Empty Group";
     cfg.groups.push_back(group2);
 
-    const std::string path = "/tmp/psb_topology_test_groups.toml";
+    const std::string path = tempPath("psb_topology_test_groups.toml");
     std::remove(path.c_str());
     REQUIRE(cfg.save(path));
 
@@ -152,7 +159,7 @@ TEST_CASE("TopologyConfig - round trip preserves group channel aliases", "[topol
     group.channels.push_back({"hvb-left", 1, "guard"});
     cfg.groups.push_back(group);
 
-    const std::string path = "/tmp/psb_topology_group_alias_roundtrip.toml";
+    const std::string path = tempPath("psb_topology_group_alias_roundtrip.toml");
     std::remove(path.c_str());
     REQUIRE(cfg.save(path));
 
@@ -167,7 +174,7 @@ TEST_CASE("TopologyConfig - round trip preserves group channel aliases", "[topol
 }
 
 TEST_CASE("TopologyConfig - legacy group channel without alias loads as CHn", "[topology_config]") {
-    const std::string path = "/tmp/psb_topology_legacy_group_alias.toml";
+    const std::string path = tempPath("psb_topology_legacy_group_alias.toml");
     {
         std::ofstream ofs(path);
         ofs << "[[bus]]\nname = 'bus1'\nport = '/dev/ttyUSB0'\nbaud_rate = 115200\n"
@@ -187,7 +194,7 @@ TEST_CASE("TopologyConfig - legacy group channel without alias loads as CHn", "[
 
 TEST_CASE("TopologyConfig — a topology with no groups round-trips with an empty groups vector", "[topology_config]") {
     auto cfg = psb::TopologyConfig::singleBoard("/dev/ttyUSB0", 115200, 1, "board1");
-    const std::string path = "/tmp/psb_topology_test_no_groups.toml";
+    const std::string path = tempPath("psb_topology_test_no_groups.toml");
     std::remove(path.c_str());
     REQUIRE(cfg.save(path));
 
@@ -199,7 +206,7 @@ TEST_CASE("TopologyConfig — a topology with no groups round-trips with an empt
 }
 
 TEST_CASE("TopologyConfig — a pre-Phase-2 topology file with no [[group]] key at all still loads", "[topology_config]") {
-    const std::string path = "/tmp/psb_topology_test_legacy_no_group_key.toml";
+    const std::string path = tempPath("psb_topology_test_legacy_no_group_key.toml");
     {
         std::ofstream ofs(path);
         ofs << "[[bus]]\nname = 'bus1'\nport = '/dev/ttyUSB0'\nbaud_rate = 115200\n"
@@ -214,12 +221,12 @@ TEST_CASE("TopologyConfig — a pre-Phase-2 topology file with no [[group]] key 
 }
 
 TEST_CASE("TopologyConfig — load returns nullopt for missing file", "[topology_config]") {
-    auto loaded = psb::TopologyConfig::load("/tmp/psb_topology_test_does_not_exist.toml");
+    auto loaded = psb::TopologyConfig::load(tempPath("psb_topology_test_does_not_exist.toml"));
     CHECK_FALSE(loaded.has_value());
 }
 
 TEST_CASE("TopologyConfig — load returns nullopt for malformed TOML", "[topology_config]") {
-    const std::string path = "/tmp/psb_topology_test_malformed.toml";
+    const std::string path = tempPath("psb_topology_test_malformed.toml");
     { std::ofstream ofs(path); ofs << "this is [ not valid toml"; }
     auto loaded = psb::TopologyConfig::load(path);
     CHECK_FALSE(loaded.has_value());
@@ -237,7 +244,7 @@ TEST_CASE("TopologyConfig — singleBoard helper builds a one-bus/one-board topo
 }
 
 TEST_CASE("TopologyConfig — save creates parent directories that don't exist yet", "[topology_config]") {
-    const std::string dir = "/tmp/psb_topology_test_newdir";
+    const std::string dir = tempPath("psb_topology_test_newdir");
     const std::string path = dir + "/topology.toml";
     std::remove(path.c_str());
     std::remove(dir.c_str());

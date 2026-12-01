@@ -2,9 +2,60 @@
 # SPDX-License-Identifier: Apache-2.0
 """Antigravity PreToolUse guardrail hook for hvb_firmware.git."""
 
+import glob
 import json
+import os
 import re
 import sys
+
+
+_SERIAL_CLIENTS_RE = re.compile(
+    r"\b(psb_demo_cli|psb_demo_tui|psb_demo_gui|psb_factory_tui|psb-svc|"
+    r"mbpoll|board_test\.sh|stress_test\.py|picocom|minicom|tio|stty)\b"
+    r"|serial\.Serial|open\([^)]*/dev/tty(?:ACM|USB)"
+)
+
+
+def _find_port_holders(port_path: str) -> list[str]:
+    """Return ['PID (comm)', ...] of processes currently holding `port_path` open."""
+    try:
+        target = os.path.realpath(port_path)
+    except OSError:
+        return []
+    if not os.path.exists(target):
+        return []
+
+    my_pid = os.getpid()
+    holders: list[str] = []
+    seen_pids: set[int] = set()
+
+    for fd_dir in glob.iglob("/proc/[0-9]*/fd"):
+        try:
+            pid = int(fd_dir.split("/")[2])
+        except ValueError:
+            continue
+        if pid == my_pid or pid in seen_pids:
+            continue
+        try:
+            entries = os.listdir(fd_dir)
+        except OSError:
+            continue
+        for entry in entries:
+            try:
+                resolved = os.path.realpath(os.path.join(fd_dir, entry))
+            except OSError:
+                continue
+            if resolved == target:
+                seen_pids.add(pid)
+                comm = "unknown"
+                try:
+                    with open(f"/proc/{pid}/comm", "r", encoding="utf-8") as fh:
+                        comm = fh.read().strip()
+                except OSError:
+                    pass
+                holders.append(f"PID {pid} ({comm})")
+                break
+    return holders
 
 
 def decide(cmd: str) -> dict:
@@ -44,6 +95,21 @@ def decide(cmd: str) -> dict:
             "decision": "force_ask",
             "reason": "Destructive git command detected — requires explicit user confirmation.",
         }
+
+    # 4. Block concurrent RS-485 / UART serial master contention on /dev/ttyACM* or /dev/ttyUSB*
+    ports = sorted(set(re.findall(r"/dev/tty(?:ACM|USB)\d+", cmd)))
+    if ports and _SERIAL_CLIENTS_RE.search(cmd):
+        for port in ports:
+            holders = _find_port_holders(port)
+            if holders:
+                return {
+                    "decision": "deny",
+                    "reason": (
+                        f"Serial port {port} is already held open by {', '.join(holders)}. "
+                        "Two RS-485/UART clients cannot share one port without corrupting traffic; "
+                        "stop or coordinate with the existing owner first."
+                    ),
+                }
 
     return {"decision": "allow"}
 

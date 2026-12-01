@@ -17,4 +17,5 @@ Scoped rules for C++17 / Python host-side software under `tools/` (inherits repo
   - Configure: `cmake --preset linux-service -S tools` (or `linux-release`, `linux-debug`, `linux-gui`, `mingw-release`)
   - Build: `cmake --build tools/build/linux-service -j`
   - Test all 6 Catch2 suites (`~0.5s`): `ctest --test-dir tools/build/linux-service --output-on-failure` (or `../check.sh --quick`)
-- When adding a new Catch2 test executable, register it with `add_test(NAME <target> COMMAND <target>)` (avoid `catch_discover_tests`, which breaks MinGW cross-builds).
+- When adding a new Catch2 test executable, register it with `add_test(NAME <target> COMMAND <target>)` (avoid `catch_discover_tests`, which breaks MinGW cross-builds) and use `psb::test::tempPath(...)` from `psb_modbus_core/test_temp_dir.h` instead of fixed `/tmp/` paths so concurrent worktree `ctest` runs stay isolated.
+- `cmake/deps_cache.cmake` auto-discovers `<WKSPC_ROOT>/.cache/psb-deps` (via `PSB_DEPS_CACHE_DIR` or `git rev-parse --git-common-dir`) so new presets and git worktrees configure offline in ~1–2s without re-cloning GitHub dependencies.

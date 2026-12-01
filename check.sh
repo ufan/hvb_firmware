@@ -9,7 +9,18 @@
 #                        #      Zephyr Twister suites + jw_hvb & jw_lvb build checks
 set -euo pipefail
 
-REPO_ROOT="$(cd "$(dirname "$0")" && pwd)"
+REPO_ROOT="$(cd "$(dirname "$0")" && pwd -P)"
+# Resolve the main repo and parent Zephyr T2 workspace even when invoked inside
+# an isolated git worktree (`git worktree` / Antigravity `Workspace: "share"`).
+# Use `pwd -P` everywhere so symlinked parent paths (e.g. ~/src -> ~/backup/src)
+# never mix logical and physical paths in Zephyr CMake relative linker includes.
+if COMMON_GIT_DIR="$(git -C "$REPO_ROOT" rev-parse --git-common-dir 2>/dev/null)"; then
+    COMMON_GIT_ABS="$(cd "$REPO_ROOT" && cd "$COMMON_GIT_DIR" && pwd -P)"
+    MAIN_REPO_ROOT="$(dirname "$COMMON_GIT_ABS")"
+else
+    MAIN_REPO_ROOT="$REPO_ROOT"
+fi
+WKSPC_ROOT="$(cd "${MAIN_REPO_ROOT}/.." && pwd -P)"
 MODE="full"
 
 usage() {
@@ -70,7 +81,7 @@ if [[ "$MODE" == "quick" ]]; then
     exit 0
 fi
 
-WEST_BIN="${REPO_ROOT}/../.venv/bin/west"
+WEST_BIN="${WKSPC_ROOT}/.venv/bin/west"
 if [[ -x "$WEST_BIN" ]]; then
     WEST_ENV_DIR="$(cd "$(dirname "$WEST_BIN")" && pwd)"
     export PATH="${WEST_ENV_DIR}:${PATH}"
@@ -78,14 +89,22 @@ if [[ -x "$WEST_BIN" ]]; then
 elif command -v west >/dev/null 2>&1; then
     WEST_BIN="$(command -v west)"
 else
-    echo "ERROR: 'west' not found at ${REPO_ROOT}/../.venv/bin/west or on PATH" >&2
+    echo "ERROR: 'west' not found at ${WKSPC_ROOT}/.venv/bin/west or on PATH" >&2
     exit 1
 fi
+
+if [[ -d "${WKSPC_ROOT}/zephyr" ]]; then
+    export ZEPHYR_BASE="${WKSPC_ROOT}/zephyr"
+fi
+# Ensure Zephyr/Twister resolves `hvb-firmware` (Kconfig, CMake, boards, DTS)
+# to THIS checkout/worktree rather than the main west manifest checkout.
+export ZEPHYR_EXTRA_MODULES="${REPO_ROOT}"
 
 echo ""
 echo "== [3] Firmware unit tests (Zephyr Twister) =="
 "$WEST_BIN" twister \
     --clobber-output \
+    --board-root "${REPO_ROOT}" \
     -p native_posix -p native_sim \
     -T "${REPO_ROOT}/tests/voltage_control" \
     -T "${REPO_ROOT}/tests/drivers/ads1232" \
@@ -94,10 +113,12 @@ echo "== [3] Firmware unit tests (Zephyr Twister) =="
 echo ""
 echo "== [4] Firmware board compile checks (jw_hvb & jw_lvb) =="
 "$WEST_BIN" build -p auto -b jw_hvb -d "${REPO_ROOT}/build/check_jw_hvb" \
-    "${REPO_ROOT}/applications/psb_controller" >/dev/null
+    "${REPO_ROOT}/applications/psb_controller" \
+    -- -DBOARD_ROOT="${REPO_ROOT}" -DDTS_ROOT="${REPO_ROOT}" -DZEPHYR_EXTRA_MODULES="${REPO_ROOT}" >/dev/null
 echo "   PASS: jw_hvb build"
 "$WEST_BIN" build -p auto -b jw_lvb -d "${REPO_ROOT}/build/check_jw_lvb" \
-    "${REPO_ROOT}/applications/psb_controller" >/dev/null
+    "${REPO_ROOT}/applications/psb_controller" \
+    -- -DBOARD_ROOT="${REPO_ROOT}" -DDTS_ROOT="${REPO_ROOT}" -DZEPHYR_EXTRA_MODULES="${REPO_ROOT}" >/dev/null
 echo "   PASS: jw_lvb build"
 
 echo ""
