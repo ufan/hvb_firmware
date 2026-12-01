@@ -113,7 +113,7 @@ if(BUILD_SERVICE)
     endif()
 
     # Jsoncpp — required by Drogon. Provide the dependency explicitly so
-    # Firefly/headless builds do not depend on a host package being installed.
+    # edge-appliance/headless builds do not depend on a host package being installed.
     FetchContent_Declare(jsoncpp
         GIT_REPOSITORY https://github.com/open-source-parsers/jsoncpp.git
         GIT_TAG 1.9.6

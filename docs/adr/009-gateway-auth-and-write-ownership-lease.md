@@ -680,14 +680,13 @@ Integration tests:
 - write endpoint reaches service with lease
 - command denial from service remains command-level error, not `503`
 
-Hardware smoke:
+Hardware smoke (target Linux edge appliance or bench host):
 
-- Firefly `/dev/ttyS4`
-- use `/home/firefly/.psb_demo_app/topology.toml`
+- connect target RS-485 bus using an existing `<topology.toml>`
 - run isolated packaged `psb-svc` with local mutating operations enabled
 - run packaged `psb-gateway` with writes enabled
-- acquire lease as operator
-- call `connect` and `reconnect` for `hv-up`
+- acquire lease as an `operator` identity
+- call non-energizing `connect` and `reconnect` for a configured `<board-id>`
 - verify service health reports configured boards and online count
 - optionally issue a local `psbctl` write during the active lease and verify
   the browser reports a Local Override notification
@@ -698,11 +697,9 @@ Hardware smoke:
 - Persistent sessions.
 - Password login.
 - OIDC/mTLS/reverse-proxy identity integration.
-- Persistent audit database.
-- Audit query API.
+- Persistent audit database and audit query API.
 - Per-board, per-Operator-Channel-Group, or per-domain write leases.
 - Topology/config write endpoints through gateway.
-- Drogon migration implementation.
 - TLS packaging.
 
 ## Implementation Status

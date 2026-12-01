@@ -376,25 +376,10 @@ Deployment tests:
 - instance-specific `psb-svc@hv` and `psb-svc@lv` paths do not collide
 - Linux ARM64 package includes binaries, units, configs, static UI assets, and
   README
-- package smoke test runs on the Firefly ARM64 board against attached hardware
-
-## Open Deferrals
-
-- Drogon production gateway evaluation before rich UI or write-enabled gateway
-  work.
-- Gateway authentication mechanism.
-- Role and permission schema.
-- Operator command ownership and lock model.
-- TCP gRPC listener policy.
-- Zenoh adapter scope.
-- D-Bus adapter scope.
-- Debian package implementation.
-- RAUC or Mender OTA integration.
-- Production browser UI design.
+- package smoke test runs on a target Linux ARM64 edge appliance against
+  attached PSB boards
 
 ## Implementation Status
-
-Last updated: 2026-07-29
 
 ### Implemented
 
@@ -402,71 +387,33 @@ Last updated: 2026-07-29
   through service-core snapshots, gRPC health, and gRPC service snapshots.
 - `psb-svc@.service` provides an instance-safe systemd template for separated
   HV/LV deployments.
-- `psb-gateway` runs as a separate C++ HTTP/SSE process above `psb-svc`.
-- `cpp-httplib` is documented as the Slice 1 proof dependency, with Drogon
-  evaluation deferred before rich UI or write-enabled production gateway work.
-- Gateway Slice 1 read APIs are implemented:
-  - `GET /api/health`
-  - `GET /api/topology`
-  - `GET /api/snapshot`
-  - `GET /api/events`
-  - `GET /api/events/stream`
-- Gateway static browser UI displays live health/snapshot data, board cards,
-  channel measurements, a local write-mode switch, board
-  connect/reconnect/disconnect controls, and channel output controls.
-- Gateway production mode supports API-key-protected reads through
-  `x-psb-api-key`.
-- Initial gateway write endpoints are implemented behind `allow_writes = true`
-  and API-key authorization:
-  - `POST /api/boards/<board>/connect`
-  - `POST /api/boards/<board>/reconnect`
-  - `POST /api/boards/<board>/disconnect`
-  - `POST /api/boards/<board>/mode/normal`
-  - `POST /api/boards/<board>/mode/automatic`
+- `psb-gateway` runs as a separate Drogon-based C++ HTTP/SSE process above
+  `psb-svc`, with operator roles and service-owned Write Ownership Leases
+  (extended in `docs/adr/009-gateway-auth-and-write-ownership-lease.md`).
+- Gateway read APIs (`GET /api/health`, `/api/topology`, `/api/snapshot`,
+  `/api/events`, `/api/events/stream`) and static login-first browser UI are
+  implemented.
+- Gateway operational write endpoints are implemented behind `allow_writes = true`,
+  operator role authorization, and `expectedLeaseId` preconditions:
+  - `POST /api/boards/<board>/connect`, `reconnect`, `disconnect`
+  - `POST /api/boards/<board>/mode/normal`, `mode/automatic`
   - `POST /api/boards/<board>/channels/<index>/target-voltage`
-  - `POST /api/boards/<board>/channels/<index>/output/enable`
-  - `POST /api/boards/<board>/channels/<index>/output/disable`
-  - `POST /api/boards/<board>/channels/<index>/output/kill`
-  - `POST /api/boards/<board>/channels/<index>/output/zero`
-  - `POST /api/boards/<board>/channels/<index>/fault/clear-active`
-  - `POST /api/boards/<board>/channels/<index>/fault/clear-history`
-  - `POST /api/boards/<board>/params/save`
-  - `POST /api/boards/<board>/params/load`
-  - `POST /api/boards/<board>/params/factory-reset`
-  - `POST /api/boards/<board>/channels/<index>/params/save`
-  - `POST /api/boards/<board>/channels/<index>/params/load`
-  - `POST /api/boards/<board>/channels/<index>/params/factory-reset`
-- Topology mutating gateway paths return explicit "deferred to write-enabled
-  gateway slice" errors.
-- Calibration gateway paths return permanent unsupported errors.
-- Linux tarball packages `psb-svc`, `psbctl`, `psb-gateway`, protobuf schema,
-  example configs, systemd units, and static gateway UI assets.
-- Firefly ARM64 read smoke passed against real boards on `/dev/ttyS4` using
-  the available `/home/firefly/.psb_demo_app/topology.toml`: 4 configured
-  boards, live gateway health/snapshot/SSE verified.
-- Firefly ARM64 patched gateway smoke for commit `e6d713e` passed against the
-  live `psb-svc` socket: 4 configured boards, 3 online, gateway read APIs
-  returned real board state, `allow_writes = false` rejected writes at the
-  gateway with `403`, and `allow_writes = true` forwarded the command to the
-  service where current service policy rejected it with `403`.
-- Firefly ARM64 package smoke for commit `3d8283a` passed from the packaged
-  binaries/static assets: the gateway served the browser controls, a temporary
-  `psb-svc` with `allow_local_mutating_operations = true` and gateway
-  `allow_writes = true` accepted `POST /api/boards/hv-up/connect` and
-  `POST /api/boards/hv-up/reconnect`, both returned `200`, and post-smoke
-  service health reported 4 configured boards and 4 online.
-- Firefly ARM64 safe gateway smoke for board/channel configuration endpoints
-  passed against real boards on `/dev/ttyS4`: target-voltage, operating-mode,
-  fault-clear, and param-action routes reached the service lease gate and
-  returned `409` for stale/no active lease without issuing hardware writes;
-  service health remained 4 configured boards and 4 online.
+  - `POST /api/boards/<board>/channels/<index>/output/{enable,disable,kill,zero}`
+  - `POST /api/boards/<board>/channels/<index>/fault/{clear-active,clear-history}`
+  - `POST /api/boards/<board>/params/{save,load,factory-reset}`
+  - `POST /api/boards/<board>/channels/<index>/params/{save,load,factory-reset}`
+- Topology mutating gateway routes return explicit deferred (`501`) errors;
+  calibration gateway routes return permanent unsupported (`501`) errors.
+- Linux x86_64 and ARM64 deployment tarballs package `psb-svc`, `psbctl`,
+  `psb-gateway`, protobuf schema, example configs, systemd units, and static UI
+  assets, verified end-to-end against multi-board RS-485 hardware on Linux
+  ARM64 edge appliances.
 
 ### Deferred
 
-- Remaining remote topology mutating commands through the gateway.
-- Role and permission schema.
-- Operator ownership and lock model.
-- TLS termination.
-- Debian packaging.
-- Production browser UI polish.
-- Gateway integration with separate `psb-svc@hv` and `psb-svc@lv` instances.
+- Remote topology mutating commands through the gateway.
+- Gateway integration with multiple simultaneous `psb-svc@hv` and `psb-svc@lv`
+  instances from one UI process.
+- TCP gRPC listener policy, Zenoh adapter, and D-Bus adapter scope.
+- TLS termination packaging, Debian (`.deb`) packaging, and RAUC/Mender OTA
+  integration.

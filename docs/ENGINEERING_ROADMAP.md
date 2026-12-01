@@ -97,7 +97,7 @@ flowchart LR
    - `tools/` now contains core libraries (`psb_modbus_core`, `psb_service_core`, `psb_service_grpc`), production daemons (`psb-svc`, `psb-gateway`), operator CLI/TUI/GUI apps, and factory scripts. Long-term, grouping deployable host software under `host/` (or `service/` + `tools/`) clarifies architectural status and avoids default indexer exclusions.
 2. **Offline-Hostile `FetchContent` & In-Place Source Mutation in `tools/CMakeLists.txt`**
    - [`tools/CMakeLists.txt`](../tools/CMakeLists.txt) clones 7 external GitHub repos (`ModbusLib`, `CLI11`, `toml++`, `FTXUI`, `Catch2`, `jsoncpp`, `Drogon`) at configure time and mutates `ModbusLib` source files in place + symlinks `/usr/x86_64-w64-mingw32` system libraries for MinGW builds.
-   - Supporting a local dependency cache (`FETCHCONTENT_BASE_DIR` / vendor archive) avoids manual `_deps` seeding on air-gapped or SBC targets (e.g., Firefly).
+   - Supporting a local dependency cache (`PSB_DEPS_CACHE_DIR` / vendor archive) avoids manual `_deps` seeding on air-gapped or ARM64 edge SBC targets.
 3. **103 Flat Specs & Plans Without Lifecycle Metadata**
    - `docs/superpowers/specs/` (43 files) and `docs/superpowers/plans/` (60 files) mix unstarted plans (such as the two untracked `2026-07-26-cobs-nanopb-*.md` plans), completed plans, and outdated spec headers (`Status: not yet implemented` on shipped features). Moving shipped plans to `docs/superpowers/archive/` and maintaining a short `docs/superpowers/INDEX.md` makes active work obvious.
 

@@ -112,7 +112,7 @@ Point `CMAKE_PREFIX_PATH` to your Qt6 gcc_64 directory:
 cd tools
 cmake -B build/linux-gui -G Ninja -DCMAKE_BUILD_TYPE=Release \
     -DBUILD_GUI=ON \
-    -DCMAKE_PREFIX_PATH=/home/yong/backup/Qt/6.8.5/gcc_64
+    -DCMAKE_PREFIX_PATH=/path/to/Qt/6.x/gcc_64
 
 cmake --build build/linux-gui
 ```
@@ -143,7 +143,7 @@ dpkg -l | grep qt6-base-dev
 ```sh
 cmake -B build/linux-gui-debug -G Ninja -DCMAKE_BUILD_TYPE=Debug \
     -DBUILD_GUI=ON \
-    -DCMAKE_PREFIX_PATH=/home/yong/backup/Qt/6.8.5/gcc_64
+    -DCMAKE_PREFIX_PATH=/path/to/Qt/6.x/gcc_64
 
 cmake --build build/linux-gui-debug
 ```
