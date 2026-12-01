@@ -1,8 +1,10 @@
 #pragma once
 
 #include <chrono>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -50,15 +52,22 @@ public:
 
     ServiceEvent append(ServiceEventKind kind, std::string source, std::string text);
     EventReplay replayAfter(uint64_t afterSequence) const;
+    EventReplay waitForEventsAfter(uint64_t afterSequence,
+                                   std::chrono::milliseconds maxWait,
+                                   const std::function<bool()>& stopRequested = {}) const;
+    void notifyAll() const;
     uint64_t latestSequence() const;
     uint64_t oldestSequence() const;
     size_t capacity() const;
 
 private:
+    EventReplay replayAfterLocked(uint64_t afterSequence) const;
+
     size_t m_capacity;
     uint64_t m_nextSequence = 1;
     std::vector<ServiceEvent> m_events;
     mutable std::mutex m_mutex;
+    mutable std::condition_variable m_cv;
 };
 
 } // namespace psb::svc

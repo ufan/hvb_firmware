@@ -62,3 +62,30 @@ TEST_CASE("Gateway request JSON - optional int rejects missing non-integer field
                     .has_value());
     CHECK_FALSE(psb::gateway::optionalIntFromBody("not-json", "targetVoltageRaw").has_value());
 }
+
+TEST_CASE("Gateway request JSON - jsoncpp parser accepts nested fields, booleans, unicode escapes, and rejects invalid scalar types",
+          "[gateway_request_json]") {
+    const std::string richBody = R"({
+        "expectedLeaseId": "lease-\u0031\u0032",
+        "participantId": "tab-main",
+        "targetVoltageRaw": 2500,
+        "force": false,
+        "meta": { "windowId": 3, "tags": ["hv", "bench"] }
+    })";
+    const auto lease = psb::gateway::expectedLeaseIdParseFromBody(richBody);
+    REQUIRE(lease.status == psb::gateway::RequestJsonStringStatus::Present);
+    CHECK(lease.value == "lease-12");
+    CHECK(psb::gateway::optionalStringFromBody(richBody, "participantId") == "tab-main");
+    CHECK(psb::gateway::optionalIntFromBody(richBody, "targetVoltageRaw") == 2500);
+
+    CHECK_FALSE(psb::gateway::optionalIntFromBody(R"({"targetVoltageRaw":true})", "targetVoltageRaw")
+                    .has_value());
+    CHECK_FALSE(psb::gateway::optionalIntFromBody(R"({"targetVoltageRaw":12.5})", "targetVoltageRaw")
+                    .has_value());
+    CHECK_FALSE(psb::gateway::optionalIntFromBody(R"({"targetVoltageRaw":9999999999999})", "targetVoltageRaw")
+                    .has_value());
+    CHECK(psb::gateway::expectedLeaseIdParseFromBody(R"(["not-an-object"])").status ==
+          psb::gateway::RequestJsonStringStatus::Invalid);
+    CHECK(psb::gateway::expectedLeaseIdParseFromBody(R"("just-a-string")").status ==
+          psb::gateway::RequestJsonStringStatus::Invalid);
+}

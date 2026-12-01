@@ -2,17 +2,22 @@ find_package(OpenSSL REQUIRED COMPONENTS Crypto)
 
 add_library(psb_gateway_core STATIC
     gateway_config.cpp
+    gateway_event_relay.cpp
     gateway_json.cpp
     gateway_request_json.cpp
     gateway_server.cpp
     operator_auth.cpp
 )
 
-target_include_directories(psb_gateway_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(psb_gateway_core
+    PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}
+    PUBLIC ${JSONCPP_INCLUDE_DIRS}
+)
 target_link_libraries(psb_gateway_core
     PUBLIC psb_service_grpc
     PUBLIC tomlplusplus::tomlplusplus
     PUBLIC Drogon::Drogon
+    PUBLIC jsoncpp_static
     PUBLIC OpenSSL::Crypto
 )
 target_compile_features(psb_gateway_core PUBLIC cxx_std_17)

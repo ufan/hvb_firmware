@@ -8,11 +8,16 @@
 
 #include <cstdint>
 #include <chrono>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
+
+namespace grpc {
+class ClientContext;
+}
 
 namespace psb::svc {
 
@@ -131,9 +136,13 @@ public:
                                                                 const std::string& reason);
     psb::service::v1::WriteLeaseResponse forceAcquireWriteLease(const GatewayCommandContext& op,
                                                                 const std::string& reason);
+    std::vector<psb::service::v1::ServiceEvent> getEvents(uint64_t afterSequence, size_t limit);
     std::vector<psb::service::v1::ServiceEvent> events(uint64_t afterSequence,
                                                        size_t limit,
                                                        std::chrono::milliseconds timeout);
+    void subscribeEvents(grpc::ClientContext& ctx,
+                         uint64_t afterSequence,
+                         const std::function<bool(const psb::service::v1::ServiceEvent&)>& onEvent);
     int watch(uint64_t afterSequence);
 
 private:

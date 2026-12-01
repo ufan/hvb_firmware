@@ -874,3 +874,30 @@ TEST_CASE("gRPC server - event stream reports out of range replay", "[service_gr
     CHECK_FALSE(status.ok());
     CHECK(status.error_code() == grpc::StatusCode::OUT_OF_RANGE);
 }
+
+TEST_CASE("gRPC server - unary GetEvents returns retained events immediately without blocking",
+          "[service_grpc]") {
+    auto running = startServer("psb_svc_grpc_get_events");
+    psb::svc::GrpcClient client(running->config.socketPath);
+
+    const auto allEvents = client.getEvents(0, 50);
+    REQUIRE(allEvents.size() >= 2);
+    CHECK(allEvents.front().sequence() == 1);
+
+    const auto limited = client.getEvents(0, 1);
+    REQUIRE(limited.size() == 1);
+    CHECK(limited[0].sequence() == 1);
+
+    const auto lastSeq = allEvents.back().sequence();
+    const auto start = std::chrono::steady_clock::now();
+    const auto caughtUp = client.getEvents(lastSeq, 50);
+    const auto elapsedMs =
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start)
+            .count();
+    CHECK(caughtUp.empty());
+    CHECK(elapsedMs < 100);
+
+    auto wrapped = startServer("psb_svc_grpc_get_events_oor", 1);
+    psb::svc::GrpcClient oorClient(wrapped->config.socketPath);
+    CHECK_THROWS_AS(oorClient.getEvents(0, 10), psb::svc::GrpcCommandError);
+}

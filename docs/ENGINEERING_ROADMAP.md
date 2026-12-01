@@ -161,13 +161,13 @@ flowchart LR
 - [x] **Wire `CTest`** (`enable_testing()` + `add_test`) across `tools/CMakeLists.txt` and all 6 Catch2 test suites (`6/6` passing in 0.52s).
 - [x] **Sync agent docs & skills**: aligned `CONTEXT.md` with `UBIQUITOUS_LANGUAGE.md`, updated paths in `ai/`, documented `../.venv/bin/west` & `ctest` in `AGENTS.md`, and pruned 10 non-C/C++ TypeScript/writing skills from `.agents/skills/`.
 
-### Phase 1 — Production Hardening & Local Gate Guardrails
-- [ ] **Fix `psb-gateway` concurrency & JSON**: share a single persistent `GrpcClient`, replace blocking 1,000 ms `/api/events/stream` on Drogon I/O threads with non-blocking/background event delivery, and replace `gateway_request_json.cpp` regex parsing with `jsoncpp`.
+### Phase 1 — Production Hardening & Local Gate Guardrails (Completed)
+- [x] **Fix `psb-gateway` concurrency & JSON**: shared one persistent `GrpcClient`, added condition-variable wakeup in `EventRing` + non-blocking unary `GetEvents` RPC + `GatewayEventRelay` (`Drogon::HttpResponse::newAsyncStreamResponse`) so persistent SSE streams block zero Drogon I/O threads, and replaced `gateway_request_json.cpp` regex parsing with strict `jsoncpp`.
 - [x] **Two-speed local verification gate (`./check.sh`) & firmware test consolidation** *(chosen over heavy cloud GitHub Actions for solo/small-lab agility)*:
   - [x] Added `./check.sh --quick` (<2s) and `./check.sh` (`--full`, ~25s: `controller_split.sh` + `ctest` + Twister + `jw_hvb`/`jw_lvb` builds).
   - [x] Consolidated 5 identical copies of `vc_channel_stub.c` into `tests/voltage_control/common/vc_channel_stub.c` and merged `vc_shell` + `mb_shell` + `ss_shell` into one `tests/voltage_control/shell/` Zephyr build.
   - [x] Retired dead Protocol-v2 `tests/integration/modbus/`, rewrote `tests/README.md`, and updated `AGENTS.md` with lightweight prototyping & public-seam test rules.
-- [ ] **Add daemon subprocess lifecycle test**: spawn `psb-svc` + `psb-gateway` in CTest, verify `/api/health` + auth + clean `SIGTERM` exit (`0`).
+- [x] **Add daemon subprocess lifecycle test**: added `psb_daemon_lifecycle_tests` in CTest spawning real `psb-svc` + `psb-gateway` processes, verifying `/api/health`, auth (`401`/`200`), non-starvation + real-time push across 6 concurrent open SSE streams, and clean `SIGTERM` exit (`0`), plus verified `L3` on `x86_64` IPC and `aarch64` edge SBC with live RS-485 `jw_lvb` + `jw_hvb` hardware.
 - [x] **Retire `Superpowers` & clean up spec/plan/ADR discoverability**: replaced `docs/superpowers/` with `docs/guide/` (living specs, with surviving design invariants merged and 3 NVS/Modbus doc bugs fixed), `docs/adr/` (9 numbered Architecture Decision Records `001..009`), `docs/architecture/` (12 as-built PlantUML diagrams with freshly rendered `reg_store` PNGs), `docs/plans/` (self-contained active multi-session plans only — currently the 2 COBS+nanopb plans), `docs/archive/specs/` (34 superseded specs + historical diagrams), and `docs/archive/plans/` (59 completed historical plans); added `tools/AGENTS.md`, `.agents/hooks.json` (`PreToolUse` NVS/west/git guardrails), and `.agents/skills/hw-bench-verify`.
 
 ### Phase 2 — Scalability & Next-Gen Architecture Enablers

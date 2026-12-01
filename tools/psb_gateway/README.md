@@ -15,8 +15,8 @@ Read endpoints:
 - `GET /api/health`
 - `GET /api/topology`
 - `GET /api/snapshot`
-- `GET /api/events`
-- `GET /api/events/stream`
+- `GET /api/events` (non-blocking unary replay via `?after=<seq>&limit=<n>`)
+- `GET /api/events/stream` (non-blocking persistent SSE stream supporting `?after=<seq>`, `Last-Event-ID`, `: keepalive` heartbeats, and `?once=1` single-batch mode)
 
 Production mode requires `x-psb-api-key` for API clients. Mutating endpoints are
 disabled unless `allow_writes = true` is set in the gateway config.

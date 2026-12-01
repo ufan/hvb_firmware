@@ -1,9 +1,10 @@
 #include "gateway_request_json.h"
 
+#include <json/json.h>
+
 #include <cctype>
 #include <limits>
-#include <regex>
-#include <sstream>
+#include <memory>
 
 namespace psb::gateway {
 
@@ -18,80 +19,21 @@ bool isBlank(const std::string& body) {
     return true;
 }
 
-bool isNarrowJsonObject(const std::string& body) {
-    auto first = body.begin();
-    while (first != body.end() && std::isspace(static_cast<unsigned char>(*first)) != 0) {
-        ++first;
-    }
-    if (first == body.end() || *first != '{') {
+bool parseStrictJsonObject(const std::string& body, Json::Value* outRoot) {
+    Json::CharReaderBuilder builder;
+    builder["collectComments"] = false;
+    builder["strictRoot"] = true;
+    builder["allowDroppedNullPlaceholders"] = false;
+    builder["allowNumericKeys"] = false;
+    builder["failIfExtra"] = true;
+    builder["rejectDupKeys"] = true;
+
+    std::unique_ptr<Json::CharReader> reader(builder.newCharReader());
+    std::string errors;
+    if (!reader->parse(body.data(), body.data() + body.size(), outRoot, &errors)) {
         return false;
     }
-
-    auto last = body.end();
-    do {
-        --last;
-    } while (last != body.begin() && std::isspace(static_cast<unsigned char>(*last)) != 0);
-
-    if (*last != '}') {
-        return false;
-    }
-
-    static const std::regex objectPattern(
-        R"json(^\s*\{\s*(?:(?:"[A-Za-z0-9_]+")\s*:\s*(?:"(?:[^"\\]|\\["\\/bfnrt])*"|-?[0-9]+)\s*(?:,\s*(?:"[A-Za-z0-9_]+")\s*:\s*(?:"(?:[^"\\]|\\["\\/bfnrt])*"|-?[0-9]+)\s*)*)?\}\s*$)json");
-    return std::regex_match(body, objectPattern);
-}
-
-bool isSafeKey(const std::string& key) {
-    if (key.empty()) {
-        return false;
-    }
-    for (const auto ch : key) {
-        const auto byte = static_cast<unsigned char>(ch);
-        if (std::isalnum(byte) == 0 && ch != '_') {
-            return false;
-        }
-    }
-    return true;
-}
-
-std::optional<std::string> unescapeJsonString(const std::string& text) {
-    std::ostringstream out;
-    for (size_t i = 0; i < text.size(); ++i) {
-        const auto ch = text[i];
-        if (ch != '\\') {
-            out << ch;
-            continue;
-        }
-        if (i + 1 >= text.size()) {
-            return std::nullopt;
-        }
-        const auto escaped = text[++i];
-        switch (escaped) {
-        case '"':
-        case '\\':
-        case '/':
-            out << escaped;
-            break;
-        case 'b':
-            out << '\b';
-            break;
-        case 'f':
-            out << '\f';
-            break;
-        case 'n':
-            out << '\n';
-            break;
-        case 'r':
-            out << '\r';
-            break;
-        case 't':
-            out << '\t';
-            break;
-        default:
-            return std::nullopt;
-        }
-    }
-    return out.str();
+    return outRoot->isObject();
 }
 
 } // namespace
@@ -100,24 +42,22 @@ RequestJsonStringParse stringParseFromBody(const std::string& body, const std::s
     if (isBlank(body)) {
         return {RequestJsonStringStatus::EmptyBody, {}};
     }
-    if (!isSafeKey(key) || !isNarrowJsonObject(body)) {
+    if (key.empty()) {
         return {RequestJsonStringStatus::Invalid, {}};
     }
 
-    const std::regex fieldPattern("\"" + key + R"json("\s*:\s*"((?:[^"\\]|\\["\\/bfnrt])*)")json");
-    std::smatch match;
-    if (!std::regex_search(body, match, fieldPattern)) {
-        const std::regex keyPattern("\"" + key + R"json("\s*:)json");
-        if (std::regex_search(body, keyPattern)) {
-            return {RequestJsonStringStatus::Invalid, {}};
-        }
-        return {RequestJsonStringStatus::Missing, {}};
-    }
-    const auto value = unescapeJsonString(match[1].str());
-    if (!value.has_value()) {
+    Json::Value root;
+    if (!parseStrictJsonObject(body, &root)) {
         return {RequestJsonStringStatus::Invalid, {}};
     }
-    return {RequestJsonStringStatus::Present, *value};
+    if (!root.isMember(key)) {
+        return {RequestJsonStringStatus::Missing, {}};
+    }
+    const Json::Value& field = root[key];
+    if (!field.isString()) {
+        return {RequestJsonStringStatus::Invalid, {}};
+    }
+    return {RequestJsonStringStatus::Present, field.asString()};
 }
 
 RequestJsonStringParse expectedLeaseIdParseFromBody(const std::string& body) {
@@ -137,24 +77,31 @@ std::optional<std::string> optionalStringFromBody(const std::string& body, const
 }
 
 std::optional<int> optionalIntFromBody(const std::string& body, const std::string& key) {
-    if (isBlank(body) || !isSafeKey(key) || !isNarrowJsonObject(body)) {
+    if (isBlank(body) || key.empty()) {
         return std::nullopt;
     }
 
-    const std::regex fieldPattern("\"" + key + R"json("\s*:\s*(-?[0-9]+))json");
-    std::smatch match;
-    if (!std::regex_search(body, match, fieldPattern)) {
+    Json::Value root;
+    if (!parseStrictJsonObject(body, &root) || !root.isMember(key)) {
         return std::nullopt;
     }
-    try {
-        const auto value = std::stoll(match[1].str());
-        if (value < std::numeric_limits<int>::min() || value > std::numeric_limits<int>::max()) {
+    const Json::Value& field = root[key];
+    if (field.isBool() || !field.isIntegral()) {
+        return std::nullopt;
+    }
+    if (field.isUInt64()) {
+        const auto val = field.asUInt64();
+        if (val > static_cast<Json::UInt64>(std::numeric_limits<int>::max())) {
             return std::nullopt;
         }
-        return static_cast<int>(value);
-    } catch (const std::exception&) {
+        return static_cast<int>(val);
+    }
+    const auto val = field.asInt64();
+    if (val < static_cast<Json::Int64>(std::numeric_limits<int>::min()) ||
+        val > static_cast<Json::Int64>(std::numeric_limits<int>::max())) {
         return std::nullopt;
     }
+    return static_cast<int>(val);
 }
 
 std::string expectedLeaseIdFromBody(const std::string& body) {

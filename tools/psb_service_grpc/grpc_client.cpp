@@ -618,6 +618,41 @@ psb::service::v1::WriteLeaseResponse GrpcClient::forceAcquireWriteLease(
     return finishLeaseRpc(status, resp);
 }
 
+std::vector<psb::service::v1::ServiceEvent> GrpcClient::getEvents(uint64_t afterSequence,
+                                                                   size_t limit) {
+    grpc::ClientContext ctx;
+    ctx.set_deadline(std::chrono::system_clock::now() + std::chrono::seconds(2));
+    psb::service::v1::GetEventsRequest req;
+    req.set_after_sequence(afterSequence);
+    req.set_limit(static_cast<uint32_t>(limit));
+    psb::service::v1::GetEventsResponse resp;
+    const auto status = m_stub->GetEvents(&ctx, req, &resp);
+    if (!status.ok()) {
+        throw GrpcCommandError(status.error_code(), status.error_message());
+    }
+    return std::vector<psb::service::v1::ServiceEvent>(resp.events().begin(), resp.events().end());
+}
+
+void GrpcClient::subscribeEvents(
+    grpc::ClientContext& ctx,
+    uint64_t afterSequence,
+    const std::function<bool(const psb::service::v1::ServiceEvent&)>& onEvent) {
+    psb::service::v1::SubscribeEventsRequest req;
+    req.set_after_sequence(afterSequence);
+    auto reader = m_stub->SubscribeEvents(&ctx, req);
+    psb::service::v1::ServiceEvent event;
+    while (reader->Read(&event)) {
+        if (!onEvent(event)) {
+            ctx.TryCancel();
+            break;
+        }
+    }
+    const auto status = reader->Finish();
+    if (!status.ok() && status.error_code() != grpc::StatusCode::CANCELLED) {
+        throw GrpcCommandError(status.error_code(), status.error_message());
+    }
+}
+
 std::vector<psb::service::v1::ServiceEvent> GrpcClient::events(uint64_t afterSequence,
                                                                size_t limit,
                                                                std::chrono::milliseconds timeout) {

@@ -13,7 +13,13 @@
 #include <string>
 #include <thread>
 
+namespace psb::svc {
+class GrpcClient;
+}
+
 namespace psb::gateway {
+
+class GatewayEventRelay;
 
 struct StaticResponse {
     int status = 404;
@@ -74,6 +80,8 @@ public:
 
 private:
     GatewayConfig m_config;
+    std::shared_ptr<psb::svc::GrpcClient> m_grpcClient;
+    std::unique_ptr<GatewayEventRelay> m_eventRelay;
     std::thread m_thread;
     bool m_running = false;
 

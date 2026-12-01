@@ -6,6 +6,7 @@
 
 #include <grpcpp/grpcpp.h>
 
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -263,6 +264,22 @@ public:
         return grpc::Status(grpc::StatusCode::NOT_FOUND, "group not found");
     }
 
+    grpc::Status GetEvents(grpc::ServerContext*,
+                           const psb::service::v1::GetEventsRequest* request,
+                           psb::service::v1::GetEventsResponse* response) override {
+        auto replay = m_runtime.events().replayAfter(request->after_sequence());
+        if (replay.status == EventReplayStatus::OutOfRange) {
+            return grpc::Status(grpc::StatusCode::OUT_OF_RANGE, "event sequence no longer retained");
+        }
+        const size_t limit = static_cast<size_t>(request->limit());
+        const size_t count = (limit > 0 && replay.events.size() > limit) ? limit : replay.events.size();
+        for (size_t i = 0; i < count; ++i) {
+            *response->add_events() = grpcmap::toProto(replay.events[i]);
+        }
+        response->set_latest_sequence(m_runtime.events().latestSequence());
+        return grpc::Status::OK;
+    }
+
     grpc::Status SubscribeEvents(grpc::ServerContext* context,
                                  const psb::service::v1::SubscribeEventsRequest* request,
                                  grpc::ServerWriter<psb::service::v1::ServiceEvent>* writer) override {
@@ -273,22 +290,39 @@ public:
 
         uint64_t last = request->after_sequence();
         for (const auto& event : replay.events) {
-            writer->Write(grpcmap::toProto(event));
+            if (!writer->Write(grpcmap::toProto(event))) {
+                return grpc::Status::OK;
+            }
             last = event.sequence;
         }
 
-        while (!context->IsCancelled()) {
-            auto newer = m_runtime.events().replayAfter(last);
+        const auto stopRequested = [this, context]() {
+            return m_stopping.load(std::memory_order_relaxed) || context->IsCancelled();
+        };
+
+        while (!stopRequested()) {
+            auto newer = m_runtime.events().waitForEventsAfter(
+                last, std::chrono::milliseconds(250), stopRequested);
             if (newer.status == EventReplayStatus::OutOfRange) {
                 return grpc::Status(grpc::StatusCode::OUT_OF_RANGE, "event sequence no longer retained");
             }
             for (const auto& event : newer.events) {
-                writer->Write(grpcmap::toProto(event));
+                if (!writer->Write(grpcmap::toProto(event))) {
+                    return grpc::Status::OK;
+                }
                 last = event.sequence;
             }
-            std::this_thread::sleep_for(std::chrono::milliseconds(250));
         }
         return grpc::Status::OK;
+    }
+
+    void requestStop() {
+        m_stopping.store(true, std::memory_order_relaxed);
+        m_runtime.events().notifyAll();
+    }
+
+    void resetStop() {
+        m_stopping.store(false, std::memory_order_relaxed);
     }
 
     grpc::Status GetWriteLease(grpc::ServerContext*,
@@ -630,6 +664,7 @@ private:
     ServiceRuntime& m_runtime;
     ServiceAccessPolicy m_policy;
     std::string m_daemonVersion;
+    std::atomic<bool> m_stopping{false};
 };
 
 } // namespace
@@ -665,6 +700,7 @@ GrpcServer::GrpcServer(ServiceRuntime& runtime,
 GrpcServer::~GrpcServer() = default;
 
 bool GrpcServer::start() {
+    m_impl->service.resetStop();
     std::filesystem::remove(m_impl->socketPath);
     grpc::ServerBuilder builder;
     builder.AddListeningPort("unix:" + m_impl->socketPath, grpc::InsecureServerCredentials());
@@ -680,8 +716,9 @@ void GrpcServer::wait() {
 }
 
 void GrpcServer::stop() {
+    m_impl->service.requestStop();
     if (m_impl->server) {
-        m_impl->server->Shutdown();
+        m_impl->server->Shutdown(std::chrono::system_clock::now() + std::chrono::milliseconds(500));
     }
 }
 

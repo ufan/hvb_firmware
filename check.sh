@@ -70,7 +70,7 @@ cmake --build "$HOST_BUILD_DIR" \
     -j"$(nproc)" >/dev/null
 if grep -q '^BUILD_SERVICE:BOOL=ON' "${HOST_BUILD_DIR}/CMakeCache.txt" 2>/dev/null; then
     cmake --build "$HOST_BUILD_DIR" \
-        --target psb_service_core_tests psb_service_grpc_tests psbctl_tests psb_gateway_tests \
+        --target psb-svc psb-gateway psb_service_core_tests psb_service_grpc_tests psbctl_tests psb_gateway_tests psb_daemon_lifecycle_tests \
         -j"$(nproc)" >/dev/null
 fi
 ctest --test-dir "$HOST_BUILD_DIR" --output-on-failure

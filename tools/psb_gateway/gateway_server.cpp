@@ -1,5 +1,6 @@
 #include "gateway_server.h"
 
+#include "gateway_event_relay.h"
 #include "gateway_json.h"
 #include "gateway_request_json.h"
 #include "grpc_client.h"
@@ -101,16 +102,7 @@ std::string eventsToJson(const std::vector<psb::service::v1::ServiceEvent>& even
 }
 
 std::string eventsToSse(const std::vector<psb::service::v1::ServiceEvent>& events) {
-    std::ostringstream out;
-    for (const auto& event : events) {
-        out << "id: " << event.sequence() << "\n";
-        out << "event: psb\n";
-        out << "data: " << eventToJson(event) << "\n\n";
-    }
-    if (events.empty()) {
-        out << ": keepalive\n\n";
-    }
-    return out.str();
+    return formatSseEvents(events);
 }
 
 std::string readIndex(const std::string& staticRoot) {
@@ -272,6 +264,7 @@ StaticResponse commandRpcErrorToResponse(grpc::StatusCode code, const std::strin
     case grpc::StatusCode::NOT_FOUND:
         return {404, errorToJson(false, message)};
     case grpc::StatusCode::FAILED_PRECONDITION:
+    case grpc::StatusCode::OUT_OF_RANGE:
         return {409, errorToJson(false, message)};
     case grpc::StatusCode::UNAVAILABLE:
         return {503, errorToJson(false, std::string("psb-svc unavailable: ") + message)};
@@ -417,7 +410,9 @@ std::optional<GatewayWriteRoute> parseWriteRoute(const std::string& method, cons
 }
 
 GatewayServer::GatewayServer(GatewayConfig config)
-    : m_config(std::move(config)) {
+    : m_config(std::move(config)),
+      m_grpcClient(std::make_shared<psb::svc::GrpcClient>(m_config.serviceSocketPath)),
+      m_eventRelay(std::make_unique<GatewayEventRelay>(m_grpcClient)) {
     installRoutes();
 }
 
@@ -429,10 +424,11 @@ bool GatewayServer::start() {
     if (m_running) {
         return true;
     }
+    m_eventRelay->start();
     auto& app = drogon::app();
     app.disableSigtermHandling();
     app.addListener(m_config.listenHost, static_cast<uint16_t>(m_config.listenPort));
-    app.setThreadNum(2);
+    app.setThreadNum(4);
     m_running = true;
     m_thread = std::thread([]() {
         drogon::app().run();
@@ -441,6 +437,9 @@ bool GatewayServer::start() {
 }
 
 void GatewayServer::stop() {
+    if (m_eventRelay) {
+        m_eventRelay->stop();
+    }
     if (m_running) {
         drogon::app().quit();
         m_running = false;
@@ -472,8 +471,9 @@ void GatewayServer::installRoutes() {
                 return;
             }
             try {
-                psb::svc::GrpcClient client(m_config.serviceSocketPath);
-                callback(jsonResponse(200, handler(req, client)));
+                callback(jsonResponse(200, handler(req, *m_grpcClient)));
+            } catch (const psb::svc::GrpcCommandError& error) {
+                handleGrpcError(error, callback);
             } catch (const std::exception& error) {
                 handleServiceUnavailable(error, callback);
             }
@@ -492,7 +492,7 @@ void GatewayServer::installRoutes() {
     app.registerHandler("/api/events", readOnly([](const drogon::HttpRequestPtr& req, psb::svc::GrpcClient& client) {
         const auto after = uintParam(req, "after", 0);
         const auto limit = sizeParam(req, "limit", 50);
-        return eventsToJson(client.events(after, limit, std::chrono::milliseconds(300)));
+        return eventsToJson(client.getEvents(after, limit));
     }), {drogon::Get});
     app.registerHandler("/api/write-lease", readOnly([](const drogon::HttpRequestPtr&, psb::svc::GrpcClient& client) {
         return writeLeaseToJson(client.getWriteLease());
@@ -518,10 +518,57 @@ void GatewayServer::installRoutes() {
             return;
         }
         try {
-            psb::svc::GrpcClient client(m_config.serviceSocketPath);
-            const auto after = uintParam(req, "after", 0);
-            const auto events = client.events(after, 50, std::chrono::milliseconds(1000));
-            callback(textResponse(200, eventsToSse(events), kSseContentType));
+            const std::string afterParam = req->getParameter("after");
+            const std::string lastEventHeader = req->getHeader("last-event-id");
+            const bool hasExplicitCursor = !afterParam.empty() || !lastEventHeader.empty();
+
+            uint64_t after = 0;
+            if (!afterParam.empty()) {
+                after = uintParam(req, "after", 0);
+            } else if (!lastEventHeader.empty()) {
+                try {
+                    after = static_cast<uint64_t>(std::stoull(lastEventHeader));
+                } catch (const std::exception&) {
+                    after = 0;
+                }
+            }
+
+            std::vector<psb::service::v1::ServiceEvent> initialEvents;
+            uint64_t lastSeq = after;
+            try {
+                initialEvents = m_grpcClient->getEvents(after, 50);
+            } catch (const psb::svc::GrpcCommandError& err) {
+                if (err.code() == grpc::StatusCode::OUT_OF_RANGE && !hasExplicitCursor) {
+                    lastSeq = m_grpcClient->health().event_sequence();
+                } else {
+                    throw;
+                }
+            }
+            for (const auto& ev : initialEvents) {
+                if (ev.sequence() > lastSeq) {
+                    lastSeq = ev.sequence();
+                }
+            }
+            const std::string initialPayload = eventsToSse(initialEvents);
+
+            const auto onceParam = req->getParameter("once");
+            if (onceParam == "1" || onceParam == "true") {
+                callback(textResponse(200, initialPayload, kSseContentType));
+                return;
+            }
+
+            auto streamResp = drogon::HttpResponse::newAsyncStreamResponse(
+                [this, lastSeq, initialPayload](drogon::ResponseStreamPtr stream) {
+                    m_eventRelay->addSubscriber(std::move(stream), lastSeq, initialPayload);
+                },
+                /*disableKickoffTimeout=*/true);
+            streamResp->setContentTypeString(kSseContentType);
+            streamResp->addHeader("Cache-Control", "no-store");
+            streamResp->addHeader("X-Accel-Buffering", "no");
+            streamResp->addHeader("Access-Control-Allow-Origin", "*");
+            callback(streamResp);
+        } catch (const psb::svc::GrpcCommandError& error) {
+            handleGrpcError(error, callback);
         } catch (const std::exception& error) {
             handleServiceUnavailable(error, callback);
         }
@@ -539,10 +586,9 @@ void GatewayServer::installRoutes() {
             return;
         }
         try {
-            psb::svc::GrpcClient client(m_config.serviceSocketPath);
             const auto body = routeBodyWithParticipant(req, auth->identity);
             const auto ctx = commandContextFromOperator(auth->identity, "");
-            const auto lease = client.acquireWriteLease(ctx, participantIdFromBody(body, auth->identity));
+            const auto lease = m_grpcClient->acquireWriteLease(ctx, participantIdFromBody(body, auth->identity));
             callback(jsonResponse(leaseResponseStatus(lease), writeLeaseToJson(lease)));
         } catch (const std::exception& error) {
             handleServiceUnavailable(error, callback);
@@ -567,9 +613,8 @@ void GatewayServer::installRoutes() {
             return;
         }
         try {
-            psb::svc::GrpcClient client(m_config.serviceSocketPath);
             const auto ctx = commandContextFromOperator(auth->identity, expectedLeaseId.value);
-            const auto lease = client.renewWriteLease(ctx, participantIdFromBody(body, auth->identity));
+            const auto lease = m_grpcClient->renewWriteLease(ctx, participantIdFromBody(body, auth->identity));
             callback(jsonResponse(leaseResponseStatus(lease), writeLeaseToJson(lease)));
         } catch (const std::exception& error) {
             handleServiceUnavailable(error, callback);
@@ -583,9 +628,8 @@ void GatewayServer::installRoutes() {
             return;
         }
         try {
-            psb::svc::GrpcClient client(m_config.serviceSocketPath);
             const auto ctx = commandContextFromOperator(auth->identity, expectedLeaseIdFromBody(requestBody(req)));
-            const auto lease = client.releaseWriteLease(ctx);
+            const auto lease = m_grpcClient->releaseWriteLease(ctx);
             callback(jsonResponse(leaseResponseStatus(lease), writeLeaseToJson(lease)));
         } catch (const std::exception& error) {
             handleServiceUnavailable(error, callback);
@@ -603,10 +647,9 @@ void GatewayServer::installRoutes() {
             return;
         }
         try {
-            psb::svc::GrpcClient client(m_config.serviceSocketPath);
             const auto ctx = commandContextFromOperator(auth->identity, "");
             const auto reason = optionalStringFromBody(requestBody(req), "reason").value_or("");
-            const auto lease = client.forceReleaseWriteLease(ctx, reason);
+            const auto lease = m_grpcClient->forceReleaseWriteLease(ctx, reason);
             callback(jsonResponse(leaseResponseStatus(lease), writeLeaseToJson(lease)));
         } catch (const std::exception& error) {
             handleServiceUnavailable(error, callback);
@@ -624,10 +667,9 @@ void GatewayServer::installRoutes() {
             return;
         }
         try {
-            psb::svc::GrpcClient client(m_config.serviceSocketPath);
             const auto ctx = commandContextFromOperator(auth->identity, "");
             const auto reason = optionalStringFromBody(requestBody(req), "reason").value_or("");
-            const auto lease = client.forceAcquireWriteLease(ctx, reason);
+            const auto lease = m_grpcClient->forceAcquireWriteLease(ctx, reason);
             callback(jsonResponse(leaseResponseStatus(lease), writeLeaseToJson(lease)));
         } catch (const std::exception& error) {
             handleServiceUnavailable(error, callback);
@@ -653,21 +695,20 @@ void GatewayServer::installRoutes() {
             return;
         }
         try {
-            psb::svc::GrpcClient client(m_config.serviceSocketPath);
-            const auto ctx = writeCommandContext(req, m_config, auth->identity, client, callback);
+            const auto ctx = writeCommandContext(req, m_config, auth->identity, *m_grpcClient, callback);
             if (!ctx.has_value()) {
                 return;
             }
             psb::service::v1::ServiceCommandResponse command;
             switch (route->kind) {
             case GatewayWriteKind::ConnectBoard:
-                command = client.connectBoard(route->boardId, *ctx);
+                command = m_grpcClient->connectBoard(route->boardId, *ctx);
                 break;
             case GatewayWriteKind::ReconnectBoard:
-                command = client.reconnectBoard(route->boardId, *ctx);
+                command = m_grpcClient->reconnectBoard(route->boardId, *ctx);
                 break;
             case GatewayWriteKind::DisconnectBoard:
-                command = client.disconnectBoard(route->boardId, *ctx);
+                command = m_grpcClient->disconnectBoard(route->boardId, *ctx);
                 break;
             case GatewayWriteKind::SetOperatingMode:
             case GatewayWriteKind::SetConfiguredTargetVoltage:
@@ -723,13 +764,12 @@ void GatewayServer::installRoutes() {
             return;
         }
         try {
-            psb::svc::GrpcClient client(m_config.serviceSocketPath);
-            const auto ctx = writeCommandContext(req, m_config, auth->identity, client, callback);
+            const auto ctx = writeCommandContext(req, m_config, auth->identity, *m_grpcClient, callback);
             if (!ctx.has_value()) {
                 return;
             }
             const auto command =
-                client.sendOutputAction(route->boardId, route->channelIndex, route->outputAction, *ctx);
+                m_grpcClient->sendOutputAction(route->boardId, route->channelIndex, route->outputAction, *ctx);
             callback(jsonResponse(commandStatusToHttp(command), commandToJson(command)));
         } catch (const psb::svc::GrpcCommandError& error) {
             handleGrpcError(error, callback);
@@ -758,12 +798,11 @@ void GatewayServer::installRoutes() {
             return;
         }
         try {
-            psb::svc::GrpcClient client(m_config.serviceSocketPath);
-            const auto ctx = writeCommandContext(req, m_config, auth->identity, client, callback);
+            const auto ctx = writeCommandContext(req, m_config, auth->identity, *m_grpcClient, callback);
             if (!ctx.has_value()) {
                 return;
             }
-            const auto command = client.setOperatingMode(route->boardId, route->operatingMode, *ctx);
+            const auto command = m_grpcClient->setOperatingMode(route->boardId, route->operatingMode, *ctx);
             callback(jsonResponse(commandStatusToHttp(command), commandToJson(command)));
         } catch (const psb::svc::GrpcCommandError& error) {
             handleGrpcError(error, callback);
@@ -802,15 +841,14 @@ void GatewayServer::installRoutes() {
             return;
         }
         try {
-            psb::svc::GrpcClient client(m_config.serviceSocketPath);
-            const auto ctx = writeCommandContext(req, m_config, auth->identity, client, callback);
+            const auto ctx = writeCommandContext(req, m_config, auth->identity, *m_grpcClient, callback);
             if (!ctx.has_value()) {
                 return;
             }
-            const auto command = client.setConfiguredTargetVoltage(route->boardId,
-                                                                   route->channelIndex,
-                                                                   static_cast<int16_t>(*raw),
-                                                                   *ctx);
+            const auto command = m_grpcClient->setConfiguredTargetVoltage(route->boardId,
+                                                                          route->channelIndex,
+                                                                          static_cast<int16_t>(*raw),
+                                                                          *ctx);
             callback(jsonResponse(commandStatusToHttp(command), commandToJson(command)));
         } catch (const psb::svc::GrpcCommandError& error) {
             handleGrpcError(error, callback);
@@ -841,13 +879,12 @@ void GatewayServer::installRoutes() {
             return;
         }
         try {
-            psb::svc::GrpcClient client(m_config.serviceSocketPath);
-            const auto ctx = writeCommandContext(req, m_config, auth->identity, client, callback);
+            const auto ctx = writeCommandContext(req, m_config, auth->identity, *m_grpcClient, callback);
             if (!ctx.has_value()) {
                 return;
             }
             const auto command =
-                client.sendChannelFaultCommand(route->boardId, route->channelIndex, route->faultCommand, *ctx);
+                m_grpcClient->sendChannelFaultCommand(route->boardId, route->channelIndex, route->faultCommand, *ctx);
             callback(jsonResponse(commandStatusToHttp(command), commandToJson(command)));
         } catch (const psb::svc::GrpcCommandError& error) {
             handleGrpcError(error, callback);
@@ -874,13 +911,12 @@ void GatewayServer::installRoutes() {
             return;
         }
         try {
-            psb::svc::GrpcClient client(m_config.serviceSocketPath);
-            const auto ctx = writeCommandContext(req, m_config, auth->identity, client, callback);
+            const auto ctx = writeCommandContext(req, m_config, auth->identity, *m_grpcClient, callback);
             if (!ctx.has_value()) {
                 return;
             }
             const auto command =
-                client.sendParamAction(route->boardId, route->paramChannelIndex, route->paramAction, *ctx);
+                m_grpcClient->sendParamAction(route->boardId, route->paramChannelIndex, route->paramAction, *ctx);
             callback(jsonResponse(commandStatusToHttp(command), commandToJson(command)));
         } catch (const psb::svc::GrpcCommandError& error) {
             handleGrpcError(error, callback);
