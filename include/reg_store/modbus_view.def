@@ -47,8 +47,7 @@ MODBUS_SYS16(FAULT_CAUSE,            INPUT,  14, REALTIME)
 MODBUS_SYS16(CURRENT_UNIT_EXP,       INPUT,  15, FIXED)
 /* Board.yml hardware-revision index within this board variant (0 = default/
  * revA). Distinct from VARIANT_ID (board type). Added in v3.3, additive-
- * only — see docs/design/2026-07-19-version-management-contract-
- * design.md §3, §4. */
+ * only — see docs/adr/005-version-management-and-board-identity.md §3, §4. */
 MODBUS_SYS16(BOARD_HW_REVISION,      INPUT,  16, FIXED)
 /* 17..39 reserved */
 

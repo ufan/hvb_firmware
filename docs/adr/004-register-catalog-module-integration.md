@@ -1,7 +1,7 @@
-# Register Module Integration Design
+# ADR 004: Register Catalog Module Integration
 
 Date: 2026-06-28
-Status: Approved
+Status: Accepted (Implemented)
 
 ## Decision
 
@@ -41,8 +41,8 @@ lifecycle remains unchanged: shell writes affect live state, while Modbus wire
 writes stage and persist next-boot state.
 
 VC, system-status, and Modbus shells read and write scalar catalog entries. The
-frontend `vc_query`/`vc_dispatch` facade and aggregate adapter getters are
-removed after all callers migrate. Controller-level typed snapshots remain as
+frontend `vc_query`/`vc_dispatch` facade and aggregate adapter getters have
+been removed. Controller-level typed snapshots remain as
 policy-test seams; they are assembled only on demand and are never canonical
 storage. Complete config structures remain at settings serialization and bulk
 load/factory boundaries where the whole object is the operation.

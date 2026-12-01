@@ -31,7 +31,7 @@ config VC_BOARD_HW_REVISION
 	  Distinct from VC_VARIANT_ID: this identifies a hardware iteration
 	  within one board variant (same DTS topology/drivers, e.g. a
 	  calibration-nominal constant change), not a different board. See
-	  docs/design/2026-07-19-version-management-contract-design.md
+	  docs/adr/005-version-management-and-board-identity.md
 	  §3. Defaults to 0 on every board today since no board in this tree
 	  declares board.yml revisions yet.
 

@@ -22,7 +22,7 @@ enum class ModeChoice { Single, Multi, Exit };
 // quick-connect and the full multi-board Setup wizard. Shown whenever no
 // other signal (an existing topology file, CLI args) has already resolved
 // what to do — see main.cpp's topology-resolution loop and
-// docs/design/2026-07-21-mode-architecture-design.md's
+// docs/archive/specs/2026-07-21-mode-architecture-design.md's
 // Sequencing Note. Runs its own screen.Loop(), matching the same
 // standalone pre-dashboard pattern the Setup wizard's own entry point
 // (Phase 3, Task 6) already establishes — sequential Loop() calls on one

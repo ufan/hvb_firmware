@@ -1,25 +1,19 @@
-# PSB Gateway Auth And Write Ownership Design
+# ADR 009: `psb-gateway` Auth and Service-Owned Write Ownership Lease
 
 Date: 2026-07-28
+Status: Accepted (Implemented — Slices 2A, 2B, Drogon migration, and login-first UI complete)
 
 ## Purpose
 
-The current `psb-gateway` has a coarse production guard:
+An early `psb-gateway` proof slice had only a coarse guard (`x-psb-api-key` + `allow_writes = true`).
+This ADR defines the production operator authorization contract:
+authenticated operator identity, role-based write permission,
+time-limited service-owned write ownership lease, and audit attribution.
 
-- reads require `x-psb-api-key`
-- writes require `x-psb-api-key` and `allow_writes = true`
-- `psb-svc` still applies its service write policy gate before hardware
-  mutation
+This ADR extends:
 
-That is enough for proof and bench smoke tests, but not enough for an
-end-user-facing production gateway. This spec defines the next production
-slice: authenticated operator identity, role-based write permission,
-time-limited write ownership, and audit attribution.
-
-This spec extends:
-
-- `docs/superpowers/specs/2026-07-24-psb-svc-service-layer-design.md`
-- `docs/superpowers/specs/2026-07-27-psb-domain-integration-and-production-gateway-design.md`
+- `docs/adr/007-psb-svc-service-layer-architecture.md`
+- `docs/adr/008-muon-domain-integration-and-gateway-boundary.md`
 
 ## Decisions
 
@@ -44,10 +38,8 @@ This spec extends:
 - Use a Power Supply Service Instance-wide write ownership lease for the first
   production slice. Per-board or per-Operator-Channel-Group leases are
   deferred.
-- Keep `cpp-httplib` for this incremental slice only if it remains small. Run
-  a Drogon decision gate before adding persistent sessions, WebSocket command
-  workflows, or rich multi-user UI.
-- Treat API keys as bootstrap credentials for this slice, not as the final
+- `psb-gateway` has migrated from `cpp-httplib` to **Drogon** (`tools/psb_gateway/`).
+- Treat API keys (`sha256:<hex>`) as bootstrap credentials for this slice, not as the final
   human user-management model.
 
 ## Ubiquitous Language
@@ -564,9 +556,7 @@ The static browser UI should add:
   Override records in normal event/audit history, but do not receive the active
   notification
 
-The UI remains a demo/operator shell for this slice. Rich UI polish and
-multi-user activity visualization are deferred to the Drogon/rich gateway
-decision.
+> **UI evolution note (2026-07-30):** The browser UI (`tools/psb_gateway/static/`) was subsequently streamlined to a login-first operator UX where manual lease acquire/renew/release buttons are hidden from normal operator workflows and handled automatically on login, write, renew timer, and tab unload, while preserving all underlying HTTP `/api/write-lease/*` endpoints, `expectedLeaseId` preconditions, and admin override notifications.
 
 ## Error Handling
 
@@ -743,4 +733,4 @@ Last updated: 2026-07-28
 
 ### Implemented
 
-- Not yet implemented.
+- Slices 2A & 2B implemented in `psb_service_core`, `psb_service_grpc`, `psb-svc`, and Drogon-based `psb-gateway` (including hashed operator identities, roles, service-owned Write Ownership Lease with `expectedLeaseId` preconditions, Lease Participant tracking, admin `force-release`/`force-acquire`, Local Override audit & SSE notifications, and login-first browser UI).

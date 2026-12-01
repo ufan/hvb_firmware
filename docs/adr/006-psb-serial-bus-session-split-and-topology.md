@@ -1,7 +1,11 @@
-# Multi-Board Topology Support (Core + TUI)
+# ADR 006: `PsbSerialBus` / `PsbBoardSession` Split and Shared Topology Schema
 
 Date: 2026-07-20
-Status: Approved
+Status: Accepted (Implemented — Rollout Phases 1–3 complete)
+
+> **Post-implementation notes:**
+> - `TopologyConfig` (`tools/psb_modbus_core/topology_config.h`) was later extended with `GroupConfig` (`[[group]]` / `[[group.channel]]` Operator Channel Groups) shared across TUI, `psb-svc`, and `psb-gateway`.
+> - `psb_demo_tui` later replaced CLI connection flags (`-p/-b/-i`) with interactive mode selection (`tools/psb_demo_app/tui/mode_select.h` + `preferences.toml`), while `psb_demo_cli` retains the CLI11 flags documented below.
 
 ## Scope
 

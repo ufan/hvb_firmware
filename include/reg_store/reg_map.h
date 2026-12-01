@@ -58,8 +58,8 @@
  *   - SYS_BOARD_HW_REVISION added at system input offset 16 (previously
  *     reserved). Reports the Zephyr board.yml hardware-revision index
  *     within this board variant (0 = default/revA), distinct from
- *     SYS_VARIANT_ID (board type). See docs/design/
- *     2026-07-19-version-management-contract-design.md sections 3-4.
+ *     SYS_VARIANT_ID (board type). See
+ *     docs/adr/005-version-management-and-board-identity.md sections 3-4.
  */
 
 #ifndef REG_STORE_REG_MAP_H

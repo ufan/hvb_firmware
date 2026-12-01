@@ -380,15 +380,14 @@ points.
 
 | Command | Scope | Effect |
 |---|---|---|
-| `cal commit` | Cal config, active channel only | Save that channel's coefficients to NVS |
-| `sys save` | All channels, op-config + cal | Save everything currently in RAM to NVS |
-| `sys load` | All channels, op-config + cal | Reload from NVS (no-op for anything never saved) |
-| `sys factory-reset` | All channels + system | Erase NVS, revert everything to firmware defaults |
+| `cal commit` | Cal config, active channel only | **Sole NVS write path for `vc/chN/cal`** — persists that channel's calibration coefficients to NVS |
+| `sys save` / `ch save` | Operational config (`vc/sys`, `vc/chN/cfg`) | Saves operational config only — **never** writes `vc/chN/cal` |
+| `sys load` / `ch load` | Operational config + `vc/chN/cal` | Reloads saved operational config and saved `vc/chN/cal` from NVS |
+| `ch factory-reset` | One channel's operational config | Resets `vc/chN/cfg` to defaults; **preserves `vc/chN/cal` in NVS** |
+| `sys factory-reset` | **Entire NVS (`storage->erase_all()`)** | **WARNING: Wipes ALL NVS keys — including every channel's `vc/chN/cal` calibration coefficients — and reverts everything to uncalibrated defaults!** |
 
-`cal commit` only persists calibration coefficients — it does not touch
-operational parameters (target voltage, ramp rate, current limit, etc.). If
-you also changed those during this session, run `sys save` before
-disconnecting, or they're lost on the next reboot.
+- **`cal commit` is the ONLY command that saves calibration coefficients to NVS.** `Param Action = Save` (`sys save` / `ch save`) never persists `vc/chN/cal`.
+- **Trial-coefficient session behavior:** If you edit `k`/`b`/`k_exp` in Calibration Mode and exit Calibration Mode *without* running `cal commit`, those edited coefficients remain active in RAM for the current power cycle (allowing live Normal-mode verification before committing), but will revert to the last `cal commit`ted NVS values on `load` or reboot.
 
 ---
 
@@ -396,6 +395,11 @@ disconnecting, or they're lost on the next reboot.
 
 - Calibration Mode requires the two-step unlock (`cal unlock` does both
   steps for you).
+- **Fault gating & fault history on Calibration entry:** Entering Calibration
+  Mode is **rejected** if any channel has an active hardware or interlock
+  fault (`VC_FAULT_HARDWARE` / `VC_FAULT_INTERLOCK`). Soft overcurrent latches
+  are cleared as channels are forced to safe 0 output on entry, while
+  `fault_history_cause` is preserved across Calibration entry and exit.
 - Only one channel may have calibration output enabled at a time — `cal
   enable` on a second channel fails while another is still active.
 - A non-zero DAC code requires calibration output already enabled.

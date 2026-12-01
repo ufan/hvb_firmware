@@ -160,13 +160,15 @@ vc_runtime_dispatch_command():
         CHANNEL_PARAM_ACTION  → vc_controller_channel_param_action()
 ```
 
-### 1.5 Register Catalog Integration
+### 1.5 Register Catalog Integration & Lifecycle Invariants
 
-The runtime exposes read/write vtable functions (`vc_runtime.c:155`) that the register catalog (`lib/reg_store/`) calls. This is how Modbus reads and writes flow through to the domain state:
+The runtime exposes read/write vtable functions (`vc_runtime.c`) that the register catalog (`lib/reg_store/`, ADR 003 & ADR 004) calls. This is how Modbus and shell reads/writes flow through to domain state:
 
-- **Read**: `vc_catalog_read()` copies from `vc_controller` and `vc_channel` state under `runtime->lock` mutex.
-- **Write**: `vc_catalog_write()` builds a `vc_runtime_command`, submits it, blocks for result, on success writes the new value to the catalog's local copy.
-- **Capability guard**: `vc_catalog_supported()` (`vc_runtime.c:112`) rejects reads/writes to registers the channel does not support (e.g., current measurement on a channel without `CH_CAP_CURRENT_MEASUREMENT`).
+- **Per-field scalar coherence (no multi-field snapshot promise):** Each `reg_read()` returns a coherent scalar value (with 32-bit high-word latching on ascending reads). Separate register reads — and on-demand `vc_controller_get_*_snapshot()` calls — do **not** promise cross-field generation coherence.
+- **Catalog lifecycle & quiesce drain (`vc_destroy()`):** The runtime tracks `VC_CATALOG_STOPPED → STARTING → RUNNING → STOPPING` with in-flight reader reference counting and a `catalog_quiesced` semaphore so `vc_destroy()` cleanly drains in-flight catalog calls before tearing down the worker thread.
+- **Contiguous `0..N-1` DTS channel index invariant:** `vc_controller.c` enforces via `BUILD_ASSERT` that enabled DTS channel `reg` indices form a dense `0..N-1` sequence, allowing O(1) `vc_catalog_channel_regs[ch]` descriptor-handle indexing without a RAM lookup table.
+- **Multi-frontend arbitration caveat:** Individual `reg_write()` commands are serialized by `command_queue`, and multi-register writes execute sequentially without multi-register rollback. However, there is **no cross-frontend session lock** across multi-step sequences (such as calibration unlock → DAC sweep → commit); operators must not drive concurrent multi-step calibration or configuration workflows from both the UART shell and RS-485 simultaneously.
+- **Capability guard**: `vc_catalog_supported()` rejects reads/writes to registers the channel does not support (e.g., current measurement on a channel without `CH_CAP_CURRENT_MEASUREMENT`).
 
 ### 1.6 Measurement Pipeline
 
@@ -836,7 +838,7 @@ No measurement buffer connection is needed for channels without `CH_CAP_VOLTAGE_
 
 ### 4.8 Testing a New Driver
 
-The native_posix test infrastructure provides a stub driver (`tests/voltage_control/vc/src/vc_channel_stub.c`) and DTS binding (`jianwei,vc-channel-stub`) that can serve as a template. Key patterns:
+The native_sim / native_posix test infrastructure provides a shared stub driver (`tests/voltage_control/common/vc_channel_stub.c`) and DTS binding (`jianwei,vc-channel-stub`) that can serve as a template. Key patterns:
 
 1. **Test the vtable in isolation**: Verify each function pointer returns expected values and toggles hardware state.
 2. **Test the ADC sampling loop**: Use `k_work_poll` and inject synthetic ADC results to verify the publish→callback→wake chain.

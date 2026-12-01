@@ -149,6 +149,13 @@ Channels` and `Active Channel Mask` (§6) before assuming any channel beyond
 0 exists** — accessing an unsupported channel's block returns exception
 `0x02` for every register in it, not zeroed/dummy data.
 
+**Block layout invariant (contiguous front-slice discovery):** Within every
+System and active Channel block, unconditional discovery and core status
+fields are placed in a contiguous front slice, while optional
+capability-gated fields are placed in tail slices. This guarantees that a
+client can read the discovery prefix in a single multi-register FC04/FC03
+transaction without tripping `0x02` on an unpopulated capability mid-read.
+
 ---
 
 ## 5. Getting started — recommended bring-up sequence
@@ -227,16 +234,23 @@ was rejected outright and had no effect.
 
 ```
 1. FC06 write new value to offset 2 (Slave Address) and/or offset 3 (Baud Rate Code)
-2. FC06 write 1 (Save) to offset 39 (Param Action)
-3. The change is persisted immediately but the live Modbus interface keeps
-   running at the OLD address/baud until the next reset or power cycle.
-4. Reset (Param Action = 255, or power-cycle), then reconnect using the NEW
+2. Each valid FC06 write is persisted immediately to NVS ("mb/cfg") as the
+   Next-Boot Modbus Configuration (`boot_cfg`), and FC03 readback immediately
+   returns `boot_cfg` so the client can verify what will apply after reboot.
+   The live Modbus server (`active_cfg`) keeps running at the OLD address/baud
+   until the next reset or power cycle.
+3. Reset (Param Action = 255, or power-cycle), then reconnect using the NEW
    address/baud.
 ```
 
-Writing offset 2/3 without a subsequent Save is lost on reset — these two
-registers by themselves only stage the value; `Param Action = Save` is what
-actually persists it to NVS.
+> **Note on `Param Action` interaction (ADR 002):** `Param Action = Save (1)`
+> saves `vc/sys` and `vc/chN/cfg` — it is a **no-op** for `"mb/cfg"` because
+> valid FC06 writes to offsets 2/3 already persist immediately. Conversely,
+> `Param Action = Load (2)` reloads `"mb/cfg"` into `boot_cfg`, and `Param
+> Action = Factory Reset (3)` resets `"mb/cfg"` (`boot_cfg`) to compiled
+> Kconfig defaults without altering the live connection until reboot. (By
+> contrast, technician shell `mb set` changes modify `active_cfg` immediately
+> and remain volatile until `mb save`.)
 
 ---
 
@@ -533,9 +547,9 @@ runtime (§5).
 | Code | Name | Returned when |
 |---:|---|---|
 | 0x01 | Illegal Function | Function code other than 0x03/0x04/0x06 |
-| 0x02 | Illegal Data Address | Reserved register, unsupported channel, or a capability-guarded register on a channel lacking that capability |
-| 0x03 | Illegal Data Value | Out-of-range value, invalid enum, wrong-context Output Action, unsafe fault clear, calibration write outside Calibration mode, channel-level Software Reset |
-| 0x04 | Slave Device Failure | Internal failure — e.g. NVS write failure on a Save/commit |
+| 0x02 | Illegal Data Address | Reserved register, unsupported channel, capability-guarded register on a channel lacking that capability, or write to immutable/read-only register (`REG_STATUS_NOT_FOUND`, `REG_STATUS_UNSUPPORTED`, `REG_STATUS_READ_ONLY`, `VC_STATUS_INVALID_CHANNEL`, `VC_STATUS_UNSUPPORTED`) |
+| 0x03 | Illegal Data Value | Out-of-range value, invalid enum, wrong-context Output Action, unsafe fault clear, calibration write outside Calibration mode, channel-level Software Reset (`REG_STATUS_INVALID_VALUE`, `REG_STATUS_REJECTED`, `VC_STATUS_INVALID_ARG`, `VC_STATUS_REJECTED_STATE`, `VC_STATUS_REJECTED_FAULT`, `VC_STATUS_REJECTED_MODE`, `VC_STATUS_REJECTED_SAFETY`) |
+| 0x04 | Slave Device Failure | Internal runtime/storage failure — e.g. NVS write failure or worker queue timeout (`REG_STATUS_IO_ERROR`, `VC_STATUS_BUSY`, `VC_STATUS_STORAGE_ERROR`) |
 
 ---
 
@@ -603,5 +617,6 @@ is the exception code, Illegal Data Address.)
 - [ ] Respect the Output Action host/protection context split (§11.2) — the
       same enum, two different valid subsets depending on which offset
       you're writing.
-- [ ] Remember Slave Address / Baud Rate writes need an explicit `Param
-      Action = Save` and a reset before they take effect (§7).
+- [ ] Remember FC06 Slave Address / Baud Rate writes persist immediately to
+      next-boot config (`boot_cfg`), keep the live bus unchanged, and take
+      effect only after a reset (`Param Action = 255` or power cycle) (§7).

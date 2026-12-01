@@ -1,7 +1,7 @@
 # Version & Release Management Guide — Jianwei Voltage-Control Boards
 
 This is the practical, day-to-day companion to
-[`docs/design/2026-07-19-version-management-contract-design.md`](../design/2026-07-19-version-management-contract-design.md)
+[`docs/adr/005-version-management-and-board-identity.md`](../adr/005-version-management-and-board-identity.md)
 (the design doc — read that for the *why*; this doc is the *how*). It's for
 anyone who needs to answer "what version is this board/tool running?", cut
 a release tag, or add a new board variant to the lookup table.

@@ -145,6 +145,15 @@ unlock sequence):
   reachable in Automatic mode** — this is the one state Normal mode never
   enters.
 
+**`Configured Target Voltage = 0` vs. `Output Action = Disable Graceful`:**
+Writing `Configured Target Voltage = 0` while enabled ramps the output down to
+`0 V` and leaves the channel in **`EnabledHolding`** (`output_enabled == true`,
+HV stage enabled at `0 V`, ready to ramp up immediately when a non-zero target
+is written). By contrast, `Output Action = Disable Graceful` ramps down to
+`0 V`, **clears `output_enabled`**, transitions to **`DisabledSafe`**
+(de-energizing the HV stage), and **preserves `Configured Target Voltage`** for
+the next `Enable`.
+
 ---
 
 ## 6. Fault handling walkthrough
@@ -180,7 +189,7 @@ retry forever.
 
 ## 7. Known gap, and the fix (implemented)
 
-The design intent (`docs/design/2026-06-15-voltage-control-domain-behavior.md`)
+The design intent (`docs/archive/specs/2026-06-15-voltage-control-domain-behavior.md`)
 states automatic recovery should apply *"only to faults detected while
 Automatic Mode is already active"* — a fault that latched in Normal mode
 should not become retryable just because the system later switches to

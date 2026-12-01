@@ -1,7 +1,7 @@
-# Typed Canonical Register Catalog Design
+# ADR 003: Typed Canonical Register Catalog (`reg_store`)
 
 Date: 2026-06-28
-Status: Approved
+Status: Accepted (Implemented)
 
 ## Decision
 

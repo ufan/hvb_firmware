@@ -1,6 +1,7 @@
-# PSB Domain Integration and Production Gateway Design
+# ADR 008: Muon Domain Integration and `psb-gateway` Boundary
 
 Date: 2026-07-27
+Status: Accepted (Implemented; Drogon migration and Auth/Write Lease completed per ADR 009)
 
 ## Purpose
 
@@ -13,9 +14,9 @@ service that can be used in two roles:
 - As a standalone production service with browser-facing remote access for
   operators and field engineers.
 
-This spec extends, but does not replace, the canonical
+This ADR extends, but does not replace, the canonical
 `psb-svc` service-layer design in
-`docs/superpowers/specs/2026-07-24-psb-svc-service-layer-design.md`.
+`docs/adr/007-psb-svc-service-layer-architecture.md`.
 
 ## Source Context
 
@@ -157,26 +158,11 @@ Non-responsibilities:
 
 ### Gateway Technology Direction
 
-Gateway Slice 1 uses `cpp-httplib` intentionally as a proof-slice dependency:
-it is small, C++17-friendly, easy to package for ARM64, sufficient for
-read-only HTTP/SSE projection, and keeps the first gateway slice focused on
-the service boundary rather than web framework integration.
-
-This is not a final commitment for the write-enabled, end-user-facing
-production gateway. Before adding rich browser workflows or remote write
-mutations, the project should run a decision gate for a production web
-framework. Drogon is the preferred candidate to evaluate because it provides
-first-class routing, controllers, filters, middleware, WebSocket support,
-static asset serving, JSON handling, and application-server structure. That
-structure is a better match once the gateway owns sessions, permissions,
-operator actions, richer UI state, and long-lived browser connections.
-
-Boost.Beast remains a fallback candidate when low-level transport control,
-connection lifecycle management, or custom backpressure matters more than web
-application productivity. Continuing with `cpp-httplib` is acceptable only if
-the write surface remains narrow and production hardening such as TLS,
-authentication, rate limiting, and request policy is provided by a reverse
-proxy or another deployment layer.
+Gateway Slice 1 initially used `cpp-httplib` as a read-only proof dependency,
+and subsequently passed the Drogon decision gate: **`psb-gateway` now uses
+Drogon** (`tools/psb_gateway/`) for HTTP routing, SSE streaming, static asset
+serving, operator authentication, and write-lease integration (see
+`docs/adr/009-gateway-auth-and-write-ownership-lease.md`).
 
 ### Muon Domain Integration
 

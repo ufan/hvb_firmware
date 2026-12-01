@@ -382,6 +382,13 @@ literally cannot express the same field twice with different rules.
 displayed in more than one place belongs in exactly one function, not
 copy-pasted-and-adapted.**
 
+### 2.10 Multi-board `Runtime` lifecycle invariants (`tui/runtime.h`)
+
+When `psb_demo_tui` generalized to multi-bus/multi-board topologies (ADR 006), two lifecycle invariants became load-bearing:
+
+1. **`board.connected` gating on full initial scan:** `board.connected` is set `true` **only after** `doFullScan()` finishes with `allChannelsLoaded() && !abortConnect`. Setting it earlier lets `doPollScan()` or UI write handlers observe half-populated capability masks (`caps == 0`) or race an aborted connect.
+2. **Two-phase `Runtime::pendingRemovals` teardown:** Removing a board or bus from the live setup wizard never destroys a `BoardSession` synchronously from the FTXUI render thread while a `BusWorker` thread may still hold a reference mid-transaction. Instead, removals are staged into `Runtime::pendingRemovals`, the affected `BusWorker` drains/detaches cleanly (shutting down its worker thread if the bus now has zero boards), and the `BoardSession` is destroyed only in phase two once no worker thread can touch it.
+
 ---
 
 ## 3. Testing methodology that actually found these bugs

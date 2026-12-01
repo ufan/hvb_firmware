@@ -80,7 +80,7 @@ west build -b jw_hvb applications/psb_controller \
 
 Channel count is a devicetree build parameter, not a board variant or
 hardware revision — see
-`docs/design/2026-07-19-version-management-contract-design.md`
+`docs/adr/005-version-management-and-board-identity.md`
 §5 for the full rationale and the mechanical test for when a hardware
 change needs a new overlay vs. a new board name vs. a new
 `board.yml` revision.

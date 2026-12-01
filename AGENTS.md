@@ -30,7 +30,8 @@ Match process ceremony to task scope:
 - `ref/<board>/` — authoritative schematics, pin maps, and hardware design notes (`datasheets/*.pdf` gitignored, `datasheets/README.md` tracked).
 - `docs/guide/` — **living behavioral & protocol specifications** (updated in place).
 - `docs/plans/` — **active/paused multi-session implementation plans only** (archived to `docs/archive/plans/` upon completion).
-- `docs/design/` & `docs/architecture/` — architectural design records and diagrams.
+- `docs/adr/` — **numbered Architecture Decision Records** (enduring module boundaries, ownership contracts, and rationale).
+- `docs/architecture/` — **as-built architectural diagrams** (`*.puml` + rendered `*.png`).
 
 ## Code Conventions
 
@@ -59,6 +60,6 @@ lib/              Shared firmware libraries (reg_store, voltage_control, modbus_
 include/          Public firmware & shared wire headers (reg_store/reg_map.h)
 ref/              Board schematics, pin maps, BOMs, and datasheet indexes
 tests/            Zephyr unit/seam suites + architecture boundary checks
-docs/             guide/ (living specs), plans/ (active), design/, architecture/, archive/
+docs/             guide/ (living specs), adr/ (contracts), architecture/, plans/ (active), archive/
 tools/            C++17 host tools, factory pipeline, psb-svc, and psb-gateway (see tools/AGENTS.md)
 ```

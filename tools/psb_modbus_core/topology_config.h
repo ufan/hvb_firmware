@@ -42,7 +42,7 @@ inline std::string defaultChannelAlias(int channelIndex) {
 }
 
 // Supersedes ConfigManager (~/.psb_demo_app.toml, single board/bus only).
-// See docs/design/2026-07-20-multi-board-topology-design.md.
+// See docs/adr/006-psb-serial-bus-session-split-and-topology.md.
 struct TopologyConfig {
     std::vector<BusConfig> buses;
     std::vector<GroupConfig> groups;  // user-defined channel groups, sibling to buses

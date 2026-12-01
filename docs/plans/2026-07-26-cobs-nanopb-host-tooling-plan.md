@@ -11,7 +11,7 @@
 
 - **Depends on the firmware plan.** This plan cannot start until `docs/plans/2026-07-26-cobs-nanopb-firmware-adapter-plan.md` has completed at least Task 1 (portable `include/reg_store/reg_ids.h`) and Task 5 (`proto/board_protocol/board_protocol.proto` exists and is stable). It does **not** need that plan's Kconfig/DTS/transport tasks (7-9) — this library can be built and fully tested via loopback before any real firmware exists to talk to.
 - `ServiceRuntime`, `BoardRuntime`'s public API, and everything in `tools/psb_service_grpc`/`tools/psbctl` must not change — the whole point of `BoardRuntimeIo` is that this feature is additive. If a task in this plan seems to require touching `service_runtime.cpp`, stop and re-examine the design rather than widening scope.
-- No CAN-FD/SocketCAN code in this plan — informational only (see the approved architecture doc's host-tooling section for why SocketCAN needs no new dependency later).
+- No CAN-FD/SocketCAN code in this plan — informational only (`ByteChannel` abstracts the transport so a future Linux SocketCAN implementation needs no new third-party dependency).
 - Every new file follows this repo's existing `tools/` conventions: `cxx_std_17`, `-Wall -Wextra`, Catch2 for tests, static libraries only (`BUILD_SHARED_LIBS OFF`, already forced repo-wide).
 
 ---
@@ -224,7 +224,7 @@ git commit -m "feat(cobs-nanopb-host): add ByteChannel abstraction and loopback 
 - Create: `tools/psb_cobs_nanopb_core/psb_serial_transport.cpp`
 - Modify: `tools/psb_cobs_nanopb_core/CMakeLists.txt` (add the new source)
 
-No RS485 direction (DE) handling here — that's firmware-side (the board's own GPIO, per the architecture doc). The host just reads/writes a plain serial device node (`/dev/ttyUSB0`, etc.), exactly like `PsbSerialBus` already treats Modbus's serial port today.
+No RS485 direction (DE) handling here — that's firmware-side (the board's own DE GPIO). The host just reads/writes a plain serial device node (`/dev/ttyUSB0`, etc.), exactly like `PsbSerialBus` already treats Modbus's serial port today.
 
 **Interfaces:**
 - Produces: `class PsbSerialTransport : public ByteChannel` with `bool connect(const std::string& port, int baud); void disconnect(); bool isConnected() const;` plus the `ByteChannel` `write`/`read` overrides — consumed by Task 3's `PsbBoardProtocolSession` and Task 4's `CobsNanopbBoardRuntimeIo`.

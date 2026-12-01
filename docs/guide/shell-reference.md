@@ -379,30 +379,32 @@ vc cal commit 0
 
 ### `mb status`
 
-Show current Modbus adapter configuration.
+Show both the Active (live server) and Next-Boot (persisted `"mb/cfg"`) Modbus adapter configurations, marking `(restart pending)` when they differ.
 
 ```
 uart:~$ mb status
 Modbus Adapter
-  slave address: 1
-  baud rate:     0 (115200 Hz)
+  Active:    slave=1 baud=0 (115200 Hz)
+  Next boot: slave=1 baud=0 (115200 Hz)
 ```
 
 ### `mb set slave <1-247>`
 
-Set Modbus slave address. Applied immediately — Modbus server restarts with new address. Shell console (separate UART) is unaffected.
+Set Active Modbus slave address. Applied immediately — Modbus server restarts with new address. Volatile until `mb save`. Shell console (separate UART) is unaffected.
 
 ```
 mb set slave 10
 ```
 
-### `mb set baud <0|1>`
+### `mb set baud <0-3>`
 
-Set baud rate. 0 = 115200, 1 = 9600. Applied immediately.
+Set Active baud rate code: `0` = 115200, `1` = 9600, `2` = 19200, `3` = 38400. Applied immediately to the live server; volatile until `mb save`.
 
 ```
 mb set baud 0     # 115200
 mb set baud 1     # 9600
+mb set baud 2     # 19200
+mb set baud 3     # 38400
 ```
 
 ### `mb save`

@@ -1,7 +1,7 @@
-# Modbus Configuration Lifecycle and Reset Design
+# ADR 002: Modbus Configuration Lifecycle and System Reset Ownership
 
 **Date**: 2026-06-27
-**Status**: Approved
+**Status**: Accepted (Implemented)
 
 ## Summary
 
@@ -139,7 +139,8 @@ from reporting a value that was not persisted.
 ## Validation and Defaults
 
 Slave addresses are valid from 1 through 247. Supported baud-rate codes remain the
-declared `enum vc_baud_rate_code` values. The configured baud rate in hertz is
+declared `enum vc_baud_rate_code` values (`0 = 115200`, `1 = 9600`, `2 = 19200`,
+`3 = 38400`). The configured baud rate in hertz is
 converted to its protocol code when constructing the Compiled Modbus Defaults; an
 unsupported build-time baud rate is rejected by Kconfig or the build.
 
@@ -157,15 +158,6 @@ Modbus Defaults and replaces the invalid stored value.
 - A build without reboot support rejects system-reset commands through the
   existing domain-to-frontend error mapping.
 
-## Build-Hygiene Fixes
-
-The baud-code-to-rate conversion helper is only needed by the live Modbus server
-and is compiled only when `CONFIG_MODBUS` is enabled. This removes the existing
-unused-function failure in native Twister builds with warnings treated as errors.
-
-The missing `abs()` declaration in `sys_status_shell.c` was already corrected by
-commit `6efc335`; no further change is required for that finding.
-
 ## Tests
 
 Native Zephyr tests cover:
@@ -182,13 +174,12 @@ Native Zephyr tests cover:
 - delayed system-reset scheduling without executing an inline reboot;
 - default Twister builds with `-Werror` when Modbus is disabled.
 
-The `hvb_controller` application is clean-built for `jw_hvb`, and the existing
-voltage-control, Modbus-adapter, and shell suites are rerun.
+The `psb_controller` application builds cleanly for `jw_hvb` and `jw_lvb`, and the
+voltage-control, Modbus-adapter, and shell suites verify this lifecycle.
 
 ## Out of Scope
 
 - Changing the Modbus register layout or protocol version.
-- Adding new baud-rate choices.
 - Dynamic allocation or runtime registration of configuration providers.
 - Persisting arbitrary shell changes without an explicit `mb save`.
 - Retaining deprecated voltage-control reset aliases.

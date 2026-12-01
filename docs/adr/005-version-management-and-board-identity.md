@@ -1,27 +1,24 @@
-# Version Management Contract — Design
+# ADR 005: Version Management and Board Identity Contract
 
-**Status:** design approved, not yet implemented. This document defines the
-contract; it does not itself change any code, register, Kconfig, or git tag.
-Implementation is a separate, later plan.
+**Date:** 2026-07-19
+**Status:** Accepted (Implemented in `firmware-v0.92.0` / Protocol `v3.3`). See `docs/guide/version-management-guide.md` for operational release procedures.
 
 ## 1. Problem
 
-This project has no coherent versioning story. Concretely, before this
-document:
+Before this contract, this project had no coherent versioning story:
 
 - Firmware version (`SYS_STATUS_FW_VERSION_HIGH/LOW` in `lib/sys_status/sys_uptime.c`)
-  is a hardcoded stub (`0.1`), disconnected from git history or anything real.
-- Board identity (`VC_VARIANT_ID`) is a single flat enum (1=HVB, 2=LVB) with
+  was a hardcoded stub (`0.1`), disconnected from git history.
+- Board identity (`VC_VARIANT_ID`) was a single flat enum (1=HVB, 2=LVB) with
   no way to express a hardware revision, and no way to express "same
   architecture, different channel count" without conflating it with a real
   hardware change.
-- Protocol version (`VC_PROTOCOL_MAJOR/MINOR`, currently 3.2) is the one
-  dimension that already works — deliberately evolved, additive-only rules
+- Protocol version (`VC_PROTOCOL_MAJOR/MINOR`, `3.2` at the time of design, bumped to `3.3` when `BOARD_HW_REVISION` landed) was the one
+  dimension that already worked — deliberately evolved, additive-only rules
   documented inline in `include/reg_store/modbus_view.def`.
-- Host tools piggyback on the *whole repo's* git tag
-  (`git describe --tags` in `tools/deploy_linux.sh`) — so one tag currently
-  means "whatever commit the monorepo was at," conflating firmware,
-  protocol, board definitions, and every host tool into a single number.
+- Host tools piggybacked on the *whole repo's* git tag
+  (`git describe --tags` in `tools/deploy_linux.sh`) — so one tag conflated
+  firmware, protocol, board definitions, and every host tool into a single number.
 
 The root cause: firmware (a shared framework), board variants (physical
 products built from that framework), the wire protocol (the contract
@@ -50,9 +47,9 @@ Two things are deliberately **not** version dimensions:
   overlay within one variant — see §5). Giving them their own version
   number would be a duplicate, driftable source of truth.
 - **On-device NVS config/calibration schema version** is a real, separate
-  concern, already scoped as Tier 2 of
-  `docs/superpowers/plans/2026-07-16-board-lifecycle-state-management.md`
-  (deferred, designed but not built). It's a persistence-format detail
+  concern, scoped as Tier 2 of
+  `docs/archive/specs/2026-07-16-board-lifecycle-state-management.md`
+  (deferred). It's a persistence-format detail
   nested inside "firmware," not a peer of the five dimensions above. This
   document cross-references it and does not re-design it.
 
@@ -117,8 +114,8 @@ needs one addition and one semantic correction:
 |---|---|---|
 | `PROTOCOL_MAJOR` / `PROTOCOL_MINOR` | 0, 1 | unchanged |
 | `VARIANT_ID` | 2 | **semantic note only, no wire change**: this is the board *variant* (board name) identifier under this model — 1=jw_hvb, 2=jw_lvb. Board *family* stays wire-invisible (§2) |
-| `FW_VERSION` | 10-11 | **repack**: currently an unused stub (`SYS_STATUS_FW_VERSION_HIGH/LOW = 0/1`); redefine to carry the real firmware SemVer (major.minor.patch). Exact bit-packing (e.g. 8/8/16) is an implementation decision, not fixed by this contract |
-| `BOARD_HW_REVISION` | new, in the 16-39 reserved block | **new register**: integer index of the `board.yml` revision this image was built for (0=default/revA, 1=revB, …) |
+| `FW_VERSION` | 10-11 | **repack**: carries the real firmware SemVer extracted by `cmake/fw_version.cmake` (`(major << 24) | (minor << 16) | patch`, high word = `(major << 8) | minor`, low word = `patch`) |
+| `BOARD_HW_REVISION` | 16 | **new register** (added in Protocol `v3.3`): integer index of the `board.yml` revision this image was built for (`0` = default/rev A, `1` = `1v1_rev_b`, …) |
 
 Adding `BOARD_HW_REVISION` to a currently-reserved offset is a protocol
 **MINOR** bump under the existing additive-only rule already documented at
@@ -172,13 +169,9 @@ part of the identity hierarchy in §3: it's an ordinary, additive,
 non-sequential DTS build parameter, the same idiomatic mechanism Zephyr uses
 for any optional-hardware-population case.
 
-(Writing the overlay file(s) is an implementation task — out of scope for
-this contract per §1, but now has a concrete target shape.)
-
-**2026-07-19 implementation note**: `jw_hvb_1ch.overlay` was implemented
-(disables HV2's DAC/ADC/logical channel — full pin data was already
-documented for HV1/HV2 in `ref/jw_hvb/pin_map.md` and
-`ref/jw_hvb/board_design.md`). A `jw_hvb_4ch.overlay` was **not**
+**Implementation note**: `jw_hvb_1ch.overlay` is implemented in
+`boards/jianwei/jw_hvb/jw_hvb_1ch.overlay` (disables HV2's DAC/ADC/logical channel).
+A `jw_hvb_4ch.overlay` was **not**
 implemented: `board_design.md` §10 documents a real `SYS_MOD0`/`SYS_MOD1`
 DIP switch with a 4-channel mode entry, but no HV3/HV4 SPI bus, ADS1232
 GPIO set, or isolator part numbers are documented anywhere in this repo.
@@ -226,37 +219,25 @@ firmware-vX.Y.Z            # whole framework tree at a release point;
 <tool-name>-vX.Y.Z          # one per host-tools deliverable:
 psb_demo_tui-vX.Y.Z
 psb_demo_cli-vX.Y.Z
-psb_factory_tool-vX.Y.Z
-psb_modbus_core-vX.Y.Z
+psb_demo_gui-vX.Y.Z
+psb_factory_tui-vX.Y.Z
+psb-svc-vX.Y.Z
+psb-gateway-vX.Y.Z
 ```
+(`psb_modbus_core` and `psb_service_core` are internal libraries and are not tagged standalone; `psb_service_core` carries source-level `PSB_SERVICE_API_VERSION` constants.)
 
-Tags are annotated (`git tag -a`); the tag message serves as that
-component's release notes (matches the pattern already used for the
-existing `v0.91` tag) — no separate `CHANGELOG.md` file, to avoid a second,
-driftable copy of the same information.
+Tags are annotated (`git tag -a`); a root `CHANGELOG.md` summarizes user-visible changes alongside annotated tag messages.
 
-`tools/deploy_linux.sh` currently resolves version via
-`git describe --tags --always` (repo-wide, picks up whatever tag is most
-recent regardless of relevance). Under this scheme it must resolve
-per-component instead, e.g. `git describe --tags --match 'psb_demo_tui-v*'`
-when packaging that tool — an implementation follow-up, not done by this
-document.
+Each packaging script (`tools/deploy_linux.sh`, `tools/deploy_windows.sh`, `tools/deploy_psb_svc_linux.sh`, `tools/deploy_raw_uart_release.sh`) resolves its own component version via `git describe --tags --match '<component>-v*'`.
 
-The existing `v0.90`/`v0.91` tags predate this scheme and are left as
-historical markers, not retagged. The first tags under the new scheme are
-fresh starts (e.g. `firmware-v1.0.0`), cut whenever a real release point is
-next wanted — this document does not cut them.
+The legacy `v0.90`/`v0.91` tags predate this scheme and are kept as historical markers without retagging.
 
 ## 8. Non-goals
 
-- No code, Kconfig, register, or git tag changes are made by this document.
-  §4 and §5 describe target shapes for a later implementation plan.
 - NVS/config schema versioning is not designed here — see
-  `docs/superpowers/plans/2026-07-16-board-lifecycle-state-management.md`
+  `docs/archive/specs/2026-07-16-board-lifecycle-state-management.md`
   Tier 2.
 - Persisted per-unit provisioning/lifecycle state (unprovisioned →
   calibrated → production-locked) is not designed here — see the same
-  plan's Tier 3 sketch. That's a question of *where a physical unit is in
+  archived spec's Tier 3 sketch. That's a question of *where a physical unit is in
   its life*, orthogonal to which version of firmware/protocol/board it runs.
-- Exact `FW_VERSION` bit-packing and the precise `BOARD_HW_REVISION`
-  Kconfig plumbing are left to the implementation plan.

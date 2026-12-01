@@ -1,6 +1,7 @@
-# psb-svc Service Layer Design
+# ADR 007: `psb-svc` Service Layer Architecture
 
 Date: 2026-07-24
+Status: Accepted (Milestones 1–3 implemented; Gateway extended in ADR 008 & ADR 009)
 
 ## Purpose
 
@@ -543,12 +544,14 @@ This section is the running pick-up point for future psb-svc work. Update it
 when service-layer features are implemented, partially implemented, deferred,
 or explicitly kept out of scope.
 
-Related production/integration spec:
+Related production/integration ADRs:
 
-- `docs/superpowers/specs/2026-07-27-psb-domain-integration-and-production-gateway-design.md`
+- `docs/adr/008-muon-domain-integration-and-gateway-boundary.md`
   defines how this service layer is reused by the larger Muon instrument as an
-  HV/LV domain controller and how a separate production web gateway should sit
+  HV/LV domain controller and how a separate production web gateway (`psb-gateway`) sits
   above `psb-svc`.
+- `docs/adr/009-gateway-auth-and-write-ownership-lease.md`
+  defines operator authentication, roles, and the service-owned Write Ownership Lease.
 
 ### Implemented
 
@@ -582,11 +585,10 @@ Related production/integration spec:
 - Deployment hardening: tarball packaging and systemd unit exist; full install,
   user/group/socket-permission setup, and end-to-end systemd install test remain
   pending.
-- Web access: lab demo exists; production gateway Slice 1 exists as a separate
-  read-only C++ `psb-gateway` process with direct Unix-gRPC service access,
-  API-key-protected reads, HTTP JSON endpoints, SSE event endpoint, static UI
-  asset packaging, and Linux/ARM64 tarball packaging. Write-enabled gateway
-  operations, role policy, and production UI polish remain pending.
+- Web access: `psb-gateway` runs as a separate C++ Drogon HTTP/SSE process with
+  Unix-gRPC service access, role-based operator authentication, service-owned
+  Write Ownership Leases (ADR 009), static browser UI, and Linux/ARM64 tarball packaging.
+  Topology write routes through the gateway and TLS termination remain deferred.
 - API lifecycle: daemon/service API metadata exists; compatibility matrix,
   generated client SDK packages, and release policy remain pending.
 - Multi-client write control: service-core policy gate and per-board

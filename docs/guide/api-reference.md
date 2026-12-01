@@ -296,7 +296,7 @@ The authoritative mutable state owned by the runtime worker thread. Consists of:
 
 **Lifecycle:**
 - **System + channel config** loaded from NVS on boot (3-phase auto-load: sys config → channel configs → apply mode). Persisted on `VC_PARAM_ACTION_SAVE`.
-- **Cal config** loaded from NVS per-channel on boot or load. Persisted on `VC_PARAM_ACTION_SAVE` or `vc cal commit`.
+- **Cal config** loaded from NVS per-channel on boot or `VC_PARAM_ACTION_LOAD`. **Persisted ONLY on `CAL_COMMIT_CMD` (`vc cal commit`)** — `VC_PARAM_ACTION_SAVE` never writes `vc/chN/cal`.
 - **Channel runtime** derived from config + hardware input at every tick (`vc_channel_run()` in `vc_channel.c:335`):
   1. Consume fresh raw ADC data from measurement buffer (Layer 2) via timestamp comparison
   2. Apply calibration: `measured = raw × k × 10^k_exp + b` (default k_exp: -6 measurement axes, -4 output axis — see `channel-capability-model.md`)
@@ -313,12 +313,12 @@ The authoritative mutable state owned by the runtime worker thread. Consists of:
 
 Config and cal config persist to NVS flash via Zephyr Settings (`vc_storage_settings.c`):
 
-| NVS Key | Contents | Loaded on | Saved on |
-|---------|----------|-----------|----------|
-| `vc/sys` | `vc_system_config` | Boot (phase 1) | `VC_PARAM_ACTION_SAVE` (sys) |
-| `vc/chN/cfg` | `vc_channel_config` | Boot (phase 2) | `VC_PARAM_ACTION_SAVE` (ch) |
-| `vc/chN/cal` | `vc_channel_cal_config` | Boot (phase 2), Load | `VC_PARAM_ACTION_SAVE` (ch), `vc cal commit` |
-| `mb/cfg` | `mb_adapter_config` | Boot | `mb save` |
+| NVS Key | Contents | Loaded on | Saved on | Factory Reset behavior |
+|---------|----------|-----------|----------|------------------------|
+| `vc/sys` | `vc_system_config` | Boot (phase 1), Sys Load | `VC_PARAM_ACTION_SAVE` (sys) | Erased by `SYS_PARAM_ACTION = FACTORY_RESET` |
+| `vc/chN/cfg` | `vc_channel_config` | Boot (phase 2), Sys/Ch Load | `VC_PARAM_ACTION_SAVE` (sys/ch) | Erased by `CH_PARAM_ACTION` or `SYS_PARAM_ACTION = FACTORY_RESET` |
+| `vc/chN/cal` | `vc_channel_cal_config` | Boot (phase 2), Sys/Ch Load | **`CAL_COMMIT_CMD` (`vc cal commit`) ONLY** | **Preserved** by `CH_PARAM_ACTION = FACTORY_RESET`, **WIPED** by `SYS_PARAM_ACTION = FACTORY_RESET` (`storage->erase_all()`) |
+| `mb/cfg` | `mb_adapter_config` | Boot, `mb load`, Sys Load | Immediate on Modbus FC06 write to offset 2/3, or `mb save` | Reset to compiled Kconfig defaults (`boot_cfg` on FC06, live+`boot_cfg` on `mb factory`) |
 
 **Startup auto-load sequence:**
 1. **Phase 1:** Load system config (for `startup_channel_policy`). Do not apply yet.
@@ -655,6 +655,8 @@ struct mb_adapter_config {
 enum vc_baud_rate_code {
     VC_BAUD_RATE_115200 = 0,
     VC_BAUD_RATE_9600   = 1,
+    VC_BAUD_RATE_19200  = 2,
+    VC_BAUD_RATE_38400  = 3,
 };
 ```
 
