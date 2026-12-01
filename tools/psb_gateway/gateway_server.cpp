@@ -430,6 +430,7 @@ bool GatewayServer::start() {
         return true;
     }
     auto& app = drogon::app();
+    app.disableSigtermHandling();
     app.addListener(m_config.listenHost, static_cast<uint16_t>(m_config.listenPort));
     app.setThreadNum(2);
     m_running = true;
