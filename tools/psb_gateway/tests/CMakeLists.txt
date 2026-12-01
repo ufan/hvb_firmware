@@ -13,3 +13,4 @@ target_link_libraries(psb_gateway_tests PRIVATE
 
 target_compile_features(psb_gateway_tests PRIVATE cxx_std_17)
 target_compile_options(psb_gateway_tests PRIVATE -Wall -Wextra)
+add_test(NAME psb_gateway_tests COMMAND psb_gateway_tests)

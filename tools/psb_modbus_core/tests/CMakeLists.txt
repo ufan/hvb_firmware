@@ -31,3 +31,4 @@ target_link_libraries(psb_tests PRIVATE
 
 target_compile_features(psb_tests PRIVATE cxx_std_17)
 target_compile_options(psb_tests PRIVATE -Wall -Wextra)
+add_test(NAME psb_tests COMMAND psb_tests)

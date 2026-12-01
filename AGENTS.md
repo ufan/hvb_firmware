@@ -53,6 +53,18 @@ This project follows a spec-driven process. Do not jump from ref docs straight i
 - Custom devicetree bindings go in `dts/bindings/`
 - `zephyr/module.yml` sets `board_root: .` and `dts_root: .` — boards and bindings are discovered from repo root
 
+## Build & Test Environment
+
+- **Zephyr west virtualenv**: Always invoke `west` from the parent workspace virtualenv (`../.venv/bin/west` with `PATH="$(cd ../.venv/bin && pwd):$PATH"` and `VIRTUAL_ENV="$(cd ../.venv && pwd)"`). Do not rely on a bare global `west` on `PATH`, which may lack `pyelftools` and Zephyr Python packages.
+- **Firmware build & unit tests**:
+  - `../.venv/bin/west build -b jw_hvb applications/psb_controller` (or `-b jw_lvb`)
+  - `../.venv/bin/west twister -p native_posix -T tests/voltage_control`
+  - `./tests/architecture/controller_split.sh`
+- **Host & service build + unit tests (`tools/`)**:
+  - `cmake -S tools -B tools/build-service -DBUILD_SERVICE=ON`
+  - `cmake --build tools/build-service -j`
+  - `ctest --test-dir tools/build-service --output-on-failure`
+
 ## Module Layout
 
 ```

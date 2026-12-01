@@ -9,3 +9,4 @@ target_link_libraries(psbctl_tests PRIVATE
 
 target_compile_features(psbctl_tests PRIVATE cxx_std_17)
 target_compile_options(psbctl_tests PRIVATE -Wall -Wextra)
+add_test(NAME psbctl_tests COMMAND psbctl_tests)

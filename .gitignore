@@ -1,26 +1,31 @@
-*.html
+#Firmware & host build outputs
+/build/
+/build-*
+/build_*/
+/twister-out*
+/tools/bin/
+/tools/build/
+/tools/build-*
+/tools/deploy/
+/tools/**/build/
+/uploads/
 
-build/
-build-*
-.west/
-.agents
-ai
-.codex
+# West & local Python/IDE/agent environments
+/.west/
+/.agents/
+/ai/
+/.codex/
+/.superpowers/
+/.worktrees/
 .cache/
 .vscode/
-skills-lock.json
+.qtcreator/
+.temp/
+.venv/
+__pycache__/
+/skills-lock.json
+
+# Local datasheets, generated reports, and localized PDF renders
 datasheets
-tools/modbus_debug_tool/bin/
-tools/modbus_debug_tool/build/
-build_*/
-.worktrees/
-.superpowers/
-twister-out*
-tools/bin
-tools/deploy/
 reports
-__pycache__
-.qtcreator
-.temp
-.venv
 *.zh.pdf

@@ -23,3 +23,4 @@ target_link_libraries(psb_demo_tui_tests PRIVATE
 
 target_compile_features(psb_demo_tui_tests PRIVATE cxx_std_17)
 target_compile_options(psb_demo_tui_tests PRIVATE -Wall -Wextra)
+add_test(NAME psb_demo_tui_tests COMMAND psb_demo_tui_tests)

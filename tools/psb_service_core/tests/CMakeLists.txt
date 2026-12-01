@@ -18,3 +18,4 @@ target_link_libraries(psb_service_core_tests PRIVATE
 
 target_compile_features(psb_service_core_tests PRIVATE cxx_std_17)
 target_compile_options(psb_service_core_tests PRIVATE -Wall -Wextra)
+add_test(NAME psb_service_core_tests COMMAND psb_service_core_tests)

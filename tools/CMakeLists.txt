@@ -166,6 +166,7 @@ if(BUILD_FACTORY)
 endif()
 
 include(${CMAKE_SOURCE_DIR}/cmake/tool_version.cmake)
+enable_testing()
 
 add_subdirectory(psb_modbus_core)
 if(BUILD_SERVICE)

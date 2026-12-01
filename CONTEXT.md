@@ -101,12 +101,12 @@ The per-channel action that persists approved calibration coefficients after fac
 _Avoid_: Channel save when the intent is specifically to persist calibration coefficients
 
 **Protocol Adapter**:
-A frontend-specific translation layer, such as Modbus, that maps protocol requests to protocol-neutral domain commands and snapshots.
+A frontend-specific translation layer, such as Modbus, that maps protocol requests to protocol-neutral Semantic Registers and domain operations without owning product behavior.
 _Avoid_: UI when discussing firmware module boundaries
 
 **Frontend Adapter**:
-A user- or host-facing adapter, such as Modbus, embedded shell, future CAN/TCP/IP, or local display/buttons, that submits commands to and reads snapshots from the Domain Runtime Library.
-_Avoid_: Direct channel-service access
+A user- or host-facing adapter, such as Modbus, embedded shell, future CAN/TCP/IP, or local display/buttons, that reads and writes Semantic Registers through the Register Catalog.
+_Avoid_: Direct channel-service access or private module-state access
 
 **Runtime Config Snapshot**:
 A complete versioned runtime intent published by the Domain Runtime Library for Virtual Channel Providers to apply.
@@ -116,9 +116,25 @@ _Avoid_: Partial config update when crossing the domain/channel boundary
 Raw hardware evidence published by a Virtual Channel Provider, including publication generation and measurement timestamp concepts. It is already-published evidence, not a blocking request to acquire new hardware data.
 _Avoid_: Domain snapshot when the data has not yet been interpreted by product policy
 
-**Domain Snapshot**:
-The host-visible product read model produced by the Domain Runtime Library after applying calibration, freshness, protection, recovery, and status policy.
-_Avoid_: Raw measurement snapshot
+**Semantic Register**:
+A protocol-neutral, typed, externally meaningful value or operation identified by module, instance, and field.
+_Avoid_: A Modbus wire address or an arbitrary private field
+
+**Register Catalog**:
+The firmware-wide static catalog that describes Semantic Registers and routes reads and owner-mediated writes to canonical module state.
+_Avoid_: A copied Modbus holding/input array
+
+**Register View**:
+An adapter-specific mapping from external addresses or controls to Semantic Registers, such as the Modbus v3 map.
+_Avoid_: Canonical product state
+
+**Register Handle**:
+A static descriptor reference used by a Register View to access a known Semantic Register without repeating an ID lookup.
+_Avoid_: Runtime registration or a copied register value
+
+**Presentation Snapshot**:
+An aggregate assembled on demand for display or compatibility. It is not canonical storage and does not promise one generation across all fields.
+_Avoid_: A periodically copied read model or `Domain Snapshot`
 
 **Power Supply Service**:
 The host-side service abstraction implemented by `psb-svc`; it owns configured board connections and exposes the integrated power supply domain to larger systems, middleware, applications, or system orchestration.
@@ -175,3 +191,35 @@ _Avoid_: Lease violation when local policy intentionally allows it, lease takeov
 **Operator Channel Group**:
 A topology-defined collection of board channels with operator-facing aliases, used to present an end-user workflow view over the underlying board/channel topology.
 _Avoid_: Gateway instance, service instance
+
+**Board Nickname**:
+A user-defined topology name for one board. It is unique within a topology and remains the stable board identity when a board moves to another bus or slave ID.
+_Avoid_: Board alias when the value identifies a physical board in the topology
+
+**Board Channel ID**:
+The canonical hardware-facing identity of a board channel, written as `board_nickname/CHn`, where `CHn` is the channel index reported by firmware.
+_Avoid_: Channel alias when the UI is in board/topology context
+
+**Group Channel Alias**:
+A user-defined operator-facing channel name that is unique within its group and stored on the group channel membership.
+_Avoid_: Board channel alias
+
+**Group Channel ID**:
+The canonical operator-facing identity of a grouped channel, written as `group_name/alias`.
+_Avoid_: Global alias when the group name is needed for uniqueness
+
+**Operator Identity**:
+The authenticated human or integration client identity attached to remote gateway requests and propagated into service command audit records.
+_Avoid_: API key when the key only proves possession, browser session when the person/client identity is meant
+
+**Credential Type**:
+Whether an Operator Identity credential represents one accountable principal (`individual`) or a deliberately shared credential (`shared`) with weaker attribution.
+_Avoid_: Inferring audit semantics from the operator ID string
+
+**Operator Role**:
+A deployment-defined permission set assigned to an Operator Identity, such as viewer, operator, maintainer, or administrator.
+_Avoid_: UI mode, login type
+
+**Command Audit Record**:
+A durable or journald-captured record of a requested mutating service command, including identity, role, target, result, timestamp, and reason.
+_Avoid_: Log line when the record is part of the stable audit contract
