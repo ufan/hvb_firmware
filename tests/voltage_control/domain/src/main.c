@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * Voltage-control domain unit tests — vc_controller API.
- * Runs on native_posix.  No hardware required.
+ * Runs on native_sim.  No hardware required.
  */
 
 #include <zephyr/ztest.h>

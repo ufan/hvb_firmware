@@ -17,17 +17,26 @@ translation.)*
 
 ## Source of truth
 
-The bits are defined in
+The capability bits are defined in
 [`include/dt-bindings/voltage_control/capabilities.h`](../../include/dt-bindings/voltage_control/capabilities.h).
-The register-level gate table in this doc mirrors
-`vc_catalog_supported()` in
-[`lib/voltage_control/vc_runtime.c`](../../lib/voltage_control/vc_runtime.c)
-verbatim. **If you change one, change the other in the same commit** — this
-doc existing does not replace reading that function; it exists so you don't
-have to reverse-engineer it from scratch every time, and so the five other
-places listed in §4 have one page to check their behavior against instead
-of independently re-deriving it (which is exactly how past bugs here have
-happened — see §6).
+Per-register `CH_CAP_*` capability gates are **single-sourced in
+[`include/reg_store/vc_regs.def`](../../include/reg_store/vc_regs.def)** and
+evaluated via the portable inline helpers `reg_vc_field_supported()` and
+`reg_vc_ordinal_supported()` in
+[`include/reg_store/reg_schema.h`](../../include/reg_store/reg_schema.h):
+
+- **Firmware**: `vc_catalog_supported()` in
+  [`lib/voltage_control/vc_runtime.c`](../../lib/voltage_control/vc_runtime.c)
+  and `ch_input_supported()` / `ch_holding_supported()` in
+  [`lib/modbus_adapter/modbus_register.c`](../../lib/modbus_adapter/modbus_register.c)
+  evaluate `vc_regs.def` directly — zero duplicated `switch` tables.
+- **Host C++17 (`tools/`)**: `psb::ChannelPolicy` in
+  [`tools/psb_modbus_core/channel_policy.h`](../../tools/psb_modbus_core/channel_policy.h)
+  includes `reg_store/reg_schema.h` directly so `PsbBoardSession` and CLI/TUI
+  clients share the exact same `vc_regs.def` gate predicates at compile time.
+
+**When you add or change a register gate**, update `include/reg_store/vc_regs.def`
+and keep the human-readable summary table in §2 below in sync.
 
 ## 1. The five capability bits
 
@@ -155,39 +164,37 @@ rather than whether it's reachable at all:
    gate as writes (§2) — it's checked once per access regardless of
    direction, so there's no read/write asymmetry to account for.
 
-## 4. Everywhere this has to be re-derived correctly
+## 4. Consumers of the capability model
 
-The firmware enforces all of the above independently in six places
-(`vc_runtime.c`'s catalog gate, `lib/modbus_adapter/modbus_register.c`'s
-`ch_input_supported()`/`ch_holding_supported()` guards, `vc_channel_set_field()`'s
-inline checks, `validate_capability_config()`, `vc_channel_output_action()`,
-and `vc_controller.c`'s mode-transition handler) — and every host tool that
-touches channel config has to *agree* with those six without being able
-to ask the firmware "is this allowed" ahead of time for anything beyond a
-single register probe. As of this writing, that's:
+Per-register `CH_CAP_*` gates (§2) are automatically shared across
+`vc_runtime.c`, `lib/modbus_adapter/modbus_register.c`, and
+`tools/psb_modbus_core/channel_policy.h` (`PsbBoardSession`, `psb_demo_cli`)
+from [`include/reg_store/vc_regs.def`](../../include/reg_store/vc_regs.def).
 
-- `tools/psb_modbus_core` — `ChannelConfig`/`ChannelCalConfig` read batching
-  (`psb_board_session.cpp`) has to request only capability-supported ranges
-  or a single unsupported register in a batch fails the whole FC03/FC04
-  transaction.
-- `tools/psb_demo_app/cli` — capability pre-checks before `voltage`/
-  `enable-cfg`, and the capability-branched display in `channel <n> config`.
-- `tools/psb_demo_app/tui` — same branching, rendered as widget visibility
-  instead of text.
-- `tools/factory/07_instrumental_cal/psb_factory_tool/repl` — capability pre-checks before
-  `target`/`enable-cfg`/`cal enable`/`cal disable`/`cal dac`/`cal coeff`.
-- `tools/factory/03_feature_test/board_test.sh` — asserts the expected accept/reject
-  outcome of every write against a live board, per channel, from its
-  capability flags.
+The behavioral rules in §3 (whole-config validation, `DISABLE_*` coercion/refusal,
+and `AUTOMATIC`-mode startup intent) plus UI widget-visibility choices are
+enforced in:
+- Firmware domain policy: `vc_channel_set_field()`, `validate_capability_config()`,
+  `vc_channel_output_action()` (`lib/voltage_control/vc_channel.c`), and
+  `vc_controller.c`'s mode-transition handler.
+- Host UI & test suites:
+  - `tools/psb_modbus_core` — `ChannelConfig`/`ChannelCalConfig` read batching
+    (`psb_board_session.cpp`) queries `psb::ChannelPolicy` so batch FC03/FC04
+    reads request only capability-supported ranges.
+  - `tools/psb_demo_app/cli` — capability pre-checks via `psb::ChannelPolicy`
+    before `voltage`/`enable-cfg`, and capability-branched display in
+    `channel <n> config`.
+  - `tools/psb_demo_app/tui` — widget visibility branching.
+  - `tools/factory/07_instrumental_cal/psb_factory_tool/repl` — capability pre-checks before
+    `target`/`enable-cfg`/`cal enable`/`cal disable`/`cal dac`/`cal coeff`.
+  - `tools/factory/03_feature_test/board_test.sh` — asserts the expected accept/reject
+    outcome of every write against a live board, per channel, from its
+    capability flags.
 
-**When you add a new capability-gated register or a new capability bit**:
-update `vc_catalog_supported()` first, then update this doc's tables, then
-walk the list above — every one of those places has its own copy of
-"does this channel support X" logic that needs the same update, and none
-of them will fail loudly if you miss one (a missed CLI check just means a
-confusing raw Modbus error instead of a clear one; a missed TUI check
-means a control renders where it shouldn't, harmlessly wrong until someone
-clicks it).
+**When you add a new capability-gated register**: encode its `VC_CAP_*` gate in
+`include/reg_store/vc_regs.def` (which updates firmware catalog, Modbus wire
+guards, and `psb::ChannelPolicy` automatically), update §2's table, and check
+UI/test consumers if new widgets or factory tests are needed.
 
 ## 5. `CH_CAP_HARDWARE_STATUS`
 

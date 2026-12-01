@@ -6,68 +6,14 @@
 #ifndef REG_STORE_REG_CATALOG_H
 #define REG_STORE_REG_CATALOG_H
 
-#include <stdbool.h>
-#include <stdint.h>
+#include "reg_store/reg_ids.h"
 
 #include <zephyr/kernel.h>
 #include <zephyr/sys/iterable_sections.h>
 
-typedef uint32_t reg_id_t;
-
-#define REG_ID(module, instance, field) \
-	((((reg_id_t)(module) & 0xffU) << 24) | \
-	 (((reg_id_t)(instance) & 0xffU) << 16) | \
-	 ((reg_id_t)(field) & 0xffffU))
-#define REG_ID_MODULE(id)   (((id) >> 24) & 0xffU)
-#define REG_ID_INSTANCE(id) (((id) >> 16) & 0xffU)
-#define REG_ID_FIELD(id)    ((id) & 0xffffU)
-
-enum reg_type {
-	REG_U16,
-	REG_S16,
-	REG_U32,
-	REG_S32,
-	REG_BOOL,
-	REG_ENUM,
-};
-
-enum reg_access {
-	REG_RO,
-	REG_RW,
-	REG_WO,
-};
-
-enum reg_category {
-	REG_MEASUREMENT_RAW,
-	REG_MEASUREMENT_DERIVED,
-	REG_RUNTIME_STATE,
-	REG_FIXED,
-	REG_CONFIG,
-	REG_COMMAND,
-};
-
-enum reg_status {
-	REG_OK = 0,
-	REG_NOT_FOUND = -1,
-	REG_INVALID_ARGUMENT = -2,
-	REG_INVALID_VALUE = -3,
-	REG_READ_ONLY = -4,
-	REG_WRITE_ONLY = -5,
-	REG_UNSUPPORTED = -6,
-	REG_BUSY = -7,
-	REG_IO_ERROR = -8,
-};
-
-union reg_value {
-	uint16_t u16;
-	int16_t s16;
-	uint32_t u32;
-	int32_t s32;
-	bool boolean;
-};
-
-struct reg_descriptor;
-typedef const struct reg_descriptor *reg_handle_t;
+#ifdef __cplusplus
+extern "C" {
+#endif
 
 struct reg_owner {
 	enum reg_status (*read)(const struct reg_descriptor *desc,
@@ -86,9 +32,52 @@ struct reg_descriptor {
 	const struct reg_owner *owner;
 };
 
-#define REG_DESCRIPTOR_DEFINE(name, reg_id, reg_type_, reg_access_, \
-			      reg_category_, value_ptr_, owner_ptr_) \
-	const STRUCT_SECTION_ITERABLE(reg_descriptor, name) = { \
+/*
+ * Two-digit lowercase hex tokens for compile-time module and instance indices.
+ * Zephyr's ITERABLE_SECTION_ROM emits KEEP(*(SORT_BY_NAME(._reg_descriptor.static.*))),
+ * so fixed-width lowercase hex section keys r_<MM>_<II>_<0xFFFF> guarantee
+ * strictly ascending reg_id_t order in ROM (e.g. ch10 -> 0a sorts after ch2 -> 02)
+ * with zero RAM shadow tables and zero boot-time sorting overhead.
+ */
+#define Z_REG_HEX2_0                          00
+#define Z_REG_HEX2_1                          01
+#define Z_REG_HEX2_2                          02
+#define Z_REG_HEX2_3                          03
+#define Z_REG_HEX2_4                          04
+#define Z_REG_HEX2_5                          05
+#define Z_REG_HEX2_6                          06
+#define Z_REG_HEX2_7                          07
+#define Z_REG_HEX2_8                          08
+#define Z_REG_HEX2_9                          09
+#define Z_REG_HEX2_10                         0a
+#define Z_REG_HEX2_11                         0b
+#define Z_REG_HEX2_12                         0c
+#define Z_REG_HEX2_13                         0d
+#define Z_REG_HEX2_14                         0e
+#define Z_REG_HEX2_15                         0f
+#define Z_REG_HEX2_0x00                       00
+#define Z_REG_HEX2_0x01                       01
+#define Z_REG_HEX2_0x02                       02
+#define Z_REG_HEX2_0x03                       03
+#define Z_REG_HEX2_0x04                       04
+#define Z_REG_HEX2_0xfe                       fe
+#define Z_REG_HEX2_0xff                       ff
+#define Z_REG_HEX2_255                        ff
+#define Z_REG_HEX2_REG_MODULE_SYSTEM_STATUS   01
+#define Z_REG_HEX2_REG_MODULE_VOLTAGE_CONTROL 02
+#define Z_REG_HEX2_REG_MODULE_MODBUS_ADAPTER  03
+#define Z_REG_HEX2_REG_GLOBAL_INSTANCE        ff
+
+#define Z_REG_HEX2(x) _CONCAT(Z_REG_HEX2_, x)
+#define Z_REG_SORT_KEY_PASTE(m, i, f) r_##m##_##i##_##f
+#define Z_REG_SORT_KEY_EXPAND(m, i, f) Z_REG_SORT_KEY_PASTE(m, i, f)
+#define REG_SORT_KEY(mod_tok, inst_tok, field_hex4) \
+	Z_REG_SORT_KEY_EXPAND(Z_REG_HEX2(mod_tok), Z_REG_HEX2(inst_tok), field_hex4)
+
+#define REG_DESCRIPTOR_DEFINE_SORTED(name, sort_key, reg_id, reg_type_, \
+				     reg_access_, reg_category_, value_ptr_, \
+				     owner_ptr_) \
+	const STRUCT_SECTION_ITERABLE_NAMED(reg_descriptor, sort_key, name) = { \
 		.id = (reg_id), \
 		.type = (reg_type_), \
 		.access = (reg_access_), \
@@ -96,6 +85,20 @@ struct reg_descriptor {
 		.value = (void *)(value_ptr_), \
 		.owner = (owner_ptr_), \
 	}
+
+#define REG_DESCRIPTOR_DEFINE_ID(name, mod_tok, inst_tok, field_hex4, \
+				 reg_type_, reg_access_, reg_category_, \
+				 value_ptr_, owner_ptr_) \
+	REG_DESCRIPTOR_DEFINE_SORTED( \
+		name, REG_SORT_KEY(mod_tok, inst_tok, field_hex4), \
+		REG_ID((mod_tok), (inst_tok), (field_hex4)), \
+		reg_type_, reg_access_, reg_category_, value_ptr_, owner_ptr_)
+
+#define REG_DESCRIPTOR_DEFINE(name, reg_id, reg_type_, reg_access_, \
+			      reg_category_, value_ptr_, owner_ptr_) \
+	REG_DESCRIPTOR_DEFINE_SORTED(name, name, reg_id, reg_type_, \
+				     reg_access_, reg_category_, value_ptr_, \
+				     owner_ptr_)
 
 const struct reg_descriptor *reg_describe(reg_id_t id);
 enum reg_status reg_read_descriptor(const struct reg_descriptor *desc,
@@ -121,5 +124,9 @@ static inline enum reg_status reg_handle_write(reg_handle_t handle,
 {
 	return reg_write_descriptor(handle, value, timeout);
 }
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* REG_STORE_REG_CATALOG_H */

@@ -1,4 +1,5 @@
 #include "psb_board_session.h"
+#include "channel_policy.h"
 #include "psb_serial_bus.h"
 #include "register_map.h"
 
@@ -145,8 +146,8 @@ bool PsbBoardSession::readChannelStatus(int ch, uint16_t caps, ChannelInfo& info
     if (!checkConnected()) return false;
 
     uint16_t base = reg::chAddr(ch, 0);
-    bool hasV = (caps & CH_CAP_VOLTAGE_MEASUREMENT) != 0;
-    bool hasI = (caps & CH_CAP_CURRENT_MEASUREMENT) != 0;
+    bool hasV = ChannelPolicy::supportsMeasuredVoltage(caps);
+    bool hasI = ChannelPolicy::supportsMeasuredCurrent(caps);
 
     if (hasV && hasI) {
         uint16_t buf[12] = {};
@@ -295,8 +296,8 @@ void PsbBoardSession::readChannelInfo(int ch, uint16_t caps, ChannelInfo& out) {
     /* Measured voltage / current — conditional on channel capabilities.
        Reading offsets 10-11 without the matching cap causes the firmware
        to reject the entire batch with Exception 0x02. */
-    bool hasV = (caps & CH_CAP_VOLTAGE_MEASUREMENT) != 0;
-    bool hasI = (caps & CH_CAP_CURRENT_MEASUREMENT) != 0;
+    bool hasV = ChannelPolicy::supportsMeasuredVoltage(caps);
+    bool hasI = ChannelPolicy::supportsMeasuredCurrent(caps);
 
     if (hasV && hasI) {
         uint16_t m[2] = {};
@@ -345,7 +346,7 @@ SystemConfig PsbBoardSession::readSystemConfig() {
 void PsbBoardSession::readChannelOutputBlock(int ch, uint16_t caps, ChannelConfig& out) {
     if (!checkConnected()) return;
     uint16_t base = reg::chAddr(ch, 0);
-    bool haveDrive = (caps & CH_CAP_RAW_OUTPUT_DRIVE) != 0;
+    bool haveDrive = ChannelPolicy::supportsTargetVoltageConfig(caps);
 
     /* Offsets 0-2 (commands) + optionally 3-7 (ramp/target, need RAW_OUTPUT_DRIVE) */
     if (haveDrive) {
@@ -382,8 +383,7 @@ void PsbBoardSession::readChannelRecoveryBlock(int ch, ChannelConfig& out) {
 
 void PsbBoardSession::readChannelProtectionBlock(int ch, uint16_t caps, ChannelConfig& out) {
     if (!checkConnected()) return;
-    bool haveI = (caps & CH_CAP_CURRENT_MEASUREMENT) != 0;
-    if (!haveI) return;
+    if (!ChannelPolicy::supportsCurrentProtection(caps)) return;
 
     /* Offsets 13-15: current protection (need CURRENT_MEASUREMENT) */
     uint16_t base = reg::chAddr(ch, 0);
@@ -396,9 +396,7 @@ void PsbBoardSession::readChannelProtectionBlock(int ch, uint16_t caps, ChannelC
 
 void PsbBoardSession::readChannelDerateBlock(int ch, uint16_t caps, ChannelConfig& out) {
     if (!checkConnected()) return;
-    bool haveDrive = (caps & CH_CAP_RAW_OUTPUT_DRIVE) != 0;
-    bool haveV     = (caps & CH_CAP_VOLTAGE_MEASUREMENT) != 0;
-    if (!(haveDrive && haveV)) return;
+    if (!ChannelPolicy::supportsAutoDerate(caps)) return;
 
     /* Offset 16: auto-derate step (need RAW_OUTPUT_DRIVE + VOLTAGE_MEASUREMENT) */
     uint16_t base = reg::chAddr(ch, 0);
@@ -409,9 +407,7 @@ void PsbBoardSession::readChannelDerateBlock(int ch, uint16_t caps, ChannelConfi
 
 void PsbBoardSession::readChannelOutputEnabledBlock(int ch, uint16_t caps, ChannelConfig& out) {
     if (!checkConnected()) return;
-    bool haveDrive  = (caps & CH_CAP_RAW_OUTPUT_DRIVE) != 0;
-    bool haveOutput = (caps & CH_CAP_OUTPUT_ENABLE) != 0;
-    if (!(!haveDrive && haveOutput)) return;
+    if (!ChannelPolicy::supportsOutputEnabledConfig(caps)) return;
 
     /* Offset 17: CFG_OUTPUT_ENABLED — fixed-voltage channels only (no DAC,
        but can be switched). Mutually exclusive with configuredTargetVRaw
@@ -457,9 +453,9 @@ void PsbBoardSession::readChannelCalConfig(int ch, uint16_t caps, ChannelCalConf
             caps = 0;
     }
 
-    bool haveDrive = (caps & CH_CAP_RAW_OUTPUT_DRIVE) != 0;
-    bool haveV     = (caps & CH_CAP_VOLTAGE_MEASUREMENT) != 0;
-    bool haveI     = (caps & CH_CAP_CURRENT_MEASUREMENT) != 0;
+    bool haveDrive = ChannelPolicy::supportsOutputCal(caps);
+    bool haveV     = ChannelPolicy::supportsMeasuredVCal(caps);
+    bool haveI     = ChannelPolicy::supportsMeasuredICal(caps);
 
     /* Offsets 20-28: calibration coefficients (K/B pairs at 20-25, decimal
        exponents at 26-28 — contiguous, so the fast path below reads all 9 in

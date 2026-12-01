@@ -1,4 +1,6 @@
 tests:
   voltage_control.shell:
-    platform_allow: native_posix
+    platform_allow: native_sim
+    integration_platforms:
+      - native_sim
     tags: voltage_control

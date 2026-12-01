@@ -854,7 +854,7 @@ No measurement buffer connection is needed for channels without `CH_CAP_VOLTAGE_
 
 ### 4.8 Testing a New Driver
 
-The native_sim / native_posix test infrastructure provides a shared stub driver (`tests/voltage_control/common/vc_channel_stub.c`) and DTS binding (`jianwei,vc-channel-stub`) that can serve as a template. Key patterns:
+The `native_sim` test infrastructure provides a shared stub driver (`tests/voltage_control/common/vc_channel_stub.c`) and DTS binding (`jianwei,vc-channel-stub`) that can serve as a template. Key patterns:
 
 1. **Test the vtable in isolation**: Verify each function pointer returns expected values and toggles hardware state.
 2. **Test the ADC sampling loop**: Use `k_work_poll` and inject synthetic ADC results to verify the publish→callback→wake chain.

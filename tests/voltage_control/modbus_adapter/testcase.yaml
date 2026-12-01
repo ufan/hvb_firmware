@@ -1,6 +1,10 @@
 tests:
   voltage_control.modbus_adapter:
-    platform_allow: native_posix
+    platform_allow: native_sim
+    integration_platforms:
+      - native_sim
   voltage_control.modbus_adapter.settings:
     extra_args: OVERLAY_CONFIG=prj_settings.conf
-    platform_allow: native_posix
+    platform_allow: native_sim
+    integration_platforms:
+      - native_sim

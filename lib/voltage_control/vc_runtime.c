@@ -114,59 +114,13 @@ static enum reg_status vc_status_to_reg(enum vc_status status)
 	}
 }
 
-/* Authoritative capability gate for every VC channel register. Mirrored in
- * docs/guide/channel-capability-model.md (register-gate table, §2) and
- * independently re-derived by several host tools (see that doc's §4) —
- * update the doc in the same change if you touch this switch.
+/* Per-register CH_CAP_* capability gates are single-sourced in
+ * include/reg_store/vc_regs.def (evaluated via reg_vc_field_supported() in
+ * include/reg_store/reg_schema.h). See docs/guide/channel-capability-model.md.
  */
 static bool vc_catalog_supported(uint16_t field, uint16_t caps)
 {
-	switch (field) {
-	case REG_VC_FIELD_MEASURED_VOLTAGE:
-	case REG_VC_FIELD_RAW_ADC_VOLTAGE:
-	case REG_VC_FIELD_MEASURED_V_CAL_K:
-	case REG_VC_FIELD_MEASURED_V_CAL_B:
-	case REG_VC_FIELD_MEASURED_V_CAL_K_EXP:
-		return (caps & CH_CAP_VOLTAGE_MEASUREMENT) != 0U;
-	case REG_VC_FIELD_MEASURED_CURRENT:
-	case REG_VC_FIELD_RAW_ADC_CURRENT:
-	case REG_VC_FIELD_MEASURED_I_CAL_K:
-	case REG_VC_FIELD_MEASURED_I_CAL_B:
-	case REG_VC_FIELD_MEASURED_I_CAL_K_EXP:
-	case REG_VC_FIELD_CURRENT_PROTECTION_MODE:
-	case REG_VC_FIELD_CURRENT_PROT_OUT_ACTION:
-	case REG_VC_FIELD_CURRENT_LIMIT_THRESHOLD:
-		return (caps & CH_CAP_CURRENT_MEASUREMENT) != 0U;
-	case REG_VC_FIELD_CFG_TARGET_VOLTAGE:
-	case REG_VC_FIELD_RAMP_UP_STEP:
-	case REG_VC_FIELD_RAMP_UP_INTERVAL:
-	case REG_VC_FIELD_RAMP_DOWN_STEP:
-	case REG_VC_FIELD_RAMP_DOWN_INTERVAL:
-	case REG_VC_FIELD_OUTPUT_CAL_K:
-	case REG_VC_FIELD_OUTPUT_CAL_B:
-	case REG_VC_FIELD_OUTPUT_CAL_K_EXP:
-	case REG_VC_FIELD_CAL_OUTPUT_ENABLE:
-	case REG_VC_FIELD_CAL_DAC_CODE:
-		return (caps & CH_CAP_RAW_OUTPUT_DRIVE) != 0U;
-	case REG_VC_FIELD_AUTO_DERATE_STEP:
-		return (caps & (CH_CAP_RAW_OUTPUT_DRIVE |
-				CH_CAP_VOLTAGE_MEASUREMENT)) ==
-		       (CH_CAP_RAW_OUTPUT_DRIVE | CH_CAP_VOLTAGE_MEASUREMENT);
-	case REG_VC_FIELD_CFG_OUTPUT_ENABLED:
-		/* Fixed-voltage channels (no DAC) that can actually be disabled —
-		 * mirrors the two rejection rules in validate_capability_config(). */
-		return (caps & CH_CAP_RAW_OUTPUT_DRIVE) == 0U &&
-		       (caps & CH_CAP_OUTPUT_ENABLE) != 0U;
-	case REG_VC_FIELD_CAL_SAMPLE_CMD:
-		return (caps & (CH_CAP_VOLTAGE_MEASUREMENT |
-				CH_CAP_CURRENT_MEASUREMENT)) != 0U;
-	case REG_VC_FIELD_CAL_COMMIT_CMD:
-		return (caps & (CH_CAP_RAW_OUTPUT_DRIVE |
-				CH_CAP_VOLTAGE_MEASUREMENT |
-				CH_CAP_CURRENT_MEASUREMENT)) != 0U;
-	default:
-		return true;
-	}
+	return reg_vc_field_supported(field, caps);
 }
 
 static enum reg_status vc_catalog_read(const struct reg_descriptor *desc,
@@ -512,13 +466,6 @@ static const struct reg_owner vc_catalog_owner = {
 	.write = vc_catalog_write,
 };
 
-#define VC_DESC_INIT(ch, field_, type_, access_, category_, value_ptr_) { \
-	.id = REG_VC_ID((ch), REG_VC_FIELD_##field_), \
-	.type = REG_##type_, .access = REG_##access_, \
-	.category = REG_##category_, .value = (void *)(value_ptr_), \
-	.owner = &vc_catalog_owner, \
-}
-
 #define VC_CONTROLLER_NODE DT_NODELABEL(vc_controller)
 #define VC_REGS_PER_CHANNEL REG_VC_ORD_COUNT
 
@@ -591,20 +538,37 @@ DT_FOREACH_CHILD_STATUS_OKAY(VC_CONTROLLER_NODE, VC_ASSERT_CONTIGUOUS_CHANNEL)
 #define VC_VALUE_CAL_SAMPLE_CMD(node_id) NULL
 #define VC_VALUE_CAL_COMMIT_CMD(node_id) NULL
 
-#define VC_NODE_DESCRIPTOR(node_id, field_, type_, access_, category_) \
-	VC_DESC_INIT(DT_REG_ADDR(node_id), field_, type_, access_, category_, \
-		     VC_VALUE_##field_(node_id)),
-#define VC_REG16(field_, semantic_field_, type_, access_, category_) \
+#define VC_CH_DESC_SYM_PASTE(ch, field_) vc_ch_reg_##ch##_##field_
+#define VC_CH_DESC_SYM(ch, field_) VC_CH_DESC_SYM_PASTE(ch, field_)
+
+#define VC_NODE_DESCRIPTOR(node_id, field_, semantic_field_, type_, access_, category_) \
+	static REG_DESCRIPTOR_DEFINE_ID( \
+		VC_CH_DESC_SYM(DT_REG_ADDR(node_id), field_), \
+		REG_MODULE_VOLTAGE_CONTROL, DT_REG_ADDR(node_id), semantic_field_, \
+		REG_##type_, REG_##access_, REG_##category_, \
+		VC_VALUE_##field_(node_id), &vc_catalog_owner);
+
+#define VC_REG16(field_, semantic_field_, type_, access_, category_, cap_gate_) \
 	DT_FOREACH_CHILD_STATUS_OKAY_VARGS(VC_CONTROLLER_NODE, VC_NODE_DESCRIPTOR, \
-					   field_, type_, access_, category_)
+					   field_, semantic_field_, type_, access_, category_)
 #define VC_REG32 VC_REG16
-const STRUCT_SECTION_ITERABLE_ARRAY(reg_descriptor, vc_catalog_channel_regs,
-	DT_CHILD_NUM_STATUS_OKAY(VC_CONTROLLER_NODE) * VC_REGS_PER_CHANNEL) = {
+#include "reg_store/vc_regs.def"
+#undef VC_REG16
+#undef VC_REG32
+#undef VC_NODE_DESCRIPTOR
+
+#define VC_NODE_HANDLE_PTR(node_id, field_) \
+	&VC_CH_DESC_SYM(DT_REG_ADDR(node_id), field_),
+#define VC_REG16(field_, semantic_field_, type_, access_, category_, cap_gate_) \
+	DT_FOREACH_CHILD_STATUS_OKAY_VARGS(VC_CONTROLLER_NODE, VC_NODE_HANDLE_PTR, field_)
+#define VC_REG32 VC_REG16
+static const reg_handle_t vc_catalog_channel_handles[
+	DT_CHILD_NUM_STATUS_OKAY(VC_CONTROLLER_NODE) * VC_REGS_PER_CHANNEL] = {
 #include "reg_store/vc_regs.def"
 };
 #undef VC_REG16
 #undef VC_REG32
-#undef VC_NODE_DESCRIPTOR
+#undef VC_NODE_HANDLE_PTR
 
 #define VC_GLOBAL_VALUE_VARIANT_ID (&vc_variant_id)
 #define VC_GLOBAL_VALUE_CAPABILITY_FLAGS (&vc_capability_flags)
@@ -631,8 +595,11 @@ const STRUCT_SECTION_ITERABLE_ARRAY(reg_descriptor, vc_catalog_channel_regs,
 }
 #define VC_GLOBAL_REG(field_, semantic_field_, type_, access_, category_) \
 	VC_GLOBAL_DESC_INIT(field_, type_, access_, category_),
-const STRUCT_SECTION_ITERABLE_ARRAY(reg_descriptor, vc_catalog_global_regs,
-	REG_VC_GLOBAL_ORD_COUNT) = {
+const TYPE_SECTION_ITERABLE(
+	struct reg_descriptor,
+	vc_catalog_global_regs[REG_VC_GLOBAL_ORD_COUNT],
+	reg_descriptor,
+	REG_SORT_KEY(REG_MODULE_VOLTAGE_CONTROL, REG_GLOBAL_INSTANCE, 0x0001)) = {
 #include "reg_store/vc_global_regs.def"
 };
 #undef VC_GLOBAL_REG
@@ -645,7 +612,7 @@ reg_handle_t reg_vc_channel_handle(uint8_t channel,
 		return NULL;
 	}
 
-	return &vc_catalog_channel_regs[ordinal * VC_MAX_CHANNELS + channel];
+	return vc_catalog_channel_handles[ordinal * VC_MAX_CHANNELS + channel];
 }
 
 reg_handle_t reg_vc_global_handle(enum reg_vc_global_ordinal ordinal)

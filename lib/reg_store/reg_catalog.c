@@ -3,15 +3,58 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <stddef.h>
 #include <string.h>
+
+#include <zephyr/init.h>
+#include <zephyr/sys/__assert.h>
 
 #include "reg_store/reg_catalog.h"
 
+#if defined(CONFIG_ASSERT)
+static int reg_catalog_verify_sorted(void)
+{
+	size_t count = 0U;
+
+	STRUCT_SECTION_COUNT(reg_descriptor, &count);
+	for (size_t i = 1U; i < count; i++) {
+		const struct reg_descriptor *prev = NULL;
+		const struct reg_descriptor *curr = NULL;
+
+		STRUCT_SECTION_GET(reg_descriptor, i - 1U, &prev);
+		STRUCT_SECTION_GET(reg_descriptor, i, &curr);
+		__ASSERT(prev->id < curr->id,
+			 "reg_descriptor section out of order at %zu: 0x%08x >= 0x%08x",
+			 i, prev->id, curr->id);
+	}
+
+	return 0;
+}
+
+SYS_INIT(reg_catalog_verify_sorted, PRE_KERNEL_1, 0);
+#endif
+
 const struct reg_descriptor *reg_describe(reg_id_t id)
 {
-	STRUCT_SECTION_FOREACH(reg_descriptor, desc) {
+	size_t count = 0U;
+	size_t lo = 0U;
+	size_t hi;
+
+	STRUCT_SECTION_COUNT(reg_descriptor, &count);
+	hi = count;
+
+	while (lo < hi) {
+		size_t mid = lo + (hi - lo) / 2U;
+		const struct reg_descriptor *desc = NULL;
+
+		STRUCT_SECTION_GET(reg_descriptor, mid, &desc);
 		if (desc->id == id) {
 			return desc;
+		}
+		if (desc->id < id) {
+			lo = mid + 1U;
+		} else {
+			hi = mid;
 		}
 	}
 

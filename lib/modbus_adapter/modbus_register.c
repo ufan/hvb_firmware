@@ -11,21 +11,7 @@
 #include "reg_store/reg_schema.h"
 
 /* ------------------------------------------------------------------ */
-/* Helpers                                                             */
-/* ------------------------------------------------------------------ */
-
-static bool caps_any(uint16_t caps, uint16_t mask)
-{
-	return (caps & mask) != 0;
-}
-
-static bool caps_all(uint16_t caps, uint16_t mask)
-{
-	return (caps & mask) == mask;
-}
-
-/* ------------------------------------------------------------------ */
-/* Channel capability / calibration guards                             */
+/* Channel calibration guards                                          */
 /* ------------------------------------------------------------------ */
 
 static bool is_ch_cal_input_reg(uint16_t off)
@@ -42,82 +28,6 @@ static bool is_ch_cal_holding_reg(uint16_t off)
 static bool is_ch_calibration_coefficient_reg(uint16_t off)
 {
 	return off >= CH_OUTPUT_CAL_K && off <= CH_MEASURED_I_CAL_B;
-}
-
-static bool ch_input_supported(uint16_t caps, uint16_t off)
-{
-	switch (off) {
-	case CH_STATUS_BITS:
-	case CH_ACTIVE_FAULT_CAUSE:
-	case CH_FAULT_HISTORY_CAUSE:
-	case CH_LAST_PROT_OUT_ACTION:
-	case CH_AUTO_RETRY_COUNT:
-	case CH_AUTO_COOLDOWN_REMAINING:
-	case CH_LAST_FAULT_TIMESTAMP_HI:
-	case CH_LAST_FAULT_TIMESTAMP_LO:
-	case CH_OPER_TARGET_VOLTAGE:
-	case CH_CAPABILITY_FLAGS:
-		return true;
-	case CH_MEASURED_VOLTAGE:
-	case CH_RAW_ADC_VOLTAGE_HI:
-	case CH_RAW_ADC_VOLTAGE_LO:
-		return caps_all(caps, CH_CAP_VOLTAGE_MEASUREMENT);
-	case CH_MEASURED_CURRENT:
-	case CH_RAW_ADC_CURRENT_HI:
-	case CH_RAW_ADC_CURRENT_LO:
-		return caps_all(caps, CH_CAP_CURRENT_MEASUREMENT);
-	default:
-		return off < CH_BLOCK_SIZE;
-	}
-}
-
-static bool ch_holding_supported(uint16_t caps, uint16_t off)
-{
-	switch (off) {
-	case CH_OUTPUT_ACTION:
-	case CH_FAULT_CMD:
-	case CH_PARAM_ACTION:
-		return true;
-	case CH_CFG_TARGET_VOLTAGE:
-	case CH_RAMP_UP_STEP:
-	case CH_RAMP_UP_INTERVAL:
-	case CH_RAMP_DOWN_STEP:
-	case CH_RAMP_DOWN_INTERVAL:
-		return caps_all(caps, CH_CAP_RAW_OUTPUT_DRIVE);
-	case CH_RECOVERY_POLICY_MODE:
-	case CH_AUTO_RETRY_DELAY:
-	case CH_AUTO_RETRY_MAX_COUNT:
-	case CH_AUTO_RETRY_WINDOW:
-	case CH_CURRENT_SAFE_BAND_PCT:
-		return true;
-	case CH_CURRENT_PROTECTION_MODE:
-	case CH_CURRENT_PROT_OUT_ACTION:
-	case CH_CURRENT_LIMIT_THRESHOLD:
-		return caps_all(caps, CH_CAP_CURRENT_MEASUREMENT);
-	case CH_AUTO_DERATE_STEP:
-		return caps_all(caps, CH_CAP_RAW_OUTPUT_DRIVE |
-					     CH_CAP_VOLTAGE_MEASUREMENT);
-	case CH_OUTPUT_CAL_K:
-	case CH_OUTPUT_CAL_B:
-	case CH_CAL_OUTPUT_ENABLE:
-	case CH_CAL_DAC_CODE:
-		return caps_all(caps, CH_CAP_RAW_OUTPUT_DRIVE);
-	case CH_MEASURED_V_CAL_K:
-	case CH_MEASURED_V_CAL_B:
-		return caps_all(caps, CH_CAP_VOLTAGE_MEASUREMENT);
-	case CH_MEASURED_I_CAL_K:
-	case CH_MEASURED_I_CAL_B:
-		return caps_all(caps, CH_CAP_CURRENT_MEASUREMENT);
-	case CH_CAL_SAMPLE_CMD:
-		return caps_any(caps, CH_CAP_VOLTAGE_MEASUREMENT |
-					     CH_CAP_CURRENT_MEASUREMENT);
-	case CH_CAL_COMMIT_CMD:
-		return caps_any(caps, CH_CAP_RAW_OUTPUT_DRIVE |
-					     CH_CAP_VOLTAGE_MEASUREMENT |
-					     CH_CAP_CURRENT_MEASUREMENT);
-	default:
-		return off < CH_BLOCK_SIZE;
-	}
 }
 
 /* ------------------------------------------------------------------ */
@@ -272,6 +182,34 @@ static const struct wire_reg ch_holding_view[CH_BLOCK_SIZE] = {
 #undef VC_INPUT_32
 #undef VC_HOLDING_16
 #undef VC_HOLDING_32
+
+/* Per-register CH_CAP_* capability gates are single-sourced in vc_regs.def
+ * (evaluated via reg_vc_ordinal_supported() in reg_schema.h). Reserved
+ * unmapped wire offsets (< CH_BLOCK_SIZE) remain readable as 0 per Protocol v3.
+ */
+static bool ch_input_supported(uint16_t caps, uint16_t off)
+{
+	if (off >= CH_BLOCK_SIZE) {
+		return false;
+	}
+	if (!ch_input_view[off].mapped) {
+		return true;
+	}
+	return reg_vc_ordinal_supported(
+		(enum reg_vc_ordinal)ch_input_view[off].ordinal, caps);
+}
+
+static bool ch_holding_supported(uint16_t caps, uint16_t off)
+{
+	if (off >= CH_BLOCK_SIZE) {
+		return false;
+	}
+	if (!ch_holding_view[off].mapped) {
+		return true;
+	}
+	return reg_vc_ordinal_supported(
+		(enum reg_vc_ordinal)ch_holding_view[off].ordinal, caps);
+}
 
 static enum reg_status read_wire(const struct wire_reg *wire, uint8_t ch,
 				bool channel, uint16_t *reg)

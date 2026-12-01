@@ -10,7 +10,7 @@ For host/factory CLI test script flags (`board_test.sh`, `stress_test.py`, `dac_
 
 | Tier | Environment / Rig Archetype | Runner / Entrypoint | Speed | Hardware Required |
 | --- | --- | --- | --- | --- |
-| **L0 — Host & Native Sim** | Developer workstation or CI container (zero hardware) | `./check.sh --quick` (`< 2s`) / `./check.sh` (`~25s`) | `< 2s – 25s` | None (`native_posix`, `native_sim`, CTest mocks) |
+| **L0 — Host & Native Sim** | Developer workstation or CI container (zero hardware) | `./check.sh --quick` (`< 2s`) / `./check.sh` (`~25s`) | `< 2s – 25s` | None (`native_sim`, CTest mocks) |
 | **L1 — Wire Simulator Rig** | Spare STM32 MCU board running `demos/modbus_sim` over RS-485 | `psb_demo_cli`, `psb_demo_tui`, `psb-svc` | Interactive | 1 MCU board + USB-RS485 adapter (no HV stage needed) |
 | **L2 — Bench HIL Rig** | Workstation + SWD probe (J-Link / CMSIS-DAP) + USB-RS485 multi-drop bus + `jw_hvb` / `jw_lvb` boards | `flash.sh`, `board_test.sh`, `stress_test.py`, `dac_sweep_test.sh` | `15s – 60s` | Real `jw_hvb` / `jw_lvb` boards + SWD + RS-485 |
 | **L3 — Target Appliance / IPC Rig** | SSH-accessible Linux edge SBC (`arm64`) or industrial PC (`x86_64` Ubuntu) connected to PSB boards | `deploy_psb_svc_linux.sh` tarball → `psb-svc` + `psb-gateway` + `psbctl` | `1 – 3 min` | Target Linux host (`x86_64` IPC or `arm64` SBC) + RS-485 bus |
@@ -63,13 +63,13 @@ From the repository root (or any isolated `git worktree`):
 Always invoke `west` from the parent workspace virtualenv (`../.venv/bin/west`):
 
 ```sh
-# All voltage-control suites (native_posix) + ADS1232 driver suite (native_sim)
-../.venv/bin/west twister -p native_posix -p native_sim \
+# All voltage-control + ADS1232 driver suites (native_sim)
+../.venv/bin/west twister -p native_sim \
     -T tests/voltage_control -T tests/drivers/ads1232 -O build/twister
 
 # Focused single suite (e.g. reg_store or shell)
-../.venv/bin/west twister -p native_posix -T tests/voltage_control/reg_store -O build/twister
-../.venv/bin/west twister -p native_posix -T tests/voltage_control/shell -O build/twister
+../.venv/bin/west twister -p native_sim -T tests/voltage_control/reg_store -O build/twister
+../.venv/bin/west twister -p native_sim -T tests/voltage_control/shell -O build/twister
 ```
 
 Suites under `tests/voltage_control/` share the mock channel provider at `tests/voltage_control/common/vc_channel_stub.c`:

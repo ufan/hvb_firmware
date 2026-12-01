@@ -46,7 +46,7 @@ Match process ceremony to task scope:
   - `./check.sh` (`~15s`: adds Zephyr Twister + `jw_hvb`/`jw_lvb` compile checks) before pushing `main`.
 - **Zephyr `west` virtualenv**: Always invoke `../.venv/bin/west` (with `PATH="$(cd ../.venv/bin && pwd):$PATH"` and `VIRTUAL_ENV="$(cd ../.venv && pwd)"`), never a bare global `west` on `PATH` (which lacks `pyelftools`).
   - Build: `../.venv/bin/west build -b jw_hvb -d build/jw_hvb applications/psb_controller` (or `-b jw_lvb`)
-  - Unit tests: `../.venv/bin/west twister -p native_posix -p native_sim -T tests/voltage_control -T tests/drivers/ads1232 -O build/twister`
+  - Unit tests: `../.venv/bin/west twister -p native_sim -T tests/voltage_control -T tests/drivers/ads1232 -O build/twister`
 
 ## Module Layout
 

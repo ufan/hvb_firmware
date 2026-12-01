@@ -1,10 +1,14 @@
 tests:
   voltage_control.reg_store:
-    platform_allow: native_posix
+    platform_allow: native_sim
+    integration_platforms:
+      - native_sim
   voltage_control.reg_store_16ch:
-    platform_allow: native_posix
+    platform_allow: native_sim
+    integration_platforms:
+      - native_sim
     extra_args:
-      - EXTRA_DTC_OVERLAY_FILE=boards/native_posix_16.overlay
+      - EXTRA_DTC_OVERLAY_FILE=boards/native_sim_16.overlay
     extra_configs:
       - CONFIG_VC_RUNTIME=y
       - CONFIG_VC_RUNTIME_COMMAND_QUEUE_DEPTH=2

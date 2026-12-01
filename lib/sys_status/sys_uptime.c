@@ -42,9 +42,14 @@ static const struct reg_owner sys_uptime_reg_owner = {
 	.read = sys_uptime_reg_read,
 };
 
-REG_DESCRIPTOR_DEFINE(sys_status_uptime_reg,
-	REG_SYS_STATUS_ID(REG_SYS_STATUS_FIELD_UPTIME),
+BUILD_ASSERT(REG_SYS_STATUS_FIELD_UPTIME == 0x0003,
+	     "UPTIME field hex mismatch");
+BUILD_ASSERT(REG_SYS_STATUS_FIELD_FW_VERSION == 0x0004,
+	     "FW_VERSION field hex mismatch");
+
+REG_DESCRIPTOR_DEFINE_ID(sys_status_uptime_reg,
+	REG_MODULE_SYSTEM_STATUS, 0, 0x0003,
 	REG_U32, REG_RO, REG_RUNTIME_STATE, NULL, &sys_uptime_reg_owner);
-REG_DESCRIPTOR_DEFINE(sys_status_firmware_version_reg,
-	REG_SYS_STATUS_ID(REG_SYS_STATUS_FIELD_FW_VERSION),
+REG_DESCRIPTOR_DEFINE_ID(sys_status_firmware_version_reg,
+	REG_MODULE_SYSTEM_STATUS, 0, 0x0004,
 	REG_U32, REG_RO, REG_FIXED, &firmware_version, NULL);

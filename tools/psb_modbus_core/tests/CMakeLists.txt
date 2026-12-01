@@ -15,6 +15,7 @@ add_executable(psb_tests
     test_calibration.cpp
     test_wizard_state.cpp
     test_group_wizard_state.cpp
+    test_reg_schema_and_policy.cpp
 )
 
 target_include_directories(psb_tests PRIVATE

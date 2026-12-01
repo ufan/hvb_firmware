@@ -171,12 +171,12 @@ flowchart LR
 - [x] **Retire `Superpowers` & clean up spec/plan/ADR discoverability**: replaced `docs/superpowers/` with `docs/guide/` (living specs, with surviving design invariants merged and 3 NVS/Modbus doc bugs fixed), `docs/adr/` (9 numbered Architecture Decision Records `001..009`), `docs/architecture/` (12 as-built PlantUML diagrams with freshly rendered `reg_store` PNGs), `docs/plans/` (self-contained active multi-session plans only — currently the 2 COBS+nanopb plans), `docs/archive/specs/` (34 superseded specs + historical diagrams), and `docs/archive/plans/` (59 completed historical plans); added `tools/AGENTS.md`, `.agents/hooks.json` (`PreToolUse` NVS/west/git guardrails), and `.agents/skills/hw-bench-verify`.
 
 ### Phase 2 — Scalability & Next-Gen Architecture Enablers
-- [ ] **Split `include/reg_store/reg_ids.h`** (Zephyr-free) from `reg_catalog.h` and upgrade `reg_describe()` from $O(N)$ linear scan to $O(\log N)$ sorted `bsearch` (unblocks COBS+nanopb host/firmware sharing and 16-channel scaling).
-- [ ] **Single-source `CH_CAP_*` register gates** in `include/reg_store/vc_regs.def` so firmware (`vc_runtime.c`) and host (`channel_policy.h`) never drift.
+- [x] **Split `include/reg_store/reg_ids.h`** (Zephyr-free) from `reg_catalog.h` and upgrade `reg_describe()` from $O(N)$ linear scan to $O(\log N)$ sorted `bsearch` (unblocks COBS+nanopb host/firmware sharing and 16-channel scaling).
+- [x] **Single-source `CH_CAP_*` register gates** in `include/reg_store/vc_regs.def` so firmware (`vc_runtime.c`) and host (`channel_policy.h`) never drift.
 - [ ] **Decompose `service_runtime.cpp`** (1,401 LOC) into focused topology, runtime orchestration, and audit modules.
 - [x] **Offline CMake dependency cache** for `tools/` (`tools/cmake/deps_cache.cmake` + `<WKSPC_ROOT>/.cache/psb-deps` 29 MB source cache, auto-discovered across presets and git worktrees in ~1.5s with zero GitHub clones).
 - [x] **Unlock parallel multi-agent `Workspace: "share"` worktrees & hardware port guardrails**:
   - [x] Made `check.sh` resolve `hvb_wkspc/.venv/bin/west` + `ZEPHYR_BASE` via `git rev-parse --git-common-dir`, export `ZEPHYR_EXTRA_MODULES`/`BOARD_ROOT`/`DTS_ROOT`, and added missing `ZEPHYR_EXTRA_MODULES` to `tests/drivers/ads1232/CMakeLists.txt` + `demos/*/CMakeLists.txt`.
   - [x] Scoped all CTest temporary sockets & TOMLs under per-process `mkdtemp("/tmp/psb_t_XXXXXX")` (`tools/psb_modbus_core/test_temp_dir.h`) so concurrent `ctest` runs never collide.
   - [x] Added `/proc/*/fd` serial-port occupancy guard to `.agents/hooks/pre_command_guard.py` and tracked `docs/ENGINEERING_ROADMAP.md` in git (with `hvb_wkspc/ENGINEERING_ROADMAP.md` symlink).
-- [ ] **Migrate Zephyr unit tests from `native_posix` → `native_sim`** ahead of future Zephyr LTS upgrades.
+- [x] **Migrate Zephyr unit tests from `native_posix` → `native_sim`** ahead of future Zephyr LTS upgrades.

@@ -105,7 +105,7 @@ echo "== [3] Firmware unit tests (Zephyr Twister) =="
 "$WEST_BIN" twister \
     --clobber-output \
     --board-root "${REPO_ROOT}" \
-    -p native_posix -p native_sim \
+    -p native_sim \
     -T "${REPO_ROOT}/tests/voltage_control" \
     -T "${REPO_ROOT}/tests/drivers/ads1232" \
     -O "${REPO_ROOT}/build/twister"

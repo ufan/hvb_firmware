@@ -1,4 +1,5 @@
 #include "psb_modbus_client.h"
+#include "channel_policy.h"
 #include "topology_config.h"
 #include "topology_rules.h"
 #include "register_map.h"
@@ -215,16 +216,16 @@ int cmdChannelConfig(int ch) {
     if (!g_client->isConnected()) return 1;
     int16_t currentUnitExp = g_client->readSystemInfo().currentUnitExp;
     std::cout << "=== Channel " << ch << " Configuration ===\n";
-    if (caps & CH_CAP_RAW_OUTPUT_DRIVE) {
+    if (psb::ChannelPolicy::supportsTargetVoltageConfig(caps)) {
         printSep("Configured Target:", formatVRaw(cfg.configuredTargetVRaw));
-    } else if (caps & CH_CAP_OUTPUT_ENABLE) {
+    } else if (psb::ChannelPolicy::supportsOutputEnabledConfig(caps)) {
         printSep("Output Enabled (cfg):", cfg.outputEnabledCfg ? "1 (on)" : "0 (off)");
     } else {
         printSep("Output Enabled (cfg):", "n/a — channel is locked always-on");
     }
     printSep("Output Action:", psb::outputActionName(cfg.outputAction));
     printSep("Fault Command:", psb::faultCommandName(cfg.faultCommand));
-    if (caps & CH_CAP_RAW_OUTPUT_DRIVE) {
+    if (psb::ChannelPolicy::supportsTargetVoltageConfig(caps)) {
         printSep("Ramp Up:", std::to_string(cfg.rampUpStepRaw) + " raw / " + std::to_string(cfg.rampUpInterval) + " s");
         printSep("Ramp Down:", std::to_string(cfg.rampDownStepRaw) + " raw / " + std::to_string(cfg.rampDownInterval) + " s");
     } else {
@@ -234,13 +235,13 @@ int cmdChannelConfig(int ch) {
     printSep("Auto Retry:", "delay=" + std::to_string(cfg.autoRetryDelay) + "s  max="
              + std::to_string(cfg.autoRetryMaxCount) + "  window=" + std::to_string(cfg.autoRetryWindow) + "s");
     printSep("I Safe Band:", std::to_string(cfg.currentSafeBandPct) + "%");
-    if (caps & CH_CAP_CURRENT_MEASUREMENT) {
+    if (psb::ChannelPolicy::supportsCurrentProtection(caps)) {
         printSep("I Protection:", std::string(psb::protectionModeName(cfg.iProtMode)) + " / "
                  + psb::outputActionName(cfg.iProtOutputAction) + " / " + formatIRaw(cfg.iLimitThresholdRaw, currentUnitExp));
     } else {
         printSep("I Protection:", "n/a — no current measurement");
     }
-    if ((caps & CH_CAP_RAW_OUTPUT_DRIVE) && (caps & CH_CAP_VOLTAGE_MEASUREMENT)) {
+    if (psb::ChannelPolicy::supportsAutoDerate(caps)) {
         printSep("Derate Step:", formatVRaw(cfg.derateStepRaw));
     } else {
         printSep("Derate Step:", "n/a — needs DAC + voltage measurement");

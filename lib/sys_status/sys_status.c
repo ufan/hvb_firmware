@@ -51,11 +51,16 @@ static const struct reg_owner sys_status_reg_owner = {
 	.read = sys_status_reg_read,
 };
 
-REG_DESCRIPTOR_DEFINE(sys_status_temperature_reg,
-	REG_SYS_STATUS_ID(REG_SYS_STATUS_FIELD_BOARD_TEMPERATURE),
+BUILD_ASSERT(REG_SYS_STATUS_FIELD_BOARD_TEMPERATURE == 0x0001,
+	     "BOARD_TEMPERATURE field hex mismatch");
+BUILD_ASSERT(REG_SYS_STATUS_FIELD_BOARD_HUMIDITY == 0x0002,
+	     "BOARD_HUMIDITY field hex mismatch");
+
+REG_DESCRIPTOR_DEFINE_ID(sys_status_temperature_reg,
+	REG_MODULE_SYSTEM_STATUS, 0, 0x0001,
 	REG_S16, REG_RO, REG_MEASUREMENT_RAW, NULL, &sys_status_reg_owner);
-REG_DESCRIPTOR_DEFINE(sys_status_humidity_reg,
-	REG_SYS_STATUS_ID(REG_SYS_STATUS_FIELD_BOARD_HUMIDITY),
+REG_DESCRIPTOR_DEFINE_ID(sys_status_humidity_reg,
+	REG_MODULE_SYSTEM_STATUS, 0, 0x0002,
 	REG_U16, REG_RO, REG_MEASUREMENT_RAW, NULL, &sys_status_reg_owner);
 
 static K_KERNEL_STACK_DEFINE(sys_status_stack,

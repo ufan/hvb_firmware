@@ -48,6 +48,9 @@ static const struct reg_owner reset_reg_owner = {
 	.write = reset_reg_write,
 };
 
-REG_DESCRIPTOR_DEFINE(sys_status_reset_reg,
-	REG_SYS_STATUS_ID(REG_SYS_STATUS_FIELD_RESET),
+BUILD_ASSERT(REG_SYS_STATUS_FIELD_RESET == 0x0201,
+	     "RESET field hex mismatch");
+
+REG_DESCRIPTOR_DEFINE_ID(sys_status_reset_reg,
+	REG_MODULE_SYSTEM_STATUS, 0, 0x0201,
 	REG_U16, REG_WO, REG_COMMAND, NULL, &reset_reg_owner);

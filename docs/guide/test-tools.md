@@ -38,7 +38,7 @@ compile checks:
 
 ```bash
 ./check.sh --quick   # <2s: tests/architecture/controller_split.sh + host/service CTest
-./check.sh           # ~15–25s: --quick + Zephyr Twister (native_posix/native_sim) + jw_hvb & jw_lvb builds
+./check.sh           # ~15–25s: --quick + Zephyr Twister (native_sim) + jw_hvb & jw_lvb builds
 ```
 
 Use `./check.sh --quick` during rapid edit-test loops and full `./check.sh`

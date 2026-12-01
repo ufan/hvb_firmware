@@ -33,14 +33,14 @@ static const struct reg_owner test_owner = {
 	.write = test_write,
 };
 
-REG_DESCRIPTOR_DEFINE(test_fixed_reg,
-	REG_ID(0xfe, 0, 1), REG_U16, REG_RO, REG_FIXED,
+REG_DESCRIPTOR_DEFINE_ID(test_fixed_reg,
+	0xfe, 0, 0x0001, REG_U16, REG_RO, REG_FIXED,
 	&fixed_value, NULL);
-REG_DESCRIPTOR_DEFINE(test_mutable_reg,
-	REG_ID(0xfe, 0, 2), REG_U16, REG_RW, REG_CONFIG,
+REG_DESCRIPTOR_DEFINE_ID(test_mutable_reg,
+	0xfe, 0, 0x0002, REG_U16, REG_RW, REG_CONFIG,
 	&mutable_value, &test_owner);
-REG_DESCRIPTOR_DEFINE(test_command_reg,
-	REG_ID(0xfe, 0, 3), REG_U16, REG_WO, REG_COMMAND,
+REG_DESCRIPTOR_DEFINE_ID(test_command_reg,
+	0xfe, 0, 0x0003, REG_U16, REG_WO, REG_COMMAND,
 	NULL, &test_owner);
 
 ZTEST_SUITE(reg_store, NULL, NULL, NULL, NULL, NULL);
@@ -95,6 +95,86 @@ ZTEST(reg_store, test_catalog_ids_are_unique)
 					  "duplicate register id 0x%08x", lhs->id);
 			}
 		}
+	}
+}
+
+ZTEST(reg_store, test_catalog_section_is_strictly_sorted_and_bsearch_exact)
+{
+	size_t count = 0U;
+	const struct reg_descriptor *first = NULL;
+	const struct reg_descriptor *last = NULL;
+
+	STRUCT_SECTION_COUNT(reg_descriptor, &count);
+	zassert_true(count > 0U, "reg_descriptor section must not be empty");
+
+	STRUCT_SECTION_GET(reg_descriptor, 0U, &first);
+	STRUCT_SECTION_GET(reg_descriptor, count - 1U, &last);
+
+	/* Boundary misses: 0, UINT32_MAX, before first, after last */
+	zassert_is_null(reg_describe(0U));
+	zassert_is_null(reg_describe(UINT32_MAX));
+	if (first->id > 0U) {
+		zassert_is_null(reg_describe(first->id - 1U));
+	}
+	if (last->id < UINT32_MAX) {
+		zassert_is_null(reg_describe(last->id + 1U));
+	}
+
+	for (size_t i = 0U; i < count; i++) {
+		const struct reg_descriptor *curr = NULL;
+
+		STRUCT_SECTION_GET(reg_descriptor, i, &curr);
+		zassert_equal(reg_describe(curr->id), curr,
+			      "bsearch miss at index %zu (id 0x%08x)", i, curr->id);
+
+		if (i > 0U) {
+			const struct reg_descriptor *prev = NULL;
+
+			STRUCT_SECTION_GET(reg_descriptor, i - 1U, &prev);
+			zassert_true(prev->id < curr->id,
+				     "non-monotonic descriptor order at %zu: 0x%08x >= 0x%08x",
+				     i, prev->id, curr->id);
+
+			/* Probe +/-1 interior gaps between adjacent descriptors */
+			if (prev->id + 1U < curr->id) {
+				zassert_is_null(reg_describe(prev->id + 1U));
+				zassert_is_null(reg_describe(curr->id - 1U));
+			}
+		}
+	}
+}
+
+ZTEST(reg_store, test_vc_capability_gates_agree_between_field_and_ordinal)
+{
+	const uint16_t cap_cases[] = {
+		0U,
+		CH_CAP_OUTPUT_ENABLE,
+		CH_CAP_RAW_OUTPUT_DRIVE,
+		CH_CAP_VOLTAGE_MEASUREMENT,
+		CH_CAP_CURRENT_MEASUREMENT,
+		CH_CAP_OUTPUT_ENABLE | CH_CAP_VOLTAGE_MEASUREMENT |
+			CH_CAP_CURRENT_MEASUREMENT,
+		CH_CAP_VOLTAGE_MEASUREMENT | CH_CAP_CURRENT_MEASUREMENT,
+		CH_CAP_OUTPUT_ENABLE | CH_CAP_RAW_OUTPUT_DRIVE |
+			CH_CAP_VOLTAGE_MEASUREMENT | CH_CAP_CURRENT_MEASUREMENT,
+	};
+
+	for (size_t i = 0U; i < ARRAY_SIZE(cap_cases); i++) {
+		uint16_t caps = cap_cases[i];
+
+#define VC_REG16(name, field, type, access, category, cap_gate) \
+		zassert_equal(reg_vc_field_supported((field), caps), \
+			      reg_vc_ordinal_supported(REG_VC_ORD_##name, caps), \
+			      "field/ordinal gate mismatch for " #name);
+#define VC_REG32 VC_REG16
+#include "reg_store/vc_regs.def"
+#undef VC_REG16
+#undef VC_REG32
+
+		/* Mutually exclusive CFG_TARGET_VOLTAGE vs CFG_OUTPUT_ENABLED */
+		zassert_false(
+			reg_vc_field_supported(REG_VC_FIELD_CFG_TARGET_VOLTAGE, caps) &&
+			reg_vc_field_supported(REG_VC_FIELD_CFG_OUTPUT_ENABLED, caps));
 	}
 }
 
@@ -317,6 +397,14 @@ ZTEST(reg_store, test_sixteen_channel_catalog_is_statically_composed)
 		REG_VC_ID(15, REG_VC_FIELD_CFG_TARGET_VOLTAGE));
 	zassert_not_null(reg_describe(
 		REG_VC_ID(15, REG_VC_FIELD_STATUS_BITS)));
+	zassert_true((uintptr_t)reg_describe(REG_VC_STATUS_BITS_ID(2)) <
+		     (uintptr_t)reg_describe(REG_VC_STATUS_BITS_ID(9)));
+	zassert_true((uintptr_t)reg_describe(REG_VC_STATUS_BITS_ID(9)) <
+		     (uintptr_t)reg_describe(REG_VC_STATUS_BITS_ID(10)));
+	zassert_true((uintptr_t)reg_describe(REG_VC_STATUS_BITS_ID(10)) <
+		     (uintptr_t)reg_describe(REG_VC_STATUS_BITS_ID(15)));
+	zassert_true((uintptr_t)reg_describe(REG_VC_STATUS_BITS_ID(15)) <
+		     (uintptr_t)reg_describe(REG_VC_GLOBAL_SUPPORTED_CHANNELS_ID));
 	zassert_equal(reg_read(REG_VC_GLOBAL_ID(
 			       REG_VC_GLOBAL_FIELD_SUPPORTED_CHANNELS),
 			       &value), REG_OK);
