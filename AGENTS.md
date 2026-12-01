@@ -61,9 +61,9 @@ This project follows a spec-driven process. Do not jump from ref docs straight i
   - `../.venv/bin/west twister -p native_posix -T tests/voltage_control`
   - `./tests/architecture/controller_split.sh`
 - **Host & service build + unit tests (`tools/`)**:
-  - `cmake -S tools -B tools/build-service -DBUILD_SERVICE=ON`
-  - `cmake --build tools/build-service -j`
-  - `ctest --test-dir tools/build-service --output-on-failure`
+  - `cmake --preset linux-service -S tools` (writes to `tools/build/linux-service`)
+  - `cmake --build tools/build/linux-service -j`
+  - `ctest --test-dir tools/build/linux-service --output-on-failure`
 
 ## Module Layout
 

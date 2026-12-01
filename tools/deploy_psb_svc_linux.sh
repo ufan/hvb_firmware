@@ -3,7 +3,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 TOOLS_DIR="$SCRIPT_DIR"
-BUILD_DIR="${TOOLS_DIR}/build/linux-release"
+BUILD_DIR="${TOOLS_DIR}/build/linux-service"
 BIN_DIR="${TOOLS_DIR}/bin"
 DEPLOY_DIR="${TOOLS_DIR}/deploy"
 ARCH="linux-$(uname -m)"
@@ -22,7 +22,7 @@ echo "    Version : $VERSION"
 echo "    Build   : $BUILD_DIR"
 echo "    Output  : $TARBALL"
 
-cmake --preset linux-release -S "$TOOLS_DIR" -DBUILD_SERVICE=ON
+cmake --preset linux-service -S "$TOOLS_DIR"
 cmake --build "$BUILD_DIR" --target psb-svc psbctl psb-gateway
 
 rm -rf "$STAGE"

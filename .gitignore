@@ -25,7 +25,7 @@
 __pycache__/
 /skills-lock.json
 
-# Local datasheets, generated reports, and localized PDF renders
-datasheets
+# Vendor IC datasheets, generated reports, and localized PDF renders
+/ref/**/datasheets/*.pdf
 reports
 *.zh.pdf

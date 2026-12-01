@@ -96,15 +96,16 @@ CMSIS-DAP probe such as the Raspberry Pi Debug Probe (`-r openocd`).
 Build host-side tools from the `tools/` CMake project:
 
 ```sh
-cmake -S tools -B tools/build
-cmake --build tools/build --target psb_demo_cli psb_demo_tui psb_tests -j
+cmake --preset linux-release -S tools
+cmake --build tools/build/linux-release --target psb_demo_cli psb_demo_tui psb_tests -j
 ```
 
-Build the headless Power Supply Service and local client:
+Build the headless Power Supply Service, gateway, and local client:
 
 ```sh
-cmake -S tools -B tools/build-service -DBUILD_SERVICE=ON
-cmake --build tools/build-service --target psb-svc psbctl -j
+cmake --preset linux-service -S tools
+cmake --build tools/build/linux-service --target psb-svc psb-gateway psbctl -j
+ctest --test-dir tools/build/linux-service --output-on-failure
 ```
 
 See [`docs/guide/build-tools.md`](docs/guide/build-tools.md) and

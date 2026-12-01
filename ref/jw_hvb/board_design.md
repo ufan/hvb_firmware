@@ -266,7 +266,7 @@ Channel 2 uses U18/U19 with identical signal mapping (HV2 domain).
 - **Interface**: I2C
 - **I2C Address**: `0x44`
 - **Alert pin**: I2C1_ALERT → MCU GPIO (interrupt-capable)
-- **Pull-ups**: R96/R97 = 10KΩ (SDA/SCL), R98 = 10KΩ (ADDR)
+- **Pull-ups**: R98/R97 = 10KΩ (SDA/SCL), R96 = NC (ADDR)
 - **Supply**: VCC_+3V3
 
 ---
@@ -435,3 +435,18 @@ All signals follow the pattern: `MCU_<CH>_<PERIPHERAL>_<SIGNAL>`
 On the isolated HV side the `MCU_` prefix is dropped: `HV1_DAC_SPI2_CS`, etc.
 
 Schematic names are board net names, not guaranteed STM32 alternate-function names. Firmware should follow the exact pin map in section 7; for example, HV2 DAC nets named `SPI2` are on SPI1-capable pins, and ADS1232 nets named `SPI1` are best driven with custom GPIO timing on SPI4/SPI5-capable pins.
+
+---
+
+## 14. Hardware Revision `1v1_rev_b` Delta (`schematic_1v1_rev_b.pdf`)
+
+Source schematics: `schematic_rev_a.pdf` (Rev A, 12 sheets, SHA-256 `ac2623ed5f8b...`) vs. `schematic_1v1_rev_b.pdf` (Rev B, 13 sheets, SHA-256 `91a97b52b077...`).
+
+All power stages (`POWER` p. 9), isolation boundaries, `HV1` (pp. 3–6), `HV2` (pp. 10–13), and onboard `U30` (`SHT31A` on `I2C1 @ 0x44`, p. 7) are **unchanged** from Rev A. Only the following MCU/connector items changed:
+
+| Area | Rev A (`schematic_rev_a.pdf`) | Rev B (`schematic_1v1_rev_b.pdf`) | Firmware Impact |
+| --- | --- | --- | --- |
+| **External I2C Sensor Port (`J7`)** | `PA8` (pin 142) & `PC9` (pin 141) unconnected (`NC`) | Added **`J7` (`B4B-PH-K-S`, 4-pin JST-PH)**: `1=VCC_+3V3`, `2=I2C3_SCL (PA8)`, `3=I2C3_SDA (PC9)`, `4=GND` (no pull-ups on main board; `4.7 kΩ` pull-ups on `bme280_breakout_v2`). | Enable `&i2c3` (`AF4`, internal `bias-pull-up` required when unplugged) + optional `bosch,bme280` probe. See `bme280_breakout_design.md`. |
+| **SWD / Console Header** | `J2` (`1.25-6P`, 6-pin, no `3.3 V` pin) | Replaced by **`J3` (`HEADER 5x2/SM`, 10-pin)**: `1=SWDIO (PA13)`, `3=USART1_RX (PC11)`, `5=USART1_TX (PC10)`, `7=SWCLK (PA14)`, `9=VCC_+3V3`, `2/4/6/8/10=GND`. | None (`PA13/14` SWD & `PC10/11` `USART3` console unchanged). |
+| **Mode DIP Switch (`BM1`)** | `BM1` (`DSHP02TSGER`) + `R91/92/94/95` on `SYS_MOD0` (`PI5`) & `SYS_MOD1` (`PI7`) | **Removed**; `PI5` & `PI7` are `NC`. | None (`jw_hvb` selects 1-ch vs 2-ch SKU via devicetree overlay, never `PI5`/`PI7`). |
+| **Aux RS-485 Connector (`J6`)** | `J6` (`HEADER 5x2/SM`, 10-pin) | Changed to **`DB2ERC-3.5-3P-GN` (3-pin pluggable terminal)** matching `J5` (`1=RS485-A, 2=RS485-B, 3=GND`) for bus daisy-chaining. | None (transparent to `USART6`). |

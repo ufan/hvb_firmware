@@ -22,6 +22,17 @@
       }
     },
     {
+      "name": "linux-service",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/linux-service",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "BUILD_GUI": "OFF",
+        "BUILD_SERVICE": "ON",
+        "BUILD_SHARED_LIBS": "OFF"
+      }
+    },
+    {
       "name": "linux-gui",
       "generator": "Ninja",
       "binaryDir": "${sourceDir}/build/linux-gui",
