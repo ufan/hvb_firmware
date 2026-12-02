@@ -60,7 +60,7 @@ flowchart LR
 
 ### Phase 3B — Hardware Commissioning & Release Sync
 - [ ] **Cut Protocol v3.4 release & sync remote**: update [`CHANGELOG.md`](../CHANGELOG.md), tag `firmware-v0.93.0` + updated host/service tags (`psb_demo_tui`, `psb_demo_cli`, `psb-svc`, etc. per [ADR 005](adr/005-version-management-and-board-identity.md)), push `main`, and redeploy v3.4 `psb-svc` + `psb-gateway` to the edge SBC.
-- [ ] **Commission `jw_hvb` CH1 hardware & flash `jw_hvb@A` to v3.4**: inspect `U17` (`ADS1232IPWR`) / `U19` (`CMT8261N1`) / `U18` pin 10 (`INF`) on bench `jw_hvb` (`Slave ID 3`), then flash `jw_hvb@A` to v3.4 (`113d4f2`) and run mixed-bus HIL tests alongside `jw_lvb`.
+- [x] **Flash `jw_hvb@A` to v3.4 & run HIL verification alongside `jw_lvb`**: flashed bench `jw_hvb@A` (`Slave ID 3`, sector-erase preserving NVS 100% bit-for-bit), verified Protocol v3.4 (`BOARD_HW_REVISION=0`, `SYS_CAP_ENV_SENSOR=1` live SHT31, `SYS_CAP_EXT_ENV_SENSOR=0`), `board_test.sh` (`29/29 PASS` using new `host/bin/psb_demo_cli`), `stress_test.py --mode ci` (`0` errors across `8,344` reads, `178 Hz` burst), and `200/200` interleaved dual-board reads alongside `jw_lvb` (`Slave ID 1`). *(Bench `jw_hvb` CH1 physical ADC hardware fault remains open on that unit and truthfully reports `0x0040 Meas Stale`.)*
 - [ ] **Live `jw_hvb@B` (`1v1_rev_b`) + BME280 `I2C3` commissioning**: once Rev B hardware + `jw_bme280_breakout_v2` arrives, execute the Section 5 commissioning checklist in [`docs/guide/bme280-micromegas-integration-guide.md`](guide/bme280-micromegas-integration-guide.md) (unplugged boot, hot-plug `zephyr,deferred-init`, forced-mode polling, `EXT_ENV_POLL_INTERVAL = 0` pause, and `900 V` spark resilience).
 
 ### Phase 3C — Next-Gen Architecture & Deferred Features

@@ -6,7 +6,7 @@
 # factory sequence. See docs/guide/flashing-and-debug-guide.md for probe
 # setup (J-Link vs CMSIS-DAP/OpenOCD) and troubleshooting.
 #
-# Usage: ./flash.sh --board jw_hvb|jw_lvb --build-dir PATH [--runner jlink|openocd] [--debug]
+# Usage: ./flash.sh --board jw_hvb[@rev]|jw_lvb --build-dir PATH [--runner jlink|openocd] [--debug]
 set -euo pipefail
 
 BOARD=""
@@ -16,8 +16,8 @@ DEBUG=0
 
 usage() {
     cat <<EOF
-Usage: $(basename "$0") --board jw_hvb|jw_lvb --build-dir PATH [options]
-  --board NAME     Board variant, jw_hvb or jw_lvb (required — validated
+Usage: $(basename "$0") --board jw_hvb[@rev]|jw_lvb --build-dir PATH [options]
+  --board NAME     Board variant, jw_hvb[@A|@B] or jw_lvb (required — validated
                     against the actual build directory's own board, since
                     west resolves the real flash target from --build-dir)
   --build-dir PATH West build directory to flash/debug (required)
@@ -43,8 +43,9 @@ if [[ -z "$BOARD" ]]; then
     usage >&2
     exit 2
 fi
-if [[ "$BOARD" != "jw_hvb" && "$BOARD" != "jw_lvb" ]]; then
-    echo "Error: --board must be jw_hvb or jw_lvb, got '$BOARD'" >&2
+BOARD_BASE="${BOARD%%@*}"
+if [[ "$BOARD_BASE" != "jw_hvb" && "$BOARD_BASE" != "jw_lvb" ]]; then
+    echo "Error: --board must be jw_hvb[@rev] or jw_lvb, got '$BOARD'" >&2
     exit 2
 fi
 if [[ -z "$BUILD_DIR" ]]; then
@@ -59,9 +60,16 @@ fi
 CACHE_FILE="$BUILD_DIR/CMakeCache.txt"
 if [[ -f "$CACHE_FILE" ]]; then
     CACHED_BOARD="$(sed -n 's/^CACHED_BOARD:STRING=//p' "$CACHE_FILE")"
-    if [[ -n "$CACHED_BOARD" && "$CACHED_BOARD" != "$BOARD" ]]; then
-        echo "Error: --board $BOARD doesn't match build dir's board '$CACHED_BOARD'" >&2
-        exit 2
+    if [[ -n "$CACHED_BOARD" ]]; then
+        if [[ "$BOARD" == *@* ]]; then
+            if [[ "$CACHED_BOARD" != "$BOARD" ]]; then
+                echo "Error: --board $BOARD doesn't match build dir's board '$CACHED_BOARD'" >&2
+                exit 2
+            fi
+        elif [[ "${CACHED_BOARD%%@*}" != "$BOARD" ]]; then
+            echo "Error: --board $BOARD doesn't match build dir's board '$CACHED_BOARD'" >&2
+            exit 2
+        fi
     fi
 fi
 
