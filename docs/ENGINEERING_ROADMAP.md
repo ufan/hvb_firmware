@@ -1,182 +1,91 @@
-# Jianwei Power Supply System — System Diagnosis & Living Engineering Roadmap
+# Jianwei Power Supply System — Living Engineering Roadmap
 
-**Last Updated:** 2026-12-01  
-**Baseline:** `hvb_firmware.git` `main` @ `63ee715` | `raw_uart` @ `f060cbf` (`firmware-v0.92.1-raw-uart`)  
-**Workspace Root:** `hvb_wkspc/` (Zephyr v3.7.2 T2 west workspace)
+**Last Updated:** 2026-12-02  
+**Baseline:** `hvb_firmware.git` `main` @ `113d4f2` (Protocol **v3.4**, Zephyr v3.7.2 T2 west workspace)
 
-This document serves as both the **systematic codebase/workspace diagnosis** and the **living engineering roadmap** across five dimensions:
-1. Workspace & Repository Directory Layout (`hvb_wkspc/` & `hvb_firmware.git/`)
-2. Codebase Organization & Build Reproducibility
-3. Architecture Design (Embedded Firmware & Host/Service Stack)
-4. Test & CI Infrastructure
-5. AI Agent & Spec-Driven Workflow
+## Role in Workflow
+
+`docs/ENGINEERING_ROADMAP.md` is the repository's **living engineering control tower** — the single source of truth answering *"how healthy is the system right now?"* and *"what should we work on next?"*:
+
+- **What belongs here**: Current health scorecard, prioritized cross-cutting backlog (structural debt, scalability, next-gen features, hardware commissioning), and concise links to tactical execution plans.
+- **What does NOT belong here**: Behavioral/wire specs (put in [`docs/guide/`](guide/README.md)), enduring architectural contracts (put in [`docs/adr/`](adr/)), step-by-step multi-session implementation checklists (put in [`docs/plans/`](plans/)), or per-release user notes (put in [`CHANGELOG.md`](../CHANGELOG.md)).
+- **Maintenance rule** (see [`AGENTS.md`](../AGENTS.md)): Check off completed items in place, add `[ ]` items when diagnosis uncovers structural debt, refresh the scorecard at major milestones, and keep completed history concise so active work stays scannable.
 
 ---
 
-## 1. Executive Scorecard
+## 1. Current Health Scorecard
 
-| Dimension | Health | Core Strength | Top Weakpoint |
+| Dimension | Health | Core Strength | Remaining Gap / Next Focus |
 | --- | --- | --- | --- |
-| **Workspace & Repo Hygiene** | **C** | Clean Zephyr T2 separation (`zephyr/`, `modules/`, `.venv/`, `hvb_firmware.git/`) | **~5.8 GB of stale build/twister/deploy clutter** (vs. 19 MB `.git`); unanchored `.gitignore` rules (`build-*`, `*.html`) silently ignore real docs/UI files |
-| **Codebase Organization** | **B−** | Clean Zephyr board/driver/lib layout; shared `reg_map.h` wire dictionary | Host/service stack outgrew `tools/`; 7 live `FetchContent` GitHub clones; 103 flat specs/plans without status index |
-| **Firmware Architecture** | **A−** | Static build-time composition, single-writer `vc_runtime`, `reg_store` linker catalog | `reg_catalog.h` leaks Zephyr headers to host; $O(N)$ `reg_id_t` scan; capability gates triplicated |
-| **Host & Service Architecture** | **B** | Transport-independent `psb_service_core`, write leases, audit trail | `psb-gateway` creates a blocking `GrpcClient` per HTTP request on 2 Drogon I/O threads; regex JSON parser alongside `jsoncpp`; 1,401-LOC `service_runtime.cpp` |
-| **Test & CI Infrastructure** | **C+** | Fast unit suites (267 ztest + 302 Catch2) & solid factory HW scripts | **No CI workflow**; `ctest` finds 0 tests; legacy `tests/integration/modbus/` & `tests/README.md` stuck on Protocol v2 / deleted `hvbctrl` |
-| **Agent & Spec Workflow** | **B−** | Strong `AGENTS.md` architectural rules & spec-first discipline | **`codebase-memory-mcp` skips 100% of `tools/` C++ code**; `CONTEXT.md` drifted behind `UBIQUITOUS_LANGUAGE.md`; 12+ irrelevant TypeScript/writing skills |
+| **Workspace & Repo Hygiene** | **A−** | Anchored `.gitignore`, unified `ref/<board>/` schematics/datasheets, offline `.cache/psb-deps`, clean worktree support | Remove residual local `.claude/`, `.codex/`, and legacy `tools/build-service/` directories |
+| **Codebase Organization** | **B+** | Clean Zephyr board/driver/lib layout; shared `reg_map.h` / `reg_ids.h` / `vc_regs.def` single sources of truth; `docs/adr/` + `docs/guide/` | Production services (`psb-svc`, `psb-gateway`, `psbctl`) still live under `tools/` instead of `services/` + `tools/`; hardcoded MinGW sysroot path in `tools/CMakeLists.txt` |
+| **Firmware Architecture** | **A** | Static build-time composition, $O(\log N)$ ROM-sorted `reg_describe()`, single-source `CH_CAP_*`, decoupled `lib/env_monitor/` + sensor-agnostic `lib/sys_status/`, hardened UART IRQ preemption & timer staggering (`0` errors / 10k+ frames on `jw_lvb`) | Live `I2C3` BME280 bench commissioning awaiting `jw_hvb@B` hardware; COBS+nanopb adapter; NVS schema versioning |
+| **Host & Service Architecture** | **A−** | Decomposed `psb_service_core` (`service_topology`, `service_audit`, `service_commands`, `service_runtime`), non-blocking SSE relay + shared `GrpcClient`, strict `jsoncpp`, symmetric Protocol `v3.0–v3.4` compatibility, atomic `readChannelInfo()` | Move production service stack out of `tools/` into `services/`; `psb_demo_gui` (Qt6) Protocol v3.4 `EXT_ENV_*` UI parity; COBS+nanopb host transport |
+| **Test & CI Infrastructure** | **A−** | Two-speed `./check.sh` (`< 2 s` quick / `~20 s` full): `controller_split.sh` + `7/7` CTest (`369` cases / `2,371` assertions, isolated `mkdtemp`) + `15/15` Twister `native_sim` (`300` tests) + `jw_hvb@A`/`@B`/`jw_lvb` builds + L0–L3 rig docs | Optional `.github/workflows/` CI pipeline if external collaborators join |
+| **Agent & Spec Workflow** | **A** | `codebase-memory-mcp` full C/C++ indexing, `AGENTS.md` + `tools/AGENTS.md`, `PreToolUse` NVS/west/port hooks, `hw-bench-verify` & `diagnose` skills, parallel `Workspace: "share"` worktrees | Keep living guides & roadmap synced as Phase 3 tracks land |
 
 ```mermaid
 flowchart LR
-    subgraph FW["Embedded Firmware (Zephyr v3.7.2)"]
-        DRV["Chip Drivers & Channel Providers"] --> VCRT["Domain Runtime (vc_runtime / vc_controller)"]
-        VCRT <--> RCAT["Register Catalog (Linker Section)"]
-        RCAT <--> MBAD["Modbus / Shell / RS485-Simple Adapters"]
+    subgraph FW["Embedded Firmware (Zephyr v3.7.2, Protocol v3.4)"]
+        DRV["Chip Drivers & Channel Providers<br/>(ads1232, ad5541, hvb/lvb_vc_channel)"] --> VCRT["Domain Runtime<br/>(vc_runtime / vc_controller)"]
+        SYS["lib/sys_status & lib/env_monitor<br/>(DT aliases, deferred-init, NVS hook)"] <--> RCAT
+        VCRT <--> RCAT["Register Catalog<br/>(ROM-sorted O(log N) bsearch)"]
+        RCAT <--> MBAD["Modbus RTU / Shell Adapters"]
     end
 
-    subgraph HOST["Host & Service Stack (hvb_firmware.git/tools/)"]
-        MBCORE["psb_modbus_core (Shared reg_map.h)"]
-        SVCCORE["psb_service_core (Bus Owner & Write Leases)"]
-        GRPC["psb-svc + psb_service_grpc (Unix Socket)"]
-        GW["psb-gateway (Drogon HTTP/SSE)"]
-        TUI["psb_demo_cli / tui / factory"]
+    subgraph HOST["Host & Service Stack (Target: services/ + tools/)"]
+        MBCORE["psb_modbus_core<br/>(Shared reg_map.h + reg_schema.h, v3.0-v3.4)"]
+        SVCCORE["psb_service_core<br/>(runtime, topology, audit, commands)"]
+        GRPC["psb-svc + psb_service_grpc<br/>(Unix Socket, GetEvents + EventRing CV)"]
+        GW["psb-gateway<br/>(Shared GrpcClient, Async SSE Relay, jsoncpp)"]
+        CLI["psb_demo_cli / tui / gui / factory"]
     end
 
     MBAD <==>|"RS-485 RTU"| MBCORE
-    MBCORE --> TUI
+    MBCORE --> CLI
     MBCORE --> SVCCORE
     SVCCORE --> GRPC
-    GRPC <-->|"Per-request sync gRPC (!)"| GW
+    GRPC <-->|"Shared persistent gRPC"| GW
 ```
 
 ---
 
-## 2. Workspace & Repository Directory Audit
+## 2. Active Backlog (Prioritized)
 
-### 2.1 Disk & Clutter Breakdown (`7.8 GB` Total Workspace)
+### Phase 3A — Repository Structure & Build Hygiene
+- [ ] **Split `tools/` into `services/` + `tools/`** *(formerly §3.1 — preferred top-level layout)*:
+  - Move production host/edge services and shared runtime libraries into top-level **`services/`** (`psb_service_core`, `psb_service_grpc`, `psb_svc`, `psb_gateway`, `psbctl`, `psb_web_demo`, service packaging `deploy_psb_svc_linux.sh`, and `services/AGENTS.md`) while keeping engineering/manufacturing utilities in **`tools/`** (`psb_demo_app` CLI/TUI/GUI, `factory/` 01–07 scripts, `deploy_linux.sh`, `deploy_windows.sh`), sharing `psb_modbus_core` cleanly (e.g. under `services/psb_modbus_core` or root host CMake super-project) without breaking `deps_cache.cmake`, `./check.sh`, or cross-builds.
+- [ ] **Remove hardcoded MinGW sysroot path in `tools/CMakeLists.txt`** *(formerly §3.2)*: derive the MinGW sysroot via `CMAKE_CXX_COMPILER -print-sysroot` / `find_library` instead of hardcoding Debian's `/usr/x86_64-w64-mingw32`.
+- [ ] **Clean residual local workspace clutter**: remove obsolete local `tools/build-service/` (superseded by `tools/build/linux-service/`) and unused `.claude/` / `.codex/` dot-folders when convenient.
 
-- **Parent workspace (`hvb_wkspc/`) — `2.7 GB` outside `hvb_firmware.git`**:
-  - **Essential (`~2.28 GB`)**: `zephyr/` (1.2 GB), `modules/` (764 MB), `.venv/` (295 MB), `bootloader/` (17 MB), `.west/` (4 KB).
-  - **Stale clutter (`~650 MB` across 31 directories)**:
-    - **24 ad-hoc `build*` directories** (`build`, `build_domain`, `build_domain_np`, `build_domain_wt`, `build_hvb_controller`, `build_hvb_controller_new`, `build_jw_lvb`, `build_mb_shell`, `build_modbus`, `build_modbus_adapter_test*`, `build_psb_hvb*`, `build_psb_lvb`, `build_reg_store*`, `build_ss_shell*`, `build_vc_shell*`, `build_vc_state`) — mostly June/July one-off or old worktree (`_wt`) builds.
-    - **6 `twister-out*` directories** (`twister-out` .. `twister-out.5`, ~210 MB total) from July 17.
-    - **1 empty `worktrees/` directory**.
-- **Repository root (`hvb_firmware.git/`) — `5.1 GB` total vs. `19 MB` `.git` + `<30 MB` source/docs**:
-  - **Over 98% (`~5.0 GB`) is local build, test, and packaging output**:
-    - Host builds: `tools/build/` (**2.0 GB**), `tools/build-service/` (**562 MB**), legacy nested `tools/psb_demo_app/build/` (**470 MB** — explicitly discouraged by `tools/psb_demo_app/README.md`), `tools/build-gui/` (**244 MB**), root `build-tools/` (**304 MB** from July 2).
-    - Firmware builds & Twister logs inside repo: `build/` (**839 MB**), `twister-out` .. `twister-out.4` (**435 MB**).
-    - Old deploy tarballs: `tools/deploy/` (**127 MB**, including 15+ historical `psb-svc-*-dirty-linux-x86_64` snapshots).
-  - **Orphaned / anomalous directories & files in repo root**:
-    - `nonexistent/` — empty directory sitting in repo root.
-    - `uploads/tmp/` — **258 empty temp subdirectories** (1.1 MB metadata) inside repo root.
-    - `tools/ui_scheam.yml` — untracked/stale misspelled YAML file from June 30.
-    - **5 overlapping AI/IDE dot-folders** in repo root: `.agents/` (416 KB), `.claude/` (21 MB, holding stale worktree `.claude/worktrees/lvb-board-port`), `.codex/`, `.superpowers/` (816 KB), `.worktrees/`, plus `ai/`.
+### Phase 3B — Hardware Commissioning & Release Sync
+- [ ] **Cut Protocol v3.4 release & sync remote**: update [`CHANGELOG.md`](../CHANGELOG.md), tag `firmware-v0.93.0` + updated host/service tags (`psb_demo_tui`, `psb_demo_cli`, `psb-svc`, etc. per [ADR 005](adr/005-version-management-and-board-identity.md)), push `main`, and redeploy v3.4 `psb-svc` + `psb-gateway` to the edge SBC.
+- [ ] **Commission `jw_hvb` CH1 hardware & flash `jw_hvb@A` to v3.4**: inspect `U17` (`ADS1232IPWR`) / `U19` (`CMT8261N1`) / `U18` pin 10 (`INF`) on bench `jw_hvb` (`Slave ID 3`), then flash `jw_hvb@A` to v3.4 (`113d4f2`) and run mixed-bus HIL tests alongside `jw_lvb`.
+- [ ] **Live `jw_hvb@B` (`1v1_rev_b`) + BME280 `I2C3` commissioning**: once Rev B hardware + `jw_bme280_breakout_v2` arrives, execute the Section 5 commissioning checklist in [`docs/guide/bme280-micromegas-integration-guide.md`](guide/bme280-micromegas-integration-guide.md) (unplugged boot, hot-plug `zephyr,deferred-init`, forced-mode polling, `EXT_ENV_POLL_INTERVAL = 0` pause, and `900 V` spark resilience).
 
-### 2.2 Critical `.gitignore` Bugs Discovered
-
-1. **Unanchored `build-*` silently hides real documentation (`docs/guide/build-tools.md`)**:
-   - [`.gitignore`](../.gitignore) line 4 has `build-*` (without a leading `/`).
-   - `git check-ignore -v docs/guide/build-tools.md` confirms `.gitignore:4:build-*` **silently blocks `docs/guide/build-tools.md` from git**, even though [`README.md`](../README.md) line 110 links directly to it! Every GitHub reader or fresh clone gets a broken link.
-2. **Unanchored `*.html` silently hides web UI assets**:
-   - Line 1 of `.gitignore` has `*.html` (intended for generated Twister/coverage HTML reports), which blocks any new HTML files under `tools/psb_gateway/static/` or `tools/psb_web_demo/` unless `git add -f` is used.
-
-### 2.3 Hardware Documentation & Datasheet Split (`datasheets/` vs. `ref/`)
-
-- Hardware inputs are currently split across **three inconsistent locations**:
-  1. `hvb_firmware.git/datasheets/` (gitignored, 7.5 MB — includes original `jw_hvb` PDFs plus new `HV_2CH_MODULE_1V1_REV_B.pdf`, `JW_BME280_BREAKOUT_V2.pdf`, and `bme280.pdf`).
-  2. `hvb_firmware.git/ref/jw_hvb/` (tracked Markdown notes + untracked `expansion_port_design.pdf`).
-  3. `hvb_firmware.git/ref/jw_lvb/` (tracked `schematic.pdf`, `bom.csv`, `pin-map.csv`, `board-design.md`, plus gitignored `ref/jw_lvb/datasheets/`).
-- **Suggested convention**: Organize all board/hardware inputs by **board variant or module** under `ref/<variant_or_module>/`:
-  - Keep human/agent-readable Markdown design notes, pin maps, and BOMs **tracked** in `hvb_firmware.git/ref/<board>/` (`jw_hvb/`, `jw_lvb/`, `jw_hvb_rev_b/` or `expansion_bme280/`).
-  - Keep large vendor IC datasheet PDFs either in a single workspace-level `hvb_wkspc/datasheets/<board>/` folder (outside git) or gitignored uniformly via `/ref/**/datasheets/` while small, authoritative Jianwei-authored schematics (`HV_2CH_MODULE_1V1_REV_B.pdf`, `JW_BME280_BREAKOUT_V2.pdf`) follow one explicit rule (either tracked via Git LFS / release storage or uniformly gitignored with extracted `.md` design notes committed alongside).
-- **Standardize build directory location**: Pick **one** convention — e.g., all Zephyr builds under `hvb_wkspc/build/<target>` (or `hvb_firmware.git/build/<target>`) and all host CMake builds under `hvb_firmware.git/tools/build-<preset>` — and delete the 30+ legacy `build_*`, `build-tools`, `tools/psb_demo_app/build`, and `twister-out.*` folders to reclaim **>4 GB** immediately.
+### Phase 3C — Next-Gen Architecture & Deferred Features
+- [ ] **COBS + nanopb next-gen transport** *(unblocked by `reg_ids.h` + $O(\log N)$ `reg_describe()`; active plans tracked in `docs/plans/`)*:
+  - Firmware adapter: [`docs/plans/2026-07-26-cobs-nanopb-firmware-adapter-plan.md`](plans/2026-07-26-cobs-nanopb-firmware-adapter-plan.md)
+  - Host tooling: [`docs/plans/2026-07-26-cobs-nanopb-host-tooling-plan.md`](plans/2026-07-26-cobs-nanopb-host-tooling-plan.md)
+- [ ] **Qt6 GUI (`psb_demo_gui`) Protocol v3.4 parity**: surface `EXT_ENV_*` telemetry/status and `EXT_ENV_POLL_INTERVAL` controls in `tools/psb_demo_app/gui/` matching CLI/TUI/gateway.
+- [ ] **On-device NVS config/calibration schema versioning**: implement persisted NVS schema migration & provisioning lifecycle states (deferred in [ADR 005 §8](adr/005-version-management-and-board-identity.md#L232-L240)).
+- [ ] *(Optional — when collaborators join)* **Automated cloud CI (`.github/workflows/`)**: mirror `./check.sh` on GitHub Actions alongside the fast local gate.
 
 ---
 
-## 3. Codebase Organization & Build Reproducibility
+## 3. Completed Milestones (Summary)
 
-1. **Production Services Living Under `tools/`**
-   - `tools/` now contains core libraries (`psb_modbus_core`, `psb_service_core`, `psb_service_grpc`), production daemons (`psb-svc`, `psb-gateway`), operator CLI/TUI/GUI apps, and factory scripts. Long-term, grouping deployable host software under `host/` (or `service/` + `tools/`) clarifies architectural status and avoids default indexer exclusions.
-2. **Offline-Hostile `FetchContent` & In-Place Source Mutation in `tools/CMakeLists.txt`**
-   - [`tools/CMakeLists.txt`](../tools/CMakeLists.txt) clones 7 external GitHub repos (`ModbusLib`, `CLI11`, `toml++`, `FTXUI`, `Catch2`, `jsoncpp`, `Drogon`) at configure time and mutates `ModbusLib` source files in place + symlinks `/usr/x86_64-w64-mingw32` system libraries for MinGW builds.
-   - Supporting a local dependency cache (`PSB_DEPS_CACHE_DIR` / vendor archive) avoids manual `_deps` seeding on air-gapped or ARM64 edge SBC targets.
-3. **103 Flat Specs & Plans Without Lifecycle Metadata**
-   - `docs/superpowers/specs/` (43 files) and `docs/superpowers/plans/` (60 files) mix unstarted plans (such as the two untracked `2026-07-26-cobs-nanopb-*.md` plans), completed plans, and outdated spec headers (`Status: not yet implemented` on shipped features). Moving shipped plans to `docs/superpowers/archive/` and maintaining a short `docs/superpowers/INDEX.md` makes active work obvious.
+### Phase 0 — Workspace Hygiene, `.gitignore` & Agent Setup *(Completed 2026-12-01)*
+- [x] Anchored `.gitignore` (`/build/`, `/build-*`, `/twister-out*`, `/uploads/`, removed unanchored `*.html`), tracked `docs/guide/build-tools.md`, reclaimed ~1.8 GB of stale build/twister/deploy clutter, and unified schematics & datasheets under `ref/<board>/`.
+- [x] Re-indexed `codebase-memory-mcp` with `mode="full"`, wired CTest across all Catch2 suites, synced `CONTEXT.md` ↔ `UBIQUITOUS_LANGUAGE.md`, and pruned non-C/C++ skills.
 
----
+### Phase 1 — Production Service Hardening & Local Verification Gate *(Completed 2026-12-01)*
+- [x] Hardened `psb-gateway` & `psb-svc` (`EventRing` CV wakeup, unary `GetEvents`, shared persistent `GrpcClient`, non-blocking Drogon `GatewayEventRelay`, strict `jsoncpp`, and `psb_daemon_lifecycle_tests` verified L3 on `x86_64` IPC & `aarch64` edge SBC).
+- [x] Added two-speed `./check.sh`, consolidated `vc_channel_stub.c` & `tests/voltage_control/shell/`, retired dead Protocol-v2 tests, documented L0–L3 test rig (`tests/README.md`, `tests/bench.example.md`), and reorganized `docs/` into `adr/`, `guide/`, `architecture/`, `plans/`, and `archive/`.
 
-## 4. Architecture Design (Firmware & Host/Service)
-
-1. **`psb-gateway` Thread-Pool Starvation & Per-Request `GrpcClient` Churn**
-   - [`gateway_server.cpp`](../tools/psb_gateway/gateway_server.cpp) runs Drogon with **2 I/O threads** (`app.setThreadNum(2)`), constructs a new `psb::svc::GrpcClient` (fresh gRPC channel) on **every HTTP request**, and blocks the Drogon event-loop thread synchronously.
-   - `/api/events/stream` blocks a Drogon I/O thread for up to **1,000 ms** (`client.events(after, 50, 1000ms)`) before returning a single batch response. **Two concurrent browser tabs** can stall 100% of `psb-gateway`'s HTTP worker threads for up to 1 second at a time.
-2. **Regex JSON Parser (`gateway_request_json.cpp`) Alongside Linked `jsoncpp`**
-   - [`gateway_request_json.cpp`](../tools/psb_gateway/gateway_request_json.cpp) enforces a custom regex (`isNarrowJsonObject`) left over from `cpp-httplib`, rejecting valid JSON shapes even though `jsoncpp` is now built and linked for Drogon.
-3. **Firmware `reg_catalog.h` Coupling & $O(N)$ Lookup**
-   - [`reg_catalog.h`](../include/reg_store/reg_catalog.h) pulls `<zephyr/kernel.h>` and `<zephyr/sys/iterable_sections.h>` into the same header as `reg_id_t`, preventing host C++ tools from sharing `reg_schema.h` directly.
-   - [`reg_catalog.c`](../lib/reg_store/reg_catalog.c) `reg_describe(id)` linearly scans all descriptors — fine for Modbus static handles, but $O(N)$ per access (~600+ descriptors on 16-ch boards) for `reg_id_t`-dispatched protocols (shell, COBS+nanopb). Sorting descriptors for `bsearch` ($O(\log N)$) keeps lookup cost negligible.
-4. **Triplicated Channel Capability Gates**
-   - [`vc_runtime.c`](../lib/voltage_control/vc_runtime.c) documents that per-register `CH_CAP_*` rules are manually duplicated across `vc_runtime.c`, `tools/psb_modbus_core/channel_policy.h`, and `docs/guide/channel-capability-model.md`. Encoding capability masks in `vc_regs.def` collapses this to a single source of truth.
-5. **Monolithic `service_runtime.cpp` (1,401 LOC)**
-   - [`service_runtime.cpp`](../tools/psb_service_core/service_runtime.cpp) merges topology validation/CRUD, serial bus lifecycle, command dispatch, write-lease checks, and audit logging in one file.
-
----
-
-## 5. Test & CI Infrastructure
-
-1. **No GitHub Actions / CI Pipeline (`.github/workflows/` Absent)**
-   - Non-hardware checks take **<30s total** (`controller_split.sh` <1s, Catch2 <2s, `pytest` <1s, Twister ~22s), yet none run automatically on push/PR.
-2. **`ctest` Discovers 0 Tests**
-   - [`tools/CMakeLists.txt`](../tools/CMakeLists.txt) builds 5 Catch2 test suites (302 cases / 1,729 assertions) without `enable_testing()` or `catch_discover_tests(...)`.
-3. **Bit-Rotted Protocol-v2 Integration Suite & `tests/README.md`**
-   - `tests/integration/modbus/smoke.sh` (retired) asserted `Protocol Major = 2` and pre-v3 register offsets (guaranteed failure on v3.3 firmware).
-   - [`tests/README.md`](../tests/README.md) previously referenced deleted `hvbctrl` and `tools/modbus_debug_tool/tests`, omitting `west twister`, Catch2, and the working factory hardware suites (`board_test.sh`, `stress_test.py`).
-4. **Zephyr `native_posix` Deprecation & Missing Subprocess Lifecycle Tests**
-   - `native_posix` is deprecated in Zephyr 3.7 (replaced by `native_sim` in Zephyr 4.x).
-   - Adding one end-to-end process test that spawns `psb-svc` + `psb-gateway` and verifies HTTP + `SIGTERM` exit prevents daemon lifecycle regressions.
-
----
-
-## 6. AI Agent & Spec-Driven Workflow
-
-1. **`codebase-memory-mcp` Skips 100% of `tools/` (0 C++ Files Indexed)**
-   - Default filtered graph indexing ignores directories named `tools/`, leaving all C++ host/service code invisible to `search_graph`/`trace_path`. Re-indexing with `mode="full"` immediately fixes this.
-2. **Design Source Drift (`CONTEXT.md` vs. `UBIQUITOUS_LANGUAGE.md` vs. `ai/`)**
-   - `UBIQUITOUS_LANGUAGE.md` reflects the current `Register Catalog` / `Semantic Register` model (12 occurrences), while `CONTEXT.md` still describes the removed `Domain Snapshot` model (0 occurrences), and `ai/hvb-firmware-spec-driven-development-workflow.md` points to moved `ref/` paths.
-3. **Skill Context Bloat in `.agents/skills/`**
-   - `.agents/skills/` carries 29 generic skills, including ~12 TypeScript/blogging/Obsidian skills (`migrate-to-shoehorn`, `setup-pre-commit` for Husky/Prettier, `scaffold-exercises`, `writing-*`, `edit-article`, `obsidian-vault`) that waste system-prompt tokens on every turn.
-4. **Undocumented `west` Venv Trap**
-   - `~/.local/bin/west` lacks `pyelftools` and shadows `hvb_wkspc/.venv/bin/west`. Documenting `../.venv/bin/west` (or adding a root `Makefile`/`justfile`) in `AGENTS.md` saves repeated build failures in new agent sessions.
-
----
-
-## 7. Living Action Checklist (Prioritized Roadmap)
-
-### Phase 0 — Immediate Workspace, `.gitignore` & Agent Quick Wins (Zero Runtime Risk)
-- [x] **Fix `.gitignore` anchoring** in `hvb_firmware.git/.gitignore`: anchored `/build/`, `/build-*`, `/twister-out*`, `/uploads/`, removed unanchored `*.html`, and tracked `docs/guide/build-tools.md`.
-- [x] **Clean workspace & repo clutter (~1.8 GB reclaimed while preserving active builds & releases)**:
-  - [x] Removed orphaned `hvb_firmware.git/nonexistent/`, `hvb_firmware.git/uploads/`, and stale `tools/ui_scheam.yml`.
-  - [x] Pruned merged `.claude/worktrees/lvb-board-port` worktree (`feat/lvb-board-port`) and empty `.worktrees/` / `../worktrees/`.
-  - [x] Deleted stale June/July `../build*` (24 dirs), `../twister-out*` (6 dirs), `hvb_firmware.git/twister-out*` (5 dirs), `hvb_firmware.git/build-tools/`, `tools/psb_demo_app/build/` (470 MB), and `-dirty` tarballs in `tools/deploy/`.
-- [x] **Unify hardware datasheet & schematic layout**: moved first-party Jianwei schematics (`schematic_rev_a.pdf`, `schematic_1v1_rev_b.pdf`, `bme280_breakout_v2_schematic.pdf`) into tracked `ref/jw_hvb/` alongside updated `board_design.md`, `pin_map.md`, and `bme280_breakout_design.md`; moved third-party IC datasheets into gitignored `ref/jw_hvb/datasheets/*.pdf` with tracked `README.md` (matching `ref/jw_lvb/`); removed root `datasheets/`; standardized in-repo `build/` + `tools/build/<preset>` (`linux-service` preset added).
-- [x] **Re-index `codebase-memory-mcp` with `mode="full"`** so all `tools/` C++ targets are searchable in the knowledge graph.
-- [x] **Wire `CTest`** (`enable_testing()` + `add_test`) across `tools/CMakeLists.txt` and all 6 Catch2 test suites (`6/6` passing in 0.52s).
-- [x] **Sync agent docs & skills**: aligned `CONTEXT.md` with `UBIQUITOUS_LANGUAGE.md`, updated paths in `ai/`, documented `../.venv/bin/west` & `ctest` in `AGENTS.md`, and pruned 10 non-C/C++ TypeScript/writing skills from `.agents/skills/`.
-
-### Phase 1 — Production Hardening & Local Gate Guardrails (Completed)
-- [x] **Fix `psb-gateway` concurrency & JSON**: shared one persistent `GrpcClient`, added condition-variable wakeup in `EventRing` + non-blocking unary `GetEvents` RPC + `GatewayEventRelay` (`Drogon::HttpResponse::newAsyncStreamResponse`) so persistent SSE streams block zero Drogon I/O threads, and replaced `gateway_request_json.cpp` regex parsing with strict `jsoncpp`.
-- [x] **Two-speed local verification gate (`./check.sh`) & firmware test consolidation** *(chosen over heavy cloud GitHub Actions for solo/small-lab agility)*:
-  - [x] Added `./check.sh --quick` (<2s) and `./check.sh` (`--full`, ~25s: `controller_split.sh` + `ctest` + Twister + `jw_hvb`/`jw_lvb` builds).
-  - [x] Consolidated 5 identical copies of `vc_channel_stub.c` into `tests/voltage_control/common/vc_channel_stub.c` and merged `vc_shell` + `mb_shell` + `ss_shell` into one `tests/voltage_control/shell/` Zephyr build.
-  - [x] Retired dead Protocol-v2 `tests/integration/modbus/`, rewrote `tests/README.md`, and updated `AGENTS.md` with lightweight prototyping & public-seam test rules.
-- [x] **Add daemon subprocess lifecycle test**: added `psb_daemon_lifecycle_tests` in CTest spawning real `psb-svc` + `psb-gateway` processes, verifying `/api/health`, auth (`401`/`200`), non-starvation + real-time push across 6 concurrent open SSE streams, and clean `SIGTERM` exit (`0`), plus verified `L3` on `x86_64` IPC and `aarch64` edge SBC with live RS-485 `jw_lvb` + `jw_hvb` hardware.
-- [x] **Retire `Superpowers` & clean up spec/plan/ADR discoverability**: replaced `docs/superpowers/` with `docs/guide/` (living specs, with surviving design invariants merged and 3 NVS/Modbus doc bugs fixed), `docs/adr/` (9 numbered Architecture Decision Records `001..009`), `docs/architecture/` (12 as-built PlantUML diagrams with freshly rendered `reg_store` PNGs), `docs/plans/` (self-contained active multi-session plans only — currently the 2 COBS+nanopb plans), `docs/archive/specs/` (34 superseded specs + historical diagrams), and `docs/archive/plans/` (59 completed historical plans); added `tools/AGENTS.md`, `.agents/hooks.json` (`PreToolUse` NVS/west/git guardrails), and `.agents/skills/hw-bench-verify`.
-
-### Phase 2 — Scalability & Next-Gen Architecture Enablers
-- [x] **Split `include/reg_store/reg_ids.h`** (Zephyr-free) from `reg_catalog.h` and upgrade `reg_describe()` from $O(N)$ linear scan to $O(\log N)$ sorted `bsearch` (unblocks COBS+nanopb host/firmware sharing and 16-channel scaling).
-- [x] **Single-source `CH_CAP_*` register gates** in `include/reg_store/vc_regs.def` so firmware (`vc_runtime.c`) and host (`channel_policy.h`) never drift.
-- [x] **Decompose `service_runtime.cpp`** (1,401 LOC → 592 LOC) into focused `service_topology`, `service_audit`, `service_commands`, and `service_runtime` orchestration modules.
-- [x] **Offline CMake dependency cache** for `tools/` (`tools/cmake/deps_cache.cmake` + `<WKSPC_ROOT>/.cache/psb-deps` 29 MB source cache, auto-discovered across presets and git worktrees in ~1.5s with zero GitHub clones).
-- [x] **Unlock parallel multi-agent `Workspace: "share"` worktrees & hardware port guardrails**:
-  - [x] Made `check.sh` resolve `hvb_wkspc/.venv/bin/west` + `ZEPHYR_BASE` via `git rev-parse --git-common-dir`, export `ZEPHYR_EXTRA_MODULES`/`BOARD_ROOT`/`DTS_ROOT`, and added missing `ZEPHYR_EXTRA_MODULES` to `tests/drivers/ads1232/CMakeLists.txt` + `demos/*/CMakeLists.txt`.
-  - [x] Scoped all CTest temporary sockets & TOMLs under per-process `mkdtemp("/tmp/psb_t_XXXXXX")` (`tools/psb_modbus_core/test_temp_dir.h`) so concurrent `ctest` runs never collide.
-  - [x] Added `/proc/*/fd` serial-port occupancy guard to `.agents/hooks/pre_command_guard.py` and tracked `docs/ENGINEERING_ROADMAP.md` in git (with `hvb_wkspc/ENGINEERING_ROADMAP.md` symlink).
-- [x] **Migrate Zephyr unit tests from `native_posix` → `native_sim`** ahead of future Zephyr LTS upgrades.
+### Phase 2 — Firmware Scalability, Protocol v3.4 & Hardware Reliability *(Completed 2026-12-02)*
+- [x] **Portable `reg_ids.h` + $O(\log N)$ ROM-sorted `reg_describe()`** (`STRUCT_SECTION_ITERABLE_NAMED` + `ITERABLE_SECTION_ROM`, zero RAM overhead) and **single-source `CH_CAP_*` gates** in `include/reg_store/vc_regs.def`.
+- [x] **Decomposed `service_runtime.cpp`** (`1,401 → 592 LOC`) into `service_topology`, `service_audit`, `service_commands`, and `service_runtime` + 3 new Catch2 suites.
+- [x] **Offline CMake deps cache** (`tools/cmake/deps_cache.cmake` + `.cache/psb-deps`), worktree-safe `check.sh`, per-process `mkdtemp` CTest isolation, serial-port occupancy guard hook, and **`native_posix` → `native_sim`** Twister migration.
+- [x] **Protocol v3.4 external env monitor & `sys_status` refactor**: standalone `lib/env_monitor/` (`REG_MODULE_ENV_MONITOR = 4`, `zephyr,deferred-init`, `i2c_recover_bus()`, NVS `VC_SYS_PARAM_HOOK_DEFINE`), build-time-configurable & sensor-agnostic `lib/sys_status/`, `jw_hvb@A`/`@B` revisions, symmetric `v3.0–v3.4` host compatibility, and full host/service/gateway/CLI/TUI vertical slice (`369` Catch2 cases + `300` Twister tests).
+- [x] **Bench reliability fixes**: implemented capability-aware `MEASUREMENT_STALE` (`0x0040`), `ads1232` async timeout + `~PWDN` recovery, eliminated `jw_lvb` 30 ms `SysTick` `USART1` `ORE` drops (`1.75% → 0.00%` over 10k+ live frames via timer phase staggering + NVIC/workqueue priorities), hardened `jw_hvb` `USART6` IRQ/workqueue priorities symmetrically, and made `readChannelInfo()` atomic.

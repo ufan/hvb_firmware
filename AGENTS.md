@@ -22,12 +22,13 @@ Match process ceremony to task scope:
      - **Default to `/plan`** (ephemeral session artifact with UI Proceed gate, zero git clutter) for single-session work (`15 min – 2 hr`).
      - **Use `docs/plans/YYYY-MM-DD-<topic>.md`** only when work crosses sessions, days, or machines. To pause or defer a `/plan` mid-stream, export it to `docs/plans/` with `[x]`/`[ ]` checkboxes.
    - **Implement & Test Public Seams**: Write tests against stable public boundaries (`reg_store`, protocol adapters, `psb_service_core`), reusing `tests/voltage_control/common/vc_channel_stub.c` rather than adding overlapping internal `vc_controller_*` suites. Delegate noisy builds/hardware suites via `invoke_subagent`.
-   - **Close the Loop (Living Specs)**: Update the relevant living reference in `docs/guide/*.md` *in place* (never append duplicate `YYYY-MM-DD` spec files for existing modules), move any finished `docs/plans/<topic>.md` to `docs/archive/plans/`, and run `./check.sh` before pushing `main`.
+   - **Close the Loop (Living Specs & Roadmap)**: Update the relevant living reference in `docs/guide/*.md` *in place* (never append duplicate `YYYY-MM-DD` spec files for existing modules), update `docs/ENGINEERING_ROADMAP.md` (check off completed items, record newly discovered structural debt, refresh Scorecard at milestones), move any finished `docs/plans/<topic>.md` to `docs/archive/plans/`, and run `./check.sh` before pushing `main`.
 
 ## Documentation & Design Sources
 
 - `UBIQUITOUS_LANGUAGE.md` & `CONTEXT.md` — canonical domain vocabulary (keep in sync).
 - `ref/<board>/` — authoritative schematics, pin maps, and hardware design notes (`datasheets/*.pdf` gitignored, `datasheets/README.md` tracked).
+- `docs/ENGINEERING_ROADMAP.md` — **living engineering control tower** (current health scorecard + prioritized cross-cutting backlog answering "what's next?"; links out to `docs/plans/` for active tactical execution rather than duplicating plan steps).
 - `docs/guide/` — **living behavioral & protocol specifications** (updated in place).
 - `docs/plans/` — **active/paused multi-session implementation plans only** (archived to `docs/archive/plans/` upon completion).
 - `docs/adr/` — **numbered Architecture Decision Records** (enduring module boundaries, ownership contracts, and rationale).
@@ -56,7 +57,7 @@ demos/            Hardware bring-up and Modbus simulation apps
 boards/jianwei/   Out-of-tree Zephyr board definitions (jw_hvb, jw_lvb)
 dts/bindings/     Custom devicetree bindings
 drivers/          Policy-free chip drivers & board channel providers
-lib/              Shared firmware libraries (reg_store, voltage_control, modbus_adapter, sys_status)
+lib/              Shared firmware libraries (reg_store, voltage_control, modbus_adapter, sys_status, env_monitor)
 include/          Public firmware & shared wire headers (reg_store/reg_map.h)
 ref/              Board schematics, pin maps, BOMs, and datasheet indexes
 tests/            Zephyr unit/seam suites + architecture boundary checks
