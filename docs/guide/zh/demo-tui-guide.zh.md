@@ -12,9 +12,9 @@ RTU 同时监控和控制一块或多块 Jianwei 电压控制板（`jw_hvb` / `j
 ## 1. 编译与启动
 
 ```bash
-cmake --preset linux-release -S tools
-cmake --build tools/build/linux-release --target psb_demo_tui -j
-tools/bin/psb_demo_tui
+cmake --preset linux-release -S host
+cmake --build host/build/linux-release --target psb_demo_tui -j
+host/bin/psb_demo_tui
 ```
 
 `psb_demo_tui` 仅接受 `--version` 与 `--help`（不再支持 `-p`/`-b`/`-i`/`-t`/`-s` 等

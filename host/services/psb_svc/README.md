@@ -24,14 +24,14 @@ allow_local_mutating_operations = true
 Keep `allow_remote_mutating_operations = false` unless a secured remote adapter
 defines explicit authentication and authorization. Standalone remote/browser
 access runs through `psb-gateway` over the local Unix gRPC socket (see
-`tools/psb_gateway/README.md`).
+`host/services/psb_gateway/README.md`).
 
 ## Packaging & Deployment
 
-Build and stage the Linux service tarball (`tools/deploy/psb-svc-<version>-linux-<arch>.tar.gz`):
+Build and stage the Linux service tarball (`host/deploy/psb-svc-<version>-linux-<arch>.tar.gz`):
 
 ```sh
-./tools/deploy_psb_svc_linux.sh
+./host/deploy_psb_svc_linux.sh
 ```
 
 Tarball layout:
@@ -206,4 +206,4 @@ metadata or transport peer context.
 `tools/psb_web_demo` provides a lightweight read-only Node.js lab dashboard
 backed by `psbctl --json` read commands (`health`, `topology`, `status`,
 `events`), distinct from the production Drogon `psb-gateway` process in
-`tools/psb_gateway/`.
+`host/services/psb_gateway/`.

@@ -12,7 +12,7 @@ Before probing ports or SSH hosts, check `tests/bench.local.md` (or, inside a `g
 
 ## 1. Mandatory Safety Invariants
 1. **Never full-chip erase calibrated boards**: Use `tools/factory/01_flash/flash.sh` or plain `../.venv/bin/west flash` (sector-erase only) so Flash Bank 2 NVS calibration (`0x08100000` on `jw_hvb`) is preserved.
-2. **Multi-drop RS-485 bus awareness**: A single `/dev/ttyACM*` adapter may host multiple boards at different slave IDs (check `~/.psb_demo_app/topology.toml` or probe slave IDs `1..5` with `tools/bin/psb_demo_cli -p <PORT> -i <ID> info` and match `VARIANT_ID`: `1 = jw_hvb`, `2 = jw_lvb`).
+2. **Multi-drop RS-485 bus awareness**: A single `/dev/ttyACM*` adapter may host multiple boards at different slave IDs (check `~/.psb_demo_app/topology.toml` or probe slave IDs `1..5` with `host/bin/psb_demo_cli -p <PORT> -i <ID> info` and match `VARIANT_ID`: `1 = jw_hvb`, `2 = jw_lvb`).
 3. **Single Serial Bus Owner**: Check `pgrep -a 'psb-svc|psb_demo'` and `lsof <PORT>` before starting bench tests; stop any temporary `psb-svc`/`psb-gateway` daemons and leave all HV channels disabled (`0.0 V`, status `0x0000`) when finished.
 
 ## 2. Standard Verification Sequence
@@ -29,16 +29,16 @@ Before probing ports or SSH hosts, check `tests/bench.local.md` (or, inside a `g
    ```
 3. **Verify identity & preserved calibration**:
    ```bash
-   tools/bin/psb_demo_cli -p <PORT> -i <SLAVE> info
-   tools/bin/psb_demo_cli -p <PORT> -i <SLAVE> channel 0 cal
+   host/bin/psb_demo_cli -p <PORT> -i <SLAVE> info
+   host/bin/psb_demo_cli -p <PORT> -i <SLAVE> channel 0 cal
    ```
 4. **Feature & CI stress suite (HV outputs remain off without `--exercise-outputs`)**:
    ```bash
-   tools/factory/03_feature_test/board_test.sh --port <PORT> --baud 115200 --slave <SLAVE> --cli tools/bin/psb_demo_cli
+   tools/factory/03_feature_test/board_test.sh --port <PORT> --baud 115200 --slave <SLAVE> --cli host/bin/psb_demo_cli
    ../.venv/bin/python3 tools/factory/04_stress_test/stress_test.py --mode ci --port <PORT> --baud 115200 --slave <SLAVE>
    ```
    *(Note: `stress_test.py` writes and saves `CH0 target_v = 0`; restore any prior non-zero configured target if needed.)*
 5. **Final safe-state check**:
    ```bash
-   tools/bin/psb_demo_cli -p <PORT> -i <SLAVE> status
+   host/bin/psb_demo_cli -p <PORT> -i <SLAVE> status
    ```

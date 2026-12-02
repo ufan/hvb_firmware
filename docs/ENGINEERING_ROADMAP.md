@@ -17,12 +17,12 @@
 
 | Dimension | Health | Core Strength | Remaining Gap / Next Focus |
 | --- | --- | --- | --- |
-| **Workspace & Repo Hygiene** | **A−** | Anchored `.gitignore`, unified `ref/<board>/` schematics/datasheets, offline `.cache/psb-deps`, clean worktree support | Remove residual local `.claude/`, `.codex/`, and legacy `tools/build-service/` directories |
-| **Codebase Organization** | **B+** | Clean Zephyr board/driver/lib layout; shared `reg_map.h` / `reg_ids.h` / `vc_regs.def` single sources of truth; `docs/adr/` + `docs/guide/` | Production services (`psb-svc`, `psb-gateway`, `psbctl`) still live under `tools/` instead of `services/` + `tools/`; hardcoded MinGW sysroot path in `tools/CMakeLists.txt` |
+| **Workspace & Repo Hygiene** | **A** | Anchored `.gitignore`, unified `ref/<board>/` schematics/datasheets, offline `.cache/psb-deps`, clean worktree support, residual local clutter removed | Keep build trees inside `build/` and `host/build/<preset>` |
+| **Codebase Organization** | **A** | Clean Zephyr board/driver/lib layout; `host/{libs,services,apps}` + `tools/` split with dynamic MinGW sysroot & `linux-service-only` preset; shared `reg_map.h` / `reg_ids.h` / `vc_regs.def`; `docs/adr/` + `docs/guide/` | Maintain clear `host/` vs `tools/` boundaries as new transports land |
 | **Firmware Architecture** | **A** | Static build-time composition, $O(\log N)$ ROM-sorted `reg_describe()`, single-source `CH_CAP_*`, decoupled `lib/env_monitor/` + sensor-agnostic `lib/sys_status/`, hardened UART IRQ preemption & timer staggering (`0` errors / 10k+ frames on `jw_lvb`) | Live `I2C3` BME280 bench commissioning awaiting `jw_hvb@B` hardware; COBS+nanopb adapter; NVS schema versioning |
-| **Host & Service Architecture** | **A−** | Decomposed `psb_service_core` (`service_topology`, `service_audit`, `service_commands`, `service_runtime`), non-blocking SSE relay + shared `GrpcClient`, strict `jsoncpp`, symmetric Protocol `v3.0–v3.4` compatibility, atomic `readChannelInfo()` | Move production service stack out of `tools/` into `services/`; `psb_demo_gui` (Qt6) Protocol v3.4 `EXT_ENV_*` UI parity; COBS+nanopb host transport |
+| **Host & Service Architecture** | **A** | `host/{libs,services,apps}` layout with `BUILD_APPS`/`linux-service-only`, decomposed `psb_service_core` (`service_topology`, `service_audit`, `service_commands`, `service_runtime`), non-blocking SSE relay + shared `GrpcClient`, strict `jsoncpp`, symmetric Protocol `v3.0–v3.4` compatibility, atomic `readChannelInfo()` | `psb_demo_gui` (Qt6) Protocol v3.4 `EXT_ENV_*` UI parity; COBS+nanopb host transport |
 | **Test & CI Infrastructure** | **A−** | Two-speed `./check.sh` (`< 2 s` quick / `~20 s` full): `controller_split.sh` + `7/7` CTest (`369` cases / `2,371` assertions, isolated `mkdtemp`) + `15/15` Twister `native_sim` (`300` tests) + `jw_hvb@A`/`@B`/`jw_lvb` builds + L0–L3 rig docs | Optional `.github/workflows/` CI pipeline if external collaborators join |
-| **Agent & Spec Workflow** | **A** | `codebase-memory-mcp` full C/C++ indexing, `AGENTS.md` + `tools/AGENTS.md`, `PreToolUse` NVS/west/port hooks, `hw-bench-verify` & `diagnose` skills, parallel `Workspace: "share"` worktrees | Keep living guides & roadmap synced as Phase 3 tracks land |
+| **Agent & Spec Workflow** | **A** | `codebase-memory-mcp` full C/C++ indexing, `AGENTS.md` + `host/AGENTS.md`, `PreToolUse` NVS/west/port hooks, `hw-bench-verify` & `diagnose` skills, parallel `Workspace: "share"` worktrees | Keep living guides & roadmap synced as Phase 3 tracks land |
 
 ```mermaid
 flowchart LR
@@ -33,12 +33,12 @@ flowchart LR
         RCAT <--> MBAD["Modbus RTU / Shell Adapters"]
     end
 
-    subgraph HOST["Host & Service Stack (Target: services/ + tools/)"]
-        MBCORE["psb_modbus_core<br/>(Shared reg_map.h + reg_schema.h, v3.0-v3.4)"]
-        SVCCORE["psb_service_core<br/>(runtime, topology, audit, commands)"]
-        GRPC["psb-svc + psb_service_grpc<br/>(Unix Socket, GetEvents + EventRing CV)"]
-        GW["psb-gateway<br/>(Shared GrpcClient, Async SSE Relay, jsoncpp)"]
-        CLI["psb_demo_cli / tui / gui / factory"]
+    subgraph HOST["Host & Service Stack (host/{libs,services,apps} + tools/)"]
+        MBCORE["host/libs/psb_modbus_core<br/>(Shared reg_map.h + reg_schema.h, v3.0-v3.4)"]
+        SVCCORE["host/libs/psb_service_core<br/>(runtime, topology, audit, commands)"]
+        GRPC["host/services/psb_svc + psb_service_grpc<br/>(Unix Socket, GetEvents + EventRing CV)"]
+        GW["host/services/psb_gateway<br/>(Shared GrpcClient, Async SSE Relay, jsoncpp)"]
+        CLI["host/apps/psb_demo_app & psb_factory_tool"]
     end
 
     MBAD <==>|"RS-485 RTU"| MBCORE
@@ -52,11 +52,11 @@ flowchart LR
 
 ## 2. Active Backlog (Prioritized)
 
-### Phase 3A — Repository Structure & Build Hygiene
-- [ ] **Split `tools/` into `services/` + `tools/`** *(formerly §3.1 — preferred top-level layout)*:
-  - Move production host/edge services and shared runtime libraries into top-level **`services/`** (`psb_service_core`, `psb_service_grpc`, `psb_svc`, `psb_gateway`, `psbctl`, `psb_web_demo`, service packaging `deploy_psb_svc_linux.sh`, and `services/AGENTS.md`) while keeping engineering/manufacturing utilities in **`tools/`** (`psb_demo_app` CLI/TUI/GUI, `factory/` 01–07 scripts, `deploy_linux.sh`, `deploy_windows.sh`), sharing `psb_modbus_core` cleanly (e.g. under `services/psb_modbus_core` or root host CMake super-project) without breaking `deps_cache.cmake`, `./check.sh`, or cross-builds.
-- [ ] **Remove hardcoded MinGW sysroot path in `tools/CMakeLists.txt`** *(formerly §3.2)*: derive the MinGW sysroot via `CMAKE_CXX_COMPILER -print-sysroot` / `find_library` instead of hardcoding Debian's `/usr/x86_64-w64-mingw32`.
-- [ ] **Clean residual local workspace clutter**: remove obsolete local `tools/build-service/` (superseded by `tools/build/linux-service/`) and unused `.claude/` / `.codex/` dot-folders when convenient.
+### Phase 3A — Repository Structure & Build Hygiene *(Completed 2026-12-02)*
+- [x] **Restructure C++17 host codebase into `host/{libs,services,apps}` + `tools/`**:
+  - Moved C++17 shared libraries (`libs/psb_modbus_core`, `libs/psb_service_core`, `libs/psb_service_grpc`), production daemons/CLI (`services/psb_svc`, `services/psb_gateway`, `services/psbctl`), interactive/factory apps (`apps/psb_demo_app`, `apps/psb_factory_tool`, `apps/shared_qml`), CMake presets, packaging scripts (`deploy_*.sh`), and `host/AGENTS.md` into top-level `host/`; kept 7-stage factory scripts (`factory/`) and `psb_web_demo/` under `tools/`; added `BUILD_APPS` option and lean `linux-service-only` preset for headless edge SBC builds.
+- [x] **Remove hardcoded MinGW sysroot path in `host/CMakeLists.txt` & `host/cmake/toolchain-mingw64.cmake`**: derive the MinGW sysroot and library/header paths dynamically via `${CMAKE_CXX_COMPILER} -print-file-name=...` / `find_library` / `find_file` with explicit error diagnostics instead of hardcoding Debian's `/usr/x86_64-w64-mingw32`.
+- [x] **Clean residual local workspace clutter**: removed obsolete local `tools/build/`, `tools/build-service/`, `tools/bin/`, `tools/deploy/`, IDE dot-dirs, and unused `.claude/` / `.codex/` dot-folders.
 
 ### Phase 3B — Hardware Commissioning & Release Sync
 - [ ] **Cut Protocol v3.4 release & sync remote**: update [`CHANGELOG.md`](../CHANGELOG.md), tag `firmware-v0.93.0` + updated host/service tags (`psb_demo_tui`, `psb_demo_cli`, `psb-svc`, etc. per [ADR 005](adr/005-version-management-and-board-identity.md)), push `main`, and redeploy v3.4 `psb-svc` + `psb-gateway` to the edge SBC.
@@ -67,7 +67,7 @@ flowchart LR
 - [ ] **COBS + nanopb next-gen transport** *(unblocked by `reg_ids.h` + $O(\log N)$ `reg_describe()`; active plans tracked in `docs/plans/`)*:
   - Firmware adapter: [`docs/plans/2026-07-26-cobs-nanopb-firmware-adapter-plan.md`](plans/2026-07-26-cobs-nanopb-firmware-adapter-plan.md)
   - Host tooling: [`docs/plans/2026-07-26-cobs-nanopb-host-tooling-plan.md`](plans/2026-07-26-cobs-nanopb-host-tooling-plan.md)
-- [ ] **Qt6 GUI (`psb_demo_gui`) Protocol v3.4 parity**: surface `EXT_ENV_*` telemetry/status and `EXT_ENV_POLL_INTERVAL` controls in `tools/psb_demo_app/gui/` matching CLI/TUI/gateway.
+- [ ] **Qt6 GUI (`psb_demo_gui`) Protocol v3.4 parity**: surface `EXT_ENV_*` telemetry/status and `EXT_ENV_POLL_INTERVAL` controls in `host/apps/psb_demo_app/gui/` matching CLI/TUI/gateway.
 - [ ] **On-device NVS config/calibration schema versioning**: implement persisted NVS schema migration & provisioning lifecycle states (deferred in [ADR 005 §8](adr/005-version-management-and-board-identity.md#L232-L240)).
 - [ ] *(Optional — when collaborators join)* **Automated cloud CI (`.github/workflows/`)**: mirror `./check.sh` on GitHub Actions alongside the fast local gate.
 
@@ -86,6 +86,6 @@ flowchart LR
 ### Phase 2 — Firmware Scalability, Protocol v3.4 & Hardware Reliability *(Completed 2026-12-02)*
 - [x] **Portable `reg_ids.h` + $O(\log N)$ ROM-sorted `reg_describe()`** (`STRUCT_SECTION_ITERABLE_NAMED` + `ITERABLE_SECTION_ROM`, zero RAM overhead) and **single-source `CH_CAP_*` gates** in `include/reg_store/vc_regs.def`.
 - [x] **Decomposed `service_runtime.cpp`** (`1,401 → 592 LOC`) into `service_topology`, `service_audit`, `service_commands`, and `service_runtime` + 3 new Catch2 suites.
-- [x] **Offline CMake deps cache** (`tools/cmake/deps_cache.cmake` + `.cache/psb-deps`), worktree-safe `check.sh`, per-process `mkdtemp` CTest isolation, serial-port occupancy guard hook, and **`native_posix` → `native_sim`** Twister migration.
+- [x] **Offline CMake deps cache** (`host/cmake/deps_cache.cmake` + `.cache/psb-deps`), worktree-safe `check.sh`, per-process `mkdtemp` CTest isolation, serial-port occupancy guard hook, and **`native_posix` → `native_sim`** Twister migration.
 - [x] **Protocol v3.4 external env monitor & `sys_status` refactor**: standalone `lib/env_monitor/` (`REG_MODULE_ENV_MONITOR = 4`, `zephyr,deferred-init`, `i2c_recover_bus()`, NVS `VC_SYS_PARAM_HOOK_DEFINE`), build-time-configurable & sensor-agnostic `lib/sys_status/`, `jw_hvb@A`/`@B` revisions, symmetric `v3.0–v3.4` host compatibility, and full host/service/gateway/CLI/TUI vertical slice (`369` Catch2 cases + `300` Twister tests).
 - [x] **Bench reliability fixes**: implemented capability-aware `MEASUREMENT_STALE` (`0x0040`), `ads1232` async timeout + `~PWDN` recovery, eliminated `jw_lvb` 30 ms `SysTick` `USART1` `ORE` drops (`1.75% → 0.00%` over 10k+ live frames via timer phase staggering + NVIC/workqueue priorities), hardened `jw_hvb` `USART6` IRQ/workqueue priorities symmetrically, and made `readChannelInfo()` atomic.

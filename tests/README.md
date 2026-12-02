@@ -79,15 +79,15 @@ Suites under `tests/voltage_control/` share the mock channel provider at `tests/
 - `shell` — Consolidated embedded shell tests (`vc`, `mb`, `ss`, and `cal_verify`)
 - `vc_channel_state`, `vc_controller`, `domain` — Protection, ramping, calibration gain/exponent, capability gating, and fault-recovery state machine
 
-### 4.2 Host & Service Unit Tests (`L0`, `tools/`)
+### 4.2 Host & Service Unit Tests (`L0`, `host/`)
 
 ```sh
-cmake --preset linux-service -S tools
-cmake --build tools/build/linux-service -j
-ctest --test-dir tools/build/linux-service --output-on-failure
+cmake --preset linux-service -S host
+cmake --build host/build/linux-service -j
+ctest --test-dir host/build/linux-service --output-on-failure
 
 # Single Catch2 suite
-ctest --test-dir tools/build/linux-service -R psb_gateway_tests --output-on-failure
+ctest --test-dir host/build/linux-service -R psb_gateway_tests --output-on-failure
 ```
 
 ### 4.3 Hardware Feature & Stress Tests (`L2`, Connected Board)

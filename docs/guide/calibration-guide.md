@@ -66,9 +66,9 @@ is to replace them with real per-unit numbers:
 ## 3. Build and launch
 
 ```bash
-cmake --preset linux-release -S tools       # BUILD_FACTORY is ON by default
-cmake --build tools/build/linux-release --target psb_factory_tui -j
-tools/bin/psb_factory_tui -p /dev/ttyUSB0
+cmake --preset linux-release -S host       # BUILD_FACTORY is ON by default
+cmake --build host/build/linux-release --target psb_factory_tui -j
+host/bin/psb_factory_tui -p /dev/ttyUSB0
 ```
 
 ```
@@ -445,7 +445,7 @@ holding offset 2) is a protocol/TUI/CLI action (`psb_demo_tui` `CHn` panel or
 ## Quick reference
 
 ```
-tools/bin/psb_factory_tui -p /dev/ttyUSB0
+host/bin/psb_factory_tui -p /dev/ttyUSB0
 
 cal unlock
   cal ch <n>

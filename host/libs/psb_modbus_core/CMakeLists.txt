@@ -12,7 +12,7 @@ add_library(psb_modbus_core STATIC
 target_include_directories(psb_modbus_core
     PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}
     PUBLIC ${MODBUSLIB_INCLUDE_DIR}
-    PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/../../include
+    PUBLIC ${PSB_FIRMWARE_INCLUDE_DIR}
 )
 target_link_libraries(psb_modbus_core PUBLIC modbus)
 target_link_libraries(psb_modbus_core PUBLIC tomlplusplus::tomlplusplus)

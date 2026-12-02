@@ -2,7 +2,7 @@
 
 本文档是 Jianwei 电压控制板家族（`jw_hvb`、`jw_lvb`）的权威线协议参考：传输层、
 寄存器地图、编码方式与枚举定义。面向**自行实现主机端工具的第三方开发者**（不复用
-`tools/psb_modbus_core`）——不假设读者熟悉本仓库的 C++ 代码。如果你正在本仓库内开
+`host/libs/psb_modbus_core`）——不假设读者熟悉本仓库的 C++ 代码。如果你正在本仓库内开
 发，下面的寄存器偏移量均直接由 `include/reg_store/reg_map.h` 与
 `include/reg_store/modbus_view.def` 生成，它们是唯一的真实来源；本文档与固件实现
 严格保持一致。

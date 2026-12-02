@@ -1,8 +1,8 @@
 add_executable(psb_demo_tui main.cpp)
 tool_version(psb_demo_tui)
 target_include_directories(psb_demo_tui PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/../../psb_modbus_core
-    ${CMAKE_CURRENT_SOURCE_DIR}/../../../include
+    ${CMAKE_SOURCE_DIR}/libs/psb_modbus_core
+    ${PSB_FIRMWARE_INCLUDE_DIR}
     ${MODBUSLIB_INCLUDE_DIR}
 )
 target_link_libraries(psb_demo_tui PRIVATE psb_modbus_core ftxui::screen ftxui::dom ftxui::component CLI11::CLI11)

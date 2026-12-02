@@ -1,10 +1,10 @@
 # AGENTS.md
 
-Jianwei Power Supply System repository: Zephyr RTOS firmware for the voltage-control board family (`jw_hvb`, `jw_lvb`) plus host-side tools, factory tooling, and the `psb-svc` / `psb-gateway` service layer under `tools/` (see `tools/AGENTS.md` for C++17 host/service rules).
+Jianwei Power Supply System repository: Zephyr RTOS firmware for the voltage-control board family (`jw_hvb`, `jw_lvb`), C++17 host libraries/services/apps under `host/` (see `host/AGENTS.md`), and factory/demo scripts under `tools/`.
 
 ## Firmware Architecture Rules
 - Target is a resource-constrained embedded MCU — choose static, bounded-memory Zephyr primitives.
-- Except for `tools/`, follow Zephyr RTOS conventions: devicetree, Kconfig, device model, static kernel objects, iterable linker sections, settings, and shell.
+- Except for `host/` and `tools/`, follow Zephyr RTOS conventions: devicetree, Kconfig, device model, static kernel objects, iterable linker sections, settings, and shell.
 - Use devicetree and Kconfig for board variants, hardware revisions (`board.yml`), channel count overlays, and build-time feature composition instead of hard-coded product assumptions or runtime wiring.
 - For cross-layer seams, use statically declared descriptors, queues, and iterable sections (`reg_store`) rather than dynamic registration or runtime pointer patch-up.
 - Keep low-level chip drivers (`drivers/dac/`, `drivers/sensor/`) hardware-shaped and policy-free; put product policy in `lib/voltage_control/`; keep protocol frontends (`lib/modbus_adapter/`, `lib/rs485_simple_adapter/`, shells) strictly separate from product policy.
@@ -62,5 +62,6 @@ include/          Public firmware & shared wire headers (reg_store/reg_map.h)
 ref/              Board schematics, pin maps, BOMs, and datasheet indexes
 tests/            Zephyr unit/seam suites + architecture boundary checks
 docs/             guide/ (living specs), adr/ (contracts), architecture/, plans/ (active), archive/
-tools/            C++17 host tools, factory pipeline, psb-svc, and psb-gateway (see tools/AGENTS.md)
+host/             C++17 host libraries (libs/), daemons/CLI (services/), and apps (apps/) (see host/AGENTS.md)
+tools/            7-stage factory scripts (factory/) and lightweight lab web demo (psb_web_demo/)
 ```

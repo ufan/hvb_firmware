@@ -135,7 +135,7 @@ bash tools/factory/04_stress_test/stress_test_native.sh \
 | `--slave` | `1` | Modbus slave ID |
 | `--rounds` | `500` | Iterations for read tests |
 | `--burst` | `10` | Sustained burst duration (seconds) |
-| `--cli` | `tools/bin/psb_demo_cli` | Path to CLI binary |
+| `--cli` | `host/bin/psb_demo_cli` | Path to CLI binary |
 | `--report` | `reports/stress_test_native_<ts>.md` | Output report path |
 
 ## Report Output
@@ -217,4 +217,4 @@ Results from a 1-channel HVB board at 115200 baud over USB-serial:
 - Python 3.10+ with `minimalmodbus` and `pyserial`
 - `jw_hvb` or `jw_lvb` board connected via USB-serial / RS-485 (e.g. `/dev/ttyUSB0`)
 - Board flashed with `applications/psb_controller` firmware
-- For native CLI: pre-built `psb_demo_cli` binary in `tools/bin/`
+- For native CLI: pre-built `psb_demo_cli` binary in `host/bin/`

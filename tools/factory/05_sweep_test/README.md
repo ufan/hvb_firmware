@@ -1,7 +1,7 @@
 # DAC Sweep Test
 
 `dac_sweep_test.sh` characterizes every DAC-capable channel through the Modbus
-interface using `tools/bin/psb_demo_cli`.
+interface using `host/bin/psb_demo_cli`.
 
 ## Run
 

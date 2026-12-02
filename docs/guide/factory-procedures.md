@@ -9,7 +9,7 @@ diverge.
 *Prerequisite: firmware built for the target board (`../.venv/bin/west build
 -b jw_hvb -d build/jw_hvb applications/psb_controller` or `-b jw_lvb -d
 build/jw_lvb`) and, for the host-tool steps, host tools built (`cmake --preset
-linux-release -S tools && cmake --build tools/build/linux-release -j`) — see
+linux-release -S host && cmake --build host/build/linux-release -j`) — see
 [`build-tools.md`](build-tools.md).*
 
 ---
@@ -122,10 +122,10 @@ jw_lvb has no instrumental-calibration step — step 6 above is its complete
 official procedure.
 
 ```bash
-tools/bin/psb_factory_tui -p <port>
+host/bin/psb_factory_tui -p <port>
 ```
 
-(built from `tools/factory/07_instrumental_cal/psb_factory_tool`, REPL
+(built from `host/apps/psb_factory_tool`, REPL
 target `psb_factory_tui` — the Qt GUI variant in the same directory exists
 but is not yet release-ready, per [`calibration-guide.md`](calibration-guide.md))
 
@@ -160,7 +160,7 @@ tools/factory/03_feature_test/board_test.sh --port <port>
 python3 tools/factory/04_stress_test/stress_test.py --mode qa --port <port>
 tools/factory/05_sweep_test/dac_sweep_test.sh --port <port>
 python3 tools/factory/06_self_cal/jw_hvb/jw_hvb_selfcal.py --port <port>   # only if no DMM available
-tools/bin/psb_factory_tui -p <port>                                        # official calibration
+host/bin/psb_factory_tui -p <port>                                        # official calibration
 
 # jw_lvb
 tools/factory/01_flash/flash.sh --board jw_lvb --build-dir <dir>

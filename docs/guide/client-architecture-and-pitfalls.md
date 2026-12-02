@@ -21,7 +21,7 @@ with a generous overall timeout.
 ## 1. Shared foundation: `psb_modbus_core`
 
 `psb_demo_cli`, `psb_demo_tui`, `psb_demo_gui`, `psb_factory_tui`, and `psb-svc`
-all build on `tools/psb_modbus_core`: **`PsbSerialBus`**
+all build on `host/libs/psb_modbus_core`: **`PsbSerialBus`**
 (`psb_serial_bus.{h,cpp}`, owning one physical RS-485 port and its Modbus RTU
 framing/locking), **`PsbBoardSession`** (`psb_board_session.{h,cpp}`, per-slave
 protocol verification and capability-gated register batching), and
@@ -167,7 +167,7 @@ succeeds, maybe doesn't" case — 0 is a strong anomaly signal), and (b)
 self-heal during ongoing polling: if a channel is still stuck at `0`,
 opportunistically re-probe just that one register (`readChannelCapabilities()`,
 cheap — a single register) every poll cycle until it succeeds. See
-`doFullScan()`/`doPollScan()` in `tools/psb_demo_app/tui/board_session.h`
+`doFullScan()`/`doPollScan()` in `host/apps/psb_demo_app/tui/board_session.h`
 (invoked by `board_dashboard.h` and `tui/main.cpp`).
 
 ---
@@ -401,7 +401,7 @@ copy-pasted-and-adapted.**
 
 ### 2.10 Multi-board `Runtime` lifecycle invariants (`tui/main.cpp`)
 
-When `psb_demo_tui` generalized to multi-bus/multi-board topologies (ADR 006), two lifecycle invariants in `tools/psb_demo_app/tui/main.cpp` (`struct Runtime`, `PendingRemoval`, `applyNewBoardsLive()`, `removeBoardLive()`) became load-bearing:
+When `psb_demo_tui` generalized to multi-bus/multi-board topologies (ADR 006), two lifecycle invariants in `host/apps/psb_demo_app/tui/main.cpp` (`struct Runtime`, `PendingRemoval`, `applyNewBoardsLive()`, `removeBoardLive()`) became load-bearing:
 
 1. **`board.connected` gating on full initial scan:** `board.connected` is set `true` **only after** `doFullScan()` finishes with `allChannelsLoaded() && !abortConnect`. Setting it earlier lets `doPollScan()` or UI write handlers observe half-populated capability masks (`caps == 0`) or race an aborted connect.
 2. **Two-phase `Runtime::pendingRemovals` teardown:** Removing a board or bus from the live setup wizard never destroys a `BoardSession` synchronously from the FTXUI render thread while a `BusWorker` thread may still hold a reference mid-transaction. Instead, removals are staged into `Runtime::pendingRemovals`, the affected `BusWorker` drains/detaches cleanly (shutting down its worker thread if the bus now has zero boards), and the `BoardSession` is destroyed only in phase two once no worker thread can touch it.
@@ -450,7 +450,7 @@ from reading code harder:
 
 ## 4. Current state of `psb_demo_gui` (Qt/QML) — what already benefits, what still needs porting
 
-`psb_demo_gui`'s `ModbusWorker`/`ModbusBackend` (`tools/psb_demo_app/gui/`)
+`psb_demo_gui`'s `ModbusWorker`/`ModbusBackend` (`host/apps/psb_demo_app/gui/`)
 shares the same `psb_modbus_core` library, so:
 
 - **§1.2 and §1.3 are already fixed for the GUI too, with no GUI-side

@@ -19,11 +19,11 @@ corrupts RS-485 traffic through concurrent master frames.
 `psb_modbus_core` separates physical port ownership from per-board protocol
 state:
 
-- **`PsbSerialBus`** (`tools/psb_modbus_core/psb_serial_bus.h`) owns one physical
+- **`PsbSerialBus`** (`host/libs/psb_modbus_core/psb_serial_bus.h`) owns one physical
   serial port (`connect`, `disconnect`, `readInputRegs`, `readHoldingRegs`,
   `writeRegs`), attributes raw frame callbacks by `slaveId`, and provides a
   slave-indexed `attachTestArrays` seam for hardware-free testing.
-- **`PsbBoardSession`** (`tools/psb_modbus_core/psb_board_session.h`) represents
+- **`PsbBoardSession`** (`host/libs/psb_modbus_core/psb_board_session.h`) represents
   one Modbus slave ID on a `PsbSerialBus`. It owns per-board protocol state
   (such as cached `currentUnitExp` and capability-gated register batching) and
   routes every Modbus transaction through its parent `PsbSerialBus`.
@@ -45,7 +45,7 @@ on their owning `BusWorker` without cross-thread port access.
 
 ### 3. `PsbModbusClient` Single-Board Facade
 
-`PsbModbusClient` (`tools/psb_modbus_core/psb_modbus_client.h`) retains its
+`PsbModbusClient` (`host/libs/psb_modbus_core/psb_modbus_client.h`) retains its
 single-board public surface as a thin facade owning one `PsbSerialBus` plus one
 `PsbBoardSession`. Single-board callers (`psb_demo_gui`, `psb_demo_cli`,
 `psb_factory_tool`) run through the exact same bus/session implementation
@@ -53,7 +53,7 @@ without maintaining parallel Modbus code paths.
 
 ### 4. Shared `TopologyConfig` TOML Schema
 
-`TopologyConfig` (`tools/psb_modbus_core/topology_config.h`, parsed via
+`TopologyConfig` (`host/libs/psb_modbus_core/topology_config.h`, parsed via
 `toml++`) is the canonical connection and grouping schema shared across
 `psb_demo_tui`, `psb_demo_cli`, `psb-svc`, `psbctl`, and `psb-gateway`:
 
@@ -134,7 +134,7 @@ another:
   Single Board quick-connect modal so quick-connect never clobbers a multi-board
   topology.
 - **App runtime preferences**: `AppPreferences`
-  (`tools/psb_modbus_core/app_preferences.h`, `~/.psb_demo_app/preferences.toml`)
+  (`host/libs/psb_modbus_core/app_preferences.h`, `~/.psb_demo_app/preferences.toml`)
   stores TUI runtime tuning (`timeoutMs`, `pollIntervalS`) outside hardware
   topology files.
 

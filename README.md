@@ -7,8 +7,9 @@ This repository started as the Zephyr west manifest/application repository for
 Jianwei voltage-control boards. It now covers the larger power supply system:
 embedded firmware, board definitions, host-side Modbus tools, factory tooling,
 and the `psb-svc` headless service layer used by higher-level software. Zephyr
-and imported firmware modules are managed by `west.yml`; host-side tools and
-services live under `tools/`.
+and imported firmware modules are managed by `west.yml`; C++17 host libraries,
+services, and interactive apps live under `host/`, while factory scripts and
+lab demos live under `tools/`.
 
 ## Layout
 
@@ -20,7 +21,8 @@ dts/bindings/   Shared custom devicetree bindings
 drivers/        Shared Zephyr drivers
 include/        Public headers for shared firmware code
 lib/            Shared firmware libraries
-tools/          Host tools, factory tools, Modbus core, and psb-svc
+host/           C++17 host libraries (libs/), services (services/), and apps (apps/)
+tools/          7-stage factory scripts (factory/) and lightweight lab web demo (psb_web_demo/)
 scripts/        Development and flashing helpers
 docs/           Guides, specs, plans, and generated design documents
 ref/            Human-maintained design references and interface notes
@@ -93,23 +95,25 @@ CMSIS-DAP probe such as the Raspberry Pi Debug Probe (`-r openocd`).
 
 ### Host Tools and Service
 
-Build host-side tools from the `tools/` CMake project:
+Build host-side tools from the `host/` CMake project:
 
 ```sh
-cmake --preset linux-release -S tools
-cmake --build tools/build/linux-release --target psb_demo_cli psb_demo_tui psb_tests -j
+cmake --preset linux-release -S host
+cmake --build host/build/linux-release --target psb_demo_cli psb_demo_tui psb_tests -j
 ```
 
-Build the headless Power Supply Service, gateway, and local client:
+Build the headless Power Supply Service, gateway, and local client (or use
+`--preset linux-service-only` for a lean headless edge SBC build without FTXUI
+or factory REPL):
 
 ```sh
-cmake --preset linux-service -S tools
-cmake --build tools/build/linux-service --target psb-svc psb-gateway psbctl -j
-ctest --test-dir tools/build/linux-service --output-on-failure
+cmake --preset linux-service -S host
+cmake --build host/build/linux-service --target psb-svc psb-gateway psbctl -j
+ctest --test-dir host/build/linux-service --output-on-failure
 ```
 
 See [`docs/guide/README.md`](docs/guide/README.md) for the complete documentation
 index organized by role (operators, factory technicians, client integrators, and
 firmware engineers), and [`docs/guide/build-tools.md`](docs/guide/build-tools.md)
-plus [`tools/psb_svc/README.md`](tools/psb_svc/README.md) for packaging and
+plus [`host/services/psb_svc/README.md`](host/services/psb_svc/README.md) for packaging and
 service deployment details.

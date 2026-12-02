@@ -3,11 +3,11 @@
 /build-*
 /build_*/
 /twister-out*
-/tools/bin/
-/tools/build/
-/tools/build-*
-/tools/deploy/
-/tools/**/build/
+/host/bin/
+/host/build/
+/host/build-*
+/host/deploy/
+/host/**/build/
 /uploads/
 
 # West & local Python/IDE environments

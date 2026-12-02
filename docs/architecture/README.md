@@ -12,7 +12,7 @@ PlantUML (`*.puml`) sources and rendered (`*.png`) diagrams reflecting the curre
 - `vc-measurement-and-read-sequence.png` (`.puml`) — End-to-end sequence from ISR/workqueue ADC sampling to `reg_read()`
 - `vc-object-model.png` (`.puml`) — `vc_controller`, `vc_channel`, SMF states, and vtable relationships
 
-## Host Core & Demo TUI (`tools/`)
+## Host Core & Demo TUI (`host/`)
 
 - `psb-core-tui-package-relationship.png` (`.puml`) — Package dependencies across `psb_modbus_core` and `psb_demo_tui`
 - `psb-core-tui-class-diagram.png` (`.puml`) — `PsbSerialBus`, `PsbBoardSession`, `TopologyConfig`, and TUI `Runtime` classes

@@ -28,6 +28,21 @@
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
         "BUILD_GUI": "OFF",
+        "BUILD_APPS": "ON",
+        "BUILD_FACTORY": "ON",
+        "BUILD_SERVICE": "ON",
+        "BUILD_SHARED_LIBS": "OFF"
+      }
+    },
+    {
+      "name": "linux-service-only",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/linux-service-only",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "BUILD_GUI": "OFF",
+        "BUILD_APPS": "OFF",
+        "BUILD_FACTORY": "OFF",
         "BUILD_SERVICE": "ON",
         "BUILD_SHARED_LIBS": "OFF"
       }

@@ -130,7 +130,7 @@ together.
 ### Production Gateway
 
 The production gateway is a separate process named `psb-gateway`
-(`tools/psb_gateway/`).
+(`host/services/psb_gateway/`).
 
 Responsibilities:
 
@@ -158,7 +158,7 @@ Non-responsibilities:
 
 ### Gateway Technology
 
-`psb-gateway` is implemented in C++ on **Drogon** (`tools/psb_gateway/`) for
+`psb-gateway` is implemented in C++ on **Drogon** (`host/services/psb_gateway/`) for
 HTTP routing, non-blocking SSE streaming, static asset serving, operator
 authentication, and service-owned Write Ownership Lease integration (see
 `docs/adr/009-gateway-auth-and-write-ownership-lease.md`; an early read-only
@@ -247,7 +247,7 @@ Compatible minor releases should preserve source-level API compatibility for
 
 ### Gateway API
 
-The gateway API is a product-facing web API (`tools/psb_gateway/README.md`). It
+The gateway API is a product-facing web API (`host/services/psb_gateway/README.md`). It
 may evolve independently from the service API, but remains a strict projection
 of `psb-svc` data, leases, and commands:
 

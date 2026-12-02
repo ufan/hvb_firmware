@@ -1,10 +1,14 @@
 cmake_minimum_required(VERSION 3.21)
-project(psb_tools LANGUAGES CXX)
+project(psb_host LANGUAGES CXX)
 
 option(BUILD_GUI "Build Qt Quick GUIs (requires Qt 6.x)" OFF)
+option(BUILD_APPS "Build interactive operator apps (psb_demo_cli, psb_demo_tui, psb_demo_gui)" ON)
 option(BUILD_FACTORY "Build factory calibration tool" ON)
 option(BUILD_SERVICE "Build psb-svc headless service and psbctl" OFF)
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "Build shared libraries (default OFF → static ModbusLib)")
+
+set(PSB_FIRMWARE_INCLUDE_DIR "${CMAKE_SOURCE_DIR}/../include")
+set(PSB_SHARED_QML_DIR "${CMAKE_SOURCE_DIR}/apps/shared_qml")
 
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/deps_cache.cmake)
 include(FetchContent)
@@ -44,14 +48,37 @@ if(MINGW)
 
     # MinGW on case-sensitive Linux filesystems has lowercase library names
     # (libws2_32.a) but CMake's Windows platform module generates mixed-case
-    # -l flags (-lWs2_32). Create case-mapped symlinks.
+    # -l flags (-lWs2_32). Discover each library dynamically via the compiler
+    # and create case-mapped symlinks (works across Debian/Ubuntu, Fedora, Arch,
+    # Alpine, and custom sysroots without hardcoding distro paths).
     set(MINGW_CASE_DIR "${CMAKE_BINARY_DIR}/mingw-case-libs")
     file(MAKE_DIRECTORY "${MINGW_CASE_DIR}")
     foreach(LIB Ws2_32 Winmm Setupapi)
         string(TOLOWER "${LIB}" LOWER_NAME)
+        set(_mingw_lib_path "")
+        execute_process(
+            COMMAND "${CMAKE_CXX_COMPILER}" -print-file-name=lib${LOWER_NAME}.a
+            OUTPUT_VARIABLE _mingw_lib_candidate
+            OUTPUT_STRIP_TRAILING_WHITESPACE
+            RESULT_VARIABLE _mingw_lib_rc
+        )
+        if(_mingw_lib_rc EQUAL 0 AND EXISTS "${_mingw_lib_candidate}")
+            set(_mingw_lib_path "${_mingw_lib_candidate}")
+        else()
+            find_library(MINGW_LIB_${LIB} NAMES ${LOWER_NAME})
+            if(MINGW_LIB_${LIB} AND EXISTS "${MINGW_LIB_${LIB}}")
+                set(_mingw_lib_path "${MINGW_LIB_${LIB}}")
+            endif()
+        endif()
+        if(NOT _mingw_lib_path OR NOT EXISTS "${_mingw_lib_path}")
+            message(FATAL_ERROR
+                "MinGW case-mapping failed: could not locate lib${LOWER_NAME}.a "
+                "using ${CMAKE_CXX_COMPILER}. Ensure mingw-w64 runtime libraries are installed.")
+        endif()
+        get_filename_component(_mingw_lib_real "${_mingw_lib_path}" REALPATH)
         execute_process(
             COMMAND ${CMAKE_COMMAND} -E create_symlink
-            "/usr/x86_64-w64-mingw32/lib/lib${LOWER_NAME}.a"
+            "${_mingw_lib_real}"
             "${MINGW_CASE_DIR}/lib${LIB}.a"
         )
     endforeach()
@@ -60,7 +87,7 @@ endif()
 
 set(MODBUSLIB_INCLUDE_DIR ${modbuslib_SOURCE_DIR}/src)
 
-# CLI11 — header-only argument parser
+# CLI11 — header-only argument parser (used by psb-svc, psb-gateway, psbctl, and psb_demo_cli/tui)
 FetchContent_Declare(cli11
     GIT_REPOSITORY https://github.com/CLIUtils/CLI11.git
     GIT_TAG v2.4.2
@@ -74,14 +101,16 @@ FetchContent_Declare(tomlplusplus
 )
 FetchContent_MakeAvailable(tomlplusplus)
 
-# ftxui — C++ TUI library
-FetchContent_Declare(ftxui
-    GIT_REPOSITORY https://github.com/ArthurSonzogni/FTXUI.git
-    GIT_TAG v5.0.0
-)
-set(FTXUI_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
-set(FTXUI_BUILD_DOCS OFF CACHE BOOL "" FORCE)
-FetchContent_MakeAvailable(ftxui)
+if(BUILD_APPS)
+    # ftxui — C++ TUI library
+    FetchContent_Declare(ftxui
+        GIT_REPOSITORY https://github.com/ArthurSonzogni/FTXUI.git
+        GIT_TAG v5.0.0
+    )
+    set(FTXUI_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+    set(FTXUI_BUILD_DOCS OFF CACHE BOOL "" FORCE)
+    FetchContent_MakeAvailable(ftxui)
+endif()
 
 # Catch2 — test framework
 FetchContent_Declare(Catch2
@@ -157,9 +186,36 @@ if(BUILD_FACTORY)
     if(MINGW)
         set(DANIELE77CLI_CASE_DIR "${CMAKE_BINARY_DIR}/mingw-case-includes")
         file(MAKE_DIRECTORY "${DANIELE77CLI_CASE_DIR}")
+        find_file(MINGW_VERSIONHELPERS_H
+            NAMES versionhelpers.h
+            HINTS ${CMAKE_FIND_ROOT_PATH}
+            PATH_SUFFIXES include
+        )
+        if(NOT MINGW_VERSIONHELPERS_H OR NOT EXISTS "${MINGW_VERSIONHELPERS_H}")
+            execute_process(
+                COMMAND "${CMAKE_CXX_COMPILER}" -print-file-name=libws2_32.a
+                OUTPUT_VARIABLE _mingw_ws2_for_inc
+                OUTPUT_STRIP_TRAILING_WHITESPACE
+                ERROR_QUIET
+            )
+            if(_mingw_ws2_for_inc AND EXISTS "${_mingw_ws2_for_inc}")
+                get_filename_component(_mingw_ws2_real "${_mingw_ws2_for_inc}" REALPATH)
+                get_filename_component(_mingw_lib_dir "${_mingw_ws2_real}" DIRECTORY)
+                get_filename_component(_mingw_root_dir "${_mingw_lib_dir}" DIRECTORY)
+                if(EXISTS "${_mingw_root_dir}/include/versionhelpers.h")
+                    set(MINGW_VERSIONHELPERS_H "${_mingw_root_dir}/include/versionhelpers.h")
+                endif()
+            endif()
+        endif()
+        if(NOT MINGW_VERSIONHELPERS_H OR NOT EXISTS "${MINGW_VERSIONHELPERS_H}")
+            message(FATAL_ERROR
+                "MinGW case-mapping failed: could not locate versionhelpers.h "
+                "for daniele77/cli. Ensure mingw-w64 headers are installed.")
+        endif()
+        get_filename_component(_mingw_vh_real "${MINGW_VERSIONHELPERS_H}" REALPATH)
         execute_process(
             COMMAND ${CMAKE_COMMAND} -E create_symlink
-            "/usr/x86_64-w64-mingw32/include/versionhelpers.h"
+            "${_mingw_vh_real}"
             "${DANIELE77CLI_CASE_DIR}/VersionHelpers.h"
         )
         include_directories(BEFORE SYSTEM "${DANIELE77CLI_CASE_DIR}")
@@ -169,16 +225,17 @@ endif()
 include(${CMAKE_SOURCE_DIR}/cmake/tool_version.cmake)
 enable_testing()
 
-add_subdirectory(psb_modbus_core)
+add_subdirectory(libs/psb_modbus_core)
 if(BUILD_SERVICE)
-    add_subdirectory(psb_service_core)
-    add_subdirectory(psb_service_grpc)
-    add_subdirectory(psb_gateway)
-    add_subdirectory(psb_svc)
-    add_subdirectory(psbctl)
+    add_subdirectory(libs/psb_service_core)
+    add_subdirectory(libs/psb_service_grpc)
+    add_subdirectory(services/psb_gateway)
+    add_subdirectory(services/psb_svc)
+    add_subdirectory(services/psbctl)
 endif()
-add_subdirectory(psb_demo_app)
-
+if(BUILD_APPS)
+    add_subdirectory(apps/psb_demo_app)
+endif()
 if(BUILD_FACTORY)
-    add_subdirectory(factory/07_instrumental_cal/psb_factory_tool)
+    add_subdirectory(apps/psb_factory_tool)
 endif()

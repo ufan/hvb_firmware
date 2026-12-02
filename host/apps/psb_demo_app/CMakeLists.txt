@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(psb_tools)
+project(psb_demo_app)
 add_subdirectory(cli)
 add_subdirectory(tui)
 

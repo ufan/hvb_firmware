@@ -8,8 +8,8 @@ add_executable(psb_demo_tui_tests
 
 target_include_directories(psb_demo_tui_tests PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/..
-    ${CMAKE_CURRENT_SOURCE_DIR}/../../../psb_modbus_core
-    ${CMAKE_CURRENT_SOURCE_DIR}/../../../../include
+    ${CMAKE_SOURCE_DIR}/libs/psb_modbus_core
+    ${PSB_FIRMWARE_INCLUDE_DIR}
     ${MODBUSLIB_INCLUDE_DIR}
 )
 

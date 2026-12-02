@@ -17,7 +17,7 @@ Before this contract, this project had no coherent versioning story:
   dimension that already worked — deliberately evolved, additive-only rules
   documented inline in `include/reg_store/modbus_view.def`.
 - Host tools piggybacked on the *whole repo's* git tag
-  (`git describe --tags` in `tools/deploy_linux.sh`) — so one tag conflated
+  (`git describe --tags` in `host/deploy_linux.sh`) — so one tag conflated
   firmware, protocol, board definitions, and every host tool into a single number.
 
 The root cause: firmware (a shared framework), board variants (physical
@@ -239,7 +239,7 @@ psb-gateway-vX.Y.Z
 
 Tags are annotated (`git tag -a`); a root `CHANGELOG.md` summarizes user-visible changes alongside annotated tag messages.
 
-Each packaging script (`tools/deploy_linux.sh`, `tools/deploy_windows.sh`, `tools/deploy_psb_svc_linux.sh`) resolves its own component version via `git describe --tags --match '<component>-v*'`.
+Each packaging script (`host/deploy_linux.sh`, `host/deploy_windows.sh`, `host/deploy_psb_svc_linux.sh`) resolves its own component version via `git describe --tags --match '<component>-v*'`.
 
 The legacy `v0.90`/`v0.91` tags predate this scheme and are kept as historical markers without retagging.
 

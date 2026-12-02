@@ -2,10 +2,10 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-TOOLS_DIR="$SCRIPT_DIR"
-BUILD_DIR="${TOOLS_DIR}/build/linux-service"
-BIN_DIR="${TOOLS_DIR}/bin"
-DEPLOY_DIR="${TOOLS_DIR}/deploy"
+HOST_DIR="$SCRIPT_DIR"
+BUILD_DIR="${HOST_DIR}/build/linux-service-only"
+BIN_DIR="${HOST_DIR}/bin"
+DEPLOY_DIR="${HOST_DIR}/deploy"
 ARCH="linux-$(uname -m)"
 
 resolve_version() {
@@ -22,7 +22,7 @@ echo "    Version : $VERSION"
 echo "    Build   : $BUILD_DIR"
 echo "    Output  : $TARBALL"
 
-cmake --preset linux-service -S "$TOOLS_DIR"
+cmake --preset linux-service-only -S "$HOST_DIR"
 cmake --build "$BUILD_DIR" --target psb-svc psbctl psb-gateway
 
 rm -rf "$STAGE"
@@ -35,15 +35,15 @@ mkdir -p "$STAGE/bin" \
 cp "$BIN_DIR/psb-svc" "$STAGE/bin/"
 cp "$BIN_DIR/psbctl" "$STAGE/bin/"
 cp "$BIN_DIR/psb-gateway" "$STAGE/bin/"
-cp "$TOOLS_DIR/psb_service_grpc/proto/psb_service.proto" "$STAGE/share/psb/proto/"
-cp "$TOOLS_DIR/psb_gateway/static/index.html" "$STAGE/share/psb/gateway/static/"
-cp "$TOOLS_DIR/psb_svc/psb-svc.example.toml" "$STAGE/etc/psb/"
-cp "$TOOLS_DIR/psb_svc/topology.example.toml" "$STAGE/etc/psb/"
-cp "$TOOLS_DIR/psb_gateway/psb-gateway.example.toml" "$STAGE/etc/psb/"
-cp "$TOOLS_DIR/psb_svc/psb-svc.service" "$STAGE/systemd/"
-cp "$TOOLS_DIR/psb_svc/psb-svc@.service" "$STAGE/systemd/"
-cp "$TOOLS_DIR/psb_gateway/psb-gateway.service" "$STAGE/systemd/"
-cp "$TOOLS_DIR/psb_svc/README.md" "$STAGE/"
+cp "$HOST_DIR/libs/psb_service_grpc/proto/psb_service.proto" "$STAGE/share/psb/proto/"
+cp "$HOST_DIR/services/psb_gateway/static/index.html" "$STAGE/share/psb/gateway/static/"
+cp "$HOST_DIR/services/psb_svc/psb-svc.example.toml" "$STAGE/etc/psb/"
+cp "$HOST_DIR/services/psb_svc/topology.example.toml" "$STAGE/etc/psb/"
+cp "$HOST_DIR/services/psb_gateway/psb-gateway.example.toml" "$STAGE/etc/psb/"
+cp "$HOST_DIR/services/psb_svc/psb-svc.service" "$STAGE/systemd/"
+cp "$HOST_DIR/services/psb_svc/psb-svc@.service" "$STAGE/systemd/"
+cp "$HOST_DIR/services/psb_gateway/psb-gateway.service" "$STAGE/systemd/"
+cp "$HOST_DIR/services/psb_svc/README.md" "$STAGE/"
 
 tar -czf "$TARBALL" -C "$DEPLOY_DIR" "$PKG"
 echo "Created: $TARBALL"

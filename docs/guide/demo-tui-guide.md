@@ -13,9 +13,9 @@ see [`calibration-guide.md`](calibration-guide.md).
 ## 1. Build and launch
 
 ```bash
-cmake --preset linux-release -S tools
-cmake --build tools/build/linux-release --target psb_demo_tui -j
-tools/bin/psb_demo_tui
+cmake --preset linux-release -S host
+cmake --build host/build/linux-release --target psb_demo_tui -j
+host/bin/psb_demo_tui
 ```
 
 `psb_demo_tui` accepts only `--version` and `--help` (no `-p`/`-b`/`-i`/`-t`/`-s`

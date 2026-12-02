@@ -1,6 +1,6 @@
 # Board Test
 
-`board_test.sh` is an end-to-end test of `tools/bin/psb_demo_cli` itself —
+`board_test.sh` is an end-to-end test of `host/bin/psb_demo_cli` itself —
 every subcommand exercised against a live board over its Modbus RTU
 interface, the same way an operator would use the tool. It is
 variant-agnostic: channel count and every per-channel `CH_CAP_*` flag are

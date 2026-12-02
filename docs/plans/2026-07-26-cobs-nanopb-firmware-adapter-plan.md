@@ -251,7 +251,7 @@ Replace with:
 #include "dt-bindings/voltage_control/capabilities.h"
 #include "reg_store/reg_schema.h"
 ```
-(Safe now: after Task 1, `reg_schema.h` only pulls in the portable `reg_ids.h` plus plain X-macro `.def` files — no Zephyr dependency leaks into `reg_map.h`'s existing host consumers, e.g. `tools/psb_modbus_core/register_map.h`.)
+(Safe now: after Task 1, `reg_schema.h` only pulls in the portable `reg_ids.h` plus plain X-macro `.def` files — no Zephyr dependency leaks into `reg_map.h`'s existing host consumers, e.g. `host/libs/psb_modbus_core/register_map.h`.)
 
 - [ ] **Step 4: Update the doc**
 
@@ -1801,6 +1801,6 @@ git commit -m "test(architecture): guard cobs_nanopb_adapter's reg_map.h isolati
 ## Self-Review Notes
 
 - **Spec coverage:** every component of the COBS+nanopb design has a corresponding task here — prep refactors (Tasks 1-2), COBS (Task 3), nanopb vendoring (Task 4), schema (Task 5), dispatch (Task 6), Kconfig/DTS/main.c (Task 7), transport (Task 8), architecture guard (Task 9). The host-side tasks are intentionally a separate plan — see `docs/plans/2026-07-26-cobs-nanopb-host-tooling-plan.md` — since they're an independent, separately-testable subsystem.
-- **Task ordering rationale:** the `reg_ids.h` split is placed at Task 1, before the version-constant relocation (Task 2), because relocating the constants into `reg_schema.h` and then having `reg_map.h` include `reg_schema.h` would otherwise drag the Zephyr-coupled `reg_catalog.h` into every existing host consumer of `reg_map.h` (e.g. `tools/psb_modbus_core/register_map.h`). Doing the split first removes that hazard entirely; the host tooling plan depends on both Task 1 and Task 2 of *this* plan being complete before it starts.
+- **Task ordering rationale:** the `reg_ids.h` split is placed at Task 1, before the version-constant relocation (Task 2), because relocating the constants into `reg_schema.h` and then having `reg_map.h` include `reg_schema.h` would otherwise drag the Zephyr-coupled `reg_catalog.h` into every existing host consumer of `reg_map.h` (e.g. `host/libs/psb_modbus_core/register_map.h`). Doing the split first removes that hazard entirely; the host tooling plan depends on both Task 1 and Task 2 of *this* plan being complete before it starts.
 - **Placeholder scan:** no "TBD"/"handle appropriately" language; the two spots that can't be fully pinned down without running actual tools (Task 5 Step 4's generated nanopb names, Task 8 Step 1's exact DE-GPIO timing) are explicitly called out as "confirm by reading X" rather than left vague, with a concrete fallback action specified in each case.
 - **Type consistency:** `cobs_nanopb_dispatch_frame`'s signature is introduced once (Task 6) and reused identically in Task 8's transport layer and referenced in the architecture doc's CAN-FD-seam description. `REG_COBS_ADAPTER_PROTOCOL_MAJOR_ID` is defined in Task 5 and consumed in Task 7 (adapter init) and Task 6's test — same name throughout.

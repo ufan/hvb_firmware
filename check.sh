@@ -51,9 +51,8 @@ echo ""
 echo "== [2] Host & service CTest suites =="
 HOST_BUILD_DIR=""
 for candidate in \
-    "${REPO_ROOT}/tools/build/linux-service" \
-    "${REPO_ROOT}/tools/build-service" \
-    "${REPO_ROOT}/tools/build/linux-release"; do
+    "${REPO_ROOT}/host/build/linux-service" \
+    "${REPO_ROOT}/host/build/linux-release"; do
     if [[ -f "${candidate}/CTestTestfile.cmake" ]]; then
         HOST_BUILD_DIR="$candidate"
         break
@@ -62,8 +61,8 @@ done
 
 if [[ -z "$HOST_BUILD_DIR" ]]; then
     echo "   Configuring & building host tests (linux-service preset)..."
-    HOST_BUILD_DIR="${REPO_ROOT}/tools/build/linux-service"
-    cmake --preset linux-service -S "${REPO_ROOT}/tools"
+    HOST_BUILD_DIR="${REPO_ROOT}/host/build/linux-service"
+    cmake --preset linux-service -S "${REPO_ROOT}/host"
 fi
 cmake --build "$HOST_BUILD_DIR" \
     --target psb_tests psb_demo_tui_tests \

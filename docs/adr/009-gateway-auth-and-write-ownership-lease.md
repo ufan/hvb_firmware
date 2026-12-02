@@ -38,7 +38,7 @@ This ADR extends:
 - Use a Power Supply Service Instance-wide write ownership lease
   (`service_instance`). Per-board or per-Operator-Channel-Group leases are
   deferred.
-- `psb-gateway` runs on **Drogon** (`tools/psb_gateway/`).
+- `psb-gateway` runs on **Drogon** (`host/services/psb_gateway/`).
 - Treat static API keys (`sha256:<hex>`) as bootstrap credentials until external
   identity providers or site-wide user management are required.
 
@@ -523,7 +523,7 @@ gateway-originated commands distinguishable from `psbctl` commands.
 
 ## Browser UI
 
-The static browser UI (`tools/psb_gateway/static/index.html`) uses a
+The static browser UI (`host/services/psb_gateway/static/index.html`) uses a
 login-first, automatic-lease operator UX:
 
 - **Login-first session header**: opens signed out and prompts for an operator

@@ -115,10 +115,10 @@ poll loops and serial sessions cleanly on `SIGINT`/`SIGTERM`.
 
 ### `psbctl`
 
-Local CLI client (`tools/psbctl/`) that talks exclusively to `psb-svc` over its
+Local CLI client (`host/services/psbctl/`) that talks exclusively to `psb-svc` over its
 Unix-domain gRPC socket for health/snapshot/event inspection (`--json` and human
 output), operational board/channel control, and online topology CRUD/replacement.
-See `tools/psb_svc/README.md` for the complete `psbctl` subcommand reference.
+See `host/services/psb_svc/README.md` for the complete `psbctl` subcommand reference.
 
 ### Demo TUI/GUI/CLI Authoring Tools
 
@@ -237,11 +237,11 @@ Clients consume events through two RPCs:
 
 ## Deployment
 
-`tools/deploy_psb_svc_linux.sh` builds the `linux-service` preset and packages
+`host/deploy_psb_svc_linux.sh` builds the `linux-service-only` preset and packages
 `psb-svc`, `psbctl`, `psb-gateway`, `psb_service.proto`, gateway static UI
 assets, example TOML configs, and `systemd` units (`psb-svc.service`,
 `psb-svc@.service`, `psb-gateway.service`) into a Linux release tarball under
-`tools/deploy/`. See `tools/psb_svc/README.md` for full tarball layout,
+`host/deploy/`. See `host/services/psb_svc/README.md` for full tarball layout,
 installation commands, and Ubuntu 24.04 runtime library notes.
 
 ## Non-Goals & Deferred Scope

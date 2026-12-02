@@ -18,12 +18,12 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-TOOLS_DIR="$SCRIPT_DIR"
+HOST_DIR="$SCRIPT_DIR"
 APP_NAMES=("psb_demo_tui" "psb_demo_cli" "psb_factory_tui")
 ARCH="win-x86_64"
 
-BUILD_DIR="${TOOLS_DIR}/build/mingw-release"
-BIN_DIR="${TOOLS_DIR}/bin"
+BUILD_DIR="${HOST_DIR}/build/mingw-release"
+BIN_DIR="${HOST_DIR}/bin"
 DEPLOY_DIR="${SCRIPT_DIR}/deploy"
 
 # Each host tool is released independently under its own <tool-name>-vX.Y.Z
@@ -54,7 +54,7 @@ if ! command -v x86_64-w64-mingw32-g++ &>/dev/null; then
 fi
 
 echo "[1/3] Cross-compiling ${APP_NAMES[*]} (static)..."
-cmake --preset mingw-release -S "$TOOLS_DIR"
+cmake --preset mingw-release -S "$HOST_DIR"
 cmake --build "$BUILD_DIR" --target "${APP_NAMES[@]}"
 
 echo ""

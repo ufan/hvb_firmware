@@ -16,7 +16,7 @@ Day-to-day monitoring, voltage/current configuration, operating modes, and produ
 | [operating-mode-guide.md](operating-mode-guide.md) | **Normal vs. Automatic** operating modes, current protection trips, safe-band recovery, auto-derate retry, and channel state machine |
 | [parameter-reference.md](parameter-reference.md) | Per-parameter units, valid ranges, default values, and scaling formulas across HVB and LVB variants |
 | [compatibility-matrix.md](compatibility-matrix.md) | Board variants (`jw_hvb`, `jw_lvb`), hardware revisions, and minimum firmware / protocol version requirements |
-| [`tools/psb_svc/README.md`](../../tools/psb_svc/README.md) & [`tools/psb_gateway/README.md`](../../tools/psb_gateway/README.md) | Running the headless `psb-svc` daemon, `psbctl` CLI, and `psb-gateway` browser UI (operator auth & write ownership leases) |
+| [`host/services/psb_svc/README.md`](../../host/services/psb_svc/README.md) & [`host/services/psb_gateway/README.md`](../../host/services/psb_gateway/README.md) | Running the headless `psb-svc` daemon, `psbctl` CLI, and `psb-gateway` browser UI (operator auth & write ownership leases) |
 
 ---
 
@@ -43,7 +43,7 @@ Implementing a custom Modbus RTU master, integrating against `psb-svc` gRPC, or 
 | [modbus-reference.md](modbus-reference.md) *(中文: [zh/modbus-reference.zh.md](zh/modbus-reference.zh.md))* | **Complete Modbus RTU Protocol v3.3 wire specification**: System, Channel (`0..15`), and Extension register blocks, scaling, exceptions, and bring-up sequence |
 | [channel-capability-model.md](channel-capability-model.md) | `CH_CAP_*` bitmask contract, capability-gated registers, and multi-variant client discovery rules |
 | [client-architecture-and-pitfalls.md](client-architecture-and-pitfalls.md) | Hard-won RS-485 timing, single-worker-per-bus serialization, capability self-healing, and atomic UI table publishing lessons |
-| [build-tools.md](build-tools.md) | Building Linux, Windows/MinGW, Qt6 GUI, and `psb-svc` / `psb-gateway` host deliverables from `tools/` |
+| [build-tools.md](build-tools.md) | Building Linux, Windows/MinGW, Qt6 GUI, and `psb-svc` / `psb-gateway` host deliverables from `host/` |
 | [test-tools.md](test-tools.md) & [`tests/README.md`](../../tests/README.md) | Host CLI/Python verification utilities, `demos/modbus_sim`, 4-tier test/rig architecture (`L0..L3`), and local `tests/bench.local.md` setup |
 
 ---

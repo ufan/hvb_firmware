@@ -11,7 +11,7 @@ setup, see [`../../tests/README.md`](../../tests/README.md).
 | Tool | Location | Answers | Needs real hardware? |
 |---|---|---|---|
 | `./check.sh` | Repo root | Does the whole repository pass architecture guards, all host/service CTest suites, Zephyr Twister unit tests, and `jw_hvb`/`jw_lvb` compile checks? | No |
-| Host CTest (`psb_*_tests`) | `tools/*/tests/` (`ctest --test-dir tools/build/linux-service`) | Do `psb_modbus_core`, `psb_demo_tui`, `psb_service_core`, `psb_service_grpc`, `psbctl`, and `psb-gateway` behave correctly in isolation? | No (mock virtual boards / UDS sockets) |
+| Host CTest (`psb_*_tests`) | `host/**/tests/` (`ctest --test-dir host/build/linux-service`) | Do `psb_modbus_core`, `psb_demo_tui`, `psb_service_core`, `psb_service_grpc`, `psbctl`, and `psb-gateway` behave correctly in isolation? | No (mock virtual boards / UDS sockets) |
 | `demos/modbus_sim` | `demos/modbus_sim/` | Can host tools, `psb-svc`, or `psb-gateway` exercise the full Modbus RTU v3.3 register catalog with noisy synthetic V/I telemetry without energizing real HV stages? | MCU dev board only (no HV stage) |
 | `board_test.sh` | `tools/factory/03_feature_test/` | Does `psb_demo_cli`'s whole command surface and capability-gating logic work against this board, right now? | Yes |
 | `factory_bringup.sh` | `tools/factory/02_bringup/` | Does this uncalibrated board come up at its true, clean factory-default state after a firmware change? | Yes (+ SWD: J-Link or CMSIS-DAP) |
@@ -21,7 +21,7 @@ setup, see [`../../tests/README.md`](../../tests/README.md).
 **Quick picks:**
 - Iterating on firmware/host code and want a `<2s` sanity gate → `./check.sh --quick`
 - Ready to push `main` and want the full offline gate (`~15–25s`) → `./check.sh`
-- Changed `tools/` C++ code and want all 7 Catch2 suites directly → `ctest --test-dir tools/build/linux-service --output-on-failure`
+- Changed `host/` C++ code and want all 7 Catch2 suites directly → `ctest --test-dir host/build/linux-service --output-on-failure`
 - Testing host dashboards/services against real UART/RS-485 framing without live high voltage → flash `demos/modbus_sim`
 - Just changed firmware or a host tool, want a fast live-board pass/fail sanity check → `board_test.sh`
 - Bringing up a brand-new board and need to verify clean Kconfig defaults (wipes NVS!) → `factory_bringup.sh`
@@ -131,21 +131,21 @@ format: [`stress-test.md`](stress-test.md).
 Catch2 v3 unit and integration test executables covering the host libraries, TUI
 helpers, and service/gateway stack — no hardware or physical serial port needed:
 
-- `psb_tests` (`tools/psb_modbus_core/tests/`) — register map/scale constants, calibration parsing, `PsbSerialBus`/`PsbBoardSession` read/write batching, topology TOML rules
-- `psb_demo_tui_tests` (`tools/psb_demo_app/tui/tests/`) — TUI formatting, capability status policy, Modbus settings helpers, widget & wizard scan logic
-- `psb_service_core_tests` (`tools/psb_service_core/tests/`) — `ServiceRuntime`, board polling, `ServiceWritePolicyGate`, `WriteOwnershipLease`, event/snapshot state
-- `psb_service_grpc_tests` (`tools/psb_service_grpc/tests/`) — Unix-domain gRPC server/client round-trips
-- `psbctl_tests` (`tools/psbctl/tests/`) — JSON output formatting
-- `psb_gateway_tests` (`tools/psb_gateway/tests/`) — gateway config, JSON request/response mapping, operator auth, and HTTP/SSE server handlers
-- `psb_daemon_lifecycle_tests` (`tools/psb_gateway/tests/`, Linux/Unix) — real `psb-svc` + `psb-gateway` subprocess startup and clean `SIGINT`/`SIGTERM` shutdown
+- `psb_tests` (`host/libs/psb_modbus_core/tests/`) — register map/scale constants, calibration parsing, `PsbSerialBus`/`PsbBoardSession` read/write batching, topology TOML rules
+- `psb_demo_tui_tests` (`host/apps/psb_demo_app/tui/tests/`) — TUI formatting, capability status policy, Modbus settings helpers, widget & wizard scan logic
+- `psb_service_core_tests` (`host/libs/psb_service_core/tests/`) — `ServiceRuntime`, board polling, `ServiceWritePolicyGate`, `WriteOwnershipLease`, event/snapshot state
+- `psb_service_grpc_tests` (`host/libs/psb_service_grpc/tests/`) — Unix-domain gRPC server/client round-trips
+- `psbctl_tests` (`host/services/psbctl/tests/`) — JSON output formatting
+- `psb_gateway_tests` (`host/services/psb_gateway/tests/`) — gateway config, JSON request/response mapping, operator auth, and HTTP/SSE server handlers
+- `psb_daemon_lifecycle_tests` (`host/services/psb_gateway/tests/`, Linux/Unix) — real `psb-svc` + `psb-gateway` subprocess startup and clean `SIGINT`/`SIGTERM` shutdown
 
 Build with the `linux-service` preset (see [`build-tools.md`](build-tools.md))
 and run all 7 suites in ~0.5 s via `ctest`:
 
 ```bash
-cmake --preset linux-service -S tools
-cmake --build tools/build/linux-service -j
-ctest --test-dir tools/build/linux-service --output-on-failure
+cmake --preset linux-service -S host
+cmake --build host/build/linux-service -j
+ctest --test-dir host/build/linux-service --output-on-failure
 ```
 
 (In non-service builds such as `linux-release` or `linux-debug`, `ctest` runs

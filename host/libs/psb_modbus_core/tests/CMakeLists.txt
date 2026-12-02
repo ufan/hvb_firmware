@@ -23,7 +23,7 @@ target_include_directories(psb_tests PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/..
     ${MODBUSLIB_INCLUDE_DIR}
-    ${CMAKE_CURRENT_SOURCE_DIR}/../../../include
+    ${PSB_FIRMWARE_INCLUDE_DIR}
 )
 
 target_link_libraries(psb_tests PRIVATE

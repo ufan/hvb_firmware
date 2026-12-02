@@ -3,16 +3,16 @@
 
 **Goal:** Add a Linux (x86 + arm64) host-side library that talks the new COBS+nanopb board protocol over a serial port, and plug it into the existing service orchestration layer as a new `BoardRuntimeIo` implementation — with zero changes required to `ServiceRuntime`/`BoardRuntime`/the gRPC layer above it.
 
-**Architecture:** New static library `tools/psb_cobs_nanopb_core/` (mirrors `tools/psb_modbus_core/`'s shape: a byte-transport class + a per-board session class), reusing the firmware's own COBS source and the same `board_protocol.proto` compiled with real protobuf-cpp instead of nanopb. A new `CobsNanopbBoardRuntimeIo` in `tools/psb_service_core/` implements the existing `BoardRuntimeIo` interface (`tools/psb_service_core/board_runtime.h:23-38`) against that session class.
+**Architecture:** New static library `host/libs/psb_cobs_nanopb_core/` (mirrors `host/libs/psb_modbus_core/`'s shape: a byte-transport class + a per-board session class), reusing the firmware's own COBS source and the same `board_protocol.proto` compiled with real protobuf-cpp instead of nanopb. A new `CobsNanopbBoardRuntimeIo` in `host/libs/psb_service_core/` implements the existing `BoardRuntimeIo` interface (`host/libs/psb_service_core/board_runtime.h:23-38`) against that session class.
 
-**Tech Stack:** C++17, POSIX termios (serial I/O), real protobuf-cpp (already a dependency via `tools/psb_service_grpc`), Catch2.
+**Tech Stack:** C++17, POSIX termios (serial I/O), real protobuf-cpp (already a dependency via `host/libs/psb_service_grpc`), Catch2.
 
 ## Global Constraints
 
 - **Depends on the firmware plan.** This plan cannot start until `docs/plans/2026-07-26-cobs-nanopb-firmware-adapter-plan.md` has completed at least Task 1 (portable `include/reg_store/reg_ids.h`) and Task 5 (`proto/board_protocol/board_protocol.proto` exists and is stable). It does **not** need that plan's Kconfig/DTS/transport tasks (7-9) — this library can be built and fully tested via loopback before any real firmware exists to talk to.
-- `ServiceRuntime`, `BoardRuntime`'s public API, and everything in `tools/psb_service_grpc`/`tools/psbctl` must not change — the whole point of `BoardRuntimeIo` is that this feature is additive. If a task in this plan seems to require touching `service_runtime.cpp`, stop and re-examine the design rather than widening scope.
+- `ServiceRuntime`, `BoardRuntime`'s public API, and everything in `host/libs/psb_service_grpc`/`host/services/psbctl` must not change — the whole point of `BoardRuntimeIo` is that this feature is additive. If a task in this plan seems to require touching `service_runtime.cpp`, stop and re-examine the design rather than widening scope.
 - No CAN-FD/SocketCAN code in this plan — informational only (`ByteChannel` abstracts the transport so a future Linux SocketCAN implementation needs no new third-party dependency).
-- Every new file follows this repo's existing `tools/` conventions: `cxx_std_17`, `-Wall -Wextra`, Catch2 for tests, static libraries only (`BUILD_SHARED_LIBS OFF`, already forced repo-wide).
+- Every new file follows this repo's existing `host/` conventions: `cxx_std_17`, `-Wall -Wextra`, Catch2 for tests, static libraries only (`BUILD_SHARED_LIBS OFF`, already forced repo-wide).
 
 ---
 
@@ -21,16 +21,16 @@
 Everything above the byte layer (COBS, nanopb, dispatch-facing session code) should be testable without a real serial port — same philosophy as `PsbSerialBus::attachTestArrays()`. Define the seam first.
 
 **Files:**
-- Create: `tools/psb_cobs_nanopb_core/byte_channel.h`
-- Create: `tools/psb_cobs_nanopb_core/tests/loopback_byte_channel.h`
-- Create: `tools/psb_cobs_nanopb_core/CMakeLists.txt`
-- Create: `tools/psb_cobs_nanopb_core/tests/CMakeLists.txt`
-- Modify: `tools/CMakeLists.txt` (register the new subdirectory + new `BUILD_COBS_NANOPB` option)
+- Create: `host/libs/psb_cobs_nanopb_core/byte_channel.h`
+- Create: `host/libs/psb_cobs_nanopb_core/tests/loopback_byte_channel.h`
+- Create: `host/libs/psb_cobs_nanopb_core/CMakeLists.txt`
+- Create: `host/libs/psb_cobs_nanopb_core/tests/CMakeLists.txt`
+- Modify: `host/CMakeLists.txt` (register the new subdirectory + new `BUILD_COBS_NANOPB` option)
 
 **Interfaces:**
 - Produces: `class ByteChannel` (pure virtual `write`/`read`), consumed by Task 3's `PsbBoardProtocolSession` and implemented by both Task 2's real serial transport and this task's `LoopbackByteChannel`.
 
-- [ ] **Step 1: Write `tools/psb_cobs_nanopb_core/byte_channel.h`**
+- [ ] **Step 1: Write `host/libs/psb_cobs_nanopb_core/byte_channel.h`**
 
 ```cpp
 #pragma once
@@ -58,7 +58,7 @@ public:
 } // namespace psb
 ```
 
-- [ ] **Step 2: Write the loopback test double `tools/psb_cobs_nanopb_core/tests/loopback_byte_channel.h`**
+- [ ] **Step 2: Write the loopback test double `host/libs/psb_cobs_nanopb_core/tests/loopback_byte_channel.h`**
 
 ```cpp
 #pragma once
@@ -100,7 +100,7 @@ public:
 } // namespace psb::test
 ```
 
-- [ ] **Step 3: Write `tools/psb_cobs_nanopb_core/CMakeLists.txt`**
+- [ ] **Step 3: Write `host/libs/psb_cobs_nanopb_core/CMakeLists.txt`**
 
 (Sources for `psb_serial_transport.cpp`/`psb_board_protocol_session.cpp` are added in later tasks — this step creates the target with nothing in it yet except the COBS codec, so the very next task has something to build against.)
 
@@ -143,7 +143,7 @@ add_subdirectory(tests)
 ```
 (`../lib/cobs/cobs.c` is the exact same file the firmware plan's Task 3 created — compiled a second time here into a host object file. It's plain C99 with no Zephyr includes, so a C++ compiler's C front end builds it unmodified.)
 
-- [ ] **Step 4: Write `tools/psb_cobs_nanopb_core/tests/CMakeLists.txt`**
+- [ ] **Step 4: Write `host/libs/psb_cobs_nanopb_core/tests/CMakeLists.txt`**
 
 ```cmake
 add_executable(psb_cobs_nanopb_core_tests
@@ -164,7 +164,7 @@ target_compile_features(psb_cobs_nanopb_core_tests PRIVATE cxx_std_17)
 target_compile_options(psb_cobs_nanopb_core_tests PRIVATE -Wall -Wextra)
 ```
 
-- [ ] **Step 5: Write the failing test — `tools/psb_cobs_nanopb_core/tests/test_byte_channel_roundtrip.cpp`**
+- [ ] **Step 5: Write the failing test — `host/libs/psb_cobs_nanopb_core/tests/test_byte_channel_roundtrip.cpp`**
 
 ```cpp
 #include "loopback_byte_channel.h"
@@ -187,7 +187,7 @@ TEST_CASE("LoopbackByteChannel echoes what tests feed it", "[byte_channel]") {
 }
 ```
 
-- [ ] **Step 6: Register the new subdirectory and option in `tools/CMakeLists.txt`**
+- [ ] **Step 6: Register the new subdirectory and option in `host/CMakeLists.txt`**
 
 Add near the other `option(...)` declarations:
 ```cmake
@@ -203,15 +203,15 @@ endif()
 
 - [ ] **Step 7: Run the test to verify it fails, then passes**
 
-Run: `cmake -S tools -B tools/build -DBUILD_COBS_NANOPB=ON && cmake --build tools/build --target psb_cobs_nanopb_core_tests`
+Run: `cmake -S host -B host/build -DBUILD_COBS_NANOPB=ON && cmake --build host/build --target psb_cobs_nanopb_core_tests`
 Expected (before Step 1-2 exist): configure/build failure, missing files. After Steps 1-6: builds clean.
-Run: `./tools/build/psb_cobs_nanopb_core/tests/psb_cobs_nanopb_core_tests`
+Run: `./host/build/psb_cobs_nanopb_core/tests/psb_cobs_nanopb_core_tests`
 Expected: PASS, 1 assertion group.
 
 - [ ] **Step 8: Commit**
 
 ```bash
-git add tools/psb_cobs_nanopb_core tools/CMakeLists.txt
+git add host/libs/psb_cobs_nanopb_core host/CMakeLists.txt
 git commit -m "feat(cobs-nanopb-host): add ByteChannel abstraction and loopback test double"
 ```
 
@@ -220,16 +220,16 @@ git commit -m "feat(cobs-nanopb-host): add ByteChannel abstraction and loopback 
 ### Task 2: `PsbSerialTransport` (real termios serial I/O)
 
 **Files:**
-- Create: `tools/psb_cobs_nanopb_core/psb_serial_transport.h`
-- Create: `tools/psb_cobs_nanopb_core/psb_serial_transport.cpp`
-- Modify: `tools/psb_cobs_nanopb_core/CMakeLists.txt` (add the new source)
+- Create: `host/libs/psb_cobs_nanopb_core/psb_serial_transport.h`
+- Create: `host/libs/psb_cobs_nanopb_core/psb_serial_transport.cpp`
+- Modify: `host/libs/psb_cobs_nanopb_core/CMakeLists.txt` (add the new source)
 
 No RS485 direction (DE) handling here — that's firmware-side (the board's own DE GPIO). The host just reads/writes a plain serial device node (`/dev/ttyUSB0`, etc.), exactly like `PsbSerialBus` already treats Modbus's serial port today.
 
 **Interfaces:**
 - Produces: `class PsbSerialTransport : public ByteChannel` with `bool connect(const std::string& port, int baud); void disconnect(); bool isConnected() const;` plus the `ByteChannel` `write`/`read` overrides — consumed by Task 3's `PsbBoardProtocolSession` and Task 4's `CobsNanopbBoardRuntimeIo`.
 
-- [ ] **Step 1: Write `tools/psb_cobs_nanopb_core/psb_serial_transport.h`**
+- [ ] **Step 1: Write `host/libs/psb_cobs_nanopb_core/psb_serial_transport.h`**
 
 ```cpp
 #pragma once
@@ -265,7 +265,7 @@ private:
 } // namespace psb
 ```
 
-- [ ] **Step 2: Implement `tools/psb_cobs_nanopb_core/psb_serial_transport.cpp`**
+- [ ] **Step 2: Implement `host/libs/psb_cobs_nanopb_core/psb_serial_transport.cpp`**
 
 ```cpp
 #include "psb_serial_transport.h"
@@ -401,17 +401,17 @@ int PsbSerialTransport::read(uint8_t* buf, size_t maxLen, int timeoutMs) {
 
 - [ ] **Step 3: Add the new source to the CMake target**
 
-In `tools/psb_cobs_nanopb_core/CMakeLists.txt`, add `psb_serial_transport.cpp` to the `add_library(psb_cobs_nanopb_core STATIC ...)` source list.
+In `host/libs/psb_cobs_nanopb_core/CMakeLists.txt`, add `psb_serial_transport.cpp` to the `add_library(psb_cobs_nanopb_core STATIC ...)` source list.
 
 - [ ] **Step 4: Build to confirm it compiles (no dedicated unit test — this class is thin POSIX plumbing, same reasoning `PsbSerialBus` itself isn't unit-tested at the raw-I/O level; higher-layer logic is tested via `LoopbackByteChannel` instead)**
 
-Run: `cmake --build tools/build --target psb_cobs_nanopb_core`
+Run: `cmake --build host/build --target psb_cobs_nanopb_core`
 Expected: builds clean on the host's own architecture (x86 or arm64 — termios is architecture-independent POSIX, no arch-specific code exists in this file to diverge between them).
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add tools/psb_cobs_nanopb_core/psb_serial_transport.h tools/psb_cobs_nanopb_core/psb_serial_transport.cpp tools/psb_cobs_nanopb_core/CMakeLists.txt
+git add host/libs/psb_cobs_nanopb_core/psb_serial_transport.h host/libs/psb_cobs_nanopb_core/psb_serial_transport.cpp host/libs/psb_cobs_nanopb_core/CMakeLists.txt
 git commit -m "feat(cobs-nanopb-host): add termios-based PsbSerialTransport"
 ```
 
@@ -420,16 +420,16 @@ git commit -m "feat(cobs-nanopb-host): add termios-based PsbSerialTransport"
 ### Task 3: `PsbBoardProtocolSession` (per-board session over a `ByteChannel`)
 
 **Files:**
-- Create: `tools/psb_cobs_nanopb_core/psb_board_protocol_session.h`
-- Create: `tools/psb_cobs_nanopb_core/psb_board_protocol_session.cpp`
-- Modify: `tools/psb_cobs_nanopb_core/CMakeLists.txt` (add the new source)
-- Test: `tools/psb_cobs_nanopb_core/tests/test_board_protocol_session.cpp`
+- Create: `host/libs/psb_cobs_nanopb_core/psb_board_protocol_session.h`
+- Create: `host/libs/psb_cobs_nanopb_core/psb_board_protocol_session.cpp`
+- Modify: `host/libs/psb_cobs_nanopb_core/CMakeLists.txt` (add the new source)
+- Test: `host/libs/psb_cobs_nanopb_core/tests/test_board_protocol_session.cpp`
 
 **Interfaces:**
 - Consumes: `ByteChannel` (Task 1), `include/cobs/cobs.h` (compiled in via Task 1's CMakeLists), the generated `board_protocol.pb.h` (Task 1's protoc step).
 - Produces: `class PsbBoardProtocolSession` with `bool readReg(uint32_t regId, jianwei::board::v1::RegValue& out, int timeoutMs); bool writeReg(uint32_t regId, const jianwei::board::v1::RegValue& value, int timeoutMs);` — consumed by Task 4's `CobsNanopbBoardRuntimeIo`.
 
-- [ ] **Step 1: Write the failing test — `tools/psb_cobs_nanopb_core/tests/test_board_protocol_session.cpp`**
+- [ ] **Step 1: Write the failing test — `host/libs/psb_cobs_nanopb_core/tests/test_board_protocol_session.cpp`**
 
 ```cpp
 #include "loopback_byte_channel.h"
@@ -493,7 +493,7 @@ TEST_CASE("PsbBoardProtocolSession returns false on timeout", "[board_protocol_s
 }
 ```
 
-- [ ] **Step 2: Write `tools/psb_cobs_nanopb_core/psb_board_protocol_session.h`**
+- [ ] **Step 2: Write `host/libs/psb_cobs_nanopb_core/psb_board_protocol_session.h`**
 
 ```cpp
 #pragma once
@@ -529,10 +529,10 @@ private:
 
 - [ ] **Step 3: Run the test to verify it fails**
 
-Run: `cmake --build tools/build --target psb_cobs_nanopb_core_tests`
+Run: `cmake --build host/build --target psb_cobs_nanopb_core_tests`
 Expected: FAIL — `psb_board_protocol_session.h`/`.cpp` don't exist yet.
 
-- [ ] **Step 4: Implement `tools/psb_cobs_nanopb_core/psb_board_protocol_session.cpp`**
+- [ ] **Step 4: Implement `host/libs/psb_cobs_nanopb_core/psb_board_protocol_session.cpp`**
 
 ```cpp
 #include "psb_board_protocol_session.h"
@@ -631,18 +631,18 @@ bool PsbBoardProtocolSession::writeReg(uint32_t regId, const jianwei::board::v1:
 
 - [ ] **Step 5: Add the test file and new source to CMake**
 
-In `tools/psb_cobs_nanopb_core/CMakeLists.txt`, add `psb_board_protocol_session.cpp` to the library's sources.
-In `tools/psb_cobs_nanopb_core/tests/CMakeLists.txt`, add `test_board_protocol_session.cpp` to `psb_cobs_nanopb_core_tests`'s sources.
+In `host/libs/psb_cobs_nanopb_core/CMakeLists.txt`, add `psb_board_protocol_session.cpp` to the library's sources.
+In `host/libs/psb_cobs_nanopb_core/tests/CMakeLists.txt`, add `test_board_protocol_session.cpp` to `psb_cobs_nanopb_core_tests`'s sources.
 
 - [ ] **Step 6: Run the test to verify it passes**
 
-Run: `cmake --build tools/build --target psb_cobs_nanopb_core_tests && ./tools/build/psb_cobs_nanopb_core/tests/psb_cobs_nanopb_core_tests`
+Run: `cmake --build host/build --target psb_cobs_nanopb_core_tests && ./host/build/psb_cobs_nanopb_core/tests/psb_cobs_nanopb_core_tests`
 Expected: PASS, both test cases from Step 1.
 
 - [ ] **Step 7: Commit**
 
 ```bash
-git add tools/psb_cobs_nanopb_core/psb_board_protocol_session.h tools/psb_cobs_nanopb_core/psb_board_protocol_session.cpp tools/psb_cobs_nanopb_core/CMakeLists.txt tools/psb_cobs_nanopb_core/tests/CMakeLists.txt tools/psb_cobs_nanopb_core/tests/test_board_protocol_session.cpp
+git add host/libs/psb_cobs_nanopb_core/psb_board_protocol_session.h host/libs/psb_cobs_nanopb_core/psb_board_protocol_session.cpp host/libs/psb_cobs_nanopb_core/CMakeLists.txt host/libs/psb_cobs_nanopb_core/tests/CMakeLists.txt host/libs/psb_cobs_nanopb_core/tests/test_board_protocol_session.cpp
 git commit -m "feat(cobs-nanopb-host): add PsbBoardProtocolSession"
 ```
 
@@ -651,16 +651,16 @@ git commit -m "feat(cobs-nanopb-host): add PsbBoardProtocolSession"
 ### Task 4: `CobsNanopbBoardRuntimeIo` — plug into the existing `BoardRuntimeIo` seam
 
 **Files:**
-- Create: `tools/psb_service_core/cobs_nanopb_board_runtime_io.h`
-- Create: `tools/psb_service_core/cobs_nanopb_board_runtime_io.cpp`
-- Modify: `tools/psb_service_core/CMakeLists.txt` (add the new source, link `psb_cobs_nanopb_core`)
-- Test: `tools/psb_service_core/tests/test_cobs_nanopb_board_runtime_io.cpp`
+- Create: `host/libs/psb_service_core/cobs_nanopb_board_runtime_io.h`
+- Create: `host/libs/psb_service_core/cobs_nanopb_board_runtime_io.cpp`
+- Modify: `host/libs/psb_service_core/CMakeLists.txt` (add the new source, link `psb_cobs_nanopb_core`)
+- Test: `host/libs/psb_service_core/tests/test_cobs_nanopb_board_runtime_io.cpp`
 
 **Interfaces:**
-- Consumes: `psb::BoardRuntimeIo` (`tools/psb_service_core/board_runtime.h:23-38`), `psb::PsbBoardProtocolSession` + `psb::PsbSerialTransport` (Tasks 2-3).
+- Consumes: `psb::BoardRuntimeIo` (`host/libs/psb_service_core/board_runtime.h:23-38`), `psb::PsbBoardProtocolSession` + `psb::PsbSerialTransport` (Tasks 2-3).
 - Produces: `class CobsNanopbBoardRuntimeIo : public psb::svc::BoardRuntimeIo` — a drop-in alternative to `ModbusBoardRuntimeIo`, constructible by whatever future wiring code chooses a transport per board (out of scope for this plan — this task only proves the class satisfies the interface and behaves correctly against a loopback channel; wiring board-provisioning config to choose Modbus vs. COBS+nanopb per board is a separate, later concern once real hardware exists to justify it).
 
-- [ ] **Step 1: Write `tools/psb_service_core/cobs_nanopb_board_runtime_io.h`**
+- [ ] **Step 1: Write `host/libs/psb_service_core/cobs_nanopb_board_runtime_io.h`**
 
 ```cpp
 #pragma once
@@ -700,9 +700,9 @@ private:
 } // namespace psb::svc
 ```
 
-- [ ] **Step 2: Write the failing test — `tools/psb_service_core/tests/test_cobs_nanopb_board_runtime_io.cpp`**
+- [ ] **Step 2: Write the failing test — `host/libs/psb_service_core/tests/test_cobs_nanopb_board_runtime_io.cpp`**
 
-This test constructs a `CobsNanopbBoardRuntimeIo` directly against a `PsbBoardProtocolSession` wrapping a `LoopbackByteChannel`, and confirms `writeOperatingMode` sends the write request that the (existing, firmware-shared) `reg_id_t` for the operating-mode register would produce. This proves the interface contract holds without needing `ServiceRuntime` or real hardware at all — precisely the `transportIndependentCore` claim `tools/psb_service_core/service_api.h:22` already asserts.
+This test constructs a `CobsNanopbBoardRuntimeIo` directly against a `PsbBoardProtocolSession` wrapping a `LoopbackByteChannel`, and confirms `writeOperatingMode` sends the write request that the (existing, firmware-shared) `reg_id_t` for the operating-mode register would produce. This proves the interface contract holds without needing `ServiceRuntime` or real hardware at all — precisely the `transportIndependentCore` claim `host/libs/psb_service_core/service_api.h:22` already asserts.
 
 ```cpp
 #include "cobs_nanopb_board_runtime_io.h"
@@ -747,18 +747,18 @@ TEST_CASE("CobsNanopbBoardRuntimeIo.writeOperatingMode sends a write request and
 ```
 (The exact `psb::OpMode` enum values and how `writeOperatingMode` maps them to a `reg_id_t` must match whatever `ModbusBoardRuntimeIo`'s own `writeOperatingMode` already does in `board_runtime.cpp` — read that implementation before writing Step 3 below, so both implementations agree on which register a given `OpMode` writes to.)
 
-- [ ] **Step 3: Add the test file to `tools/psb_service_core/tests/CMakeLists.txt`**
+- [ ] **Step 3: Add the test file to `host/libs/psb_service_core/tests/CMakeLists.txt`**
 
-Check the existing `tools/psb_service_core/tests/CMakeLists.txt` for its current test-executable name and source list, then add `test_cobs_nanopb_board_runtime_io.cpp` to it, and add `psb_cobs_nanopb_core` to that test executable's `target_link_libraries`.
+Check the existing `host/libs/psb_service_core/tests/CMakeLists.txt` for its current test-executable name and source list, then add `test_cobs_nanopb_board_runtime_io.cpp` to it, and add `psb_cobs_nanopb_core` to that test executable's `target_link_libraries`.
 
 - [ ] **Step 4: Run the test to verify it fails**
 
-Run: `cmake --build tools/build --target <psb_service_core's test executable name>`
+Run: `cmake --build host/build --target <psb_service_core's test executable name>`
 Expected: FAIL — `cobs_nanopb_board_runtime_io.h`/`.cpp` don't exist yet.
 
-- [ ] **Step 5: Implement `tools/psb_service_core/cobs_nanopb_board_runtime_io.cpp`**
+- [ ] **Step 5: Implement `host/libs/psb_service_core/cobs_nanopb_board_runtime_io.cpp`**
 
-Read `tools/psb_service_core/board_runtime.cpp`'s `ModbusBoardRuntimeIo` implementation in full before writing this — each method here must produce behavior equivalent to what that class does for Modbus, just using `reg_id_t`/`PsbBoardProtocolSession` instead of wire addresses. Skeleton (fill in each method's register-id mapping and snapshot population to match `ModbusBoardRuntimeIo`'s exact semantics for that method, once read):
+Read `host/libs/psb_service_core/board_runtime.cpp`'s `ModbusBoardRuntimeIo` implementation in full before writing this — each method here must produce behavior equivalent to what that class does for Modbus, just using `reg_id_t`/`PsbBoardProtocolSession` instead of wire addresses. Skeleton (fill in each method's register-id mapping and snapshot population to match `ModbusBoardRuntimeIo`'s exact semantics for that method, once read):
 
 ```cpp
 #include "cobs_nanopb_board_runtime_io.h"
@@ -842,17 +842,17 @@ void CobsNanopbBoardRuntimeIo::disconnect() {
 
 - [ ] **Step 6: Add the new source to CMake and link the new dependency**
 
-In `tools/psb_service_core/CMakeLists.txt`, add `cobs_nanopb_board_runtime_io.cpp` to `add_library(psb_service_core STATIC ...)`'s sources, and add `PUBLIC psb_cobs_nanopb_core` to its `target_link_libraries`. (This makes `psb_service_core` depend on `psb_cobs_nanopb_core` unconditionally — acceptable since `BUILD_COBS_NANOPB` gates whether `psb_cobs_nanopb_core` itself gets built at all; if `psb_service_core` must remain buildable with `BUILD_COBS_NANOPB=OFF`, instead guard this file's compilation behind a CMake option mirroring `BUILD_COBS_NANOPB` — check whether any existing `tools/` library conditionally compiles individual source files based on a build option before choosing which approach fits the codebase's existing style.)
+In `host/libs/psb_service_core/CMakeLists.txt`, add `cobs_nanopb_board_runtime_io.cpp` to `add_library(psb_service_core STATIC ...)`'s sources, and add `PUBLIC psb_cobs_nanopb_core` to its `target_link_libraries`. (This makes `psb_service_core` depend on `psb_cobs_nanopb_core` unconditionally — acceptable since `BUILD_COBS_NANOPB` gates whether `psb_cobs_nanopb_core` itself gets built at all; if `psb_service_core` must remain buildable with `BUILD_COBS_NANOPB=OFF`, instead guard this file's compilation behind a CMake option mirroring `BUILD_COBS_NANOPB` — check whether any existing `host/` library conditionally compiles individual source files based on a build option before choosing which approach fits the codebase's existing style.)
 
 - [ ] **Step 7: Run the test to verify it passes**
 
-Run: `cmake --build tools/build --target <psb_service_core's test executable name> && ./tools/build/psb_service_core/tests/<that executable>`
+Run: `cmake --build host/build --target <psb_service_core's test executable name> && ./host/build/psb_service_core/tests/<that executable>`
 Expected: PASS for the new test case; all pre-existing `psb_service_core` tests still pass unchanged (confirming `BoardRuntime`/`ServiceRuntime` needed zero modification).
 
 - [ ] **Step 8: Commit**
 
 ```bash
-git add tools/psb_service_core/cobs_nanopb_board_runtime_io.h tools/psb_service_core/cobs_nanopb_board_runtime_io.cpp tools/psb_service_core/CMakeLists.txt tools/psb_service_core/tests
+git add host/libs/psb_service_core/cobs_nanopb_board_runtime_io.h host/libs/psb_service_core/cobs_nanopb_board_runtime_io.cpp host/libs/psb_service_core/CMakeLists.txt host/libs/psb_service_core/tests
 git commit -m "feat(cobs-nanopb-host): add CobsNanopbBoardRuntimeIo implementing the existing BoardRuntimeIo seam"
 ```
 

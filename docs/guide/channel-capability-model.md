@@ -30,8 +30,8 @@ evaluated via the portable inline helpers `reg_vc_field_supported()` and
   and `ch_input_supported()` / `ch_holding_supported()` in
   [`lib/modbus_adapter/modbus_register.c`](../../lib/modbus_adapter/modbus_register.c)
   evaluate `vc_regs.def` directly — zero duplicated `switch` tables.
-- **Host C++17 (`tools/`)**: `psb::ChannelPolicy` in
-  [`tools/psb_modbus_core/channel_policy.h`](../../tools/psb_modbus_core/channel_policy.h)
+- **Host C++17 (`host/`)**: `psb::ChannelPolicy` in
+  [`host/libs/psb_modbus_core/channel_policy.h`](../../host/libs/psb_modbus_core/channel_policy.h)
   includes `reg_store/reg_schema.h` directly so `PsbBoardSession` and CLI/TUI
   clients share the exact same `vc_regs.def` gate predicates at compile time.
 
@@ -63,7 +63,7 @@ in practice before this contract was written down:
   on/off (`OUTPUT_ENABLE` set) with no way to set an output *level*
   (`RAW_OUTPUT_DRIVE` absent) — LVB's channels 1–9 are exactly this. Gating
   DAC-only UI (target voltage, ramp settings) on `OUTPUT_ENABLE` instead of
-  `RAW_OUTPUT_DRIVE` is wrong (`tools/psb_demo_app/tui/tab_monitor.h` —
+  `RAW_OUTPUT_DRIVE` is wrong (`host/apps/psb_demo_app/tui/tab_monitor.h` —
   invisible on HVB where both bits always coincide, wrong on LVB where they
   don't).
 - **`RAW_OUTPUT_DRIVE` does not imply `OUTPUT_ENABLE`.** A DAC channel that
@@ -168,7 +168,7 @@ rather than whether it's reachable at all:
 
 Per-register `CH_CAP_*` gates (§2) are automatically shared across
 `vc_runtime.c`, `lib/modbus_adapter/modbus_register.c`, and
-`tools/psb_modbus_core/channel_policy.h` (`PsbBoardSession`, `psb_demo_cli`)
+`host/libs/psb_modbus_core/channel_policy.h` (`PsbBoardSession`, `psb_demo_cli`)
 from [`include/reg_store/vc_regs.def`](../../include/reg_store/vc_regs.def).
 
 The behavioral rules in §3 (whole-config validation, `DISABLE_*` coercion/refusal,
@@ -178,14 +178,14 @@ enforced in:
   `vc_channel_output_action()` (`lib/voltage_control/vc_channel.c`), and
   `vc_controller.c`'s mode-transition handler.
 - Host UI & test suites:
-  - `tools/psb_modbus_core` — `ChannelConfig`/`ChannelCalConfig` read batching
+  - `host/libs/psb_modbus_core` — `ChannelConfig`/`ChannelCalConfig` read batching
     (`psb_board_session.cpp`) queries `psb::ChannelPolicy` so batch FC03/FC04
     reads request only capability-supported ranges.
-  - `tools/psb_demo_app/cli` — capability pre-checks via `psb::ChannelPolicy`
+  - `host/apps/psb_demo_app/cli` — capability pre-checks via `psb::ChannelPolicy`
     before `voltage`/`enable-cfg`, and capability-branched display in
     `channel <n> config`.
-  - `tools/psb_demo_app/tui` — widget visibility branching.
-  - `tools/factory/07_instrumental_cal/psb_factory_tool/repl` — capability pre-checks before
+  - `host/apps/psb_demo_app/tui` — widget visibility branching.
+  - `host/apps/psb_factory_tool/repl` — capability pre-checks before
     `target`/`enable-cfg`/`cal enable`/`cal disable`/`cal dac`/`cal coeff`.
   - `tools/factory/03_feature_test/board_test.sh` — asserts the expected accept/reject
     outcome of every write against a live board, per channel, from its
