@@ -1,0 +1,2 @@
+# Rev A: baseline hardware (no external I2C3 BME280 header).
+CONFIG_VC_BOARD_HW_REVISION=0

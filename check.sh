@@ -111,11 +111,15 @@ echo "== [3] Firmware unit tests (Zephyr Twister) =="
     -O "${REPO_ROOT}/build/twister"
 
 echo ""
-echo "== [4] Firmware board compile checks (jw_hvb & jw_lvb) =="
-"$WEST_BIN" build -p auto -b jw_hvb -d "${REPO_ROOT}/build/check_jw_hvb" \
+echo "== [4] Firmware board compile checks (jw_hvb@A, jw_hvb@B & jw_lvb) =="
+"$WEST_BIN" build -p auto -b jw_hvb@A -d "${REPO_ROOT}/build/check_jw_hvb_A" \
     "${REPO_ROOT}/applications/psb_controller" \
     -- -DBOARD_ROOT="${REPO_ROOT}" -DDTS_ROOT="${REPO_ROOT}" -DZEPHYR_EXTRA_MODULES="${REPO_ROOT}" >/dev/null
-echo "   PASS: jw_hvb build"
+echo "   PASS: jw_hvb@A build"
+"$WEST_BIN" build -p auto -b jw_hvb@B -d "${REPO_ROOT}/build/check_jw_hvb_B" \
+    "${REPO_ROOT}/applications/psb_controller" \
+    -- -DBOARD_ROOT="${REPO_ROOT}" -DDTS_ROOT="${REPO_ROOT}" -DZEPHYR_EXTRA_MODULES="${REPO_ROOT}" >/dev/null
+echo "   PASS: jw_hvb@B build"
 "$WEST_BIN" build -p auto -b jw_lvb -d "${REPO_ROOT}/build/check_jw_lvb" \
     "${REPO_ROOT}/applications/psb_controller" \
     -- -DBOARD_ROOT="${REPO_ROOT}" -DDTS_ROOT="${REPO_ROOT}" -DZEPHYR_EXTRA_MODULES="${REPO_ROOT}" >/dev/null

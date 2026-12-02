@@ -1,0 +1,72 @@
+# SPDX-License-Identifier: Apache-2.0
+
+config ENV_MONITOR
+	bool "External environment monitor (temperature, humidity, pressure)"
+	depends on SENSOR
+	default y if $(dt_alias_enabled,ext-env-sensor)
+	help
+	  Standalone external environment sensor monitor bound to devicetree
+	  alias `ext-env-sensor` using the standard Zephyr sensor API
+	  (e.g. Bosch BME280). Runs on a dedicated low-priority workqueue so
+	  missing hardware or bus stalls never impact voltage-control or
+	  k_sys_work_q.
+
+if ENV_MONITOR
+
+config ENV_MONITOR_DEFAULT_POLL_INTERVAL_S
+	int "Default poll interval (seconds)"
+	default 5
+	range 1 3600
+	help
+	  Default polling cadence in seconds for the external environment
+	  sensor.
+
+config ENV_MONITOR_REPROBE_INTERVAL_S
+	int "Re-probe interval when absent or faulted (seconds)"
+	default 15
+	range 1 300
+	help
+	  Interval in seconds between device_init() and bus-recovery attempts
+	  when the external sensor is unplugged at boot or recovering from
+	  persistent I/O faults.
+
+config ENV_MONITOR_FAULT_THRESHOLD
+	int "Consecutive fetch errors before FAULT"
+	default 3
+	range 1 20
+	help
+	  Number of consecutive sensor fetch failures before asserting
+	  EXT_ENV_STATUS_FAULT | EXT_ENV_STATUS_STALE, clearing VALID, and
+	  reverting T/RH/P registers to invalid sentinels.
+
+config ENV_MONITOR_THREAD_STACK_SIZE
+	int "env_monitor workqueue stack size"
+	default 1536
+	range 512 4096
+	help
+	  Stack size in bytes for the dedicated env_monitor workqueue thread.
+
+config ENV_MONITOR_THREAD_PRIORITY
+	int "env_monitor workqueue thread priority"
+	default 8
+	range 1 15
+	help
+	  Low Zephyr thread priority for env_monitor so HV ADC/DAC and
+	  vc_runtime preempt external sensor polling.
+
+config ENV_MONITOR_SETTINGS
+	bool "Persist poll interval via Zephyr settings (NVS)"
+	depends on SETTINGS
+	default y
+	help
+	  Persist EXT_ENV_POLL_INTERVAL under settings key `env_mon/poll_s`
+	  and participate in SYS_PARAM_ACTION save/load/factory-reset hooks.
+
+config ENV_MONITOR_SHELL
+	bool "Shell commands for external environment monitor"
+	depends on SHELL
+	default y
+	help
+	  Enable "env status" and "env interval [sec]" shell commands.
+
+endif # ENV_MONITOR

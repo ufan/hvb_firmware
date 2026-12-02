@@ -18,6 +18,7 @@ enum reg_module_id {
 	REG_MODULE_SYSTEM_STATUS = 1,
 	REG_MODULE_VOLTAGE_CONTROL = 2,
 	REG_MODULE_MODBUS_ADAPTER = 3,
+	REG_MODULE_ENV_MONITOR = 4,
 };
 
 enum reg_vc_field {
@@ -69,6 +70,13 @@ enum reg_modbus_field {
 #undef MODBUS_REG
 };
 
+enum reg_env_monitor_field {
+#define ENV_MONITOR_REG(name, field, type, access, category) \
+	REG_ENV_MONITOR_FIELD_##name = field,
+#include "reg_store/env_monitor_regs.def"
+#undef ENV_MONITOR_REG
+};
+
 #define REG_VC_ID(channel, field) \
 	REG_ID(REG_MODULE_VOLTAGE_CONTROL, (channel), (field))
 #define REG_VC_GLOBAL_ID(field) \
@@ -77,6 +85,8 @@ enum reg_modbus_field {
 	REG_ID(REG_MODULE_SYSTEM_STATUS, 0, (field))
 #define REG_MODBUS_ID(field) \
 	REG_ID(REG_MODULE_MODBUS_ADAPTER, 0, (field))
+#define REG_ENV_MONITOR_ID(field) \
+	REG_ID(REG_MODULE_ENV_MONITOR, 0, (field))
 
 #define REG_MODBUS_PROTOCOL_MAJOR_ID \
 	REG_MODBUS_ID(REG_MODBUS_FIELD_PROTOCOL_MAJOR)

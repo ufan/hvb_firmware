@@ -49,14 +49,23 @@ MODBUS_SYS16(CURRENT_UNIT_EXP,       INPUT,  15, FIXED)
  * revA). Distinct from VARIANT_ID (board type). Added in v3.3, additive-
  * only — see docs/adr/005-version-management-and-board-identity.md §3, §4. */
 MODBUS_SYS16(BOARD_HW_REVISION,      INPUT,  16, FIXED)
-/* 17..39 reserved */
+/* External environment sensor telemetry (0.1 C, 0.1 %RH, 0.1 hPa, status
+ * bitmask). Added in v3.4, additive-only. */
+MODBUS_SYS16(EXT_ENV_TEMPERATURE,    INPUT,  17, REALTIME)
+MODBUS_SYS16(EXT_ENV_HUMIDITY,       INPUT,  18, REALTIME)
+MODBUS_SYS16(EXT_ENV_PRESSURE,       INPUT,  19, REALTIME)
+MODBUS_SYS16(EXT_ENV_STATUS,         INPUT,  20, REALTIME)
+/* 21..39 reserved */
 
-/* ---- System holding (FC03/FC06, offsets 0..3; 4..38 reserved) ------ */
+/* ---- System holding (FC03/FC06, offsets 0..4; 5..38 reserved) ------ */
 MODBUS_SYS16(OPERATING_MODE,         HOLDING,  0, CONFIG)
 MODBUS_SYS16(STARTUP_CHANNEL_POLICY, HOLDING,  1, CONFIG)
 MODBUS_SYS16(SLAVE_ADDRESS,          HOLDING,  2, CONFIG)
 MODBUS_SYS16(BAUD_RATE_CODE,         HOLDING,  3, CONFIG)
-/* 4..38 reserved */
+/* External environment sensor poll interval (1 s/LSB, 0=paused, 1..3600 s).
+ * Added in v3.4, additive-only. */
+MODBUS_SYS16(EXT_ENV_POLL_INTERVAL,  HOLDING,  4, CONFIG)
+/* 5..38 reserved */
 MODBUS_SYS16(PARAM_ACTION,           HOLDING, 39, COMMAND) /* v2 wire address preserved for compatibility */
 
 /* ---- Channel input (FC04, offsets 0..15; 16..39 reserved) ---------- */

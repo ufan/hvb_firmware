@@ -119,6 +119,35 @@ ZTEST(modbus_adapter, test_sys_input_reads_protocol_version)
 	zassert_equal(vc_mb_input_rd(mb, SYS_PROTOCOL_MINOR, &minor), VC_MB_OK);
 	zassert_equal(major, VC_PROTOCOL_MAJOR);
 	zassert_equal(minor, VC_PROTOCOL_MINOR);
+	zassert_equal(minor, 4U);
+
+	destroy_ctx(ctx);
+}
+
+ZTEST(modbus_adapter, test_absent_env_monitor_reads_zero_and_rejects_write)
+{
+	struct vc_ctx *ctx = make_ctx();
+	struct vc_mb_adapter *mb = vc_mb_adapter_create();
+	uint16_t caps = 0xFFFFU;
+	uint16_t reg = 0xFFFFU;
+
+	zassert_not_null(ctx);
+	zassert_equal(vc_mb_input_rd(mb, SYS_CAPABILITY_FLAGS, &caps), VC_MB_OK);
+	zassert_equal(caps & SYS_CAP_EXT_ENV_SENSOR, 0U);
+	zassert_equal(caps & SYS_CAP_ENV_SENSOR, 0U);
+
+	zassert_equal(vc_mb_input_rd(mb, SYS_EXT_ENV_TEMPERATURE, &reg), VC_MB_OK);
+	zassert_equal(reg, 0U);
+	zassert_equal(vc_mb_input_rd(mb, SYS_EXT_ENV_HUMIDITY, &reg), VC_MB_OK);
+	zassert_equal(reg, 0U);
+	zassert_equal(vc_mb_input_rd(mb, SYS_EXT_ENV_PRESSURE, &reg), VC_MB_OK);
+	zassert_equal(reg, 0U);
+	zassert_equal(vc_mb_input_rd(mb, SYS_EXT_ENV_STATUS, &reg), VC_MB_OK);
+	zassert_equal(reg, 0U);
+	zassert_equal(vc_mb_holding_rd(mb, SYS_EXT_ENV_POLL_INTERVAL, &reg), VC_MB_OK);
+	zassert_equal(reg, 0U);
+	zassert_equal(vc_mb_holding_wr(mb, SYS_EXT_ENV_POLL_INTERVAL, 5U),
+		      VC_MB_ILLEGAL_ADDRESS);
 
 	destroy_ctx(ctx);
 }

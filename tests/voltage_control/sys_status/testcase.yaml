@@ -1,0 +1,27 @@
+tests:
+  voltage_control.sys_status.generic_sensor:
+    platform_allow: native_sim
+    integration_platforms:
+      - native_sim
+    tags: voltage_control sys_status
+  voltage_control.sys_status.dnp_heartbeat_only:
+    platform_allow: native_sim
+    integration_platforms:
+      - native_sim
+    extra_configs:
+      - CONFIG_SYS_STATUS_BOARD_ENV=n
+    tags: voltage_control sys_status
+  voltage_control.sys_status.board_env_only:
+    platform_allow: native_sim
+    integration_platforms:
+      - native_sim
+    extra_configs:
+      - CONFIG_SYS_STATUS_HEARTBEAT=n
+    tags: voltage_control sys_status
+  voltage_control.sys_status.disabled:
+    platform_allow: native_sim
+    integration_platforms:
+      - native_sim
+    extra_configs:
+      - CONFIG_SYS_STATUS=n
+    tags: voltage_control sys_status

@@ -1,0 +1,6 @@
+tests:
+  voltage_control.env_monitor:
+    platform_allow: native_sim
+    integration_platforms:
+      - native_sim
+    tags: voltage_control env_monitor

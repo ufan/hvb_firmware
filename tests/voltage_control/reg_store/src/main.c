@@ -60,6 +60,10 @@ ZTEST(reg_store, test_semantic_ids_are_protocol_neutral_and_stable)
 			  REG_MODULE_MODBUS_ADAPTER);
 	zassert_not_equal(REG_MODULE_SYSTEM_STATUS,
 			  REG_MODULE_VOLTAGE_CONTROL);
+	zassert_equal(REG_MODULE_ENV_MONITOR, 4U);
+	zassert_equal(REG_ID_MODULE(REG_ENV_MONITOR_ID(
+		REG_ENV_MONITOR_FIELD_EXT_ENV_TEMPERATURE)),
+		      REG_MODULE_ENV_MONITOR);
 	zassert_equal(REG_ID_MODULE(REG_MODBUS_PROTOCOL_MAJOR_ID),
 		      REG_MODULE_MODBUS_ADAPTER);
 	zassert_equal(REG_ID_MODULE(REG_SYS_STATUS_UPTIME_ID),
@@ -180,8 +184,15 @@ ZTEST(reg_store, test_vc_capability_gates_agree_between_field_and_ordinal)
 
 ZTEST(reg_store, test_modbus_v3_view_keeps_fixed_wire_layout)
 {
+	zassert_equal(VC_PROTOCOL_MAJOR, 3U);
+	zassert_equal(VC_PROTOCOL_MINOR, 4U);
 	zassert_equal(SYS_PROTOCOL_MAJOR, 0U);
 	zassert_equal(SYS_OPERATING_MODE, 0U);
+	zassert_equal(SYS_EXT_ENV_TEMPERATURE, 17U);
+	zassert_equal(SYS_EXT_ENV_HUMIDITY, 18U);
+	zassert_equal(SYS_EXT_ENV_PRESSURE, 19U);
+	zassert_equal(SYS_EXT_ENV_STATUS, 20U);
+	zassert_equal(SYS_EXT_ENV_POLL_INTERVAL, 4U);
 	zassert_equal(CH_BLOCK_BASE(15), 640U);
 	zassert_equal(CH_MEASURED_VOLTAGE, 10U);
 	zassert_equal(CH_CFG_TARGET_VOLTAGE, 3U);
@@ -207,7 +218,12 @@ ZTEST(reg_store, test_sys_input_wire_offsets_are_unique)
 	zassert_equal(used[SYS_ACTIVE_OPERATING_MODE]++, 0, "offset %u reused", SYS_ACTIVE_OPERATING_MODE);
 	zassert_equal(used[SYS_STATUS]++,                0, "offset %u reused", SYS_STATUS);
 	zassert_equal(used[SYS_FAULT_CAUSE]++,           0, "offset %u reused", SYS_FAULT_CAUSE);
+	zassert_equal(used[SYS_CURRENT_UNIT_EXP]++,      0, "offset %u reused", SYS_CURRENT_UNIT_EXP);
 	zassert_equal(used[SYS_BOARD_HW_REVISION]++,     0, "offset %u reused", SYS_BOARD_HW_REVISION);
+	zassert_equal(used[SYS_EXT_ENV_TEMPERATURE]++,   0, "offset %u reused", SYS_EXT_ENV_TEMPERATURE);
+	zassert_equal(used[SYS_EXT_ENV_HUMIDITY]++,      0, "offset %u reused", SYS_EXT_ENV_HUMIDITY);
+	zassert_equal(used[SYS_EXT_ENV_PRESSURE]++,      0, "offset %u reused", SYS_EXT_ENV_PRESSURE);
+	zassert_equal(used[SYS_EXT_ENV_STATUS]++,        0, "offset %u reused", SYS_EXT_ENV_STATUS);
 }
 
 ZTEST(reg_store, test_sys_holding_wire_offsets_are_unique)
@@ -218,6 +234,7 @@ ZTEST(reg_store, test_sys_holding_wire_offsets_are_unique)
 	zassert_equal(used[SYS_STARTUP_CHANNEL_POLICY]++, 0, "offset %u reused", SYS_STARTUP_CHANNEL_POLICY);
 	zassert_equal(used[SYS_SLAVE_ADDRESS]++,          0, "offset %u reused", SYS_SLAVE_ADDRESS);
 	zassert_equal(used[SYS_BAUD_RATE_CODE]++,         0, "offset %u reused", SYS_BAUD_RATE_CODE);
+	zassert_equal(used[SYS_EXT_ENV_POLL_INTERVAL]++,  0, "offset %u reused", SYS_EXT_ENV_POLL_INTERVAL);
 	zassert_equal(used[SYS_PARAM_ACTION]++,           0, "offset %u reused", SYS_PARAM_ACTION);
 }
 

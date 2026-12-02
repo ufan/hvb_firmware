@@ -10,6 +10,7 @@
 
 #include "sys_status/sys_status.h"
 #include "reg_store/reg_catalog.h"
+#include "reg_store/reg_map.h"
 #include "reg_store/reg_schema.h"
 
 static int cmd_ss(const struct shell *sh, size_t argc, char **argv)
@@ -32,7 +33,7 @@ static int cmd_ss(const struct shell *sh, size_t argc, char **argv)
 
 	shell_print(sh, "uptime:  %u s", uptime.u32);
 
-	if (IS_ENABLED(CONFIG_SYS_STATUS)) {
+	if (IS_ENABLED(CONFIG_SYS_STATUS_BOARD_ENV)) {
 		union reg_value temp = {};
 		union reg_value humidity = {};
 
@@ -40,10 +41,21 @@ static int cmd_ss(const struct shell *sh, size_t argc, char **argv)
 			     &temp) == REG_OK &&
 		    reg_read(REG_SYS_STATUS_ID(REG_SYS_STATUS_FIELD_BOARD_HUMIDITY),
 			     &humidity) == REG_OK) {
-			shell_print(sh, "temp:    %d.%d C",
-				    temp.s16 / 10, abs(temp.s16) % 10);
-			shell_print(sh, "humid:   %d.%d %%RH",
-				    humidity.u16 / 10, humidity.u16 % 10);
+			if (temp.s16 == ENV_TEMP_INVALID_RAW) {
+				shell_print(sh, "temp:    N/A");
+			} else {
+				int t_abs = abs((int)temp.s16);
+
+				shell_print(sh, "temp:    %s%d.%d C",
+					    temp.s16 < 0 ? "-" : "",
+					    t_abs / 10, t_abs % 10);
+			}
+			if (humidity.u16 == ENV_HUMIDITY_INVALID_RAW) {
+				shell_print(sh, "humid:   N/A");
+			} else {
+				shell_print(sh, "humid:   %u.%u %%RH",
+					    humidity.u16 / 10U, humidity.u16 % 10U);
+			}
 		}
 	}
 

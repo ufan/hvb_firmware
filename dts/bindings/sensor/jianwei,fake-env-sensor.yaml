@@ -1,0 +1,13 @@
+# Copyright (c) 2026 Jianwei
+# SPDX-License-Identifier: Apache-2.0
+
+description: Fake environment sensor (T/RH/P) for native_sim unit tests
+
+compatible: "jianwei,fake-env-sensor"
+
+include: sensor-device.yaml
+
+properties:
+  init-fail:
+    type: boolean
+    description: If set, initial device init fails with -EIO until cleared by test.

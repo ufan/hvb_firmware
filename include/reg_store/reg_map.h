@@ -60,21 +60,45 @@
  *     within this board variant (0 = default/revA), distinct from
  *     SYS_VARIANT_ID (board type). See
  *     docs/adr/005-version-management-and-board-identity.md sections 3-4.
+ *
+ * Additive changes in v3.4 (non-breaking):
+ *   - SYS_CAP_EXT_ENV_SENSOR (0x0008) added to SYS_CAPABILITY_FLAGS.
+ *   - External environment sensor telemetry added at system input offsets
+ *     17..20 (EXT_ENV_TEMPERATURE, EXT_ENV_HUMIDITY, EXT_ENV_PRESSURE,
+ *     EXT_ENV_STATUS; previously reserved).
+ *   - External environment sensor poll interval added at system holding
+ *     offset 4 (EXT_ENV_POLL_INTERVAL, 1 s/LSB, 0 = paused, 1..3600 s;
+ *     previously reserved).
  */
 
 #ifndef REG_STORE_REG_MAP_H
 #define REG_STORE_REG_MAP_H
 
+#include <stdint.h>
+
 #include "dt-bindings/voltage_control/capabilities.h"
 
 #define VC_PROTOCOL_MAJOR             3
-#define VC_PROTOCOL_MINOR             3
+#define VC_PROTOCOL_MINOR             4
 #define VC_PROTOCOL_MAX_CHANNELS      16
 
 /* System capability flags (SYS_CAPABILITY_FLAGS input register) */
 #define SYS_CAP_AUTOMATIC_MODE         0x0001
 #define SYS_CAP_ENV_SENSOR             0x0002
 #define SYS_CAP_CALIBRATION_MODE       0x0004
+#define SYS_CAP_EXT_ENV_SENSOR         0x0008
+
+/* External environment sensor status bits (SYS_EXT_ENV_STATUS input register) */
+#define EXT_ENV_STATUS_PRESENT         0x0001
+#define EXT_ENV_STATUS_VALID           0x0002
+#define EXT_ENV_STATUS_STALE           0x0004
+#define EXT_ENV_STATUS_FAULT           0x0008
+#define EXT_ENV_STATUS_PAUSED          0x0010
+
+/* Invalid measurement sentinels for environment sensors */
+#define ENV_TEMP_INVALID_RAW           INT16_MIN
+#define ENV_HUMIDITY_INVALID_RAW       0xFFFFU
+#define ENV_PRESSURE_INVALID_RAW       0xFFFFU
 
 /* Channel status bit masks (CH_STATUS_BITS input register) */
 #define CH_STATUS_OUTPUT_DRIVE_NONZERO 0x0001
@@ -125,13 +149,13 @@ enum {
 #undef MODBUS_VC16
 #undef MODBUS_VC32
 };
-/* 15..39 reserved */
+/* 21..39 reserved */
 
 /* ------------------------------------------------------------------ */
 /* System holding block  (FC03 / FC06, offsets 0..39)                  */
 /* ------------------------------------------------------------------ */
 
-/* 4..38 reserved */
+/* 5..38 reserved */
 #define SYS_PARAM_ACTION_SOFTWARE_RESET 255U
 
 /* ------------------------------------------------------------------ */

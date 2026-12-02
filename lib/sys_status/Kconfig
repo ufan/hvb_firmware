@@ -17,29 +17,52 @@ config SYS_RESET_DELAY_MS
 	  response.
 
 config SYS_STATUS
-	bool "System status module (heartbeat, environment sensor)"
+	bool "System status module (heartbeat LED, board environment sensor)"
 	default n
 	help
-	  Self-contained module: SYS_RUN heartbeat LED, SHT3x temp/humidity.
-	  Initialized via SYS_INIT, runs its own thread. Uptime and firmware
-	  version have no hardware dependency and are always available
-	  regardless of this option — see sys_uptime.c.
+	  Self-contained module: heartbeat LED (DT alias led0) and/or onboard
+	  board-health environment sensor (DT alias board-env-sensor).
+	  Initialized via SYS_INIT, runs its own worker thread when at least
+	  one sub-feature is active. Uptime and firmware version have no
+	  hardware dependency and are always available regardless of this
+	  option — see sys_uptime.c.
 
 if SYS_STATUS
 
+config SYS_STATUS_HEARTBEAT
+	bool "Heartbeat LED indicator"
+	depends on GPIO
+	default y if $(dt_alias_enabled,led0)
+	help
+	  Periodically toggle the board heartbeat LED defined by DT alias
+	  `led0`.
+
+config SYS_STATUS_BOARD_ENV
+	bool "Onboard board-health environment sensor"
+	depends on SENSOR
+	default y if $(dt_alias_enabled,board-env-sensor)
+	help
+	  Periodically poll the onboard temperature/humidity sensor defined
+	  by DT alias `board-env-sensor` using the standard Zephyr sensor API
+	  and expose BOARD_TEMPERATURE / BOARD_HUMIDITY registers. Disable at
+	  build time (or disable the DT node) on boards where the onboard
+	  sensor is intentionally not populated (DNP).
+
 config SYS_STATUS_HEARTBEAT_INTERVAL_MS
 	int "Heartbeat LED toggle interval (ms)"
+	depends on SYS_STATUS_HEARTBEAT
 	default 500
 	range 100 5000
 	help
-	  Interval in milliseconds between SYS_RUN LED toggles.
+	  Interval in milliseconds between heartbeat LED toggles.
 
 config SYS_STATUS_SENSOR_INTERVAL_MS
-	int "Temperature/humidity sensor poll interval (ms)"
+	int "Board environment sensor poll interval (ms)"
+	depends on SYS_STATUS_BOARD_ENV
 	default 1000
 	range 500 60000
 	help
-	  Interval in milliseconds between SHT3x sensor reads.
+	  Interval in milliseconds between board environment sensor reads.
 
 config SYS_STATUS_THREAD_STACK_SIZE
 	int "sys_status thread stack size"
@@ -63,5 +86,5 @@ config SYS_STATUS_SHELL
 	select SHELL
 	help
 	  Enable "ss" shell command to display uptime and firmware version.
-	  Also shows board temperature/humidity when CONFIG_SYS_STATUS is
-	  enabled. Does not depend on CONFIG_SYS_STATUS itself.
+	  Also shows board temperature/humidity when CONFIG_SYS_STATUS_BOARD_ENV
+	  is enabled. Does not depend on CONFIG_SYS_STATUS itself.

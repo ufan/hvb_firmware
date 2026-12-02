@@ -12,3 +12,4 @@ zephyr_library_sources_ifdef(CONFIG_VC_SHELL vc_shell.c)
 
 zephyr_include_directories(${CMAKE_CURRENT_SOURCE_DIR}/../../include)
 zephyr_linker_sources(DATA_SECTIONS ${CMAKE_CURRENT_SOURCE_DIR}/vc_channel_buffer.ld)
+zephyr_linker_sources(SECTIONS ${CMAKE_CURRENT_SOURCE_DIR}/vc_param_hook.ld)

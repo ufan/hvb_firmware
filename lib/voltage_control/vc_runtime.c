@@ -14,6 +14,7 @@
 
 #include "voltage_control/vc_runtime.h"
 #include "voltage_control/vc_controller.h"
+#include "voltage_control/vc_param_hook.h"
 #include "voltage_control/vc_storage.h"
 
 #include "reg_store/reg_catalog.h"
@@ -59,7 +60,8 @@ K_SEM_DEFINE(catalog_quiesced, 0, 1);
 static const uint16_t vc_variant_id = CONFIG_VC_VARIANT_ID;
 static const uint16_t vc_capability_flags =
 	SYS_CAP_AUTOMATIC_MODE | SYS_CAP_CALIBRATION_MODE |
-	(IS_ENABLED(CONFIG_SYS_STATUS) ? SYS_CAP_ENV_SENSOR : 0U);
+	(IS_ENABLED(CONFIG_SYS_STATUS_BOARD_ENV) ? SYS_CAP_ENV_SENSOR : 0U) |
+	(IS_ENABLED(CONFIG_ENV_MONITOR) ? SYS_CAP_EXT_ENV_SENSOR : 0U);
 static const uint16_t vc_supported_channels = VC_MAX_CHANNELS;
 static const uint16_t vc_active_channel_mask =
 	(uint16_t)((1UL << VC_MAX_CHANNELS) - 1UL);
@@ -725,9 +727,20 @@ static enum vc_status vc_runtime_dispatch_command(struct vc_runtime *runtime,
 		return vc_controller_channel_cal_commit(ctrl, cmd->channel);
 	case VC_RUNTIME_CMD_CALIBRATION_EXIT:
 		return vc_controller_cal_exit(ctrl);
-	case VC_RUNTIME_CMD_SYSTEM_PARAM_ACTION:
-		return vc_controller_system_param_action(ctrl,
-							 cmd->payload.param_action);
+	case VC_RUNTIME_CMD_SYSTEM_PARAM_ACTION: {
+		enum vc_status st = vc_controller_system_param_action(
+			ctrl, cmd->payload.param_action);
+
+		if (st == VC_OK) {
+			STRUCT_SECTION_FOREACH(vc_sys_param_hook, hook) {
+				if (hook->on_action != NULL &&
+				    hook->on_action(cmd->payload.param_action) < 0) {
+					st = VC_ERR_STORAGE;
+				}
+			}
+		}
+		return st;
+	}
 	case VC_RUNTIME_CMD_CHANNEL_PARAM_ACTION:
 		return vc_controller_channel_param_action(ctrl, cmd->channel,
 							  cmd->payload.param_action);

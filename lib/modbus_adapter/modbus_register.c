@@ -53,12 +53,23 @@ extern const struct reg_descriptor modbus_NEXT_BOOT_BAUD_RATE_CODE_reg;
 extern const struct reg_descriptor sys_status_uptime_reg;
 extern const struct reg_descriptor sys_status_firmware_version_reg;
 
-#if defined(CONFIG_SYS_STATUS)
+#if defined(CONFIG_SYS_STATUS_BOARD_ENV)
 extern const struct reg_descriptor sys_status_temperature_reg;
 extern const struct reg_descriptor sys_status_humidity_reg;
 #define SYS_STATUS_HANDLE(name) (&sys_status_##name##_reg)
 #else
 #define SYS_STATUS_HANDLE(name) NULL
+#endif
+
+#if defined(CONFIG_ENV_MONITOR)
+extern const struct reg_descriptor env_monitor_temperature_reg;
+extern const struct reg_descriptor env_monitor_humidity_reg;
+extern const struct reg_descriptor env_monitor_pressure_reg;
+extern const struct reg_descriptor env_monitor_status_reg;
+extern const struct reg_descriptor env_monitor_poll_interval_reg;
+#define ENV_MONITOR_HANDLE(name) (&env_monitor_##name##_reg)
+#else
+#define ENV_MONITOR_HANDLE(name) NULL
 #endif
 
 #define VC_GLOBAL_HANDLE(name) \
@@ -78,6 +89,10 @@ static struct {
 #define SYS_VIEW_HANDLE_ACTIVE_CHANNEL_MASK VC_GLOBAL_HANDLE(ACTIVE_CHANNEL_MASK)
 #define SYS_VIEW_HANDLE_CURRENT_UNIT_EXP VC_GLOBAL_HANDLE(CURRENT_UNIT_EXP)
 #define SYS_VIEW_HANDLE_BOARD_HW_REVISION VC_GLOBAL_HANDLE(BOARD_HW_REVISION)
+#define SYS_VIEW_HANDLE_EXT_ENV_TEMPERATURE ENV_MONITOR_HANDLE(temperature)
+#define SYS_VIEW_HANDLE_EXT_ENV_HUMIDITY ENV_MONITOR_HANDLE(humidity)
+#define SYS_VIEW_HANDLE_EXT_ENV_PRESSURE ENV_MONITOR_HANDLE(pressure)
+#define SYS_VIEW_HANDLE_EXT_ENV_STATUS ENV_MONITOR_HANDLE(status)
 #define SYS_VIEW_HANDLE_BOARD_TEMPERATURE SYS_STATUS_HANDLE(temperature)
 #define SYS_VIEW_HANDLE_BOARD_HUMIDITY SYS_STATUS_HANDLE(humidity)
 #define SYS_VIEW_HANDLE_UPTIME (&sys_status_uptime_reg)
@@ -89,6 +104,7 @@ static struct {
 #define SYS_VIEW_HANDLE_STARTUP_CHANNEL_POLICY VC_GLOBAL_HANDLE(STARTUP_CHANNEL_POLICY)
 #define SYS_VIEW_HANDLE_SLAVE_ADDRESS (&modbus_NEXT_BOOT_SLAVE_ADDRESS_reg)
 #define SYS_VIEW_HANDLE_BAUD_RATE_CODE (&modbus_NEXT_BOOT_BAUD_RATE_CODE_reg)
+#define SYS_VIEW_HANDLE_EXT_ENV_POLL_INTERVAL ENV_MONITOR_HANDLE(poll_interval)
 #define SYS_VIEW_HANDLE_PARAM_ACTION VC_GLOBAL_HANDLE(PARAM_ACTION)
 
 #define SYS_INPUT_16(name, offset) \

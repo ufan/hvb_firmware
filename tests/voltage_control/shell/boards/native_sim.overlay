@@ -1,6 +1,10 @@
 #include <dt-bindings/voltage_control/capabilities.h>
 
 / {
+	aliases {
+		board-env-sensor = &sht3xd_44;
+	};
+
 	vc_controller: vc-controller {
 		compatible = "jianwei,vc-controller";
 		#address-cells = <1>;

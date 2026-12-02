@@ -2,4 +2,5 @@
 
 rsource "voltage_control/Kconfig"
 rsource "sys_status/Kconfig"
+rsource "env_monitor/Kconfig"
 rsource "modbus_adapter/Kconfig"

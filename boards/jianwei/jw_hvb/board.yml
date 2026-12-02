@@ -1,5 +1,11 @@
 board:
   name: jw_hvb
   vendor: jianwei
+  revision:
+    format: letter
+    default: "B"
+    revisions:
+      - name: "A"
+      - name: "B"
   socs:
     - name: stm32f429xx
