@@ -173,7 +173,7 @@ flowchart LR
 ### Phase 2 — Scalability & Next-Gen Architecture Enablers
 - [x] **Split `include/reg_store/reg_ids.h`** (Zephyr-free) from `reg_catalog.h` and upgrade `reg_describe()` from $O(N)$ linear scan to $O(\log N)$ sorted `bsearch` (unblocks COBS+nanopb host/firmware sharing and 16-channel scaling).
 - [x] **Single-source `CH_CAP_*` register gates** in `include/reg_store/vc_regs.def` so firmware (`vc_runtime.c`) and host (`channel_policy.h`) never drift.
-- [ ] **Decompose `service_runtime.cpp`** (1,401 LOC) into focused topology, runtime orchestration, and audit modules.
+- [x] **Decompose `service_runtime.cpp`** (1,401 LOC → 592 LOC) into focused `service_topology`, `service_audit`, `service_commands`, and `service_runtime` orchestration modules.
 - [x] **Offline CMake dependency cache** for `tools/` (`tools/cmake/deps_cache.cmake` + `<WKSPC_ROOT>/.cache/psb-deps` 29 MB source cache, auto-discovered across presets and git worktrees in ~1.5s with zero GitHub clones).
 - [x] **Unlock parallel multi-agent `Workspace: "share"` worktrees & hardware port guardrails**:
   - [x] Made `check.sh` resolve `hvb_wkspc/.venv/bin/west` + `ZEPHYR_BASE` via `git rev-parse --git-common-dir`, export `ZEPHYR_EXTRA_MODULES`/`BOARD_ROOT`/`DTS_ROOT`, and added missing `ZEPHYR_EXTRA_MODULES` to `tests/drivers/ads1232/CMakeLists.txt` + `demos/*/CMakeLists.txt`.

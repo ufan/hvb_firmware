@@ -1,6 +1,7 @@
 #pragma once
 
 #include "board_runtime.h"
+#include "service_audit.h"
 #include "service_command.h"
 #include "service_config.h"
 #include "service_event.h"
@@ -17,7 +18,7 @@
 
 namespace psb::svc {
 
-using ServiceCommandAuditSink = std::function<void(const ServiceCommandAuditRecord&)>;
+struct TopologyMutationOutcome;
 
 class ServiceRuntime {
 public:
@@ -135,38 +136,49 @@ private:
 
     ServiceConfig m_config;
     std::chrono::system_clock::time_point m_startedAt;
-    uint64_t m_topologyRevision = 1;
-    TopologyConfig m_topologyConfig;
-    TopologySnapshot m_topology;
-    std::vector<std::shared_ptr<BoardRuntime>> m_boards;
-    EventRing m_events;
-    WriteLeaseManager m_writeLease;
-    ServiceCommandAuditSink m_commandAuditSink;
+    uint64_t m_topologyRevision = 1;                     /* guarded by m_mutex */
+    TopologyConfig m_topologyConfig;                     /* guarded by m_mutex */
+    TopologySnapshot m_topology;                         /* guarded by m_mutex */
+    std::vector<std::shared_ptr<BoardRuntime>> m_boards; /* guarded by m_mutex */
+    EventRing m_events;                                  /* internally thread-safe */
+    ServiceWriteGate m_writeGate;                        /* lock after m_mutex */
+    ServiceCommandAuditor m_auditor;                     /* lock outside m_mutex */
     mutable std::mutex m_mutex;
-    bool m_started = false;
+    bool m_started = false;                              /* guarded by m_mutex */
 
+    /* requires m_mutex */
     std::shared_ptr<BoardRuntime> findBoardLocked(const std::string& boardId) const;
-    ServiceCommandResult connectBoardChecked(BoardRuntime& board,
-                                             const std::string& boardId,
-                                             std::string completedMessage,
-                                             bool serviceStarted);
-    ServiceCommandResult findAuthorizedBoard(const ServiceAccessPolicy& policy,
+    /* requires m_mutex */
+    ServiceCommandResult acceptCommandLocked(const ServiceAccessPolicy& policy,
                                              ServiceRequestContext request,
-                                             const std::string& boardId,
-                                             std::string acceptedMessage,
-                                             std::shared_ptr<BoardRuntime>& target);
+                                             const std::string& target,
+                                             std::string acceptedMessage);
+    /* requires m_mutex */
     ServiceCommandResult acceptBoardCommandLocked(const ServiceAccessPolicy& policy,
                                                   ServiceRequestContext request,
                                                   const std::string& boardId,
                                                   std::string acceptedMessage,
                                                   std::shared_ptr<BoardRuntime>& target);
-    ServiceCommandResult recordCommandAudit(std::string command,
-                                            const std::string& boardId,
-                                            ServiceCommandResult result);
-    ServiceCommandResult recordCommandAudit(std::string command,
-                                            const std::string& boardId,
-                                            ServiceCommandResult result,
-                                            const ServiceRequestContext& request);
+
+    ServiceCommandResult runBoardCommand(
+        std::string command,
+        const ServiceAccessPolicy& policy,
+        const ServiceRequestContext& request,
+        const std::string& boardId,
+        std::string acceptedMessage,
+        const std::function<ServiceCommandResult(BoardRuntime&, const ServiceCommandResult&, bool)>& executor);
+
+    void attachBoardEventSink(BoardRuntime& board);
+    bool connectBoardForOrchestration(BoardRuntime& board);
+
+    ServiceCommandResult mutateTopology(
+        std::string command,
+        const std::string& initialTarget,
+        const ServiceAccessPolicy& policy,
+        const ServiceRequestContext& request,
+        bool persist,
+        const std::function<TopologyMutationOutcome(TopologyConfig&)>& mutator);
+
     ServiceCommandResult applyTopologyChange(std::string command,
                                              const std::string& target,
                                              const ServiceAccessPolicy& policy,
@@ -176,14 +188,6 @@ private:
                                              std::optional<uint64_t> baseRevision,
                                              std::optional<ServiceEventKind> eventKind,
                                              std::string eventText);
-    ServiceCommandResult authorizeCommand(const ServiceAccessPolicy& policy,
-                                          ServiceRequestContext request);
-    ServiceCommandResult authorizeCommandLocked(const ServiceAccessPolicy& policy,
-                                                ServiceRequestContext request);
-    ServiceCommandResult acceptCommandLocked(const ServiceAccessPolicy& policy,
-                                             ServiceRequestContext request,
-                                             const std::string& target,
-                                             std::string acceptedMessage);
 };
 
 } // namespace psb::svc
