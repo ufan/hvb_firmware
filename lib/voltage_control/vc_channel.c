@@ -146,6 +146,32 @@ static void apply_hw(struct vc_channel *ch)
 	}
 }
 
+static bool sensor_is_stale(bool has_sample, uint64_t last_sample_ms,
+			    uint64_t now_ms)
+{
+	const uint64_t timeout_ms = CONFIG_VC_MEASUREMENT_STALE_TIMEOUT_MS;
+
+	if (!has_sample) {
+		return now_ms >= timeout_ms;
+	}
+	return (now_ms - last_sample_ms) > timeout_ms;
+}
+
+static bool is_measurement_stale(const struct vc_channel *ch)
+{
+	if (channel_has_cap(ch, CH_CAP_VOLTAGE_MEASUREMENT) &&
+	    sensor_is_stale(ch->has_voltage_sample, ch->last_voltage_sample_ms,
+			    ch->uptime_ms)) {
+		return true;
+	}
+	if (channel_has_cap(ch, CH_CAP_CURRENT_MEASUREMENT) &&
+	    sensor_is_stale(ch->has_current_sample, ch->last_current_sample_ms,
+			    ch->uptime_ms)) {
+		return true;
+	}
+	return false;
+}
+
 static void update_status_bits(struct vc_channel *ch)
 {
 	enum vc_channel_smf_state state = vc_channel_get_smf_state(ch);
@@ -153,26 +179,29 @@ static void update_status_bits(struct vc_channel *ch)
 
 	if (state == VC_CHANNEL_SMF_ENABLED_HOLDING ||
 	    state == VC_CHANNEL_SMF_RAMPING) {
-		bits |= 0x0001;
+		bits |= CH_STATUS_OUTPUT_DRIVE_NONZERO;
 	} else if (ch->operational_target_voltage != 0 ||
 		   ch->measured_voltage != 0) {
-		bits |= 0x0001;
+		bits |= CH_STATUS_OUTPUT_DRIVE_NONZERO;
 	}
 	if (ch->output_enabled) {
-		bits |= 0x0002;
+		bits |= CH_STATUS_OUTPUT_ENABLE_ACTIVE;
 	}
 	if (state == VC_CHANNEL_SMF_RAMPING) {
-		bits |= 0x0004;
+		bits |= CH_STATUS_RAMPING_ACTIVE;
 	}
 	if (state == VC_CHANNEL_SMF_FAULT_LATCHED ||
 	    state == VC_CHANNEL_SMF_RETRY_COOLDOWN) {
-		bits |= 0x0008;
+		bits |= CH_STATUS_ACTIVE_FAULT;
 	}
 	if (ch->fault_history_cause != 0) {
-		bits |= 0x0010;
+		bits |= CH_STATUS_FAULT_HISTORY;
 	}
 	if (state == VC_CHANNEL_SMF_RETRY_COOLDOWN) {
-		bits |= 0x0020;
+		bits |= CH_STATUS_COOLDOWN_ACTIVE;
+	}
+	if (is_measurement_stale(ch)) {
+		bits |= CH_STATUS_MEASUREMENT_STALE;
 	}
 	ch->status_bits = bits;
 }
@@ -483,7 +512,8 @@ void vc_channel_init(struct vc_channel *ch,
 void vc_channel_run(struct vc_channel *ch, uint32_t dt_ms,
 			    const struct vc_system_config *sys_cfg)
 {
-	ch->uptime_ref += dt_ms;
+	ch->uptime_ms += dt_ms;
+	ch->uptime_ref = (uint32_t)ch->uptime_ms;
 
 	if (ch->meas != NULL) {
 		int32_t raw_voltage, raw_current;
@@ -503,6 +533,33 @@ void vc_channel_run(struct vc_channel *ch, uint32_t dt_ms,
 
 	vc_channel_tick_ramp(ch, dt_ms, sys_cfg);
 	tick_recovery(ch, sys_cfg, dt_ms);
+	update_status_bits(ch);
+}
+
+void vc_channel_tick_freshness(struct vc_channel *ch, uint32_t dt_ms)
+{
+	ch->uptime_ms += dt_ms;
+	ch->uptime_ref = (uint32_t)ch->uptime_ms;
+
+	if (ch->meas != NULL) {
+		int32_t raw_voltage, raw_current;
+		uint32_t voltage_ts, current_ts;
+
+		vc_channel_buffer_read(ch->meas, &raw_voltage, &voltage_ts,
+				       &raw_current, &current_ts);
+		if (voltage_ts != ch->last_consumed_voltage_ts) {
+			ch->last_consumed_voltage_ts = voltage_ts;
+			ch->has_voltage_sample = true;
+			ch->last_voltage_sample_ms = ch->uptime_ms;
+		}
+		if (current_ts != ch->last_consumed_current_ts) {
+			ch->last_consumed_current_ts = current_ts;
+			ch->has_current_sample = true;
+			ch->last_current_sample_ms = ch->uptime_ms;
+		}
+	}
+
+	update_status_bits(ch);
 }
 
 enum vc_channel_smf_state vc_channel_get_smf_state(const struct vc_channel *ch)
@@ -782,6 +839,8 @@ void vc_channel_consume_voltage(struct vc_channel *ch, int32_t raw_voltage)
 		apply_gain(raw_voltage, ch->cal_config.measured_voltage_calib_k,
 			   ch->cal_config.measured_voltage_calib_k_exp) +
 		ch->cal_config.measured_voltage_calib_b);
+	ch->has_voltage_sample = true;
+	ch->last_voltage_sample_ms = ch->uptime_ms;
 
 	update_status_bits(ch);
 }
@@ -793,6 +852,8 @@ void vc_channel_consume_current(struct vc_channel *ch, int32_t raw_current)
 		apply_gain(raw_current, ch->cal_config.measured_current_calib_k,
 			   ch->cal_config.measured_current_calib_k_exp) +
 		ch->cal_config.measured_current_calib_b);
+	ch->has_current_sample = true;
+	ch->last_current_sample_ms = ch->uptime_ms;
 
 	if (!ch->ramping) {
 		tick_current_protection(ch);

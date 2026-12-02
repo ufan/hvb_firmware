@@ -17,5 +17,17 @@ config ADS1232_INTERRUPT_DRIVEN
 	help
 	  Use GPIO interrupt on DRDY pin instead of polling.
 	  Enables adc_read_async() for non-blocking ADC reads.
-	  The ISR performs the 24-bit bit-bang (~50us) and signals
+	  The work handler performs the 24-bit bit-bang (~50us) and signals
 	  the caller via k_poll_signal.
+
+config ADC_ADS1232_ASYNC_TIMEOUT_MS
+	int "ADS1232 async DRDY timeout (ms)"
+	default 1200
+	range 50 10000
+	depends on ADS1232_INTERRUPT_DRIVEN
+	help
+	  Maximum time in milliseconds for adc_read_async() to wait for the
+	  DRDY falling edge before aborting the conversion, pulsing ~PWDN
+	  to reset the ADC (per ADS1232 datasheet §7.4.4/§7.4.5), and
+	  signaling the caller with -ETIMEDOUT. Must exceed the worst-case
+	  10 SPS conversion plus offset-calibration time (803 ms).

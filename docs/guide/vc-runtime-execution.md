@@ -187,6 +187,8 @@ HW Driver (hvb_vc_channel / lvb_vc_channel)   Runtime Worker (vc_channel.c)
 
 The worker thread checks timestamps in the measurement buffer to avoid re-consuming stale data. This decouples hardware timing (e.g., ADS1232 at 10–80 SPS on `jw_hvb`, or 64-sample oversampled STM32 ADC on `jw_lvb`) from policy timing (runtime tick at 100 ms).
 
+On every tick (both in Normal/Automatic mode via `vc_channel_run()` and in Calibration mode via `vc_channel_tick_freshness()`), each channel evaluates capability-aware measurement staleness against `CONFIG_VC_MEASUREMENT_STALE_TIMEOUT_MS` (default `3000 ms`, which comfortably exceeds both `jw_hvb`'s ~802 ms alternating 10 SPS V/I cycle / ~1204 ms offset-cal cycle and `jw_lvb`'s ~1920 ms oversampled cycle). After a boot startup grace window of `CONFIG_VC_MEASUREMENT_STALE_TIMEOUT_MS`, if any supported measurement kind (`CH_CAP_VOLTAGE_MEASUREMENT` / `CH_CAP_CURRENT_MEASUREMENT`) has never arrived or has aged beyond the timeout, `CH_STATUS_MEASUREMENT_STALE` (`0x0040`) is asserted in `status_bits` and clears automatically as soon as fresh samples resume.
+
 ---
 
 ## 2. VC Channel State Machine

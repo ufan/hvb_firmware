@@ -367,3 +367,27 @@ ZTEST(vc_controller, test_cal_heartbeat_noop_outside_cal)
 	zassert_equal(vc_controller_get_operating_mode(ctrl),
 		      VC_OPERATING_MODE_NORMAL, "heartbeat should be no-op outside cal");
 }
+
+ZTEST(vc_controller, test_cal_mode_tracks_measurement_staleness)
+{
+	struct vc_channel_snapshot snap0, snap1;
+
+	enter_cal(ctrl);
+
+	/* Feed fresh samples to ch0 only; leave ch1 silent (dead ADC). */
+	vc_channel_buffer_publish_voltage(ctrl->channels[0].meas, 1000, 1000);
+	vc_channel_buffer_publish_current(ctrl->channels[0].meas, 200, 1000);
+	vc_controller_tick(ctrl, 1000);
+
+	vc_channel_buffer_publish_voltage(ctrl->channels[0].meas, 1001, 3000);
+	vc_channel_buffer_publish_current(ctrl->channels[0].meas, 201, 3000);
+	vc_controller_tick(ctrl, CONFIG_VC_MEASUREMENT_STALE_TIMEOUT_MS);
+
+	vc_controller_get_channel_snapshot(ctrl, 0, &snap0);
+	vc_controller_get_channel_snapshot(ctrl, 1, &snap1);
+
+	zassert_false(snap0.status_bits & CH_STATUS_MEASUREMENT_STALE,
+		      "ch0 with fresh samples must not be stale in calibration mode");
+	zassert_true(snap1.status_bits & CH_STATUS_MEASUREMENT_STALE,
+		     "ch1 with no samples must assert MEASUREMENT_STALE in calibration mode");
+}

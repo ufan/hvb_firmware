@@ -12,8 +12,17 @@
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
+#include <zephyr/sys/atomic.h>
 
 LOG_MODULE_REGISTER(ads1232, CONFIG_ADC_LOG_LEVEL);
+
+#ifdef CONFIG_ADS1232_INTERRUPT_DRIVEN
+enum ads1232_async_state {
+	ADS1232_ASYNC_IDLE = 0,
+	ADS1232_ASYNC_WAITING,
+	ADS1232_ASYNC_COMPLETING,
+};
+#endif
 
 struct ads1232_config {
 	struct gpio_dt_spec drdy;
@@ -33,8 +42,10 @@ struct ads1232_data {
 #ifdef CONFIG_ADS1232_INTERRUPT_DRIVEN
 	struct gpio_callback drdy_cb;
 	struct k_work async_work;
+	struct k_work_delayable timeout_work;
 	struct k_poll_signal *async_signal;
 	const struct adc_sequence *async_seq;
+	atomic_t async_state;
 	uint8_t async_ch;
 #endif
 };
@@ -152,6 +163,12 @@ static int ads1232_read(const struct device *dev,
 	}
 
 	k_mutex_lock(&data->lock, K_FOREVER);
+#ifdef CONFIG_ADS1232_INTERRUPT_DRIVEN
+	if (data->async_seq != NULL) {
+		ret = -EBUSY;
+		goto unlock;
+	}
+#endif
 
 	if (sequence->channels & BIT(0)) {
 		ret = ads1232_read_one(cfg, 0, buf++);
@@ -177,6 +194,23 @@ unlock:
 
 #ifdef CONFIG_ADS1232_INTERRUPT_DRIVEN
 
+static void ads1232_hw_reset(const struct ads1232_config *cfg)
+{
+	if (!cfg->pwdn.port) {
+		return;
+	}
+
+	/*
+	 * ADS1232 §7.4.4 / §7.4.5 reset pulse: keep SCLK low, assert ~PWDN
+	 * (physical LOW, logical 1 for GPIO_ACTIVE_LOW) for >= 26 us, then
+	 * release to normal operation (physical HIGH, logical 0).
+	 */
+	gpio_pin_set_dt(&cfg->sclk, 0);
+	gpio_pin_set_dt(&cfg->pwdn, 1);
+	k_busy_wait(30);
+	gpio_pin_set_dt(&cfg->pwdn, 0);
+}
+
 static void ads1232_async_work_handler(struct k_work *work)
 {
 	struct ads1232_data *data = CONTAINER_OF(work, struct ads1232_data, async_work);
@@ -187,6 +221,7 @@ static void ads1232_async_work_handler(struct k_work *work)
 	int ret = 0;
 
 	k_mutex_lock(&data->lock, K_FOREVER);
+	k_work_cancel_delayable(&data->timeout_work);
 	sequence = data->async_seq;
 	signal = data->async_signal;
 
@@ -195,12 +230,46 @@ static void ads1232_async_work_handler(struct k_work *work)
 		*buf = ads1232_bitbang_read(cfg);
 		data->async_seq = NULL;
 		data->async_signal = NULL;
+		atomic_set(&data->async_state, ADS1232_ASYNC_IDLE);
 	}
 
 	k_mutex_unlock(&data->lock);
 
 	if (signal != NULL) {
 		k_poll_signal_raise(signal, ret);
+	}
+}
+
+static void ads1232_timeout_work_handler(struct k_work *work)
+{
+	struct k_work_delayable *dwork = k_work_delayable_from_work(work);
+	struct ads1232_data *data =
+		CONTAINER_OF(dwork, struct ads1232_data, timeout_work);
+	const struct ads1232_config *cfg = data->dev->config;
+	struct k_poll_signal *signal = NULL;
+
+	if (!atomic_cas(&data->async_state, ADS1232_ASYNC_WAITING,
+			ADS1232_ASYNC_COMPLETING)) {
+		return;
+	}
+
+	gpio_pin_interrupt_configure_dt(&cfg->drdy, GPIO_INT_DISABLE);
+
+	k_mutex_lock(&data->lock, K_FOREVER);
+	if (data->async_seq != NULL) {
+		signal = data->async_signal;
+		data->async_seq = NULL;
+		data->async_signal = NULL;
+		atomic_set(&data->async_state, ADS1232_ASYNC_IDLE);
+		LOG_DBG("%s ch%u async DRDY timeout (%u ms), resetting",
+			data->dev->name, data->async_ch,
+			CONFIG_ADC_ADS1232_ASYNC_TIMEOUT_MS);
+		ads1232_hw_reset(cfg);
+	}
+	k_mutex_unlock(&data->lock);
+
+	if (signal != NULL) {
+		k_poll_signal_raise(signal, -ETIMEDOUT);
 	}
 }
 
@@ -215,7 +284,10 @@ static void ads1232_drdy_isr(const struct device *port,
 	ARG_UNUSED(pins);
 
 	gpio_pin_interrupt_configure_dt(&cfg->drdy, GPIO_INT_DISABLE);
-	k_work_submit(&data->async_work);
+	if (atomic_cas(&data->async_state, ADS1232_ASYNC_WAITING,
+		       ADS1232_ASYNC_COMPLETING)) {
+		k_work_submit(&data->async_work);
+	}
 }
 
 static int ads1232_read_async(const struct device *dev,
@@ -269,7 +341,7 @@ static int ads1232_read_async(const struct device *dev,
 	 * starts a fresh conversion on the channel we just selected; the
 	 * next DRDY falling edge fires the ISR normally.  Without this
 	 * recovery the edge-triggered ISR never fires and the system
-	 * deadlocks in a 420 ms timeout loop.
+	 * deadlocks in a timeout loop.
 	 *
 	 * Note: with GPIO_ACTIVE_LOW, gpio_pin_get_dt() returns 1 when the
 	 * physical pin is LOW (= DRDY asserted / data ready).
@@ -278,19 +350,26 @@ static int ads1232_read_async(const struct device *dev,
 		(void)ads1232_bitbang_read(cfg);
 	}
 
+	atomic_set(&data->async_state, ADS1232_ASYNC_WAITING);
 	gpio_pin_interrupt_configure_dt(&cfg->drdy, GPIO_INT_EDGE_TO_ACTIVE);
 
 	/*
-	 * Race guard: DRDY might have fallen in the ~1µs window between the
+	 * Race guard: DRDY might have fallen in the ~1us window between the
 	 * stale check above and arming the interrupt.  If it is already LOW
-	 * now, the edge-triggered ISR will never fire.  Drive recovery the
-	 * same way the ISR would: disable the interrupt and submit async_work
-	 * directly.  If the ISR already fired and submitted async_work, the
-	 * second k_work_submit is a harmless no-op (work already pending).
+	 * now, the edge-triggered ISR will never fire.  Claim completion
+	 * atomically against the ISR and submit async_work directly; otherwise
+	 * arm the bounded watchdog so a missing DRDY never wedges in -EBUSY.
 	 */
 	if (gpio_pin_get_dt(&cfg->drdy)) {
-		gpio_pin_interrupt_configure_dt(&cfg->drdy, GPIO_INT_DISABLE);
-		k_work_submit(&data->async_work);
+		if (atomic_cas(&data->async_state, ADS1232_ASYNC_WAITING,
+			       ADS1232_ASYNC_COMPLETING)) {
+			gpio_pin_interrupt_configure_dt(&cfg->drdy,
+							GPIO_INT_DISABLE);
+			k_work_submit(&data->async_work);
+		}
+	} else {
+		k_work_reschedule(&data->timeout_work,
+				  K_MSEC(CONFIG_ADC_ADS1232_ASYNC_TIMEOUT_MS));
 	}
 
 	k_mutex_unlock(&data->lock);
@@ -312,8 +391,10 @@ static int ads1232_init(const struct device *dev)
 	data->dev = dev;
 #ifdef CONFIG_ADS1232_INTERRUPT_DRIVEN
 	k_work_init(&data->async_work, ads1232_async_work_handler);
+	k_work_init_delayable(&data->timeout_work, ads1232_timeout_work_handler);
 	data->async_signal = NULL;
 	data->async_seq = NULL;
+	atomic_set(&data->async_state, ADS1232_ASYNC_IDLE);
 	data->async_ch = 0;
 #endif
 

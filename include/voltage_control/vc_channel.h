@@ -68,6 +68,11 @@ struct vc_channel {
 	int32_t raw_adc_current;
 
 	uint32_t uptime_ref;
+	uint64_t uptime_ms;
+	uint64_t last_voltage_sample_ms;
+	uint64_t last_current_sample_ms;
+	bool has_voltage_sample;
+	bool has_current_sample;
 
 	uint32_t last_consumed_voltage_ts;
 	uint32_t last_consumed_current_ts;
@@ -83,6 +88,7 @@ struct vc_channel_config vc_channel_default_config(void);
 
 void vc_channel_run(struct vc_channel *ch, uint32_t dt_ms,
 		    const struct vc_system_config *sys_cfg);
+void vc_channel_tick_freshness(struct vc_channel *ch, uint32_t dt_ms);
 
 enum vc_status vc_channel_set_config(struct vc_channel *ch,
 				     const struct vc_channel_config *cfg);

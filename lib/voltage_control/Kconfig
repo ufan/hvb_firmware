@@ -99,6 +99,20 @@ config VC_RUNTIME_TICK_INTERVAL_MS
 	help
 	  Runtime policy tick interval in milliseconds.
 
+config VC_MEASUREMENT_STALE_TIMEOUT_MS
+	int "Measurement staleness timeout (ms)"
+	default 3000
+	range 100 60000
+	help
+	  Maximum time in milliseconds without a fresh voltage or current
+	  sample (evaluated per supported measurement capability) before
+	  CH_STATUS_MEASUREMENT_STALE (0x0040) is asserted in status_bits.
+	  Also acts as the startup grace window after boot before a channel
+	  that has never produced a sample is marked stale. Must exceed the
+	  worst-case healthy measurement cadence (jw_hvb: ~802 ms alternating
+	  10 SPS V/I cycle, ~1204 ms through an offset-cal cycle; jw_lvb:
+	  ~1920 ms 64-sample oversampled cycle).
+
 config VC_CAL_SAMPLE_TIMEOUT_MS
 	int "VC calibration sample freshness timeout"
 	default 1000

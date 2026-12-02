@@ -517,7 +517,9 @@ runtime.
 | 3 | 0x0008 | Active Fault Block present (output may be forcibly disabled, depending on protection mode) |
 | 4 | 0x0010 | Fault History present |
 | 5 | 0x0020 | Automatic-mode retry cooldown active |
-| 6 | 0x0040 | Measurement stale (no fresh sample since the last expected update) |
+| 6 | 0x0040 | Measurement stale (no fresh sample within `CONFIG_VC_MEASUREMENT_STALE_TIMEOUT_MS`, default `3000 ms`) |
+
+`MEASUREMENT_STALE` (`0x0040`) is capability-aware: voltage freshness is checked only when `CH_CAP_VOLTAGE_MEASUREMENT` is set, and current freshness only when `CH_CAP_CURRENT_MEASUREMENT` is set (channels without either capability are never stale). After boot, a startup grace window equal to `CONFIG_VC_MEASUREMENT_STALE_TIMEOUT_MS` applies before a channel with zero received samples asserts `0x0040`. The bit is refreshed on every runtime tick (including in Calibration mode) and clears automatically once fresh samples arrive for all supported measurement kinds.
 
 ### 13.2 Fault Cause Bits (Channel Input offset 1/2, System Input offset 14)
 

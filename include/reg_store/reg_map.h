@@ -76,6 +76,15 @@
 #define SYS_CAP_ENV_SENSOR             0x0002
 #define SYS_CAP_CALIBRATION_MODE       0x0004
 
+/* Channel status bit masks (CH_STATUS_BITS input register) */
+#define CH_STATUS_OUTPUT_DRIVE_NONZERO 0x0001
+#define CH_STATUS_OUTPUT_ENABLE_ACTIVE 0x0002
+#define CH_STATUS_RAMPING_ACTIVE       0x0004
+#define CH_STATUS_ACTIVE_FAULT         0x0008
+#define CH_STATUS_FAULT_HISTORY        0x0010
+#define CH_STATUS_COOLDOWN_ACTIVE      0x0020
+#define CH_STATUS_MEASUREMENT_STALE    0x0040
+
 /* ------------------------------------------------------------------ */
 /* Poll category tags  (4th field in modbus_view.def entries)          */
 /* ------------------------------------------------------------------ */

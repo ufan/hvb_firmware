@@ -159,6 +159,9 @@ void vc_controller_tick(struct vc_controller *ctrl, uint32_t dt_ms)
 		} else {
 			ctrl->cal_watchdog_ms -= dt_ms;
 		}
+		for (size_t i = 0; i < ctrl->channel_count; i++) {
+			vc_channel_tick_freshness(&ctrl->channels[i], dt_ms);
+		}
 		return;
 	}
 	for (size_t i = 0; i < ctrl->channel_count; i++) {

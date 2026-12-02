@@ -4,10 +4,12 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <errno.h>
 #include <zephyr/device.h>
 #include <zephyr/drivers/adc.h>
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/drivers/gpio/gpio_emul.h>
+#include <zephyr/kernel.h>
 #include <zephyr/ztest.h>
 
 #define ADS_NODE DT_NODELABEL(ads1232_test)
@@ -15,9 +17,13 @@
 static const struct device *const adc = DEVICE_DT_GET(ADS_NODE);
 static const struct gpio_dt_spec drdy = GPIO_DT_SPEC_GET(ADS_NODE, drdy_gpios);
 static const struct gpio_dt_spec sclk = GPIO_DT_SPEC_GET(ADS_NODE, sclk_gpios);
+static const struct gpio_dt_spec pwdn = GPIO_DT_SPEC_GET(ADS_NODE, pwdn_gpios);
 
 static struct gpio_callback sclk_cb;
+static struct gpio_callback pwdn_cb;
 static unsigned int rising_edges;
+static unsigned int pwdn_low_edges;
+static unsigned int pwdn_high_edges;
 static uint32_t sample_bits;
 static bool force_high_after_data;
 
@@ -46,12 +52,32 @@ static void ads_model_sclk_changed(const struct device *port,
 	}
 }
 
+static void ads_model_pwdn_changed(const struct device *port,
+				   struct gpio_callback *cb,
+				   gpio_port_pins_t pins)
+{
+	int level;
+
+	ARG_UNUSED(cb);
+	ARG_UNUSED(pins);
+
+	level = gpio_emul_output_get(port, pwdn.pin);
+	if (level == 0) {
+		pwdn_low_edges++;
+	} else if (level == 1) {
+		pwdn_high_edges++;
+	}
+}
+
 static void *ads1232_setup(void)
 {
 	zassert_true(device_is_ready(adc));
 
 	gpio_init_callback(&sclk_cb, ads_model_sclk_changed, BIT(sclk.pin));
 	zassert_ok(gpio_add_callback(sclk.port, &sclk_cb));
+
+	gpio_init_callback(&pwdn_cb, ads_model_pwdn_changed, BIT(pwdn.pin));
+	zassert_ok(gpio_add_callback(pwdn.port, &pwdn_cb));
 	return NULL;
 }
 
@@ -60,6 +86,8 @@ static void ads1232_before(void *fixture)
 	ARG_UNUSED(fixture);
 
 	rising_edges = 0U;
+	pwdn_low_edges = 0U;
+	pwdn_high_edges = 0U;
 	sample_bits = 0x123456U;
 	force_high_after_data = true;
 	zassert_ok(gpio_emul_input_set(drdy.port, drdy.pin, 0));
@@ -96,6 +124,104 @@ ZTEST(ads1232, test_read_returns_signed_24_bit_sample)
 	zassert_ok(adc_read(adc, &sequence));
 	zassert_equal(sample, (int32_t)0xff923456);
 	zassert_equal(rising_edges, 25U);
+}
+
+ZTEST(ads1232, test_read_async_timeout_resets_and_recovers_without_ebusy)
+{
+	struct adc_sequence sequence = { 0 };
+	struct k_poll_signal sig;
+	struct k_poll_event evt;
+	unsigned int signaled = 0U;
+	int result = 0;
+	int32_t sample = 0;
+
+	k_poll_signal_init(&sig);
+	k_poll_event_init(&evt, K_POLL_TYPE_SIGNAL, K_POLL_MODE_NOTIFY_ONLY, &sig);
+
+	/* Keep DRDY de-asserted (physical HIGH) so the first read times out. */
+	zassert_ok(gpio_emul_input_set(drdy.port, drdy.pin, 1));
+	pwdn_low_edges = 0U;
+	pwdn_high_edges = 0U;
+
+	sequence.channels = BIT(0);
+	sequence.buffer = &sample;
+	sequence.buffer_size = sizeof(sample);
+	sequence.resolution = 24;
+
+	zassert_ok(adc_read_async(adc, &sequence, &sig));
+	zassert_ok(k_poll(&evt, 1, K_MSEC(CONFIG_ADC_ADS1232_ASYNC_TIMEOUT_MS + 500)));
+
+	k_poll_signal_check(&sig, &signaled, &result);
+	zassert_equal(signaled, 1U, "async signal must fire on DRDY timeout");
+	zassert_equal(result, -ETIMEDOUT,
+		      "async timeout must signal -ETIMEDOUT, got %d", result);
+	zassert_equal(pwdn_low_edges, 1U,
+		      "timeout recovery must assert ~PWDN low once");
+	zassert_equal(pwdn_high_edges, 1U,
+		      "timeout recovery must release ~PWDN high once");
+	zassert_equal(gpio_emul_output_get(pwdn.port, pwdn.pin), 1,
+		      "~PWDN must end HIGH (normal operation)");
+
+	/* Verify driver is NOT wedged in -EBUSY: next read must succeed cleanly. */
+	rising_edges = 0U;
+	sample_bits = 0x345678U;
+	evt.state = K_POLL_STATE_NOT_READY;
+	k_poll_signal_reset(&sig);
+
+	zassert_ok(adc_read_async(adc, &sequence, &sig),
+		   "subsequent adc_read_async must not wedge with -EBUSY");
+
+	/* Simulate DRDY falling edge for the recovered conversion. */
+	k_msleep(10);
+	zassert_ok(gpio_emul_input_set(drdy.port, drdy.pin, 0));
+
+	zassert_ok(k_poll(&evt, 1, K_MSEC(500)));
+	k_poll_signal_check(&sig, &signaled, &result);
+	zassert_equal(signaled, 1U);
+	zassert_equal(result, 0);
+	zassert_equal(sample, 0x345678);
+	zassert_equal(rising_edges, 25U);
+}
+
+ZTEST(ads1232, test_read_async_normal_cancels_timeout_cleanly)
+{
+	struct adc_sequence sequence = { 0 };
+	struct k_poll_signal sig;
+	struct k_poll_event evt;
+	unsigned int signaled = 0U;
+	int result = 0;
+	int32_t sample = 0;
+
+	k_poll_signal_init(&sig);
+	k_poll_event_init(&evt, K_POLL_TYPE_SIGNAL, K_POLL_MODE_NOTIFY_ONLY, &sig);
+
+	zassert_ok(gpio_emul_input_set(drdy.port, drdy.pin, 1));
+	pwdn_low_edges = 0U;
+	pwdn_high_edges = 0U;
+	sample_bits = 0xabcdefU;
+
+	sequence.channels = BIT(1);
+	sequence.buffer = &sample;
+	sequence.buffer_size = sizeof(sample);
+	sequence.resolution = 24;
+
+	zassert_ok(adc_read_async(adc, &sequence, &sig));
+	k_msleep(10);
+	zassert_ok(gpio_emul_input_set(drdy.port, drdy.pin, 0));
+
+	zassert_ok(k_poll(&evt, 1, K_MSEC(500)));
+	k_poll_signal_check(&sig, &signaled, &result);
+	zassert_equal(signaled, 1U);
+	zassert_equal(result, 0);
+	zassert_equal(sample, (int32_t)0xffabcdef);
+	zassert_equal(rising_edges, 25U);
+
+	/* Ensure cancelled timeout work never fires spuriously later. */
+	k_poll_signal_reset(&sig);
+	k_msleep(CONFIG_ADC_ADS1232_ASYNC_TIMEOUT_MS + 50);
+	k_poll_signal_check(&sig, &signaled, &result);
+	zassert_equal(signaled, 0U, "cancelled timeout must not fire spuriously");
+	zassert_equal(pwdn_low_edges, 0U, "normal read must not pulse ~PWDN");
 }
 
 ZTEST_SUITE(ads1232, NULL, ads1232_setup, ads1232_before, NULL, NULL);

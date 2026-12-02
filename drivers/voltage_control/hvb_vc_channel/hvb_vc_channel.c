@@ -24,7 +24,13 @@ LOG_MODULE_REGISTER(hvb_vc_channel, LOG_LEVEL_INF);
 
 #define HVB_VC_WORKQ_STACK_SIZE 2048
 #define HVB_VC_WORKQ_PRIORITY   CONFIG_SYSTEM_WORKQUEUE_PRIORITY
-#define HVB_VC_DRDY_TIMEOUT_MS  600
+#ifdef CONFIG_ADC_ADS1232_ASYNC_TIMEOUT_MS
+#define HVB_VC_DRDY_TIMEOUT_MS  (CONFIG_ADC_ADS1232_ASYNC_TIMEOUT_MS + 500)
+#else
+#define HVB_VC_DRDY_TIMEOUT_MS  1700
+#endif
+#define HVB_VC_RETRY_DELAY_MS   500
+#define HVB_VC_ERR_LOG_INTERVAL 30U
 
 static K_THREAD_STACK_DEFINE(hvb_vc_workq_stack, HVB_VC_WORKQ_STACK_SIZE);
 static struct k_work_q hvb_vc_workq;
@@ -64,12 +70,14 @@ struct hvb_vc_data {
 	void *meas_cb_user_data;
 
 	struct k_work_poll poll_work;
+	struct k_work_delayable retry_work;
 	struct k_poll_signal adc_signal;
 	struct k_poll_event adc_event;
 	struct adc_sequence adc_seq;
 	int32_t adc_buf;
 
 	enum hvb_adc_phase adc_phase;
+	uint32_t consecutive_errors;
 	bool sampling_active;
 };
 
@@ -105,13 +113,46 @@ static void hvb_vc_notify_meas(struct hvb_vc_data *data)
 	}
 }
 
+static void hvb_vc_handle_adc_error(struct hvb_vc_data *data, int err)
+{
+	data->consecutive_errors++;
+	if (data->consecutive_errors == 1U ||
+	    (data->consecutive_errors % HVB_VC_ERR_LOG_INTERVAL) == 0U) {
+		LOG_WRN("ch%d ADC read error=%d phase=%d (count=%u)",
+			data->channel, err, data->adc_phase,
+			data->consecutive_errors);
+	}
+
+	if (data->sampling_active) {
+		k_work_reschedule_for_queue(&hvb_vc_workq, &data->retry_work,
+					    K_MSEC(HVB_VC_RETRY_DELAY_MS));
+	}
+}
+
+static void hvb_vc_retry_handler(struct k_work *work)
+{
+	struct k_work_delayable *dwork = k_work_delayable_from_work(work);
+	struct hvb_vc_data *data =
+		CONTAINER_OF(dwork, struct hvb_vc_data, retry_work);
+
+	if (data->sampling_active) {
+		hvb_vc_start_next_cycle(data);
+	}
+}
+
 static void hvb_vc_submit_read(struct hvb_vc_data *data, uint8_t adc_ch)
 {
 	const struct hvb_vc_config *cfg = data->dev->config;
+	int ret;
 
 	data->adc_seq.channels = adc_ch;
 	k_poll_signal_reset(&data->adc_signal);
-	adc_read_async(cfg->adc, &data->adc_seq, &data->adc_signal);
+	ret = adc_read_async(cfg->adc, &data->adc_seq, &data->adc_signal);
+	if (ret < 0) {
+		hvb_vc_handle_adc_error(data, ret);
+		return;
+	}
+
 	k_work_poll_submit_to_queue(&hvb_vc_workq,
 				    &data->poll_work,
 				    &data->adc_event, 1,
@@ -123,15 +164,27 @@ static void hvb_vc_poll_handler(struct k_work *work)
 	struct k_work_poll *pw = CONTAINER_OF(work, struct k_work_poll, work);
 	struct hvb_vc_data *data = CONTAINER_OF(pw, struct hvb_vc_data, poll_work);
 	const struct hvb_vc_config *cfg = data->dev->config;
-	int32_t raw = data->adc_buf;
+	unsigned int signaled = 0U;
+	int sig_result = 0;
+	int32_t raw;
 
-	if (data->poll_work.poll_result != 0) {
-		LOG_WRN("ch%d DRDY timeout phase=%d", data->channel, data->adc_phase);
-		if (data->sampling_active) {
-			hvb_vc_start_next_cycle(data);
-		}
+	k_poll_signal_check(&data->adc_signal, &signaled, &sig_result);
+	if (data->poll_work.poll_result != 0 || !signaled || sig_result != 0) {
+		int err = (data->poll_work.poll_result != 0)
+			? data->poll_work.poll_result
+			: (signaled ? sig_result : -EIO);
+
+		hvb_vc_handle_adc_error(data, err);
 		return;
 	}
+
+	if (data->consecutive_errors > 0U) {
+		LOG_INF("ch%d ADC recovered after %u error(s)",
+			data->channel, data->consecutive_errors);
+		data->consecutive_errors = 0U;
+	}
+
+	raw = data->adc_buf;
 
 	if (data->adc_phase == ADC_PHASE_VOLTAGE) {
 		vc_channel_buffer_publish_voltage(data->meas, raw,
@@ -185,7 +238,9 @@ static int hvb_vc_start_sampling(const struct device *dev)
 		return 0;
 	}
 
+	data->consecutive_errors = 0U;
 	data->sampling_active = true;
+	k_work_cancel_delayable(&data->retry_work);
 	hvb_vc_start_next_cycle(data);
 	return 0;
 }
@@ -196,6 +251,7 @@ static int hvb_vc_stop_sampling(const struct device *dev)
 
 	data->sampling_active = false;
 	k_work_poll_cancel(&data->poll_work);
+	k_work_cancel_delayable(&data->retry_work);
 	return 0;
 }
 
@@ -291,6 +347,7 @@ static int hvb_vc_init(const struct device *dev)
 	k_poll_event_init(&data->adc_event, K_POLL_TYPE_SIGNAL,
 			  K_POLL_MODE_NOTIFY_ONLY, &data->adc_signal);
 	k_work_poll_init(&data->poll_work, hvb_vc_poll_handler);
+	k_work_init_delayable(&data->retry_work, hvb_vc_retry_handler);
 #endif
 
 	LOG_INF("ch%d ready dac=%s adc=%s caps=0x%04x",

@@ -5,6 +5,7 @@
 
 #include <zephyr/ztest.h>
 #include "voltage_control/vc_channel.h"
+#include "reg_store/reg_map.h"
 #include <dt-bindings/voltage_control/capabilities.h>
 
 #define FULL_CAPS (CH_CAP_OUTPUT_ENABLE | CH_CAP_RAW_OUTPUT_DRIVE | \
@@ -899,6 +900,122 @@ ZTEST(vc_channel_state, test_meas_callback_registered_with_hw)
 	wake_count = 0;
 	stub->meas_cb(0, stub->meas_cb_user_data);
 	zassert_equal(wake_count, 1, "meas callback should invoke wake_fn");
+}
+
+/* ---- Measurement staleness (CH_STATUS_MEASUREMENT_STALE / 0x0040) ---- */
+
+ZTEST(vc_channel_state, test_measurement_stale_startup_grace_and_timeout)
+{
+	struct vc_channel_buffer meas = { .channel_id = 0 };
+	struct vc_channel stale_ch;
+	struct vc_channel_snapshot snap;
+
+	vc_channel_init(&stale_ch, NULL, 0, FULL_CAPS, &meas, NULL, NULL);
+
+	vc_channel_get_snapshot(&stale_ch, &snap);
+	zassert_false(snap.status_bits & CH_STATUS_MEASUREMENT_STALE,
+		      "must not be stale at t=0 during startup grace");
+
+	vc_channel_run(&stale_ch, CONFIG_VC_MEASUREMENT_STALE_TIMEOUT_MS - 1U,
+		       &default_sys);
+	vc_channel_get_snapshot(&stale_ch, &snap);
+	zassert_false(snap.status_bits & CH_STATUS_MEASUREMENT_STALE,
+		      "must not be stale before startup grace window expires");
+
+	vc_channel_run(&stale_ch, 1U, &default_sys);
+	vc_channel_get_snapshot(&stale_ch, &snap);
+	zassert_true(snap.status_bits & CH_STATUS_MEASUREMENT_STALE,
+		     "dead ADC with no samples must assert MEASUREMENT_STALE after timeout");
+}
+
+ZTEST(vc_channel_state, test_measurement_stale_clears_and_reasserts_on_sample_loss)
+{
+	struct vc_channel_buffer meas = { .channel_id = 0 };
+	struct vc_channel stale_ch;
+	struct vc_channel_snapshot snap;
+
+	vc_channel_init(&stale_ch, NULL, 0, FULL_CAPS, &meas, NULL, NULL);
+	vc_channel_run(&stale_ch, CONFIG_VC_MEASUREMENT_STALE_TIMEOUT_MS, &default_sys);
+	vc_channel_get_snapshot(&stale_ch, &snap);
+	zassert_true(snap.status_bits & CH_STATUS_MEASUREMENT_STALE);
+
+	/* Voltage alone is not enough when current measurement is also supported. */
+	vc_channel_buffer_publish_voltage(&meas, 1000, 3100);
+	vc_channel_run(&stale_ch, 100, &default_sys);
+	vc_channel_get_snapshot(&stale_ch, &snap);
+	zassert_true(snap.status_bits & CH_STATUS_MEASUREMENT_STALE,
+		     "missing current sample must keep MEASUREMENT_STALE asserted");
+
+	/* Once current also arrives, stale clears automatically. */
+	vc_channel_buffer_publish_current(&meas, 200, 3200);
+	vc_channel_run(&stale_ch, 100, &default_sys);
+	vc_channel_get_snapshot(&stale_ch, &snap);
+	zassert_false(snap.status_bits & CH_STATUS_MEASUREMENT_STALE,
+		      "fresh V+I samples must clear MEASUREMENT_STALE");
+
+	/* Voltage was received 100 ms earlier than current; advancing to timeout
+	 * from voltage sample keeps it fresh, 1 ms past triggers stale again. */
+	vc_channel_run(&stale_ch, CONFIG_VC_MEASUREMENT_STALE_TIMEOUT_MS - 100U,
+		       &default_sys);
+	vc_channel_get_snapshot(&stale_ch, &snap);
+	zassert_false(snap.status_bits & CH_STATUS_MEASUREMENT_STALE);
+
+	vc_channel_run(&stale_ch, 1U, &default_sys);
+	vc_channel_get_snapshot(&stale_ch, &snap);
+	zassert_true(snap.status_bits & CH_STATUS_MEASUREMENT_STALE,
+		     "stopping samples mid-operation must re-assert MEASUREMENT_STALE");
+
+	/* Resuming both V and I clears stale again. */
+	vc_channel_buffer_publish_voltage(&meas, 1100, 7000);
+	vc_channel_buffer_publish_current(&meas, 210, 7000);
+	vc_channel_run(&stale_ch, 100, &default_sys);
+	vc_channel_get_snapshot(&stale_ch, &snap);
+	zassert_false(snap.status_bits & CH_STATUS_MEASUREMENT_STALE);
+}
+
+ZTEST(vc_channel_state, test_measurement_stale_is_capability_aware)
+{
+	struct vc_channel_buffer meas_v = { .channel_id = 0 };
+	struct vc_channel_buffer meas_i = { .channel_id = 1 };
+	struct vc_channel ch_v_only, ch_i_only, ch_no_meas;
+	struct vc_channel_snapshot snap;
+
+	vc_channel_init(&ch_v_only, NULL, 0,
+			CH_CAP_OUTPUT_ENABLE | CH_CAP_VOLTAGE_MEASUREMENT,
+			&meas_v, NULL, NULL);
+	vc_channel_init(&ch_i_only, NULL, 1,
+			CH_CAP_OUTPUT_ENABLE | CH_CAP_CURRENT_MEASUREMENT,
+			&meas_i, NULL, NULL);
+	vc_channel_init(&ch_no_meas, NULL, 2,
+			CH_CAP_OUTPUT_ENABLE | CH_CAP_RAW_OUTPUT_DRIVE,
+			NULL, NULL, NULL);
+
+	/* Advance past timeout on all three. */
+	vc_channel_run(&ch_v_only, CONFIG_VC_MEASUREMENT_STALE_TIMEOUT_MS, &default_sys);
+	vc_channel_run(&ch_i_only, CONFIG_VC_MEASUREMENT_STALE_TIMEOUT_MS, &default_sys);
+	vc_channel_run(&ch_no_meas, CONFIG_VC_MEASUREMENT_STALE_TIMEOUT_MS * 5U, &default_sys);
+
+	vc_channel_get_snapshot(&ch_v_only, &snap);
+	zassert_true(snap.status_bits & CH_STATUS_MEASUREMENT_STALE);
+	vc_channel_get_snapshot(&ch_i_only, &snap);
+	zassert_true(snap.status_bits & CH_STATUS_MEASUREMENT_STALE);
+	vc_channel_get_snapshot(&ch_no_meas, &snap);
+	zassert_false(snap.status_bits & CH_STATUS_MEASUREMENT_STALE,
+		      "channel without measurement caps must never assert MEASUREMENT_STALE");
+
+	/* Voltage-only clears on voltage alone (no current ever needed). */
+	vc_channel_buffer_publish_voltage(&meas_v, 500, 3100);
+	vc_channel_run(&ch_v_only, 100, &default_sys);
+	vc_channel_get_snapshot(&ch_v_only, &snap);
+	zassert_false(snap.status_bits & CH_STATUS_MEASUREMENT_STALE,
+		      "voltage-only channel must not require current samples");
+
+	/* Current-only clears on current alone (no voltage ever needed). */
+	vc_channel_buffer_publish_current(&meas_i, 120, 3100);
+	vc_channel_run(&ch_i_only, 100, &default_sys);
+	vc_channel_get_snapshot(&ch_i_only, &snap);
+	zassert_false(snap.status_bits & CH_STATUS_MEASUREMENT_STALE,
+		      "current-only channel must not require voltage samples");
 }
 
 /* ---- vc_channel_no_dac: on/off-only channel (LVB topology) ---- */
