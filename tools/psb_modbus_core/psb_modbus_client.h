@@ -74,8 +74,8 @@ public:
     // reads that share the value-returning family's reset-on-failure risk —
     // any caller that re-invokes these against a live cache (a GUI "Refresh"
     // action, not just the one-shot connect read) should use these instead.
-    void readSystemInfo(SystemInfo& out);
-    void readChannelInfo(int ch, uint16_t caps, ChannelInfo& out);
+    bool readSystemInfo(SystemInfo& out);
+    bool readChannelInfo(int ch, uint16_t caps, ChannelInfo& out);
 
     // Per-block reads — the same Modbus transactions readChannelConfig()
     // performs internally, exposed individually so a caller that knows

@@ -227,6 +227,8 @@
 &adc1 {
 	#address-cells = <1>;
 	#size-cells = <0>;
+	/* Lower than USART1 (priority 0) so Modbus RX ISR always preempts ADC. */
+	interrupts = <18 2>;
 
 	pinctrl-0 = <
 		&adc1_in1_pa1  &adc1_in2_pa2  &adc1_in3_pa3
@@ -361,6 +363,8 @@
 &adc3 {
 	#address-cells = <1>;
 	#size-cells = <0>;
+	/* Lower than USART1 (priority 0) so Modbus RX ISR always preempts ADC. */
+	interrupts = <47 2>;
 
 	pinctrl-0 = <
 		&adc3_in4_pf6 &adc3_in5_pf7

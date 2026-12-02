@@ -131,6 +131,47 @@ TEST_CASE("readChannelInfo merge-on-success — failed capability probe leaves c
     CHECK(info.voltageRaw == 0);
 }
 
+TEST_CASE("readChannelInfo — failed measurement read does not leave torn status with 0 LSB voltage", "[channel-reads][merge]") {
+    uint16_t inputRegs[280] = {};
+    uint16_t holdingRegs[280] = {};
+    fillChannelDefaults(inputRegs, holdingRegs);
+    inputRegs[40 + 0]  = 0x0003;  // CH_STATUS_BITS (output enabled + active)
+    inputRegs[40 + 10] = 123;     // CH_MEASURED_VOLTAGE (+12.3 V)
+    inputRegs[40 + 11] = 97;      // CH_MEASURED_CURRENT
+
+    psb::PsbModbusClient client;
+    // Allow offsets 0..9 (status + caps) to succeed while offsets 10..11 (V/I) fail.
+    client.attachTestArrays(inputRegs, holdingRegs, 40 + 10);
+
+    psb::ChannelInfo info;
+    CHECK_FALSE(client.readChannelInfo(0, 0, info));
+
+    // Must NOT commit a torn ChannelInfo (status=0x0003 with 0 LSB voltage).
+    CHECK(info.status == 0);
+    CHECK(info.voltageRaw == 0);
+    CHECK(info.chCapFlags == 0);
+}
+
+TEST_CASE("readChannelStatus — single-axis measurement failure returns false without tearing status", "[channel-reads][merge]") {
+    uint16_t inputRegs[280] = {};
+    uint16_t holdingRegs[280] = {};
+    fillChannelDefaults(inputRegs, holdingRegs);
+    inputRegs[40 + 0]  = 0x0003;  // CH_STATUS_BITS
+    inputRegs[40 + 10] = 123;     // CH_MEASURED_VOLTAGE
+
+    psb::PsbModbusClient client;
+    // Allow offsets 0..8 to succeed while offset 10 (VMeas) fails.
+    client.attachTestArrays(inputRegs, holdingRegs, 40 + 9);
+
+    psb::ChannelInfo info;
+    info.status = 0x0001;
+    info.voltageRaw = 120;
+    const uint16_t vOnlyCaps = 0x0004;  // CH_CAP_VOLTAGE_MEASUREMENT only
+    CHECK_FALSE(client.readChannelStatus(0, vOnlyCaps, info));
+    CHECK(info.status == 0x0001);
+    CHECK(info.voltageRaw == 120);
+}
+
 TEST_CASE("readChannelStatus/readSystemStatus accept an explicit poll timeout override", "[channel-reads]") {
     // Test-mode reads bypass the real port entirely, so an explicit
     // timeoutOverrideMs is a no-op here — this just confirms the added

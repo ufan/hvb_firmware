@@ -135,8 +135,11 @@ int cmdListPorts() {
 // --- Reads ---
 
 int cmdInfo() {
-    auto info = g_client->readSystemInfo();
-    if (!g_client->isConnected()) { std::cerr << "Error\n"; return 1; }
+    psb::SystemInfo info;
+    if (!g_client->readSystemInfo(info)) {
+        std::cerr << "Error reading system info: " << g_client->lastError() << "\n";
+        return 1;
+    }
     std::cout << "=== System Info ===\n";
     printSep("Tool:", std::string("psb_demo_cli ") + TOOL_VERSION_STRING);
     printSep("Protocol:", std::to_string(info.protoMajor) + "." + std::to_string(info.protoMinor));
@@ -174,17 +177,22 @@ int cmdInfo() {
 }
 
 int cmdStatus() {
-    auto sysInfo = g_client->readSystemInfo();
-    if (!g_client->isConnected()) { std::cerr << "Error\n"; return 1; }
+    psb::SystemInfo sysInfo;
+    if (!g_client->readSystemInfo(sysInfo)) {
+        std::cerr << "Error reading system info: " << g_client->lastError() << "\n";
+        return 1;
+    }
     if (sysInfo.hasExtEnvSensor()) {
         printSep("Ext Env:", formatExtEnvSummary(sysInfo));
         printSep("Ext Env Poll:", formatExtEnvPollInterval(sysInfo.extEnvPollIntervalSec, sysInfo.extEnvStatus));
         std::cout << "\n";
     }
     for (int ch = 0; ch < sysInfo.supportedChannels; ++ch) {
-        auto ci = g_client->readChannelInfo(ch);
-        if (!g_client->isConnected()) { std::cerr << "Error ch" << ch << "\n"; return 1; }
-        if (!g_client->isConnected()) { std::cerr << "Error ch" << ch << "\n"; break; }
+        psb::ChannelInfo ci;
+        if (!g_client->readChannelInfo(ch, 0, ci)) {
+            std::cerr << "Error reading ch" << ch << ": " << g_client->lastError() << "\n";
+            return 1;
+        }
         std::cout << "=== Channel " << ch << " ===\n";
         printSep("Measured Voltage:", formatVRaw(ci.voltageRaw));
         printSep("Measured Current:", formatIRaw(ci.currentRaw, sysInfo.currentUnitExp));

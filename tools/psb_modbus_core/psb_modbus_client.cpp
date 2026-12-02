@@ -73,10 +73,10 @@ void PsbModbusClient::detachTestArrays() {
 // ============================================================================
 
 SystemInfo PsbModbusClient::readSystemInfo() { return m_impl->session->readSystemInfo(); }
-void PsbModbusClient::readSystemInfo(SystemInfo& out) { m_impl->session->readSystemInfo(out); }
+bool PsbModbusClient::readSystemInfo(SystemInfo& out) { return m_impl->session->readSystemInfo(out); }
 
 ChannelInfo PsbModbusClient::readChannelInfo(int ch, uint16_t caps) { return m_impl->session->readChannelInfo(ch, caps); }
-void PsbModbusClient::readChannelInfo(int ch, uint16_t caps, ChannelInfo& out) { m_impl->session->readChannelInfo(ch, caps, out); }
+bool PsbModbusClient::readChannelInfo(int ch, uint16_t caps, ChannelInfo& out) { return m_impl->session->readChannelInfo(ch, caps, out); }
 
 SystemConfig PsbModbusClient::readSystemConfig() { return m_impl->session->readSystemConfig(); }
 

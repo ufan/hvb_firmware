@@ -227,32 +227,38 @@ bool PsbBoardSession::readChannelStatus(int ch, uint16_t caps, ChannelInfo& info
     }
 
     /* Read 9 runtime_state registers in one batch (offsets 0..8).
-       Capability flags (offset 9) are hardware-fixed - use cached caps. */
+       Capability flags (offset 9) are hardware-fixed - use cached caps.
+       Stage into a local copy so a failed follow-up measurement read never
+       leaves `info` torn between new status and stale/zero measurement. */
     uint16_t buf[9] = {};
     if (!readRegsInternal(false, base, 9, buf, timeoutOverrideMs)) return false;
 
-    info.status                      = buf[CH_STATUS_BITS];
-    info.activeFault                 = buf[CH_ACTIVE_FAULT_CAUSE];
-    info.faultHistory                = buf[CH_FAULT_HISTORY_CAUSE];
-    info.lastProtOutputAction        = buf[CH_LAST_PROT_OUT_ACTION];
-    info.retryCount                  = static_cast<int>(buf[CH_AUTO_RETRY_COUNT]);
-    info.cooldownSec                 = static_cast<int>(buf[CH_AUTO_COOLDOWN_REMAINING]);
-    info.lastFaultTimestamp          = reg::uint32FromRegs(buf[CH_LAST_FAULT_TIMESTAMP_HI],
-                                                           buf[CH_LAST_FAULT_TIMESTAMP_LO]);
-    info.operationalTargetVoltageRaw = static_cast<int16_t>(buf[CH_OPER_TARGET_VOLTAGE]);
-    info.chCapFlags = caps;
+    ChannelInfo staged = info;
+    staged.status                      = buf[CH_STATUS_BITS];
+    staged.activeFault                 = buf[CH_ACTIVE_FAULT_CAUSE];
+    staged.faultHistory                = buf[CH_FAULT_HISTORY_CAUSE];
+    staged.lastProtOutputAction        = buf[CH_LAST_PROT_OUT_ACTION];
+    staged.retryCount                  = static_cast<int>(buf[CH_AUTO_RETRY_COUNT]);
+    staged.cooldownSec                 = static_cast<int>(buf[CH_AUTO_COOLDOWN_REMAINING]);
+    staged.lastFaultTimestamp          = reg::uint32FromRegs(buf[CH_LAST_FAULT_TIMESTAMP_HI],
+                                                              buf[CH_LAST_FAULT_TIMESTAMP_LO]);
+    staged.operationalTargetVoltageRaw = static_cast<int16_t>(buf[CH_OPER_TARGET_VOLTAGE]);
+    staged.chCapFlags = caps;
 
     /* Measured voltage / current - conditional on channel capabilities. */
     if (hasV) {
         uint16_t v = 0;
-        if (readRegsInternal(false, base + CH_MEASURED_VOLTAGE, 1, &v, timeoutOverrideMs))
-            info.voltageRaw = static_cast<int16_t>(v);
+        if (!readRegsInternal(false, base + CH_MEASURED_VOLTAGE, 1, &v, timeoutOverrideMs))
+            return false;
+        staged.voltageRaw = static_cast<int16_t>(v);
     }
     if (hasI) {
         uint16_t c = 0;
-        if (readRegsInternal(false, base + CH_MEASURED_CURRENT, 1, &c, timeoutOverrideMs))
-            info.currentRaw = static_cast<int16_t>(c);
+        if (!readRegsInternal(false, base + CH_MEASURED_CURRENT, 1, &c, timeoutOverrideMs))
+            return false;
+        staged.currentRaw = static_cast<int16_t>(c);
     }
+    info = staged;
     return true;
 }
 
@@ -260,12 +266,12 @@ bool PsbBoardSession::readChannelStatus(int ch, uint16_t caps, ChannelInfo& info
 //  High-level reads — all single UINT16, no INT32 packing
 // ============================================================================
 
-void PsbBoardSession::readSystemInfo(SystemInfo& out) {
-    if (!checkConnected()) return;
+bool PsbBoardSession::readSystemInfo(SystemInfo& out) {
+    if (!checkConnected()) return false;
 
     constexpr uint16_t kSysInfoCount = SYS_EXT_ENV_STATUS + 1;
     uint16_t buf[kSysInfoCount] = {};
-    if (!readRegsInternal(false, reg::sysAddr(0), kSysInfoCount, buf)) return;
+    if (!readRegsInternal(false, reg::sysAddr(0), kSysInfoCount, buf)) return false;
 
     out.protoMajor       = static_cast<int>(buf[SYS_PROTOCOL_MAJOR]);
     out.protoMinor       = static_cast<int>(buf[SYS_PROTOCOL_MINOR]);
@@ -316,6 +322,7 @@ void PsbBoardSession::readSystemInfo(SystemInfo& out) {
         out.extEnvStatus          = 0;
         out.extEnvPollIntervalSec = 0;
     }
+    return true;
 }
 
 SystemInfo PsbBoardSession::readSystemInfo() {
@@ -332,48 +339,67 @@ bool PsbBoardSession::readChannelCapabilities(int ch, uint16_t& caps, int timeou
     return true;
 }
 
-void PsbBoardSession::readChannelInfo(int ch, uint16_t caps, ChannelInfo& out) {
-    if (!checkConnected()) return;
+bool PsbBoardSession::readChannelInfo(int ch, uint16_t caps, ChannelInfo& out) {
+    if (!checkConnected()) return false;
 
     uint16_t base = reg::chAddr(ch, 0);
 
+    /* Fast path: when caps are already known and both V and I measurements are
+       supported, read offsets 0..11 in a single atomic FC04 transaction. */
+    if (caps != 0 &&
+        ChannelPolicy::supportsMeasuredVoltage(caps) &&
+        ChannelPolicy::supportsMeasuredCurrent(caps)) {
+        uint16_t buf[12] = {};
+        if (!readRegsInternal(false, base, 12, buf)) return false;
+
+        out.status                      = buf[CH_STATUS_BITS];
+        out.activeFault                 = buf[CH_ACTIVE_FAULT_CAUSE];
+        out.faultHistory                = buf[CH_FAULT_HISTORY_CAUSE];
+        out.lastProtOutputAction        = buf[CH_LAST_PROT_OUT_ACTION];
+        out.retryCount                  = static_cast<int>(buf[CH_AUTO_RETRY_COUNT]);
+        out.cooldownSec                 = static_cast<int>(buf[CH_AUTO_COOLDOWN_REMAINING]);
+        out.lastFaultTimestamp          = reg::uint32FromRegs(buf[CH_LAST_FAULT_TIMESTAMP_HI],
+                                                               buf[CH_LAST_FAULT_TIMESTAMP_LO]);
+        out.operationalTargetVoltageRaw = static_cast<int16_t>(buf[CH_OPER_TARGET_VOLTAGE]);
+        out.chCapFlags                  = caps;
+        out.voltageRaw                  = static_cast<int16_t>(buf[CH_MEASURED_VOLTAGE]);
+        out.currentRaw                  = static_cast<int16_t>(buf[CH_MEASURED_CURRENT]);
+        return true;
+    }
+
+    /* Stage multi-transaction reads into a local copy and commit to `out`
+       only when every required transaction succeeds. A transient timeout on
+       the measurement read otherwise leaves `out` torn (e.g. live Status
+       0x0003 paired with zeroed 0 LSB voltage on a fresh ChannelInfo). */
+    ChannelInfo staged = out;
+
     if (caps == 0) {
-        /* Full read — fetch capability flags from device (connect / Refresh).
-           On failure, fall back to whatever caps `out` already carries (0 on
-           a first-ever connect attempt, a real value on a later Refresh) so
-           the measurement-gating below still has something sane to work
-           with instead of silently gating everything off. */
         uint16_t buf[10] = {};
-        if (readRegsInternal(false, base, 10, buf)) {
-            out.status                      = buf[CH_STATUS_BITS];
-            out.activeFault                 = buf[CH_ACTIVE_FAULT_CAUSE];
-            out.faultHistory                = buf[CH_FAULT_HISTORY_CAUSE];
-            out.lastProtOutputAction        = buf[CH_LAST_PROT_OUT_ACTION];
-            out.retryCount                  = static_cast<int>(buf[CH_AUTO_RETRY_COUNT]);
-            out.cooldownSec                 = static_cast<int>(buf[CH_AUTO_COOLDOWN_REMAINING]);
-            out.lastFaultTimestamp          = reg::uint32FromRegs(buf[CH_LAST_FAULT_TIMESTAMP_HI],
-                                                                   buf[CH_LAST_FAULT_TIMESTAMP_LO]);
-            out.operationalTargetVoltageRaw = static_cast<int16_t>(buf[CH_OPER_TARGET_VOLTAGE]);
-            caps = buf[CH_CAPABILITY_FLAGS];
-            out.chCapFlags = caps;
-        } else {
-            caps = out.chCapFlags;
-        }
+        if (!readRegsInternal(false, base, 10, buf)) return false;
+        staged.status                      = buf[CH_STATUS_BITS];
+        staged.activeFault                 = buf[CH_ACTIVE_FAULT_CAUSE];
+        staged.faultHistory                = buf[CH_FAULT_HISTORY_CAUSE];
+        staged.lastProtOutputAction        = buf[CH_LAST_PROT_OUT_ACTION];
+        staged.retryCount                  = static_cast<int>(buf[CH_AUTO_RETRY_COUNT]);
+        staged.cooldownSec                 = static_cast<int>(buf[CH_AUTO_COOLDOWN_REMAINING]);
+        staged.lastFaultTimestamp          = reg::uint32FromRegs(buf[CH_LAST_FAULT_TIMESTAMP_HI],
+                                                                  buf[CH_LAST_FAULT_TIMESTAMP_LO]);
+        staged.operationalTargetVoltageRaw = static_cast<int16_t>(buf[CH_OPER_TARGET_VOLTAGE]);
+        caps = buf[CH_CAPABILITY_FLAGS];
+        staged.chCapFlags = caps;
     } else {
-        /* Poll read — caps are fixed hardware; use cached value, skip offset 9. */
         uint16_t buf[9] = {};
-        if (readRegsInternal(false, base, 9, buf)) {
-            out.status                      = buf[CH_STATUS_BITS];
-            out.activeFault                 = buf[CH_ACTIVE_FAULT_CAUSE];
-            out.faultHistory                = buf[CH_FAULT_HISTORY_CAUSE];
-            out.lastProtOutputAction        = buf[CH_LAST_PROT_OUT_ACTION];
-            out.retryCount                  = static_cast<int>(buf[CH_AUTO_RETRY_COUNT]);
-            out.cooldownSec                 = static_cast<int>(buf[CH_AUTO_COOLDOWN_REMAINING]);
-            out.lastFaultTimestamp          = reg::uint32FromRegs(buf[CH_LAST_FAULT_TIMESTAMP_HI],
-                                                                   buf[CH_LAST_FAULT_TIMESTAMP_LO]);
-            out.operationalTargetVoltageRaw = static_cast<int16_t>(buf[CH_OPER_TARGET_VOLTAGE]);
-            out.chCapFlags = caps;
-        }
+        if (!readRegsInternal(false, base, 9, buf)) return false;
+        staged.status                      = buf[CH_STATUS_BITS];
+        staged.activeFault                 = buf[CH_ACTIVE_FAULT_CAUSE];
+        staged.faultHistory                = buf[CH_FAULT_HISTORY_CAUSE];
+        staged.lastProtOutputAction        = buf[CH_LAST_PROT_OUT_ACTION];
+        staged.retryCount                  = static_cast<int>(buf[CH_AUTO_RETRY_COUNT]);
+        staged.cooldownSec                 = static_cast<int>(buf[CH_AUTO_COOLDOWN_REMAINING]);
+        staged.lastFaultTimestamp          = reg::uint32FromRegs(buf[CH_LAST_FAULT_TIMESTAMP_HI],
+                                                                  buf[CH_LAST_FAULT_TIMESTAMP_LO]);
+        staged.operationalTargetVoltageRaw = static_cast<int16_t>(buf[CH_OPER_TARGET_VOLTAGE]);
+        staged.chCapFlags = caps;
     }
 
     /* Measured voltage / current — conditional on channel capabilities.
@@ -384,22 +410,24 @@ void PsbBoardSession::readChannelInfo(int ch, uint16_t caps, ChannelInfo& out) {
 
     if (hasV && hasI) {
         uint16_t m[2] = {};
-        if (readRegsInternal(false, base + CH_MEASURED_VOLTAGE, 2, m)) {
-            out.voltageRaw = static_cast<int16_t>(m[0]);
-            out.currentRaw = static_cast<int16_t>(m[1]);
-        }
+        if (!readRegsInternal(false, base + CH_MEASURED_VOLTAGE, 2, m)) return false;
+        staged.voltageRaw = static_cast<int16_t>(m[0]);
+        staged.currentRaw = static_cast<int16_t>(m[1]);
     } else {
         if (hasV) {
             uint16_t v = 0;
-            if (readRegsInternal(false, base + CH_MEASURED_VOLTAGE, 1, &v))
-                out.voltageRaw = static_cast<int16_t>(v);
+            if (!readRegsInternal(false, base + CH_MEASURED_VOLTAGE, 1, &v)) return false;
+            staged.voltageRaw = static_cast<int16_t>(v);
         }
         if (hasI) {
             uint16_t c = 0;
-            if (readRegsInternal(false, base + CH_MEASURED_CURRENT, 1, &c))
-                out.currentRaw = static_cast<int16_t>(c);
+            if (!readRegsInternal(false, base + CH_MEASURED_CURRENT, 1, &c)) return false;
+            staged.currentRaw = static_cast<int16_t>(c);
         }
     }
+
+    out = staged;
+    return true;
 
     /* rawAdcVoltage / rawAdcCurrent are calibration-mode-gated and belong
        in readCalibrationSnapshot(); not requested here. */

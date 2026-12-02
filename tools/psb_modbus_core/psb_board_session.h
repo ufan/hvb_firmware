@@ -70,8 +70,8 @@ public:
 
     void readChannelConfig(int ch, uint16_t caps, ChannelConfig& out);
     void readChannelCalConfig(int ch, uint16_t caps, ChannelCalConfig& out);
-    void readSystemInfo(SystemInfo& out);
-    void readChannelInfo(int ch, uint16_t caps, ChannelInfo& out);
+    bool readSystemInfo(SystemInfo& out);
+    bool readChannelInfo(int ch, uint16_t caps, ChannelInfo& out);
 
     void readChannelOutputBlock(int ch, uint16_t caps, ChannelConfig& out);
     void readChannelRecoveryBlock(int ch, ChannelConfig& out);

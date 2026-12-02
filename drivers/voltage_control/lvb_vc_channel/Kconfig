@@ -38,3 +38,14 @@ config LVB_VC_OVERSAMPLE_COUNT
 	  quieter reading; a board with tighter timing needs should just use a
 	  lower value, not rely on the range cap for that.
 	  Can be overridden per-channel via the oversample-count DTS property.
+
+config LVB_VC_WORKQ_PRIORITY
+	int "LVB ADC sampling workqueue preemptible thread priority"
+	default 7
+	range 0 14
+	depends on LVB_VC_CHANNEL
+	help
+	  Preemptible priority for the LVB ADC sampling workqueue. Kept below
+	  the cooperative system workqueue (which services Modbus RTU frames)
+	  and vc_runtime so background ADC averaging never delays protocol
+	  responses.

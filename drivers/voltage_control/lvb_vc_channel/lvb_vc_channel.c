@@ -17,8 +17,9 @@ LOG_MODULE_REGISTER(lvb_vc_channel, LOG_LEVEL_INF);
 
 #define DT_DRV_COMPAT jianwei_lvb_vc_channel
 
+#define LVB_VC_CHANNEL_COUNT    DT_NUM_INST_STATUS_OKAY(DT_DRV_COMPAT)
 #define LVB_VC_WORKQ_STACK_SIZE 2048
-#define LVB_VC_WORKQ_PRIORITY   CONFIG_SYSTEM_WORKQUEUE_PRIORITY
+#define LVB_VC_WORKQ_PRIORITY   K_PRIO_PREEMPT(CONFIG_LVB_VC_WORKQ_PRIORITY)
 
 static K_THREAD_STACK_DEFINE(lvb_vc_workq_stack, LVB_VC_WORKQ_STACK_SIZE);
 static struct k_work_q lvb_vc_workq;
@@ -43,6 +44,7 @@ struct lvb_vc_config {
 	int16_t calib_current_b;
 	uint16_t capabilities;
 	uint8_t channel_index;
+	uint8_t inst_index;
 	uint16_t sample_rate_ms;
 	uint8_t oversample_count;
 	bool default_output_disabled;
@@ -58,6 +60,8 @@ struct lvb_vc_data {
 	bool sampling_active;
 	int64_t v_accum;
 	int64_t i_accum;
+	uint8_t v_valid_count;
+	uint8_t i_valid_count;
 	uint8_t sample_count;
 };
 
@@ -104,25 +108,37 @@ static void lvb_vc_sample_work_fn(struct k_work *work)
 
 	if (adc_read_dt(&cfg->voltage_ch, &v_seq) == 0) {
 		data->v_accum += v_buf;
+		data->v_valid_count++;
 	}
 	if (adc_read_dt(&cfg->current_ch, &i_seq) == 0) {
 		data->i_accum += i_buf;
+		data->i_valid_count++;
 	}
 
 	if (++data->sample_count >= cfg->oversample_count) {
-		vc_channel_buffer_publish_voltage(data->meas,
-			(int32_t)(data->v_accum / cfg->oversample_count),
-			k_uptime_get_32());
-		vc_channel_buffer_publish_current(data->meas,
-			(int32_t)(data->i_accum / cfg->oversample_count),
-			k_uptime_get_32());
+		uint32_t now_ms = k_uptime_get_32();
+		bool published = false;
 
-		if (data->meas_cb) {
+		if (data->v_valid_count > 0U) {
+			vc_channel_buffer_publish_voltage(data->meas,
+				(int32_t)(data->v_accum / data->v_valid_count),
+				now_ms);
+			published = true;
+		}
+		if (data->i_valid_count > 0U) {
+			vc_channel_buffer_publish_current(data->meas,
+				(int32_t)(data->i_accum / data->i_valid_count),
+				now_ms);
+			published = true;
+		}
+
+		if (published && data->meas_cb) {
 			data->meas_cb(cfg->channel_index,
 				      data->meas_cb_user_data);
 		}
 
 		data->v_accum = data->i_accum = 0;
+		data->v_valid_count = data->i_valid_count = 0;
 		data->sample_count = 0;
 	}
 }
@@ -141,13 +157,22 @@ static int lvb_vc_start_sampling(const struct device *dev)
 {
 	struct lvb_vc_data *data = dev->data;
 	const struct lvb_vc_config *cfg = dev->config;
+	uint32_t period_us = (uint32_t)cfg->sample_rate_ms * USEC_PER_MSEC;
+	/* Stagger initial timer phase evenly across the sample period so all
+	 * channels never expire on the same SysTick. On STM32F103 (no USART
+	 * RX FIFO; SysTick shares priority with USART1), 10 simultaneous
+	 * k_timer expirations hold SysTick for ~95 us (> 86.8 us byte period
+	 * at 115200 8N1) and cause silent USART1 RX overruns. */
+	uint32_t phase_us = ((uint32_t)cfg->inst_index * period_us) /
+			    MAX(1U, (uint32_t)LVB_VC_CHANNEL_COUNT);
 
 	data->sampling_active = true;
 	data->v_accum = data->i_accum = 0;
+	data->v_valid_count = data->i_valid_count = 0;
 	data->sample_count = 0;
 	k_timer_start(&data->sample_timer,
-		      K_MSEC(cfg->sample_rate_ms),
-		      K_MSEC(cfg->sample_rate_ms));
+		      K_USEC(period_us + phase_us),
+		      K_USEC(period_us));
 	return 0;
 }
 
@@ -252,6 +277,7 @@ static int lvb_vc_init(const struct device *dev)
 		.calib_current_b = (int16_t)DT_INST_PROP(n, calib_current_b), \
 		.capabilities = DT_INST_PROP(n, capabilities), \
 		.channel_index = DT_REG_ADDR(DT_INST(n, jianwei_lvb_vc_channel)), \
+		.inst_index = (uint8_t)(n), \
 		.sample_rate_ms = DT_INST_PROP_OR(n, sample_rate_ms, \
 				      CONFIG_LVB_VC_DEFAULT_SAMPLE_RATE_MS), \
 		.oversample_count = (uint8_t)DT_INST_PROP_OR(n, oversample_count, \
