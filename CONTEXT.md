@@ -222,4 +222,12 @@ _Avoid_: UI mode, login type
 
 **Command Audit Record**:
 A durable or journald-captured record of a requested mutating service command, including identity, role, target, result, timestamp, and reason.
+
+**Board Environment Sensor**:
+An optional onboard PCB temperature/humidity sensor managed by `lib/sys_status/` (`CONFIG_SYS_STATUS_BOARD_ENV`, `board-env-sensor` DT alias), advertised by `SYS_CAP_ENV_SENSOR` (`0x0002`) at System Input offsets 6–7.
+_Avoid_: External sensor, chamber sensor
+
+**External Environment Monitor**:
+The standalone optional firmware module `lib/env_monitor/` (`REG_MODULE_ENV_MONITOR = 4`, `ext-env-sensor` DT alias, e.g. external BME280 on `jw_hvb@B`) that polls external temperature, humidity, and pressure on its own workqueue with hot-plug/brownout re-probe and `EXT_ENV_POLL_INTERVAL` control (`0` = paused, `1..3600 s`), advertised by `SYS_CAP_EXT_ENV_SENSOR` (`0x0008`).
+_Avoid_: Board temp/humidity sensor, `sys_status` sensor
 _Avoid_: Log line when the record is part of the stable audit contract

@@ -1,5 +1,7 @@
 #include "gateway_json.h"
+#include "types.h"
 
+#include <cstdio>
 #include <sstream>
 #include <string>
 
@@ -36,6 +38,68 @@ std::string quote(const std::string& text) {
 
 const char* boolText(bool value) {
     return value ? "true" : "false";
+}
+
+void appendScaledOrNull(std::ostringstream& out, bool valid, double value) {
+    if (!valid) {
+        out << "null";
+        return;
+    }
+    char buf[32];
+    std::snprintf(buf, sizeof(buf), "%.1f", value);
+    out << buf;
+}
+
+void appendExtEnvJson(std::ostringstream& out, const psb::service::v1::BoardSnapshot& board) {
+    const bool supported = board.ext_env_supported();
+    const uint16_t status = supported ? static_cast<uint16_t>(board.ext_env_status()) : 0;
+    const bool present = supported && ((status & psb::ExtEnvStatus::PRESENT) != 0);
+    const bool valid = supported && ((status & psb::ExtEnvStatus::VALID) != 0);
+    const bool stale = supported && ((status & psb::ExtEnvStatus::STALE) != 0);
+    const bool fault = supported && ((status & psb::ExtEnvStatus::FAULT) != 0);
+    const bool paused = supported && ((status & psb::ExtEnvStatus::PAUSED) != 0);
+
+    const int16_t tempRaw = static_cast<int16_t>(board.ext_env_temperature_raw());
+    const uint16_t humidityRaw = static_cast<uint16_t>(board.ext_env_humidity_raw());
+    const uint16_t pressureRaw = static_cast<uint16_t>(board.ext_env_pressure_raw());
+
+    const bool tempValid = supported && psb::isExtEnvTempValid(tempRaw);
+    const bool humidityValid = supported && psb::isExtEnvHumidityValid(humidityRaw);
+    const bool pressureValid = supported && psb::isExtEnvPressureValid(pressureRaw);
+
+    out << "{\"supported\":" << boolText(supported);
+    out << ",\"present\":" << boolText(present);
+    out << ",\"valid\":" << boolText(valid);
+    out << ",\"stale\":" << boolText(stale);
+    out << ",\"fault\":" << boolText(fault);
+    out << ",\"paused\":" << boolText(paused);
+    out << ",\"status_mask\":" << status;
+    out << ",\"temperature_raw\":";
+    if (supported) {
+        out << tempRaw;
+    } else {
+        out << "null";
+    }
+    out << ",\"humidity_raw\":";
+    if (supported) {
+        out << humidityRaw;
+    } else {
+        out << "null";
+    }
+    out << ",\"pressure_raw\":";
+    if (supported) {
+        out << pressureRaw;
+    } else {
+        out << "null";
+    }
+    out << ",\"temperature_c\":";
+    appendScaledOrNull(out, tempValid, static_cast<double>(tempRaw) * 0.1);
+    out << ",\"humidity_pct\":";
+    appendScaledOrNull(out, humidityValid, static_cast<double>(humidityRaw) * 0.1);
+    out << ",\"pressure_hpa\":";
+    appendScaledOrNull(out, pressureValid, static_cast<double>(pressureRaw) * 0.1);
+    out << ",\"poll_interval_sec\":" << (supported ? board.ext_env_poll_interval_sec() : 0u);
+    out << "}";
 }
 
 } // namespace
@@ -114,6 +178,8 @@ std::string snapshotToJson(const psb::service::v1::ServiceSnapshot& snapshot) {
         out << ",\"state\":" << board.state();
         out << ",\"supportedChannels\":" << board.supported_channels();
         out << ",\"activeChannelMask\":" << board.active_channel_mask();
+        out << ",\"ext_env\":";
+        appendExtEnvJson(out, board);
         out << ",\"channelCount\":" << board.channels_size();
         out << ",\"channels\":[";
         for (int j = 0; j < board.channels_size(); ++j) {

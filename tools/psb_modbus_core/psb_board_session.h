@@ -84,6 +84,7 @@ public:
     bool writeStartupChannelPolicy(uint16_t policy);
     bool writeSlaveAddress(uint16_t addr);
     bool writeBaudRateCode(uint16_t code);
+    bool setExtEnvPollInterval(uint16_t seconds);
     bool sendParamAction(int chScope, ParamAction action);
 
     // High-level writes — channel

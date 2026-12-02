@@ -393,3 +393,39 @@ TEST_CASE("ServiceRuntime topology - save persists current runtime topology with
     REQUIRE(loaded->groups.size() == 1);
     CHECK(loaded->groups[0].name == "load");
 }
+
+TEST_CASE("ServiceRuntime - setExtEnvPollInterval enforces write gate, audits, and validates range",
+          "[service_runtime][ext-env]") {
+    psb::svc::ServiceConfig cfg = psb::svc::ServiceConfig::defaults();
+    cfg.topologyPath = tempPath("psb_svc_ext_env_interval.toml");
+    auto topo = psb::TopologyConfig::singleBoard("/dev/does-not-exist", 115200, 1, "bench");
+    REQUIRE(topo.save(cfg.topologyPath));
+    auto runtime = psb::svc::ServiceRuntime::create(cfg);
+    REQUIRE(runtime.has_value());
+
+    std::vector<psb::svc::ServiceCommandAuditRecord> audited;
+    (*runtime)->setCommandAuditSink([&](const psb::svc::ServiceCommandAuditRecord& rec) {
+        audited.push_back(rec);
+    });
+
+    const psb::svc::ServiceAccessPolicy deniedPolicy;
+    const auto denied = (*runtime)->setExtEnvPollInterval(deniedPolicy, localRequest(), "bench", 10);
+    CHECK(denied.status == psb::svc::ServiceCommandStatus::Rejected);
+    CHECK_FALSE(denied.accepted);
+
+    const auto missing = (*runtime)->setExtEnvPollInterval(allowLocalWrites(), localRequest(), "missing", 10);
+    CHECK(missing.status == psb::svc::ServiceCommandStatus::NotFound);
+
+    const auto outOfRange = (*runtime)->setExtEnvPollInterval(allowLocalWrites(), localRequest(), "bench", 3601);
+    CHECK(outOfRange.status == psb::svc::ServiceCommandStatus::Failed);
+    CHECK(outOfRange.message.find("0..3600") != std::string::npos);
+
+    const auto offline = (*runtime)->setExtEnvPollInterval(allowLocalWrites(), localRequest(), "bench", 10);
+    CHECK(offline.status == psb::svc::ServiceCommandStatus::Failed);
+    CHECK(offline.message == "board offline");
+
+    REQUIRE(audited.size() == 4);
+    CHECK(audited[0].command == "set-ext-env-poll-interval");
+    CHECK(audited[0].status == psb::svc::ServiceCommandStatus::Rejected);
+    CHECK(audited[2].status == psb::svc::ServiceCommandStatus::Failed);
+}

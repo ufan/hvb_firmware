@@ -127,6 +127,13 @@ psb::service::v1::BoardSnapshot toProto(const BoardSnapshot& snapshot) {
     out.set_system_status_flags(snapshot.systemInfo.sysStatus);
     out.set_fault_cause_flags(snapshot.systemInfo.faultCause);
     out.set_current_unit_exponent(snapshot.systemInfo.currentUnitExp);
+    const auto extEnv = snapshot.extEnv();
+    out.set_ext_env_supported(extEnv.supported);
+    out.set_ext_env_temperature_raw(extEnv.temperatureRaw);
+    out.set_ext_env_humidity_raw(extEnv.humidityRaw);
+    out.set_ext_env_pressure_raw(extEnv.pressureRaw);
+    out.set_ext_env_status(extEnv.status);
+    out.set_ext_env_poll_interval_sec(extEnv.pollIntervalSec);
     for (const auto& channel : snapshot.channels) {
         *out.add_channels() = toProto(channel);
     }

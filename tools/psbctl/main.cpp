@@ -6,9 +6,11 @@
 
 #include <cstdint>
 #include <chrono>
+#include <iomanip>
 #include <iostream>
 #include <limits>
 #include <optional>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 
@@ -60,6 +62,38 @@ psb::ParamAction parseParamAction(const std::string& text) {
         return psb::ParamAction::FactoryReset;
     }
     throw std::runtime_error("param action must be save, load, or factory-reset");
+}
+
+std::string formatBoardExtEnvLine(const psb::service::v1::BoardSnapshot& board) {
+    const int16_t tempRaw = static_cast<int16_t>(board.ext_env_temperature_raw());
+    const uint16_t humidityRaw = static_cast<uint16_t>(board.ext_env_humidity_raw());
+    const uint16_t pressureRaw = static_cast<uint16_t>(board.ext_env_pressure_raw());
+    const uint16_t status = static_cast<uint16_t>(board.ext_env_status());
+
+    std::ostringstream ss;
+    ss << std::fixed << std::setprecision(1);
+    if (psb::isExtEnvTempValid(tempRaw)) {
+        ss << (static_cast<double>(tempRaw) * 0.1) << " °C";
+    } else {
+        ss << "N/A";
+    }
+    ss << ", ";
+    if (psb::isExtEnvHumidityValid(humidityRaw)) {
+        ss << (static_cast<double>(humidityRaw) * 0.1) << " %RH";
+    } else {
+        ss << "N/A";
+    }
+    ss << ", ";
+    if (psb::isExtEnvPressureValid(pressureRaw)) {
+        ss << (static_cast<double>(pressureRaw) * 0.1) << " hPa";
+    } else {
+        ss << "N/A";
+    }
+    ss << " [" << psb::formatExtEnvStatus(status) << "] poll=" << board.ext_env_poll_interval_sec() << "s";
+    if (board.ext_env_poll_interval_sec() == 0 || (status & psb::ExtEnvStatus::PAUSED)) {
+        ss << "(PAUSED)";
+    }
+    return ss.str();
 }
 
 } // namespace
@@ -174,6 +208,12 @@ int main(int argc, char** argv) {
     std::string modeName;
     mode->add_option("board", modeBoardId, "Board nickname")->required();
     mode->add_option("mode", modeName, "normal|automatic")->required();
+    auto* extEnvInterval = app.add_subcommand("ext-env-interval",
+                                              "Set external environment sensor poll interval through psb-svc");
+    std::string extEnvBoardId;
+    int extEnvIntervalSec = 0;
+    extEnvInterval->add_option("board", extEnvBoardId, "Board nickname")->required();
+    extEnvInterval->add_option("seconds", extEnvIntervalSec, "0=paused, 1..3600 s")->required();
     auto* target = app.add_subcommand("target", "Set configured channel target voltage through psb-svc");
     std::string targetBoardId;
     int targetChannel = 0;
@@ -320,6 +360,9 @@ int main(int argc, char** argv) {
             for (const auto& b : s.boards()) {
                 std::cout << "board " << b.board_id() << " state=" << b.state()
                           << " error='" << b.last_error() << "'\n";
+                if (b.ext_env_supported()) {
+                    std::cout << "  ext_env: " << formatBoardExtEnvLine(b) << "\n";
+                }
             }
             return 0;
         }
@@ -354,6 +397,16 @@ int main(int argc, char** argv) {
         }
         if (*mode) {
             auto result = client.setOperatingMode(modeBoardId, parseOperatingMode(modeName));
+            std::cout << result.message() << "\n";
+            return result.completed() ? 0 : 1;
+        }
+        if (*extEnvInterval) {
+            if (extEnvIntervalSec < 0 ||
+                extEnvIntervalSec > static_cast<int>(psb::EXT_ENV_POLL_INTERVAL_MAX_SEC)) {
+                throw std::runtime_error("interval must be between 0 and 3600 seconds");
+            }
+            auto result = client.setExtEnvPollInterval(extEnvBoardId,
+                                                       static_cast<uint16_t>(extEnvIntervalSec));
             std::cout << result.message() << "\n";
             return result.completed() ? 0 : 1;
         }

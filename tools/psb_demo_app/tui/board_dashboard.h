@@ -499,6 +499,8 @@ inline Component makeBoardDashboard(BoardSession& board, BusWorker& busWorker,
         std::string fwTxt = "--", protoTxt = "--";
         std::string uptimeTxt = "--s";
         bool hasEnvSensor = false;
+        std::string extEnvTxt;
+        uint16_t extEnvStatus = 0;
         char tmpS[16], humS[16];
         tmpS[0] = humS[0] = 0;
         if (board.data.valid) {
@@ -510,6 +512,10 @@ inline Component makeBoardDashboard(BoardSession& board, BusWorker& busWorker,
             if (hasEnvSensor) {
                 snprintf(tmpS, sizeof(tmpS), "%.1fC",  si.boardTempRaw    * 0.1);
                 snprintf(humS, sizeof(humS), "%.1f%%", si.boardHumidityRaw * 0.1);
+            }
+            if (si.hasExtEnvSensor()) {
+                extEnvTxt = fmtExtEnvTelemetry(si);
+                extEnvStatus = si.extEnvStatus;
             }
         }
 
@@ -540,8 +546,18 @@ inline Component makeBoardDashboard(BoardSession& board, BusWorker& busWorker,
             std::string telemetry = " " + uptimeTxt;
             if (hasEnvSensor)
                 telemetry += "  |  T: " + std::string(tmpS) + "  H: " + std::string(humS);
-            telemetry += " ";
-            centerGroup = hbox({ connDotEl, text(telemetry) });
+            Elements centerParts = { connDotEl, text(telemetry) };
+            if (!extEnvTxt.empty()) {
+                auto extEl = text("  |  " + extEnvTxt);
+                if ((extEnvStatus & ExtEnvStatus::FAULT) || !(extEnvStatus & ExtEnvStatus::PRESENT)) {
+                    extEl = extEl | color(Color::Red);
+                } else if (extEnvStatus & (ExtEnvStatus::STALE | ExtEnvStatus::PAUSED)) {
+                    extEl = extEl | color(Color::Yellow);
+                }
+                centerParts.push_back(std::move(extEl));
+            }
+            centerParts.push_back(text(" "));
+            centerGroup = hbox(std::move(centerParts));
         } else {
             centerGroup = text("");
         }

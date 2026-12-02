@@ -27,7 +27,7 @@ repeat product *behavior* — only the wire format needed to talk to it.
 
 | | |
 |---|---|
-| Protocol version | **3.3** (`Protocol Major`=3, `Protocol Minor`=3 — read and check before interpreting anything else) |
+| Protocol version | **3.4** (`Protocol Major`=3, `Protocol Minor`=4 — read and check before interpreting anything else) |
 | Transport | Modbus RTU |
 | Physical layer | RS-485 half-duplex (current variants) |
 | Serial format | 8N1 |
@@ -65,6 +65,16 @@ meaning from an ad hoc HI/LO split to a real packed SemVer value — see
 §6's updated row below. Both changes are additive/reinterpretive of
 previously-reserved-or-unused space; no existing register moved or was
 removed.
+
+**v3.4** (additive): added `SYS_CAP_EXT_ENV_SENSOR` (`0x0008`) to System
+Capability Flags (§12.1), external environment sensor telemetry at System
+Input offsets 17–20 (`EXT_ENV_TEMPERATURE`, `EXT_ENV_HUMIDITY`,
+`EXT_ENV_PRESSURE`, `EXT_ENV_STATUS`, §6 & §13.3), and the external
+environment sensor poll interval at System Holding offset 4
+(`EXT_ENV_POLL_INTERVAL`, `0` = paused, `1..3600 s`, §7). Boards built
+without `CONFIG_ENV_MONITOR` (`jw_hvb@A`, `jw_lvb`) report
+`SYS_CAP_EXT_ENV_SENSOR = 0`, read `0` on offsets 17–20 and Holding 4,
+and reject writes to Holding 4 with exception `0x02`.
 
 ---
 
@@ -202,19 +212,23 @@ was rejected outright and had no effect.
 | 0 | Protocol Major | UINT16 | FIXED | Always check this first — see §1 |
 | 1 | Protocol Minor | UINT16 | FIXED | Additive-only within a major version |
 | 2 | Variant ID | UINT16 | FIXED | Board/product variant identifier (§14) |
-| 3 | Capability Flags | UINT16 | FIXED | `0x0001`=Automatic mode, `0x0002`=env sensor, `0x0004`=Calibration mode — see §12 |
+| 3 | Capability Flags | UINT16 | FIXED | `0x0001`=Automatic mode, `0x0002`=board env sensor, `0x0004`=Calibration mode, `0x0008`=external env sensor — see §12.1 |
 | 4 | Supported Channels | UINT16 | FIXED | Number of channels this variant addresses |
 | 5 | Active Channel Mask | UINT16 | REALTIME | Bit N set ⇒ channel N addressable right now |
-| 6 | Board Temperature | INT16 | REALTIME | ×0.1 °C. When `SYS_CAP_ENV_SENSOR` (`0x0002`) is set (`CONFIG_SYS_STATUS=y`, e.g. `jw_hvb`), returns **`0x8000` (`INT16_MIN`)** if the SHT3x sensor is missing, unplugged, or faulted; when `CONFIG_SYS_STATUS=n` (e.g. `jw_lvb`), reads as `0` |
-| 7 | Board Humidity | UINT16 | REALTIME | ×0.1 %RH. When `SYS_CAP_ENV_SENSOR` (`0x0002`) is set (`CONFIG_SYS_STATUS=y`), returns **`0xFFFF`** if the SHT3x sensor is missing, unplugged, or faulted; when `CONFIG_SYS_STATUS=n`, reads as `0` |
+| 6 | Board Temperature | INT16 | REALTIME | ×0.1 °C. When `SYS_CAP_ENV_SENSOR` (`0x0002`) is set (`CONFIG_SYS_STATUS_BOARD_ENV=y`, e.g. `jw_hvb`), returns **`0x8000` (`INT16_MIN`)** if the onboard sensor (`board-env-sensor` DT alias) is missing, unplugged, or faulted; when `CONFIG_SYS_STATUS_BOARD_ENV=n` (e.g. `jw_lvb`), reads as `0` |
+| 7 | Board Humidity | UINT16 | REALTIME | ×0.1 %RH. When `SYS_CAP_ENV_SENSOR` (`0x0002`) is set (`CONFIG_SYS_STATUS_BOARD_ENV=y`), returns **`0xFFFF`** if the onboard sensor is missing, unplugged, or faulted; when `CONFIG_SYS_STATUS_BOARD_ENV=n`, reads as `0` |
 | 8–9 | Uptime HI/LO | UINT32 | REALTIME | Seconds since boot |
 | 10–11 | FW Version HI/LO | UINT32 | FIXED | Packed SemVer (added v3.3): bits 31–24 = major, 23–16 = minor, 15–0 = patch. Sourced from the `firmware-vX.Y.Z` git tag at build time; reads `0.0.0` on an untagged build or a pre-v3.3 firmware (see `docs/guide/version-management-guide.md`) |
 | 12 | Active Operating Mode | UINT16 | REALTIME | See §11.1 |
 | 13 | System Status | UINT16 | REALTIME | Global status bitmask (product-reserved; no bits currently defined) |
 | 14 | Fault Cause | UINT16 | REALTIME | Global fault summary, same bit layout as channel fault cause (§13) |
 | 15 | Current Unit Exp | INT16 | FIXED | Decimal exponent: MEASURED_CURRENT / CURRENT_LIMIT_THRESHOLD registers are in units of 10^exp amperes/LSB, board-specific (added v3.2). Default -10 (0.1 nA/LSB, jw_hvb); jw_lvb reports -3 (1 mA/LSB) — its real load currents are amp-scale, which the old universal 0.1nA/LSB convention couldn't represent at all in an int16 (max ±3.2768 uA). **A client that only knows v3.1 has no way to read this and must assume -10** — that assumption is correct for every board that predates this register, by construction. Voltage has no equivalent; every variant uses a fixed 0.1 V/LSB. |
-| 16 | Board HW Revision | UINT16 | FIXED | Zephyr `board.yml` hardware-revision index within this board variant (0 = default/revA), added v3.3. Distinct from Variant ID — see `docs/guide/version-management-guide.md` |
-| 17–39 | Reserved | — | — | Read as 0, reject writes |
+| 16 | Board HW Revision | UINT16 | FIXED | Zephyr `board.yml` hardware-revision index within this board variant (0 = revA, 1 = revB), added v3.3. Distinct from Variant ID — see `docs/guide/version-management-guide.md` |
+| 17 | Ext Env Temperature | INT16 | REALTIME | ×0.1 °C (added v3.4). Valid when `SYS_CAP_EXT_ENV_SENSOR` (`0x0008`) is set (`CONFIG_ENV_MONITOR=y`, e.g. `jw_hvb@B`). Returns **`0x8000` (`INT16_MIN`)** when absent/faulted; reads `0` when `CONFIG_ENV_MONITOR=n` |
+| 18 | Ext Env Humidity | UINT16 | REALTIME | ×0.1 %RH (added v3.4). Returns **`0xFFFF`** when absent/faulted; reads `0` when `CONFIG_ENV_MONITOR=n` |
+| 19 | Ext Env Pressure | UINT16 | REALTIME | ×0.1 hPa (`10 Pa/LSB`, added v3.4; e.g. `10132` = `1013.2 hPa`). Returns **`0xFFFF`** when absent/faulted; reads `0` when `CONFIG_ENV_MONITOR=n` |
+| 20 | Ext Env Status | UINT16 | REALTIME | External environment sensor status bitmask (added v3.4) — see §13.3 (`PRESENT`, `VALID`, `STALE`, `FAULT`, `PAUSED`); reads `0` when `CONFIG_ENV_MONITOR=n` |
+| 21–39 | Reserved | — | — | Read as 0, reject writes |
 
 ---
 
@@ -226,7 +240,8 @@ was rejected outright and had no effect.
 | 1 | Startup Channel Policy | RW | CONFIG | 0=load channel config from NVS at boot, 1=apply factory-default op-config at boot |
 | 2 | Slave Address | RW | CONFIG | 1–247. Writing this does **not** apply immediately — see procedure below |
 | 3 | Baud Rate Code | RW | CONFIG | 0=115200, 1=9600, 2=19200, 3=38400. Same apply-on-reset caveat as Slave Address |
-| 4–38 | Reserved | — | — | Read as 0, reject writes |
+| 4 | Ext Env Poll Interval | RW | CONFIG | Added v3.4 (`CONFIG_ENV_MONITOR=y` / `SYS_CAP_EXT_ENV_SENSOR`). Whole seconds (`1 s/LSB`): `0` = paused, `1..3600 s` = active cadence (default `5 s`). Takes effect immediately in RAM; persisted to NVS (`env/poll_s`) on System `Param Action = Save (1)` via `VC_SYS_PARAM_HOOK_DEFINE`. Returns `0x02` on writes when `CONFIG_ENV_MONITOR=n`, and `0x03` for values `> 3600` |
+| 5–38 | Reserved | — | — | Read as 0, reject writes |
 | 39 | Param Action | RW | COMMAND | 1=Save, 2=Load, 3=Factory Reset, 255=Software Reset — see §11.4 |
 
 ### Changing slave address or baud rate
@@ -483,8 +498,9 @@ output-action commands and the Automatic-mode auto-enable invariant — see
 | Bit | Mask | Meaning |
 |---:|---:|---|
 | 0 | 0x0001 | Automatic operating mode supported |
-| 1 | 0x0002 | Environment sensor present (board temperature/humidity meaningful) |
+| 1 | 0x0002 | Onboard environment sensor present (`CONFIG_SYS_STATUS_BOARD_ENV=y`; Board Temperature/Humidity meaningful) |
 | 2 | 0x0004 | Calibration mode supported |
+| 3 | 0x0008 | External environment sensor monitor present (`CONFIG_ENV_MONITOR=y`; `EXT_ENV_*` at FC04 17–20 and `EXT_ENV_POLL_INTERVAL` at FC03/06 4 supported, added v3.4) |
 
 ### 12.2 Channel Capability Flags (Channel Input offset 9)
 
@@ -538,6 +554,16 @@ for a voltage-limit fault; only current protection ships today. Multiple
 bits can be set simultaneously (e.g. `0x0022` = current fault + retries
 exhausted, the signature of an auto-retry policy giving up).
 
+### 13.3 External Environment Status Bits (System Input offset 20, v3.4+)
+
+| Bit | Mask | Name | Meaning |
+|---:|---:|---|---|
+| 0 | 0x0001 | `EXT_ENV_STATUS_PRESENT` | Sensor probe (`device_init`) succeeded and sensor is currently detected on the bus |
+| 1 | 0x0002 | `EXT_ENV_STATUS_VALID` | At least one valid T/RH/P sample is currently held in offsets 17–19 |
+| 2 | 0x0004 | `EXT_ENV_STATUS_STALE` | Recent fetch failed; offsets 17–19 still hold the last-known reading while retries/recovery are in progress |
+| 3 | 0x0008 | `EXT_ENV_STATUS_FAULT` | Consecutive fetch failures exceeded threshold; bus recovery attempted and offsets 17–19 reverted to invalid sentinels (`0x8000` / `0xFFFF`) |
+| 4 | 0x0010 | `EXT_ENV_STATUS_PAUSED` | Polling is paused (`EXT_ENV_POLL_INTERVAL == 0`); no I2C traffic is emitted until resumed |
+
 ---
 
 ## 14. Variant profiles
@@ -549,7 +575,7 @@ exhausted, the signature of an auto-retry policy giving up).
 | Variant ID | `1` |
 | Supported channels | `2` default (`1` with `jw_hvb_1ch.overlay`) |
 | Channel capabilities | `0x000F` (`OUTPUT_ENABLE \| RAW_OUTPUT_DRIVE \| VOLTAGE_MEASUREMENT \| CURRENT_MEASUREMENT`) |
-| System capabilities | `0x0007` (`AUTOMATIC_MODE \| ENV_SENSOR \| CALIBRATION_MODE`) |
+| System capabilities | `jw_hvb@A` (rev `0`): `0x0007` (`AUTOMATIC_MODE \| ENV_SENSOR \| CALIBRATION_MODE`); `jw_hvb@B` (rev `1`, default): `0x000F` (adds `EXT_ENV_SENSOR` via `I2C3 @ 0x76`) |
 | Voltage scale | `0.1 V/LSB` (`100 mV/LSB`, max target `20000` = `2000.0 V`) |
 | Current scale | `0.1 nA/LSB` (`Current Unit Exp = -10`, default limit `10000` = `1000.0 nA`) |
 | Default ramp | Step `150` (`15.0 V`) per `1 s` interval |
@@ -622,8 +648,9 @@ Request : 01 06 00 2B 13 88 F4 94
 Response: 01 06 00 2B 13 88 F4 94
 ```
 
-**Attempted write to a reserved register (System Holding offset 4,
-absolute address 4) — rejected:**
+**Attempted write to an unsupported / reserved register (System Holding
+offset 4 on a board without `SYS_CAP_EXT_ENV_SENSOR`, or any reserved offset
+5–38) — rejected:**
 
 ```
 Request : 01 06 00 04 00 01 09 CB

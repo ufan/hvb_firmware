@@ -76,11 +76,69 @@ void VirtualBoard::setChannelEnabled(int ch, bool enabled) {
     }
 }
 
+void VirtualBoard::enableExtEnvSensor(int16_t tempRaw,
+                                      uint16_t humidityRaw,
+                                      uint16_t pressureRaw,
+                                      uint16_t status,
+                                      uint16_t pollIntervalSec) {
+    inputRegs[reg::sysAddr(SYS_PROTOCOL_MAJOR)] = VC_PROTOCOL_MAJOR;
+    inputRegs[reg::sysAddr(SYS_PROTOCOL_MINOR)] = VC_PROTOCOL_MINOR;
+    inputRegs[reg::sysAddr(SYS_CAPABILITY_FLAGS)] |= SYS_CAP_EXT_ENV_SENSOR;
+    if (pollIntervalSec == 0) {
+        status |= EXT_ENV_STATUS_PAUSED;
+    } else {
+        status &= static_cast<uint16_t>(~EXT_ENV_STATUS_PAUSED);
+    }
+    setExtEnvValues(tempRaw, humidityRaw, pressureRaw, status);
+    holdingRegs[reg::sysAddr(SYS_EXT_ENV_POLL_INTERVAL)] = pollIntervalSec;
+}
+
+void VirtualBoard::disableExtEnvSensor() {
+    inputRegs[reg::sysAddr(SYS_CAPABILITY_FLAGS)] &= static_cast<uint16_t>(~SYS_CAP_EXT_ENV_SENSOR);
+    inputRegs[reg::sysAddr(SYS_EXT_ENV_TEMPERATURE)] = 0;
+    inputRegs[reg::sysAddr(SYS_EXT_ENV_HUMIDITY)] = 0;
+    inputRegs[reg::sysAddr(SYS_EXT_ENV_PRESSURE)] = 0;
+    inputRegs[reg::sysAddr(SYS_EXT_ENV_STATUS)] = 0;
+    holdingRegs[reg::sysAddr(SYS_EXT_ENV_POLL_INTERVAL)] = 0;
+}
+
+void VirtualBoard::setExtEnvValues(int16_t tempRaw,
+                                   uint16_t humidityRaw,
+                                   uint16_t pressureRaw,
+                                   uint16_t status) {
+    inputRegs[reg::sysAddr(SYS_EXT_ENV_TEMPERATURE)] = static_cast<uint16_t>(tempRaw);
+    inputRegs[reg::sysAddr(SYS_EXT_ENV_HUMIDITY)] = humidityRaw;
+    inputRegs[reg::sysAddr(SYS_EXT_ENV_PRESSURE)] = pressureRaw;
+    inputRegs[reg::sysAddr(SYS_EXT_ENV_STATUS)] = status;
+}
+
+bool VirtualBoard::simulateWriteHolding(uint16_t offset, uint16_t value) {
+    if (offset >= 280) return false;
+    if (offset == reg::sysAddr(SYS_EXT_ENV_POLL_INTERVAL)) {
+        if ((inputRegs[reg::sysAddr(SYS_CAPABILITY_FLAGS)] & SYS_CAP_EXT_ENV_SENSOR) == 0) {
+            return false;
+        }
+        if (value > EXT_ENV_POLL_INTERVAL_MAX_SEC) {
+            return false;
+        }
+        holdingRegs[offset] = value;
+        if (value == 0) {
+            inputRegs[reg::sysAddr(SYS_EXT_ENV_STATUS)] |= EXT_ENV_STATUS_PAUSED;
+        } else {
+            inputRegs[reg::sysAddr(SYS_EXT_ENV_STATUS)] &= static_cast<uint16_t>(~EXT_ENV_STATUS_PAUSED);
+        }
+        return true;
+    }
+    if ((offset >= 9 && offset <= 38) && (offset & 1)) return false;
+    holdingRegs[offset] = value;
+    return true;
+}
+
 // ============================================================================
 //  ModbusInterface implementation
 // ============================================================================
 
-class BoardDevice : public ModbusInterface {
+class BoardDevice final : public ModbusInterface {
     VirtualBoard* board;
 public:
     BoardDevice(VirtualBoard* b) : board(b) {}
@@ -103,6 +161,16 @@ public:
 
     Modbus::StatusCode writeSingleRegister(uint8_t /*unit*/, uint16_t offset, uint16_t value) override {
         if (offset >= 280) return Modbus::Status_BadIllegalDataAddress;
+        if (offset == reg::sysAddr(SYS_EXT_ENV_POLL_INTERVAL)) {
+            if ((board->inputRegs[reg::sysAddr(SYS_CAPABILITY_FLAGS)] & SYS_CAP_EXT_ENV_SENSOR) == 0) {
+                return Modbus::Status_BadIllegalDataAddress;
+            }
+            if (value > EXT_ENV_POLL_INTERVAL_MAX_SEC) {
+                return Modbus::Status_BadIllegalDataValue;
+            }
+            board->simulateWriteHolding(offset, value);
+            return Modbus::Status_Good;
+        }
         // Reserved checks
         if ((offset >= 9 && offset <= 38) && (offset & 1)) return Modbus::Status_BadIllegalDataAddress; // simplify
         board->holdingRegs[offset] = value;
@@ -112,8 +180,11 @@ public:
     Modbus::StatusCode writeMultipleRegisters(uint8_t /*unit*/, uint16_t offset, uint16_t count, const uint16_t* values) override {
         if (offset + count > 280) return Modbus::Status_BadIllegalDataAddress;
         if (count > 12) return Modbus::Status_BadIllegalDataAddress;
-        for (uint16_t i = 0; i < count; ++i)
-            board->holdingRegs[offset + i] = values[i];
+        for (uint16_t i = 0; i < count; ++i) {
+            if (!board->simulateWriteHolding(static_cast<uint16_t>(offset + i), values[i])) {
+                return Modbus::Status_BadIllegalDataValue;
+            }
+        }
         return Modbus::Status_Good;
     }
 };

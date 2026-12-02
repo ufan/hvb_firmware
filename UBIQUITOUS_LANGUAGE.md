@@ -86,6 +86,8 @@
 | **Next-Boot Modbus Configuration** | The validated, persisted slave address and baud rate that Modbus FC03 exposes and the firmware activates only after software reset or power cycle. | Pending config, saved config |
 | **Compiled Modbus Defaults** | The product-default Modbus slave address and baud rate derived from Kconfig. | Hardcoded defaults when values are build-configurable |
 | **System Reset** | A delayed system-level cold reboot requested through the system module. It is not a voltage-control domain parameter action and has no channel scope. | VC reset, channel reset, parameter reset when reboot is intended |
+| **Board Environment Sensor** | An optional onboard PCB temperature/humidity sensor managed by `lib/sys_status/` (`CONFIG_SYS_STATUS_BOARD_ENV`, `board-env-sensor` DT alias), advertised by `SYS_CAP_ENV_SENSOR` (`0x0002`) at System Input offsets 6–7. | External sensor, chamber sensor |
+| **External Environment Monitor** | The standalone optional firmware module `lib/env_monitor/` (`REG_MODULE_ENV_MONITOR = 4`, `ext-env-sensor` DT alias, e.g. external BME280 on `jw_hvb@B`) that polls external temperature, humidity, and pressure on its own workqueue with hot-plug/brownout re-probe and `EXT_ENV_POLL_INTERVAL` control (`0` = paused, `1..3600 s`), advertised by `SYS_CAP_EXT_ENV_SENSOR` (`0x0008`). | Board temp/humidity sensor, `sys_status` sensor |
 
 ## Relationships
 

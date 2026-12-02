@@ -432,6 +432,20 @@ public:
         return writeCommandResponse(result, response);
     }
 
+    grpc::Status SetExtEnvPollInterval(grpc::ServerContext* context,
+                                       const psb::service::v1::SetExtEnvPollIntervalRequest* request,
+                                       psb::service::v1::ServiceCommandResponse* response) override {
+        if (request->interval_sec() > psb::EXT_ENV_POLL_INTERVAL_MAX_SEC) {
+            return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
+                                "ext env poll interval must be 0..3600 seconds");
+        }
+        const auto result = m_runtime.setExtEnvPollInterval(m_policy,
+                                                            mutatingRequestFromContext(context),
+                                                            request->board_id(),
+                                                            static_cast<uint16_t>(request->interval_sec()));
+        return writeCommandResponse(result, response);
+    }
+
     grpc::Status SetConfiguredTargetVoltage(
         grpc::ServerContext* context,
         const psb::service::v1::SetConfiguredTargetVoltageRequest* request,

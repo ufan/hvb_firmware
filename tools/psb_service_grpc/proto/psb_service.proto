@@ -21,6 +21,7 @@ service PsbService {
   rpc ReconnectBoard(ReconnectBoardRequest) returns (ServiceCommandResponse);
   rpc DisconnectBoard(DisconnectBoardRequest) returns (ServiceCommandResponse);
   rpc SetOperatingMode(SetOperatingModeRequest) returns (ServiceCommandResponse);
+  rpc SetExtEnvPollInterval(SetExtEnvPollIntervalRequest) returns (ServiceCommandResponse);
   rpc SetConfiguredTargetVoltage(SetConfiguredTargetVoltageRequest) returns (ServiceCommandResponse);
   rpc SendOutputAction(SendOutputActionRequest) returns (ServiceCommandResponse);
   rpc SendChannelFaultCommand(SendChannelFaultCommandRequest) returns (ServiceCommandResponse);
@@ -122,6 +123,11 @@ enum OperatingMode {
 message SetOperatingModeRequest {
   string board_id = 1;
   OperatingMode mode = 2;
+}
+
+message SetExtEnvPollIntervalRequest {
+  string board_id = 1;
+  uint32 interval_sec = 2;
 }
 
 message SetConfiguredTargetVoltageRequest {
@@ -357,6 +363,12 @@ message BoardSnapshot {
   uint32 system_status_flags = 20;
   uint32 fault_cause_flags = 21;
   int32 current_unit_exponent = 22;
+  bool ext_env_supported = 23;
+  int32 ext_env_temperature_raw = 24;
+  uint32 ext_env_humidity_raw = 25;
+  uint32 ext_env_pressure_raw = 26;
+  uint32 ext_env_status = 27;
+  uint32 ext_env_poll_interval_sec = 28;
 }
 
 message ChannelSnapshot {

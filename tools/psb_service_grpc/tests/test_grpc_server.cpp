@@ -1,4 +1,5 @@
 #include "grpc_client.h"
+#include "grpc_mapping.h"
 #include "grpc_server.h"
 #include "psb_service.grpc.pb.h"
 #include "service_core.h"
@@ -900,4 +901,59 @@ TEST_CASE("gRPC server - unary GetEvents returns retained events immediately wit
     auto wrapped = startServer("psb_svc_grpc_get_events_oor", 1);
     psb::svc::GrpcClient oorClient(wrapped->config.socketPath);
     CHECK_THROWS_AS(oorClient.getEvents(0, 10), psb::svc::GrpcCommandError);
+}
+
+TEST_CASE("gRPC server - SetExtEnvPollInterval validates range, policy, lease, and maps BoardSnapshot ext_env",
+          "[service_grpc][ext-env]") {
+    psb::svc::ServiceAccessPolicy policy;
+    policy.allowLocalMutatingOperations = true;
+    policy.allowRemoteMutatingOperations = true;
+    auto running = startServer("psb_svc_grpc_ext_env_interval", 500, policy);
+    psb::svc::GrpcClient client(running->config.socketPath);
+
+    // Range validation at gRPC boundary
+    try {
+        (void)client.setExtEnvPollInterval("bench", 3601);
+        FAIL("interval > 3600 should throw INVALID_ARGUMENT");
+    } catch (const psb::svc::GrpcCommandError& err) {
+        CHECK(err.code() == grpc::StatusCode::INVALID_ARGUMENT);
+    }
+
+    // Valid range reaches runtime and fails cleanly when board is offline
+    try {
+        (void)client.setExtEnvPollInterval("bench", 10);
+        FAIL("offline board should throw FAILED_PRECONDITION");
+    } catch (const psb::svc::GrpcCommandError& err) {
+        CHECK(err.code() == grpc::StatusCode::FAILED_PRECONDITION);
+        CHECK(std::string(err.what()) == "board offline");
+    }
+
+    // Gateway context enforces write lease precondition
+    const auto acquired = client.acquireWriteLease(aliceGatewayContext(), "tab-a");
+    REQUIRE(acquired.ok());
+    try {
+        (void)client.setExtEnvPollInterval("bench", 5, aliceGatewayContext("stale"));
+        FAIL("stale lease should throw FAILED_PRECONDITION");
+    } catch (const psb::svc::GrpcCommandError& err) {
+        CHECK(err.code() == grpc::StatusCode::FAILED_PRECONDITION);
+        CHECK(std::string(err.what()).find("lease precondition") != std::string::npos);
+    }
+
+    // Proto mapping preserves ext_env fields accurately
+    psb::svc::BoardSnapshot snap;
+    snap.boardId = "hvb-b";
+    snap.systemInfo.sysCapFlags = psb::SysCap::EXT_ENV_SENSOR;
+    snap.systemInfo.extEnvTempRaw = 234;
+    snap.systemInfo.extEnvHumidityRaw = 452;
+    snap.systemInfo.extEnvPressureRaw = 10132;
+    snap.systemInfo.extEnvStatus = psb::ExtEnvStatus::PRESENT | psb::ExtEnvStatus::VALID;
+    snap.systemInfo.extEnvPollIntervalSec = 5;
+
+    const auto proto = psb::svc::grpcmap::toProto(snap);
+    CHECK(proto.ext_env_supported());
+    CHECK(proto.ext_env_temperature_raw() == 234);
+    CHECK(proto.ext_env_humidity_raw() == 452);
+    CHECK(proto.ext_env_pressure_raw() == 10132);
+    CHECK(proto.ext_env_status() == (psb::ExtEnvStatus::PRESENT | psb::ExtEnvStatus::VALID));
+    CHECK(proto.ext_env_poll_interval_sec() == 5);
 }

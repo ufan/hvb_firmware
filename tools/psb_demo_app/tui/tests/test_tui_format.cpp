@@ -56,3 +56,30 @@ TEST_CASE("fmtUptime is compact and human-readable") {
     CHECK(fmtUptime(86400) == "1d 00h");
     CHECK(fmtUptime(273600) == "3d 04h");
 }
+
+TEST_CASE("fmtExtEnvTelemetry gates on SYS_CAP_EXT_ENV_SENSOR and renders badges") {
+    SystemInfo si;
+    CHECK(fmtExtEnvTelemetry(si).empty());
+
+    si.sysCapFlags = SysCap::EXT_ENV_SENSOR;
+    si.extEnvTempRaw = 234;
+    si.extEnvHumidityRaw = 452;
+    si.extEnvPressureRaw = 10132;
+    si.extEnvStatus = ExtEnvStatus::PRESENT | ExtEnvStatus::VALID;
+    CHECK(fmtExtEnvTelemetry(si) == "Ext: 23.4C 45.2% 1013.2hPa");
+
+    si.extEnvStatus = ExtEnvStatus::PRESENT | ExtEnvStatus::VALID | ExtEnvStatus::STALE;
+    CHECK(fmtExtEnvTelemetry(si) == "Ext: 23.4C 45.2% 1013.2hPa [STALE]");
+
+    si.extEnvStatus = ExtEnvStatus::PRESENT | ExtEnvStatus::VALID | ExtEnvStatus::PAUSED;
+    CHECK(fmtExtEnvTelemetry(si) == "Ext: 23.4C 45.2% 1013.2hPa [PAUSED]");
+
+    si.extEnvTempRaw = ENV_TEMP_INVALID_RAW;
+    si.extEnvHumidityRaw = ENV_HUMIDITY_INVALID_RAW;
+    si.extEnvPressureRaw = ENV_PRESSURE_INVALID_RAW;
+    si.extEnvStatus = ExtEnvStatus::FAULT;
+    CHECK(fmtExtEnvTelemetry(si) == "Ext: N/A [FAULT]");
+
+    si.extEnvStatus = 0;
+    CHECK(fmtExtEnvTelemetry(si) == "Ext: N/A [ABSENT]");
+}

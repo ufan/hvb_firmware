@@ -270,6 +270,32 @@ psb::service::v1::ServiceCommandResponse GrpcClient::setOperatingMode(
     return finishCommandRpc(status, resp);
 }
 
+psb::service::v1::ServiceCommandResponse GrpcClient::setExtEnvPollInterval(
+    const std::string& boardId,
+    uint16_t intervalSec) {
+    grpc::ClientContext ctx;
+    psb::service::v1::SetExtEnvPollIntervalRequest req;
+    req.set_board_id(boardId);
+    req.set_interval_sec(intervalSec);
+    psb::service::v1::ServiceCommandResponse resp;
+    auto status = m_stub->SetExtEnvPollInterval(&ctx, req, &resp);
+    return finishCommandRpc(status, resp);
+}
+
+psb::service::v1::ServiceCommandResponse GrpcClient::setExtEnvPollInterval(
+    const std::string& boardId,
+    uint16_t intervalSec,
+    const GatewayCommandContext& command) {
+    grpc::ClientContext ctx;
+    applyGatewayMetadata(ctx, command);
+    psb::service::v1::SetExtEnvPollIntervalRequest req;
+    req.set_board_id(boardId);
+    req.set_interval_sec(intervalSec);
+    psb::service::v1::ServiceCommandResponse resp;
+    auto status = m_stub->SetExtEnvPollInterval(&ctx, req, &resp);
+    return finishCommandRpc(status, resp);
+}
+
 psb::service::v1::ServiceCommandResponse GrpcClient::setConfiguredTargetVoltage(const std::string& boardId,
                                                                                 int channelIndex,
                                                                                 int16_t raw) {

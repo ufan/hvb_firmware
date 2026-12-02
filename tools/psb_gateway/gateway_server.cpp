@@ -259,6 +259,8 @@ StaticResponse classifyLeaseAcquireOrRenewAccess(const OperatorIdentity& identit
 
 StaticResponse commandRpcErrorToResponse(grpc::StatusCode code, const std::string& message) {
     switch (code) {
+    case grpc::StatusCode::INVALID_ARGUMENT:
+        return {400, errorToJson(false, message)};
     case grpc::StatusCode::PERMISSION_DENIED:
         return {403, errorToJson(false, message)};
     case grpc::StatusCode::NOT_FOUND:
@@ -345,6 +347,14 @@ std::optional<GatewayWriteRoute> parseWriteRoute(const std::string& method, cons
         route.kind = GatewayWriteKind::SetOperatingMode;
         route.boardId = match[1].str();
         route.operatingMode = match[2].str() == "automatic" ? psb::OpMode::Automatic : psb::OpMode::Normal;
+        return route;
+    }
+
+    static const std::regex extEnvIntervalPattern(R"(^/api/boards/([^/]+)/ext-env/poll-interval$)");
+    if (std::regex_match(path, match, extEnvIntervalPattern)) {
+        GatewayWriteRoute route;
+        route.kind = GatewayWriteKind::SetExtEnvPollInterval;
+        route.boardId = match[1].str();
         return route;
     }
 
@@ -711,6 +721,7 @@ void GatewayServer::installRoutes() {
                 command = m_grpcClient->disconnectBoard(route->boardId, *ctx);
                 break;
             case GatewayWriteKind::SetOperatingMode:
+            case GatewayWriteKind::SetExtEnvPollInterval:
             case GatewayWriteKind::SetConfiguredTargetVoltage:
             case GatewayWriteKind::OutputAction:
             case GatewayWriteKind::ChannelFaultCommand:
@@ -803,6 +814,50 @@ void GatewayServer::installRoutes() {
                 return;
             }
             const auto command = m_grpcClient->setOperatingMode(route->boardId, route->operatingMode, *ctx);
+            callback(jsonResponse(commandStatusToHttp(command), commandToJson(command)));
+        } catch (const psb::svc::GrpcCommandError& error) {
+            handleGrpcError(error, callback);
+        } catch (const std::exception& error) {
+            handleServiceUnavailable(error, callback);
+        }
+    }, {drogon::Post});
+
+    app.registerHandler("/api/boards/{1}/ext-env/poll-interval",
+                        [this](const drogon::HttpRequestPtr& req,
+                               ResponseCallback&& callback,
+                               const std::string& boardId) {
+        const auto auth = writerAuth(req, m_config, callback);
+        if (!auth.has_value()) {
+            return;
+        }
+        const auto gate = classifyWriteGate(m_config.allowWrites);
+        if (gate.status != 0) {
+            callback(jsonResponse(gate.status, gate.body));
+            return;
+        }
+        const auto route = parseWriteRoute("POST", "/api/boards/" + boardId + "/ext-env/poll-interval");
+        if (!route || route->kind != GatewayWriteKind::SetExtEnvPollInterval) {
+            callback(jsonResponse(404, errorToJson(false, "not found")));
+            return;
+        }
+        const auto intervalSec = optionalIntFromBody(requestBody(req), "interval_sec");
+        if (!intervalSec.has_value()) {
+            callback(jsonResponse(400, errorToJson(false, "interval_sec is required")));
+            return;
+        }
+        if (*intervalSec < 0 || *intervalSec > static_cast<int>(psb::EXT_ENV_POLL_INTERVAL_MAX_SEC)) {
+            callback(jsonResponse(400, errorToJson(false, "interval_sec must be between 0 and 3600")));
+            return;
+        }
+        try {
+            const auto ctx = writeCommandContext(req, m_config, auth->identity, *m_grpcClient, callback);
+            if (!ctx.has_value()) {
+                return;
+            }
+            const auto command = m_grpcClient->setExtEnvPollInterval(
+                route->boardId,
+                static_cast<uint16_t>(*intervalSec),
+                *ctx);
             callback(jsonResponse(commandStatusToHttp(command), commandToJson(command)));
         } catch (const psb::svc::GrpcCommandError& error) {
             handleGrpcError(error, callback);

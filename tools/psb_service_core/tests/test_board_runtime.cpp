@@ -23,7 +23,16 @@ public:
 
         snapshot.systemInfo.supportedChannels = static_cast<int>(channelCount);
         snapshot.systemInfo.protoMajor = 3;
-        snapshot.systemInfo.protoMinor = 3;
+        snapshot.systemInfo.protoMinor = 4;
+        if (extEnvSupported) {
+            snapshot.systemInfo.sysCapFlags |= psb::SysCap::EXT_ENV_SENSOR;
+            snapshot.systemInfo.extEnvTempRaw = 234;
+            snapshot.systemInfo.extEnvHumidityRaw = 452;
+            snapshot.systemInfo.extEnvPressureRaw = 10132;
+            snapshot.systemInfo.extEnvStatus = psb::ExtEnvStatus::PRESENT | psb::ExtEnvStatus::VALID;
+            snapshot.systemInfo.extEnvPollIntervalSec = 5;
+            snapshot.systemConfig.extEnvPollIntervalSec = 5;
+        }
         snapshot.systemConfig.slaveAddr = snapshot.slaveId;
         snapshot.channels.clear();
         for (int ch = 0; ch < snapshot.systemInfo.supportedChannels; ++ch) {
@@ -63,6 +72,16 @@ public:
             return false;
         }
         lastMode = mode;
+        return true;
+    }
+
+    bool setExtEnvPollInterval(uint16_t seconds, std::string& error) override {
+        ++setExtEnvPollIntervalCalls;
+        if (!setExtEnvPollIntervalOk) {
+            error = setExtEnvPollIntervalError;
+            return false;
+        }
+        lastExtEnvPollIntervalSec = seconds;
         return true;
     }
 
@@ -129,6 +148,8 @@ public:
     bool connectOk = true;
     bool pollOk = true;
     bool writeOperatingModeOk = true;
+    bool setExtEnvPollIntervalOk = true;
+    bool extEnvSupported = false;
     bool writeTargetVoltageOk = true;
     bool sendOutputActionOk = true;
     bool sendFaultCommandOk = true;
@@ -138,6 +159,8 @@ public:
     int pollCalls = 0;
     int lastPollTimeoutMs = -1;
     int writeOperatingModeCalls = 0;
+    int setExtEnvPollIntervalCalls = 0;
+    uint16_t lastExtEnvPollIntervalSec = 0;
     int writeTargetVoltageCalls = 0;
     int sendOutputActionCalls = 0;
     int sendFaultCommandCalls = 0;
@@ -158,6 +181,7 @@ public:
     std::string connectError = "connect failed";
     std::string pollError = "poll failed";
     std::string writeOperatingModeError = "write mode failed";
+    std::string setExtEnvPollIntervalError = "set ext env poll interval failed";
     std::string writeTargetVoltageError = "write target failed";
     std::string sendOutputActionError = "send action failed";
     std::string sendFaultCommandError = "send fault command failed";
@@ -536,4 +560,43 @@ TEST_CASE("BoardRuntime - send param action failure is reported", "[board_runtim
     CHECK_FALSE(runtime.sendParamAction(std::nullopt, psb::ParamAction::FactoryReset, error));
 
     CHECK(error == "param action denied");
+}
+
+TEST_CASE("BoardRuntime - setExtEnvPollInterval validates capability, range, and updates snapshot",
+          "[board_runtime][ext-env]") {
+    auto io = std::make_unique<FakeBoardRuntimeIo>();
+    auto* fake = io.get();
+    fake->extEnvSupported = true;
+    psb::svc::BoardRuntime runtime(testTopology(), std::move(io));
+    REQUIRE(runtime.connect(100));
+
+    auto snap = runtime.snapshot();
+    CHECK(snap.extEnv().supported);
+    CHECK(snap.extEnv().pollIntervalSec == 5);
+    CHECK(snap.extEnv().temperatureRaw == 234);
+
+    std::string error;
+    REQUIRE(runtime.setExtEnvPollInterval(0, error));
+    CHECK(fake->setExtEnvPollIntervalCalls == 1);
+    CHECK(fake->lastExtEnvPollIntervalSec == 0);
+    snap = runtime.snapshot();
+    CHECK(snap.extEnv().pollIntervalSec == 0);
+    CHECK((snap.extEnv().status & psb::ExtEnvStatus::PAUSED) != 0);
+
+    REQUIRE(runtime.setExtEnvPollInterval(3600, error));
+    snap = runtime.snapshot();
+    CHECK(snap.extEnv().pollIntervalSec == 3600);
+    CHECK((snap.extEnv().status & psb::ExtEnvStatus::PAUSED) == 0);
+
+    CHECK_FALSE(runtime.setExtEnvPollInterval(3601, error));
+    CHECK(error.find("0..3600") != std::string::npos);
+
+    // Unsupported board rejects write cleanly
+    auto ioUnsupported = std::make_unique<FakeBoardRuntimeIo>();
+    ioUnsupported->extEnvSupported = false;
+    psb::svc::BoardRuntime legacyBoard(testTopology(), std::move(ioUnsupported));
+    REQUIRE(legacyBoard.connect(100));
+    CHECK_FALSE(legacyBoard.snapshot().extEnv().supported);
+    CHECK_FALSE(legacyBoard.setExtEnvPollInterval(10, error));
+    CHECK(error.find("not supported") != std::string::npos);
 }

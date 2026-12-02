@@ -35,6 +35,12 @@ TEST_CASE("GatewayServer - parses allowed board and output write routes", "[gate
     CHECK(mode->boardId == "hv1");
     CHECK(mode->operatingMode == psb::OpMode::Automatic);
 
+    const auto extEnvInterval =
+        psb::gateway::parseWriteRoute("POST", "/api/boards/hv1/ext-env/poll-interval");
+    REQUIRE(extEnvInterval.has_value());
+    CHECK(extEnvInterval->kind == psb::gateway::GatewayWriteKind::SetExtEnvPollInterval);
+    CHECK(extEnvInterval->boardId == "hv1");
+
     const auto target =
         psb::gateway::parseWriteRoute("POST", "/api/boards/hv1/channels/2/target-voltage");
     REQUIRE(target.has_value());
@@ -77,6 +83,7 @@ TEST_CASE("GatewayServer - rejects unsupported write routes before service call"
 }
 
 TEST_CASE("GatewayServer - maps command RPC failures separately from transport unavailability", "[gateway_server]") {
+    CHECK(psb::gateway::commandRpcErrorToResponse(grpc::StatusCode::INVALID_ARGUMENT, "bad arg").status == 400);
     CHECK(psb::gateway::commandRpcErrorToResponse(grpc::StatusCode::PERMISSION_DENIED, "denied").status == 403);
     CHECK(psb::gateway::commandRpcErrorToResponse(grpc::StatusCode::NOT_FOUND, "missing").status == 404);
     CHECK(psb::gateway::commandRpcErrorToResponse(grpc::StatusCode::FAILED_PRECONDITION, "offline").status == 409);

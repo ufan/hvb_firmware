@@ -104,6 +104,7 @@ bool PsbModbusClient::writeOperatingMode(OpMode mode) { return m_impl->session->
 bool PsbModbusClient::writeStartupChannelPolicy(uint16_t policy) { return m_impl->session->writeStartupChannelPolicy(policy); }
 bool PsbModbusClient::writeSlaveAddress(uint16_t addr) { return m_impl->session->writeSlaveAddress(addr); }
 bool PsbModbusClient::writeBaudRateCode(uint16_t code) { return m_impl->session->writeBaudRateCode(code); }
+bool PsbModbusClient::setExtEnvPollInterval(uint16_t seconds) { return m_impl->session->setExtEnvPollInterval(seconds); }
 bool PsbModbusClient::sendParamAction(int chScope, ParamAction action) { return m_impl->session->sendParamAction(chScope, action); }
 
 bool PsbModbusClient::writeConfiguredTargetVoltage(int ch, int16_t raw) { return m_impl->session->writeConfiguredTargetVoltage(ch, raw); }

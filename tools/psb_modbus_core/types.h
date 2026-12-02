@@ -2,9 +2,13 @@
 
 #include <cstdint>
 #include <cmath>
+#include <optional>
+#include <string>
 
 // Firmware system capability bits — from reg_map.h
 #include "reg_store/reg_map.h"
+// External environment monitor limits — from env_monitor.h
+#include "env_monitor/env_monitor.h"
 // Channel capability bits — from capabilities.h
 #include "dt-bindings/voltage_control/capabilities.h"
 
@@ -92,6 +96,44 @@ namespace SysCap {
     inline constexpr uint16_t AUTOMATIC_MODE   = SYS_CAP_AUTOMATIC_MODE;
     inline constexpr uint16_t ENV_SENSOR       = SYS_CAP_ENV_SENSOR;
     inline constexpr uint16_t CALIBRATION_MODE = SYS_CAP_CALIBRATION_MODE;
+    inline constexpr uint16_t EXT_ENV_SENSOR   = SYS_CAP_EXT_ENV_SENSOR;
+}
+
+// Mirror of firmware reg_map.h EXT_ENV_STATUS_* defines (Protocol v3.4+)
+namespace ExtEnvStatus {
+    inline constexpr uint16_t PRESENT = EXT_ENV_STATUS_PRESENT;
+    inline constexpr uint16_t VALID   = EXT_ENV_STATUS_VALID;
+    inline constexpr uint16_t STALE   = EXT_ENV_STATUS_STALE;
+    inline constexpr uint16_t FAULT   = EXT_ENV_STATUS_FAULT;
+    inline constexpr uint16_t PAUSED  = EXT_ENV_STATUS_PAUSED;
+}
+
+inline constexpr uint16_t EXT_ENV_POLL_INTERVAL_MAX_SEC = ENV_MONITOR_MAX_POLL_INTERVAL_S;
+
+inline constexpr bool isExtEnvTempValid(int16_t raw) {
+    return raw != ENV_TEMP_INVALID_RAW;
+}
+
+inline constexpr bool isExtEnvHumidityValid(uint16_t raw) {
+    return raw != ENV_HUMIDITY_INVALID_RAW;
+}
+
+inline constexpr bool isExtEnvPressureValid(uint16_t raw) {
+    return raw != ENV_PRESSURE_INVALID_RAW;
+}
+
+inline std::string formatExtEnvStatus(uint16_t status) {
+    std::string out;
+    auto add = [&](const char* flag) {
+        if (!out.empty()) out += ",";
+        out += flag;
+    };
+    if (status & ExtEnvStatus::PRESENT) add("PRESENT");
+    if (status & ExtEnvStatus::VALID)   add("VALID");
+    if (status & ExtEnvStatus::STALE)   add("STALE");
+    if (status & ExtEnvStatus::FAULT)   add("FAULT");
+    if (status & ExtEnvStatus::PAUSED)  add("PAUSED");
+    return out.empty() ? "ABSENT" : out;
 }
 
 // Channel capabilities now sourced directly from firmware
@@ -124,6 +166,31 @@ struct SystemInfo {
     // 0.1nA/LSB every board used before this field existed, and what a
     // pre-v3.2 board is assumed to be since it has no way to report otherwise).
     int16_t currentUnitExp = -10;
+    // External environment sensor telemetry (v3.4+, gated by SysCap::EXT_ENV_SENSOR)
+    int16_t extEnvTempRaw = ENV_TEMP_INVALID_RAW;          // INT16, 0.1 degC/LSB
+    uint16_t extEnvHumidityRaw = ENV_HUMIDITY_INVALID_RAW; // UINT16, 0.1 %RH/LSB
+    uint16_t extEnvPressureRaw = ENV_PRESSURE_INVALID_RAW; // UINT16, 0.1 hPa/LSB
+    uint16_t extEnvStatus = 0;                             // EXT_ENV_STATUS_* bitmask
+    uint16_t extEnvPollIntervalSec = 0;                    // 1 s/LSB, 0 = paused, 1..3600 s
+
+    bool hasExtEnvSensor() const {
+        return (sysCapFlags & SysCap::EXT_ENV_SENSOR) != 0;
+    }
+    bool hasExtEnvValidData() const {
+        return hasExtEnvSensor() && ((extEnvStatus & ExtEnvStatus::VALID) != 0);
+    }
+    std::optional<double> extEnvTempC() const {
+        if (!hasExtEnvSensor() || !isExtEnvTempValid(extEnvTempRaw)) return std::nullopt;
+        return static_cast<double>(extEnvTempRaw) * 0.1;
+    }
+    std::optional<double> extEnvHumidityPct() const {
+        if (!hasExtEnvSensor() || !isExtEnvHumidityValid(extEnvHumidityRaw)) return std::nullopt;
+        return static_cast<double>(extEnvHumidityRaw) * 0.1;
+    }
+    std::optional<double> extEnvPressureHpa() const {
+        if (!hasExtEnvSensor() || !isExtEnvPressureValid(extEnvPressureRaw)) return std::nullopt;
+        return static_cast<double>(extEnvPressureRaw) * 0.1;
+    }
 };
 
 struct ChannelInfo {
@@ -148,6 +215,7 @@ struct SystemConfig {
     uint16_t startupChannelPolicy = 0;  /* 0=load NVS op-config, 1=factory reset op-config */
     uint16_t slaveAddr = 1;
     uint16_t baudRateCode = 0;
+    uint16_t extEnvPollIntervalSec = 0; /* v3.4+: 0=paused, 1..3600 s (SYS_CAP_EXT_ENV_SENSOR) */
     /* v3: recoveryPolicy/retryDelay/retryMax/retryWindow/safeBandPct moved to per-channel */
 };
 

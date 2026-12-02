@@ -113,6 +113,24 @@ ServiceCommandResult executeSetOperatingMode(BoardRuntime& board,
                               [&](std::string& error) { return board.setOperatingMode(mode, error); });
 }
 
+ServiceCommandResult executeSetExtEnvPollInterval(BoardRuntime& board,
+                                                  const std::string& boardId,
+                                                  uint16_t seconds,
+                                                  const ServiceCommandResult& acceptedAuth,
+                                                  EventRing& events) {
+    const std::string completedMsg = seconds == 0
+        ? "ext env polling paused (0 s)"
+        : "ext env poll interval set to " + std::to_string(seconds) + " s";
+    return executeBoardAction(boardId,
+                              acceptedAuth,
+                              "set ext env poll interval failed",
+                              completedMsg,
+                              events,
+                              [&](std::string& error) {
+                                  return board.setExtEnvPollInterval(seconds, error);
+                              });
+}
+
 ServiceCommandResult executeSetConfiguredTargetVoltage(BoardRuntime& board,
                                                        const std::string& boardId,
                                                        int channelIndex,

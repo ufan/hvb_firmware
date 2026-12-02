@@ -79,6 +79,37 @@ static std::string formatHex(uint16_t v) {
     return ss.str();
 }
 
+static std::string formatExtEnvSummary(const psb::SystemInfo& info) {
+    std::ostringstream ss;
+    ss << std::fixed << std::setprecision(1);
+    if (auto t = info.extEnvTempC()) {
+        ss << *t << " °C";
+    } else {
+        ss << "N/A";
+    }
+    ss << ", ";
+    if (auto h = info.extEnvHumidityPct()) {
+        ss << *h << " %RH";
+    } else {
+        ss << "N/A";
+    }
+    ss << ", ";
+    if (auto p = info.extEnvPressureHpa()) {
+        ss << *p << " hPa";
+    } else {
+        ss << "N/A";
+    }
+    ss << " [" << psb::formatExtEnvStatus(info.extEnvStatus) << "]";
+    return ss.str();
+}
+
+static std::string formatExtEnvPollInterval(uint16_t intervalSec, uint16_t status) {
+    if (intervalSec == 0 || (status & psb::ExtEnvStatus::PAUSED)) {
+        return std::to_string(intervalSec) + " s (PAUSED)";
+    }
+    return std::to_string(intervalSec) + " s";
+}
+
 extern std::string renderMonitorTable(const psb::SystemInfo&,
                                       const std::vector<psb::ChannelInfo>&);
 
@@ -115,7 +146,8 @@ int cmdInfo() {
     printSep("Cap Flags:", std::to_string(info.sysCapFlags) + " "
         + (info.sysCapFlags & psb::SysCap::AUTOMATIC_MODE ? "[Auto]" : "")
         + (info.sysCapFlags & psb::SysCap::ENV_SENSOR ? "[Env]" : "")
-        + (info.sysCapFlags & psb::SysCap::CALIBRATION_MODE ? "[Cal]" : ""));
+        + (info.sysCapFlags & psb::SysCap::CALIBRATION_MODE ? "[Cal]" : "")
+        + (info.sysCapFlags & psb::SysCap::EXT_ENV_SENSOR ? "[ExtEnv]" : ""));
     printSep("Channels:", std::to_string(info.supportedChannels) + " (mask " + formatHex(info.activeChMask) + ")");
     // SYS_BOARD_TEMPERATURE/HUMIDITY have no backing register descriptor at
     // all on a board without CONFIG_SYS_STATUS (e.g. jw_lvb) — they read
@@ -129,6 +161,10 @@ int cmdInfo() {
         printSep("Board Temp:", "n/a — no environment sensor");
         printSep("Humidity:", "n/a — no environment sensor");
     }
+    if (info.hasExtEnvSensor()) {
+        printSep("Ext Env:", formatExtEnvSummary(info));
+        printSep("Ext Env Poll:", formatExtEnvPollInterval(info.extEnvPollIntervalSec, info.extEnvStatus));
+    }
     printSep("Uptime:", std::to_string(info.uptimeSec) + " s");
     printSep("FW Version:", psb::reg::formatFwVersion(info.fwVersion));
     printSep("Active OpMode:", psb::opModeName(info.activeOpMode));
@@ -140,6 +176,11 @@ int cmdInfo() {
 int cmdStatus() {
     auto sysInfo = g_client->readSystemInfo();
     if (!g_client->isConnected()) { std::cerr << "Error\n"; return 1; }
+    if (sysInfo.hasExtEnvSensor()) {
+        printSep("Ext Env:", formatExtEnvSummary(sysInfo));
+        printSep("Ext Env Poll:", formatExtEnvPollInterval(sysInfo.extEnvPollIntervalSec, sysInfo.extEnvStatus));
+        std::cout << "\n";
+    }
     for (int ch = 0; ch < sysInfo.supportedChannels; ++ch) {
         auto ci = g_client->readChannelInfo(ch);
         if (!g_client->isConnected()) { std::cerr << "Error ch" << ch << "\n"; return 1; }
@@ -200,6 +241,7 @@ int cmdMonitor(int intervalSec) {
 }
 
 int cmdSystemConfig() {
+    auto info = g_client->readSystemInfo();
     auto cfg = g_client->readSystemConfig();
     if (!g_client->isConnected()) return 1;
     std::cout << "=== System Configuration ===\n";
@@ -207,6 +249,9 @@ int cmdSystemConfig() {
     printSep("Startup Ch Policy:", std::to_string(cfg.startupChannelPolicy));
     printSep("Slave Address:", std::to_string(cfg.slaveAddr));
     printSep("Baud Rate:", baudRateCodeName(cfg.baudRateCode));
+    if (info.hasExtEnvSensor()) {
+        printSep("Ext Env Poll:", formatExtEnvPollInterval(cfg.extEnvPollIntervalSec, info.extEnvStatus));
+    }
     return 0;
 }
 
@@ -334,6 +379,7 @@ int main(int argc, char** argv) {
     std::string sys_mode;
     uint16_t sys_addr_val=1;
     uint16_t sys_baud_code=0;
+    uint16_t sys_ext_env_interval=0;
 
     // Channel subcommand option variables
     std::string ch_output_action;
@@ -384,6 +430,26 @@ int main(int argc, char** argv) {
     sysBaud->add_option("code", sys_baud_code, "0=115200,1=9600,2=19200,3=38400")
         ->required()->check(CLI::Range(0u,3u));
     sysBaud->callback([&]() { std::cout << (g_client->writeBaudRateCode(sys_baud_code)?"OK\n":g_client->lastError()+"\n"); });
+
+    auto* sysExtEnvInterval = sysCmd->add_subcommand("ext-env-interval", "Read or set external env sensor poll interval (0=paused, 1..3600 s)");
+    auto* sysExtEnvIntervalOpt = sysExtEnvInterval->add_option("seconds", sys_ext_env_interval, "0=paused, 1..3600 s")
+        ->check(CLI::Range(0u, static_cast<unsigned>(psb::EXT_ENV_POLL_INTERVAL_MAX_SEC)));
+    sysExtEnvInterval->callback([&]() {
+        auto info = g_client->readSystemInfo();
+        if (!g_client->isConnected()) {
+            std::cerr << g_client->lastError() << "\n";
+            return;
+        }
+        if (!info.hasExtEnvSensor()) {
+            std::cerr << "external environment sensor not supported by board\n";
+            return;
+        }
+        if (sysExtEnvIntervalOpt->count() == 0) {
+            std::cout << formatExtEnvPollInterval(info.extEnvPollIntervalSec, info.extEnvStatus) << "\n";
+            return;
+        }
+        std::cout << (g_client->setExtEnvPollInterval(sys_ext_env_interval) ? "OK\n" : g_client->lastError() + "\n");
+    });
 
     sysCmd->add_subcommand("save", "Save system params")->callback([&]() { std::cout << (g_client->sendParamAction(-1,psb::ParamAction::Save)?"OK\n":g_client->lastError()+"\n"); });
     sysCmd->add_subcommand("load", "Load system params")->callback([&]() { std::cout << (g_client->sendParamAction(-1,psb::ParamAction::Load)?"OK\n":g_client->lastError()+"\n"); });

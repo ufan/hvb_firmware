@@ -11,6 +11,8 @@ struct PsbBoardSession::Impl {
     bool verified = false;
     std::string errorText;
     int16_t currentUnitExp = -10;  // see PsbBoardSession::currentUnitExp()
+    uint16_t sysCapFlags = 0;
+    bool sysCapKnown = false;
 };
 
 PsbBoardSession::PsbBoardSession(std::shared_ptr<PsbSerialBus> bus, int slaveId)
@@ -60,8 +62,17 @@ bool PsbBoardSession::verifyProtocol(int timeoutOverrideMs) {
     return true;
 }
 
-void PsbBoardSession::disconnect() { m_impl->verified = false; }
-void PsbBoardSession::rebind(int slaveId) { m_impl->slaveId = slaveId; m_impl->verified = false; }
+void PsbBoardSession::disconnect() {
+    m_impl->verified = false;
+    m_impl->sysCapKnown = false;
+    m_impl->sysCapFlags = 0;
+}
+void PsbBoardSession::rebind(int slaveId) {
+    m_impl->slaveId = slaveId;
+    m_impl->verified = false;
+    m_impl->sysCapKnown = false;
+    m_impl->sysCapFlags = 0;
+}
 bool PsbBoardSession::isConnected() const { return m_impl->verified; }
 std::string PsbBoardSession::lastError() const { return m_impl->errorText; }
 int PsbBoardSession::slaveId() const { return m_impl->slaveId; }
@@ -73,11 +84,15 @@ int16_t PsbBoardSession::currentUnitExp() const { return m_impl->currentUnitExp;
 void PsbBoardSession::attachTestArrays(uint16_t* inputRegs, uint16_t* holdingRegs, int maxAddr) {
     m_impl->bus->attachTestArrays(m_impl->slaveId, inputRegs, holdingRegs, maxAddr);
     m_impl->verified = true;
+    m_impl->sysCapKnown = false;
+    m_impl->sysCapFlags = 0;
 }
 
 void PsbBoardSession::detachTestArrays() {
     m_impl->bus->detachTestArrays(m_impl->slaveId);
     m_impl->verified = false;
+    m_impl->sysCapKnown = false;
+    m_impl->sysCapFlags = 0;
 }
 
 // ============================================================================
@@ -126,11 +141,38 @@ bool PsbBoardSession::writeRegsInternal(uint16_t addr, uint16_t count, const uin
 bool PsbBoardSession::readSystemStatus(SystemInfo& info, int timeoutOverrideMs) {
     if (!checkConnected()) return false;
 
+    if (info.hasExtEnvSensor()) {
+        /* Read dynamic system tail + external env telemetry in one contiguous FC04 batch:
+           offsets 6..20 (SYS_BOARD_TEMPERATURE..SYS_EXT_ENV_STATUS).
+           Static fields at 10-11 (FW_VERSION) and 15-16 (CURRENT_UNIT_EXP/HW_REV) are skipped. */
+        constexpr uint16_t kCount = SYS_EXT_ENV_STATUS - SYS_BOARD_TEMPERATURE + 1;
+        uint16_t buf[kCount] = {};
+        if (!readRegsInternal(false, reg::sysAddr(SYS_BOARD_TEMPERATURE), kCount, buf, timeoutOverrideMs)) {
+            return false;
+        }
+
+        info.boardTempRaw     = static_cast<int16_t>(buf[SYS_BOARD_TEMPERATURE - SYS_BOARD_TEMPERATURE]);
+        info.boardHumidityRaw = buf[SYS_BOARD_HUMIDITY - SYS_BOARD_TEMPERATURE];
+        info.uptimeSec        = reg::uint32FromRegs(buf[SYS_UPTIME_HI - SYS_BOARD_TEMPERATURE],
+                                                    buf[SYS_UPTIME_LO - SYS_BOARD_TEMPERATURE]);
+        info.activeOpMode     = static_cast<OpMode>(buf[SYS_ACTIVE_OPERATING_MODE - SYS_BOARD_TEMPERATURE]);
+        info.sysStatus        = buf[SYS_STATUS - SYS_BOARD_TEMPERATURE];
+        info.faultCause       = buf[SYS_FAULT_CAUSE - SYS_BOARD_TEMPERATURE];
+        info.extEnvTempRaw     = static_cast<int16_t>(buf[SYS_EXT_ENV_TEMPERATURE - SYS_BOARD_TEMPERATURE]);
+        info.extEnvHumidityRaw = buf[SYS_EXT_ENV_HUMIDITY - SYS_BOARD_TEMPERATURE];
+        info.extEnvPressureRaw = buf[SYS_EXT_ENV_PRESSURE - SYS_BOARD_TEMPERATURE];
+        info.extEnvStatus      = buf[SYS_EXT_ENV_STATUS - SYS_BOARD_TEMPERATURE];
+        return true;
+    }
+
     /* Read the dynamic tail of the system input block:
-       offsets 6..14 (9 registers) in one batch.
+       offsets 6..14 (9 registers) in one batch for boards without SYS_CAP_EXT_ENV_SENSOR.
        Static fields at 10-11 (FW_VERSION) are read but discarded. */
-    uint16_t buf[9] = {};
-    if (!readRegsInternal(false, reg::sysAddr(SYS_BOARD_TEMPERATURE), 9, buf, timeoutOverrideMs)) return false;
+    constexpr uint16_t kLegacyCount = SYS_FAULT_CAUSE - SYS_BOARD_TEMPERATURE + 1;
+    uint16_t buf[kLegacyCount] = {};
+    if (!readRegsInternal(false, reg::sysAddr(SYS_BOARD_TEMPERATURE), kLegacyCount, buf, timeoutOverrideMs)) {
+        return false;
+    }
 
     info.boardTempRaw     = static_cast<int16_t>(buf[SYS_BOARD_TEMPERATURE   - SYS_BOARD_TEMPERATURE]);
     info.boardHumidityRaw = buf[SYS_BOARD_HUMIDITY    - SYS_BOARD_TEMPERATURE];
@@ -205,8 +247,9 @@ bool PsbBoardSession::readChannelStatus(int ch, uint16_t caps, ChannelInfo& info
 void PsbBoardSession::readSystemInfo(SystemInfo& out) {
     if (!checkConnected()) return;
 
-    uint16_t buf[17] = {};
-    if (!readRegsInternal(false, reg::sysAddr(0), 17, buf)) return;
+    constexpr uint16_t kSysInfoCount = SYS_EXT_ENV_STATUS + 1;
+    uint16_t buf[kSysInfoCount] = {};
+    if (!readRegsInternal(false, reg::sysAddr(0), kSysInfoCount, buf)) return;
 
     out.protoMajor       = static_cast<int>(buf[SYS_PROTOCOL_MAJOR]);
     out.protoMinor       = static_cast<int>(buf[SYS_PROTOCOL_MINOR]);
@@ -233,6 +276,26 @@ void PsbBoardSession::readSystemInfo(SystemInfo& out) {
         ? static_cast<int16_t>(buf[SYS_CURRENT_UNIT_EXP])
         : -10;
     m_impl->currentUnitExp = out.currentUnitExp;
+    m_impl->sysCapFlags = out.sysCapFlags;
+    m_impl->sysCapKnown = true;
+
+    if (out.hasExtEnvSensor()) {
+        out.extEnvTempRaw     = static_cast<int16_t>(buf[SYS_EXT_ENV_TEMPERATURE]);
+        out.extEnvHumidityRaw = buf[SYS_EXT_ENV_HUMIDITY];
+        out.extEnvPressureRaw = buf[SYS_EXT_ENV_PRESSURE];
+        out.extEnvStatus      = buf[SYS_EXT_ENV_STATUS];
+
+        uint16_t pollInterval = 0;
+        if (readRegsInternal(true, reg::sysAddr(SYS_EXT_ENV_POLL_INTERVAL), 1, &pollInterval)) {
+            out.extEnvPollIntervalSec = pollInterval;
+        }
+    } else {
+        out.extEnvTempRaw         = ENV_TEMP_INVALID_RAW;
+        out.extEnvHumidityRaw     = ENV_HUMIDITY_INVALID_RAW;
+        out.extEnvPressureRaw     = ENV_PRESSURE_INVALID_RAW;
+        out.extEnvStatus          = 0;
+        out.extEnvPollIntervalSec = 0;
+    }
 }
 
 SystemInfo PsbBoardSession::readSystemInfo() {
@@ -332,14 +395,32 @@ SystemConfig PsbBoardSession::readSystemConfig() {
     SystemConfig cfg;
     if (!checkConnected()) return cfg;
 
-    /* v3: sys holding 0-3: operating mode, startup policy, slave addr, baud */
-    uint16_t buf[4] = {};
-    if (!readRegsInternal(true, reg::sysAddr(0), 4, buf)) return cfg;
+    const bool skipExtEnv = m_impl->sysCapKnown &&
+                            ((m_impl->sysCapFlags & SysCap::EXT_ENV_SENSOR) == 0);
+    if (skipExtEnv) {
+        /* v3.0..v3.3 or v3.4 without EXT_ENV_SENSOR: sys holding 0..3 only */
+        constexpr uint16_t kBaseCount = SYS_BAUD_RATE_CODE + 1;
+        uint16_t buf[kBaseCount] = {};
+        if (!readRegsInternal(true, reg::sysAddr(0), kBaseCount, buf)) return cfg;
 
-    cfg.operatingMode        = static_cast<OpMode>(buf[SYS_OPERATING_MODE]);
-    cfg.startupChannelPolicy = buf[SYS_STARTUP_CHANNEL_POLICY];
-    cfg.slaveAddr            = buf[SYS_SLAVE_ADDRESS];
-    cfg.baudRateCode         = buf[SYS_BAUD_RATE_CODE];
+        cfg.operatingMode         = static_cast<OpMode>(buf[SYS_OPERATING_MODE]);
+        cfg.startupChannelPolicy  = buf[SYS_STARTUP_CHANNEL_POLICY];
+        cfg.slaveAddr             = buf[SYS_SLAVE_ADDRESS];
+        cfg.baudRateCode          = buf[SYS_BAUD_RATE_CODE];
+        cfg.extEnvPollIntervalSec = 0;
+        return cfg;
+    }
+
+    /* v3.4+: sys holding 0..4: operating mode, startup policy, slave addr, baud, ext env poll interval */
+    constexpr uint16_t kFullCount = SYS_EXT_ENV_POLL_INTERVAL + 1;
+    uint16_t buf[kFullCount] = {};
+    if (!readRegsInternal(true, reg::sysAddr(0), kFullCount, buf)) return cfg;
+
+    cfg.operatingMode         = static_cast<OpMode>(buf[SYS_OPERATING_MODE]);
+    cfg.startupChannelPolicy  = buf[SYS_STARTUP_CHANNEL_POLICY];
+    cfg.slaveAddr             = buf[SYS_SLAVE_ADDRESS];
+    cfg.baudRateCode          = buf[SYS_BAUD_RATE_CODE];
+    cfg.extEnvPollIntervalSec = buf[SYS_EXT_ENV_POLL_INTERVAL];
     return cfg;
 }
 
@@ -534,6 +615,18 @@ bool PsbBoardSession::writeStartupChannelPolicy(uint16_t policy) {
 }
 bool PsbBoardSession::writeSlaveAddress(uint16_t a)  { return WR1(SYS_SLAVE_ADDRESS, &a); }
 bool PsbBoardSession::writeBaudRateCode(uint16_t c)   { return WR1(SYS_BAUD_RATE_CODE, &c); }
+bool PsbBoardSession::setExtEnvPollInterval(uint16_t seconds) {
+    if (!checkConnected()) return false;
+    if (seconds > EXT_ENV_POLL_INTERVAL_MAX_SEC) {
+        m_impl->errorText = "ext env poll interval out of range (0..3600 s)";
+        return false;
+    }
+    if (m_impl->sysCapKnown && ((m_impl->sysCapFlags & SysCap::EXT_ENV_SENSOR) == 0)) {
+        m_impl->errorText = "external environment sensor not supported by board";
+        return false;
+    }
+    return WR1(SYS_EXT_ENV_POLL_INTERVAL, &seconds);
+}
 bool PsbBoardSession::sendParamAction(int chScope, ParamAction action) {
     uint16_t v = static_cast<uint16_t>(action);
     uint16_t addr = chScope < 0 ? reg::sysAddr(SYS_PARAM_ACTION)

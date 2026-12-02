@@ -28,6 +28,9 @@ public:
         }
         snapshot.boardId = topology.boardId;
         snapshot.state = psb::svc::BoardConnectionState::Online;
+        snapshot.systemInfo.sysCapFlags |= psb::SysCap::EXT_ENV_SENSOR;
+        snapshot.systemInfo.extEnvStatus = psb::ExtEnvStatus::PRESENT | psb::ExtEnvStatus::VALID;
+        snapshot.systemInfo.extEnvPollIntervalSec = 5;
         psb::svc::ChannelSnapshot ch;
         ch.boardId = topology.boardId;
         ch.channelIndex = 0;
@@ -41,6 +44,14 @@ public:
     bool poll(psb::svc::BoardSnapshot&, std::string&, int) override { return true; }
 
     bool writeOperatingMode(psb::OpMode, std::string& error) override {
+        if (!opOk) {
+            error = opError;
+            return false;
+        }
+        return true;
+    }
+
+    bool setExtEnvPollInterval(uint16_t, std::string& error) override {
         if (!opOk) {
             error = opError;
             return false;
@@ -180,8 +191,21 @@ TEST_CASE("service_commands - board and channel actions handle success and fallb
     CHECK(paramOk.status == psb::svc::ServiceCommandStatus::Completed);
     CHECK(paramOk.message == std::string("param action sent: ") + psb::paramActionName(psb::ParamAction::Save));
 
+    const auto envPauseOk = psb::svc::executeSetExtEnvPollInterval(board, "hvb-1", 0, auth, events);
+    CHECK(envPauseOk.status == psb::svc::ServiceCommandStatus::Completed);
+    CHECK(envPauseOk.message == "ext env polling paused (0 s)");
+    CHECK(envPauseOk.overrideMetadata.leaseId == "lease-1");
+
+    const auto envSetOk = psb::svc::executeSetExtEnvPollInterval(board, "hvb-1", 30, auth, events);
+    CHECK(envSetOk.status == psb::svc::ServiceCommandStatus::Completed);
+    CHECK(envSetOk.message == "ext env poll interval set to 30 s");
+
     rawIo->opOk = false;
     rawIo->opError = "bus timeout";
+    const auto envFail = psb::svc::executeSetExtEnvPollInterval(board, "hvb-1", 10, auth, events);
+    CHECK(envFail.status == psb::svc::ServiceCommandStatus::Failed);
+    CHECK(envFail.message == "bus timeout");
+    CHECK(envFail.overrideMetadata.overrideKind == "local_override");
     const auto modeFail = psb::svc::executeSetOperatingMode(board, "hvb-1", psb::OpMode::Normal, auth, events);
     CHECK(modeFail.status == psb::svc::ServiceCommandStatus::Failed);
     CHECK(modeFail.message == "bus timeout");

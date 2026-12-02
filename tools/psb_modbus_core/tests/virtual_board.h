@@ -4,6 +4,7 @@
 #include <memory>
 #include <string>
 #include <vector>
+#include "types.h"
 
 namespace psb::test {
 
@@ -25,6 +26,14 @@ public:
     // Pre-populate for specific test scenarios
     void setVariantDefaults();
     void setChannelEnabled(int ch, bool enabled);
+    void enableExtEnvSensor(int16_t tempRaw = 234,
+                            uint16_t humidityRaw = 452,
+                            uint16_t pressureRaw = 10132,
+                            uint16_t status = EXT_ENV_STATUS_PRESENT | EXT_ENV_STATUS_VALID,
+                            uint16_t pollIntervalSec = 5);
+    void disableExtEnvSensor();
+    void setExtEnvValues(int16_t tempRaw, uint16_t humidityRaw, uint16_t pressureRaw, uint16_t status);
+    bool simulateWriteHolding(uint16_t offset, uint16_t value);
 
     friend class BoardDevice;
 

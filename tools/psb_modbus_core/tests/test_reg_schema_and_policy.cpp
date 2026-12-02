@@ -6,6 +6,7 @@
 #include "reg_store/reg_schema.h"
 
 #include "channel_policy.h"
+#include "register_map.h"
 
 TEST_CASE("Portable reg_ids.h and reg_schema.h compile cleanly in C++17 and preserve canonical IDs",
           "[reg_schema][portable]") {
@@ -25,6 +26,17 @@ TEST_CASE("Portable reg_ids.h and reg_schema.h compile cleanly in C++17 and pres
     REQUIRE(REG_VC_STATUS_BITS_ID(0U) == REG_ID(2U, 0U, 0x0001U));
     REQUIRE(REG_VC_STATUS_BITS_ID(15U) == REG_ID(2U, 15U, 0x0001U));
     REQUIRE(REG_VC_ID(10U, REG_VC_FIELD_CFG_OUTPUT_ENABLED) == REG_ID(2U, 10U, 0x010fU));
+    REQUIRE(REG_MODULE_ENV_MONITOR == 4);
+    REQUIRE(REG_ENV_MONITOR_ID(REG_ENV_MONITOR_FIELD_EXT_ENV_TEMPERATURE) == REG_ID(4U, 0U, 0x0001U));
+    REQUIRE(REG_ENV_MONITOR_ID(REG_ENV_MONITOR_FIELD_EXT_ENV_POLL_INTERVAL) == REG_ID(4U, 0U, 0x0101U));
+    STATIC_REQUIRE(SYS_EXT_ENV_TEMPERATURE == 17);
+    STATIC_REQUIRE(SYS_EXT_ENV_HUMIDITY == 18);
+    STATIC_REQUIRE(SYS_EXT_ENV_PRESSURE == 19);
+    STATIC_REQUIRE(SYS_EXT_ENV_STATUS == 20);
+    STATIC_REQUIRE(SYS_EXT_ENV_POLL_INTERVAL == 4);
+    STATIC_REQUIRE(static_cast<psb::reg::PollCat>(psb::reg::SYS_EXT_ENV_TEMPERATURE_POLL) == psb::reg::PollCat::Realtime);
+    STATIC_REQUIRE(static_cast<psb::reg::PollCat>(psb::reg::SYS_EXT_ENV_STATUS_POLL) == psb::reg::PollCat::Realtime);
+    STATIC_REQUIRE(static_cast<psb::reg::PollCat>(psb::reg::SYS_EXT_ENV_POLL_INTERVAL_POLL) == psb::reg::PollCat::Config);
     REQUIRE(static_cast<int>(REG_VC_ORD_COUNT) == 44);
     REQUIRE(static_cast<int>(REG_VC_GLOBAL_ORD_COUNT) == 15);
 }

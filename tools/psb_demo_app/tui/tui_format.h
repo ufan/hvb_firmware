@@ -186,4 +186,47 @@ inline std::string protCompact(ProtectionMode mode, OutputAction action) {
     }
 }
 
+inline std::string fmtExtEnvBadge(uint16_t status) {
+    if (status & psb::ExtEnvStatus::PAUSED)  return "PAUSED";
+    if (status & psb::ExtEnvStatus::FAULT)   return "FAULT";
+    if (!(status & psb::ExtEnvStatus::PRESENT)) return "ABSENT";
+    if (status & psb::ExtEnvStatus::STALE)   return "STALE";
+    return {};
+}
+
+// Compact external environment sensor readout for the board dashboard bar.
+// Returns empty string when SYS_CAP_EXT_ENV_SENSOR is absent so v3.3 / non-ext-env
+// boards (jw_lvb, jw_hvb@A) keep their exact existing telemetry bar.
+inline std::string fmtExtEnvTelemetry(const psb::SystemInfo& si) {
+    if (!si.hasExtEnvSensor()) return {};
+
+    const std::string badge = fmtExtEnvBadge(si.extEnvStatus);
+    if (!(si.extEnvStatus & psb::ExtEnvStatus::PRESENT) && !si.hasExtEnvValidData()) {
+        return "Ext: N/A [" + (badge.empty() ? std::string("ABSENT") : badge) + "]";
+    }
+
+    char tBuf[16], hBuf[16], pBuf[20];
+    if (auto t = si.extEnvTempC()) {
+        snprintf(tBuf, sizeof(tBuf), "%.1fC", *t);
+    } else {
+        snprintf(tBuf, sizeof(tBuf), "N/A");
+    }
+    if (auto h = si.extEnvHumidityPct()) {
+        snprintf(hBuf, sizeof(hBuf), "%.1f%%", *h);
+    } else {
+        snprintf(hBuf, sizeof(hBuf), "N/A");
+    }
+    if (auto p = si.extEnvPressureHpa()) {
+        snprintf(pBuf, sizeof(pBuf), "%.1fhPa", *p);
+    } else {
+        snprintf(pBuf, sizeof(pBuf), "N/A");
+    }
+
+    std::string out = std::string("Ext: ") + tBuf + " " + hBuf + " " + pBuf;
+    if (!badge.empty()) {
+        out += " [" + badge + "]";
+    }
+    return out;
+}
+
 } // namespace psb::tui

@@ -1,5 +1,6 @@
 #include "json_output.h"
 #include "psb_service.grpc.pb.h"
+#include "types.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -126,4 +127,33 @@ TEST_CASE("psbctl JSON output - events include sequence kind source and text", "
     CHECK(json.find("\"kind\":\"board_online\"") != std::string::npos);
     CHECK(json.find("\"source\":\"hvb1\"") != std::string::npos);
     CHECK(json.find("\"text\":\"online\"") != std::string::npos);
+}
+
+TEST_CASE("psbctl JSON output - snapshot includes extEnv telemetry, capability name, and sentinel nulls",
+          "[psbctl_json][ext-env]") {
+    psb::service::v1::ServiceSnapshot snapshot;
+    auto* b1 = snapshot.add_boards();
+    b1->set_board_id("hvb-b");
+    b1->set_system_capability_flags(psb::SysCap::AUTOMATIC_MODE | psb::SysCap::EXT_ENV_SENSOR);
+    b1->set_ext_env_supported(true);
+    b1->set_ext_env_temperature_raw(234);
+    b1->set_ext_env_humidity_raw(452);
+    b1->set_ext_env_pressure_raw(10132);
+    b1->set_ext_env_status(psb::ExtEnvStatus::PRESENT | psb::ExtEnvStatus::VALID);
+    b1->set_ext_env_poll_interval_sec(5);
+
+    auto* b2 = snapshot.add_boards();
+    b2->set_board_id("hvb-b-fault");
+    b2->set_system_capability_flags(psb::SysCap::EXT_ENV_SENSOR);
+    b2->set_ext_env_supported(true);
+    b2->set_ext_env_temperature_raw(ENV_TEMP_INVALID_RAW);
+    b2->set_ext_env_humidity_raw(ENV_HUMIDITY_INVALID_RAW);
+    b2->set_ext_env_pressure_raw(ENV_PRESSURE_INVALID_RAW);
+    b2->set_ext_env_status(psb::ExtEnvStatus::FAULT | psb::ExtEnvStatus::PAUSED);
+    b2->set_ext_env_poll_interval_sec(0);
+
+    const std::string json = psb::ctl::snapshotToJson(snapshot);
+    CHECK(json.find("\"systemCapabilityNames\":[\"automatic_mode\",\"ext_env_sensor\"]") != std::string::npos);
+    CHECK(json.find("\"extEnv\":{\"supported\":true,\"present\":true,\"valid\":true,\"stale\":false,\"fault\":false,\"paused\":false,\"statusFlags\":3,\"statusNames\":[\"present\",\"valid\"],\"temperatureRaw\":234,\"humidityRaw\":452,\"pressureRaw\":10132,\"temperatureC\":23.4,\"humidityPct\":45.2,\"pressureHpa\":1013.2,\"pollIntervalSec\":5}") != std::string::npos);
+    CHECK(json.find("\"extEnv\":{\"supported\":true,\"present\":false,\"valid\":false,\"stale\":false,\"fault\":true,\"paused\":true,\"statusFlags\":24,\"statusNames\":[\"fault\",\"paused\"],\"temperatureRaw\":-32768,\"humidityRaw\":65535,\"pressureRaw\":65535,\"temperatureC\":null,\"humidityPct\":null,\"pressureHpa\":null,\"pollIntervalSec\":0}") != std::string::npos);
 }

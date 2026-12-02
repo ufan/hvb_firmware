@@ -53,6 +53,10 @@ public:
                                           ServiceRequestContext request,
                                           const std::string& boardId,
                                           psb::OpMode mode);
+    ServiceCommandResult setExtEnvPollInterval(const ServiceAccessPolicy& policy,
+                                               ServiceRequestContext request,
+                                               const std::string& boardId,
+                                               uint16_t seconds);
     ServiceCommandResult setConfiguredTargetVoltage(const ServiceAccessPolicy& policy,
                                                     ServiceRequestContext request,
                                                     const std::string& boardId,

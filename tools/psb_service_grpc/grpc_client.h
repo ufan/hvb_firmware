@@ -60,6 +60,11 @@ public:
     psb::service::v1::ServiceCommandResponse setOperatingMode(const std::string& boardId,
                                                               psb::OpMode mode,
                                                               const GatewayCommandContext& ctx);
+    psb::service::v1::ServiceCommandResponse setExtEnvPollInterval(const std::string& boardId,
+                                                                   uint16_t intervalSec);
+    psb::service::v1::ServiceCommandResponse setExtEnvPollInterval(const std::string& boardId,
+                                                                   uint16_t intervalSec,
+                                                                   const GatewayCommandContext& ctx);
     psb::service::v1::ServiceCommandResponse setConfiguredTargetVoltage(const std::string& boardId,
                                                                          int channelIndex,
                                                                          int16_t raw);

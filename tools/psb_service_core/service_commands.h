@@ -39,6 +39,12 @@ ServiceCommandResult executeSetOperatingMode(BoardRuntime& board,
                                              const ServiceCommandResult& acceptedAuth,
                                              EventRing& events);
 
+ServiceCommandResult executeSetExtEnvPollInterval(BoardRuntime& board,
+                                                  const std::string& boardId,
+                                                  uint16_t seconds,
+                                                  const ServiceCommandResult& acceptedAuth,
+                                                  EventRing& events);
+
 ServiceCommandResult executeSetConfiguredTargetVoltage(BoardRuntime& board,
                                                        const std::string& boardId,
                                                        int channelIndex,

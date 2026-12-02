@@ -96,6 +96,19 @@ public:
         return true;
     }
 
+    bool setExtEnvPollInterval(uint16_t seconds, std::string& error) override {
+        std::lock_guard<std::mutex> busLock(*m_busMutex);
+        if (!m_session) {
+            error = "not connected";
+            return false;
+        }
+        if (!m_session->setExtEnvPollInterval(seconds)) {
+            error = m_session->lastError().empty() ? "set ext env poll interval failed" : m_session->lastError();
+            return false;
+        }
+        return true;
+    }
+
     bool writeConfiguredTargetVoltage(int channelIndex, int16_t raw, std::string& error) override {
         std::lock_guard<std::mutex> busLock(*m_busMutex);
         if (!m_session) {
@@ -333,6 +346,44 @@ bool BoardRuntime::setOperatingMode(psb::OpMode mode, std::string& error) {
 
     std::lock_guard<std::mutex> lock(m_mutex);
     m_snapshot.systemConfig.operatingMode = mode;
+    m_snapshot.updatedAt = std::chrono::system_clock::now();
+    return true;
+}
+
+bool BoardRuntime::setExtEnvPollInterval(uint16_t seconds, std::string& error) {
+    std::lock_guard<std::mutex> commandLock(m_commandMutex);
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (m_snapshot.state != BoardConnectionState::Online) {
+            error = "board offline";
+            return false;
+        }
+        if (!m_snapshot.systemInfo.hasExtEnvSensor()) {
+            error = "external environment sensor not supported by board";
+            return false;
+        }
+    }
+
+    if (seconds > psb::EXT_ENV_POLL_INTERVAL_MAX_SEC) {
+        error = "ext env poll interval out of range (0..3600 s)";
+        return false;
+    }
+
+    if (!m_io->setExtEnvPollInterval(seconds, error)) {
+        if (error.empty()) {
+            error = "set ext env poll interval failed";
+        }
+        return false;
+    }
+
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_snapshot.systemInfo.extEnvPollIntervalSec = seconds;
+    m_snapshot.systemConfig.extEnvPollIntervalSec = seconds;
+    if (seconds == 0) {
+        m_snapshot.systemInfo.extEnvStatus |= psb::ExtEnvStatus::PAUSED;
+    } else {
+        m_snapshot.systemInfo.extEnvStatus &= static_cast<uint16_t>(~psb::ExtEnvStatus::PAUSED);
+    }
     m_snapshot.updatedAt = std::chrono::system_clock::now();
     return true;
 }

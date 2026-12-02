@@ -31,6 +31,7 @@ enum class GatewayWriteKind {
     ReconnectBoard,
     DisconnectBoard,
     SetOperatingMode,
+    SetExtEnvPollInterval,
     SetConfiguredTargetVoltage,
     OutputAction,
     ChannelFaultCommand,

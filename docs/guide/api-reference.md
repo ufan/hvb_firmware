@@ -125,6 +125,7 @@ Convenience macros for semantic register IDs (`include/reg_store/reg_schema.h`; 
 // Global VC register:      REG_VC_GLOBAL_ID(REG_VC_GLOBAL_FIELD_*)
 // System status register:  REG_SYS_STATUS_ID(REG_SYS_STATUS_FIELD_*)
 // Modbus adapter register: REG_MODBUS_ID(REG_MODBUS_FIELD_*)
+// Env monitor register:    REG_ENV_MONITOR_ID(REG_ENV_MONITOR_FIELD_*)  /* REG_MODULE_ENV_MONITOR = 4 */
 ```
 
 ### Register Value Union
@@ -321,6 +322,7 @@ Config and cal config persist to NVS flash via Zephyr Settings (`vc_storage_sett
 | `vc/chN/cfg` | `vc_channel_config` | Boot (phase 2), Ch Load | **`CH_PARAM_ACTION = SAVE` ONLY** (`SYS_PARAM_ACTION = SAVE` does **not** save `vc/chN/cfg`) | **RAM-only reset** on `CH_PARAM_ACTION = FACTORY_RESET` (NVS `vc/chN/cfg` is not deleted); erased in NVS by `SYS_PARAM_ACTION = FACTORY_RESET` (`erase_all()`) |
 | `vc/chN/cal` | `vc_channel_cal_config` | Boot (phase 2), Ch Load, Ch Factory Reset | **`CAL_COMMIT_CMD` (`vc cal <ch> commit`) ONLY** | **Preserved** by `CH_PARAM_ACTION = FACTORY_RESET`, **WIPED** by `SYS_PARAM_ACTION = FACTORY_RESET` (`erase_all()`) |
 | `mb/cfg` | `mb_adapter_config` | Boot, `mb load`, Sys Load | Immediate on Modbus FC06 write to offset 2/3 (`boot_cfg`), or `mb save` (`active_cfg`) | Reset to compiled Kconfig defaults (`boot_cfg` on FC06 Sys Factory Reset, live+`boot_cfg` on `mb factory`) |
+| `env/poll_s` | External env poll interval (`uint16_t`, `0..3600 s`) | Boot, Sys Load (`VC_SYS_PARAM_HOOK_DEFINE`) | `SYS_PARAM_ACTION = SAVE` (via `VC_SYS_PARAM_HOOK_DEFINE`) | Reset to `CONFIG_ENV_MONITOR_DEFAULT_POLL_INTERVAL_S` (`5 s`) and deleted on `SYS_PARAM_ACTION = FACTORY_RESET` |
 
 **Startup auto-load sequence:**
 1. **Phase 1:** Load system config (`vc/sys`) for `startup_channel_policy`. Do not apply `operating_mode` yet.
@@ -688,6 +690,52 @@ void sys_status_platform_reset(void);
 
 Telemetry and identity fields (`REG_SYS_STATUS_FIELD_UPTIME`, `REG_SYS_STATUS_FIELD_FW_VERSION`, `REG_SYS_STATUS_FIELD_BOARD_TEMPERATURE`, `REG_SYS_STATUS_FIELD_BOARD_HUMIDITY`) and reset requests (`REG_SYS_STATUS_FIELD_RESET`) are accessed through the Register Catalog via `REG_SYS_STATUS_ID(...)` (`include/reg_store/reg_schema.h`).
 
+`lib/sys_status/` splits hardware features into two independently build-time-configurable Kconfig options:
+- `CONFIG_SYS_STATUS_HEARTBEAT`: drives the board heartbeat LED (`led0` DT alias).
+- `CONFIG_SYS_STATUS_BOARD_ENV`: sensor-agnostic onboard T/RH polling via the `board-env-sensor` DT alias (scoped SHT3x BREAK pre-init when applicable, graceful runtime fault degradation to `ENV_TEMP_INVALID_RAW` / `ENV_HUMIDITY_INVALID_RAW`, advertises `SYS_CAP_ENV_SENSOR = 0x0002`).
+
+## External Environment Monitor C API (`lib/env_monitor/`)
+
+Standalone module (`CONFIG_ENV_MONITOR=y`, `REG_MODULE_ENV_MONITOR = 4`) monitoring an optional external sensor bound via the `ext-env-sensor` DT alias (`zephyr,deferred-init`, dedicated low-priority workqueue, hot-plug/brownout re-probe, and `i2c_recover_bus()`). Defined in `include/env_monitor/env_monitor.h`:
+
+```c
+#include "env_monitor/env_monitor.h"
+
+#define ENV_MONITOR_MAX_POLL_INTERVAL_S 3600U
+
+int env_monitor_get_poll_interval(uint16_t *interval_s);
+int env_monitor_set_poll_interval(uint16_t interval_s);
+```
+
+Semantic registers (`include/reg_store/env_monitor_regs.def`, accessed via `REG_ENV_MONITOR_ID(...)`):
+- `EXT_ENV_TEMPERATURE` (`0x0001`, `S16`, `0.1 °C/LSB`, FC04 `17`)
+- `EXT_ENV_HUMIDITY` (`0x0002`, `U16`, `0.1 %RH/LSB`, FC04 `18`)
+- `EXT_ENV_PRESSURE` (`0x0003`, `U16`, `0.1 hPa/LSB`, FC04 `19`)
+- `EXT_ENV_STATUS` (`0x0004`, `U16`, `EXT_ENV_STATUS_*` bitmask, FC04 `20`)
+- `EXT_ENV_POLL_INTERVAL` (`0x0101`, `U16`, `0`=paused or `1..3600 s`, FC03/06 `4`)
+
+### System Param Action Hook (`vc_param_hook.h`)
+
+Independent firmware modules register NVS persistence hooks in ROM without coupling `lib/voltage_control/` to optional libraries (`include/voltage_control/vc_param_hook.h`):
+
+```c
+#include "voltage_control/vc_param_hook.h"
+
+struct vc_sys_param_hook {
+    int (*on_action)(enum vc_param_action action);
+};
+
+VC_SYS_PARAM_HOOK_DEFINE(env_monitor_param_hook, env_monitor_on_sys_param_action);
+```
+
+`vc_runtime` iterates the `vc_sys_param_hook` linker section after core `vc/sys` handling on `SYS_PARAM_ACTION` (`SAVE`, `LOAD`, `FACTORY_RESET`).
+
+## Host Service & Gateway External Environment Surfaces
+
+- **gRPC (`psb-svc`)**: `BoardSnapshot` exposes `ext_env_supported`, `ext_env_temperature_raw`, `ext_env_humidity_raw`, `ext_env_pressure_raw`, `ext_env_status`, and `ext_env_poll_interval_sec`; mutating RPC `SetExtEnvPollInterval(SetExtEnvPollIntervalRequest)` validates `0..3600 s` through `ServiceWriteGate` and `ServiceCommandAuditor`.
+- **HTTP Gateway (`psb-gateway`)**: `GET /api/snapshot` includes a per-board `ext_env` JSON object (`supported`, `present`, `valid`, `stale`, `fault`, `paused`, `status_mask`, raw + scaled `temperature_c` / `humidity_pct` / `pressure_hpa` with JSON `null` for invalid sentinels, and `poll_interval_sec`); `POST /api/boards/{board_id}/ext-env/poll-interval` accepts `{"interval_sec": 0..3600}` under standard API-key auth and write-lease headers/body rules.
+- **Operator CLI (`psbctl`)**: `psbctl status` / `psbctl --json status` render external environment telemetry when supported; `psbctl ext-env-interval <board> <0..3600>` updates the board's poll interval.
+
 ## Thread Safety
 
 | Operation | Thread Model |
@@ -703,7 +751,7 @@ Telemetry and identity fields (`REG_SYS_STATUS_FIELD_UPTIME`, `REG_SYS_STATUS_FI
 
 - **VC Runtime & Channel Execution**: `docs/guide/vc-runtime-execution.md` — worker thread, SMF state machine, mode logic, writing HW drivers
 - **Shell Reference**: `docs/guide/shell-reference.md` — complete `vc`, `mb`, `ss` command tree
-- **Modbus Register Map**: `docs/guide/modbus-reference.md` — protocol v3.3 register layout
+- **Modbus Register Map**: `docs/guide/modbus-reference.md` — protocol v3.4 register layout
 - **Calibration Guide**: `docs/guide/calibration-guide.md` — factory calibration procedure
 - **Demo TUI Guide**: `docs/guide/demo-tui-guide.md` — interactive monitoring/control dashboard user guide
 - **Operating Mode Guide**: `docs/guide/operating-mode-guide.md` — Normal vs. Automatic mode, protection and recovery policy

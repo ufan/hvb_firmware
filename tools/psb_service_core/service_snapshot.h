@@ -58,6 +58,15 @@ struct ChannelSnapshot {
     std::chrono::system_clock::time_point updatedAt{};
 };
 
+struct ExtEnvState {
+    bool supported = false;
+    int16_t temperatureRaw = ENV_TEMP_INVALID_RAW;
+    uint16_t humidityRaw = ENV_HUMIDITY_INVALID_RAW;
+    uint16_t pressureRaw = ENV_PRESSURE_INVALID_RAW;
+    uint16_t status = 0;
+    uint16_t pollIntervalSec = 0;
+};
+
 struct BoardSnapshot {
     std::string boardId;
     std::string port;
@@ -69,6 +78,19 @@ struct BoardSnapshot {
     SystemConfig systemConfig;
     std::vector<ChannelSnapshot> channels;
     std::chrono::system_clock::time_point updatedAt{};
+
+    ExtEnvState extEnv() const {
+        ExtEnvState out;
+        out.supported = systemInfo.hasExtEnvSensor();
+        if (out.supported) {
+            out.temperatureRaw = systemInfo.extEnvTempRaw;
+            out.humidityRaw = systemInfo.extEnvHumidityRaw;
+            out.pressureRaw = systemInfo.extEnvPressureRaw;
+            out.status = systemInfo.extEnvStatus;
+            out.pollIntervalSec = systemInfo.extEnvPollIntervalSec;
+        }
+        return out;
+    }
 };
 
 struct ServiceSnapshot {

@@ -273,6 +273,27 @@ ServiceCommandResult ServiceRuntime::setOperatingMode(const ServiceAccessPolicy&
                             m_events);
 }
 
+ServiceCommandResult ServiceRuntime::setExtEnvPollInterval(const ServiceAccessPolicy& policy,
+                                                           ServiceRequestContext request,
+                                                           const std::string& boardId,
+                                                           uint16_t seconds) {
+    return runBoardCommand("set-ext-env-poll-interval",
+                           policy,
+                           request,
+                           boardId,
+                           "set ext env poll interval accepted",
+                           [&](BoardRuntime& board, const ServiceCommandResult& auth, bool) {
+                               if (seconds > psb::EXT_ENV_POLL_INTERVAL_MAX_SEC) {
+                                   const std::string msg = "ext env poll interval out of range (0..3600 s)";
+                                   m_events.append(ServiceEventKind::CommandFinished, boardId, msg);
+                                   return withOverrideMetadata(
+                                       {ServiceCommandStatus::Failed, true, false, msg},
+                                       auth);
+                               }
+                               return executeSetExtEnvPollInterval(board, boardId, seconds, auth, m_events);
+                           });
+}
+
 ServiceCommandResult ServiceRuntime::setConfiguredTargetVoltage(const ServiceAccessPolicy& policy,
                                                                 ServiceRequestContext request,
                                                                 const std::string& boardId,

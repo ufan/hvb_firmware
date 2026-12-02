@@ -23,7 +23,7 @@
 
 | 项目 | 规范 |
 |---|---|
-| 协议版本 | **3.3**（`Protocol Major`=3，`Protocol Minor`=3——在解读任何其他寄存器前务必先读取并校验） |
+| 协议版本 | **3.4**（`Protocol Major`=3，`Protocol Minor`=4——在解读任何其他寄存器前务必先读取并校验） |
 | 传输方式 | Modbus RTU |
 | 物理层 | RS-485 半双工（当前全部板卡变体） |
 | 串口格式 | 8N1 |
@@ -44,8 +44,14 @@
   `0.1 nA/LSB`，`jw_lvb` 为 `-3` 即 `1 mA/LSB`）。仅识别 ≤v3.1 的旧客户端无法读
   取该寄存器，会假定通用 `-10`（对 v3.2 之前的板卡恒成立，但不能用于 `jw_lvb`）。
 - **v3.3（增量）**：在系统输入寄存器偏移 `16` 新增 `Board HW Revision`（第 6 节），
-  上报 Zephyr `board.yml` 硬件修订号索引（`0` = 默认/`rev A`）；同时将 `FW Version`
+  上报 Zephyr `board.yml` 硬件修订号索引（`0` = `rev A`，`1` = `rev B`）；同时将 `FW Version`
   （偏移 `10–11`）规范为打包的 3 段式 SemVer 编码。
+- **v3.4（增量）**：在 System Capability Flags 新增 `SYS_CAP_EXT_ENV_SENSOR`（`0x0008`，
+  第 12.1 节）；在系统输入寄存器偏移 `17–20` 新增外部环境传感器遥测（`EXT_ENV_TEMPERATURE`、
+  `EXT_ENV_HUMIDITY`、`EXT_ENV_PRESSURE`、`EXT_ENV_STATUS`，第 6 节与第 13.3 节）；
+  在系统保持寄存器偏移 `4` 新增 `EXT_ENV_POLL_INTERVAL`（`0`=暂停，`1..3600 s`，第 7 节）。
+  未启用 `CONFIG_ENV_MONITOR` 的板卡（如 `jw_hvb@A`、`jw_lvb`）该能力位为 `0`，输入偏移
+  `17–20` 与保持偏移 `4` 读回 `0`，写保持偏移 `4` 返回异常 `0x02`。
 
 ---
 
@@ -119,10 +125,11 @@ EXT_BASE    = 40 + 16 × 40 = 680
 
 1. 以 `115200 8N1`、从站地址 `1` 打开串口（通用出厂默认值）。
 2. **FC04 读取 System Input 偏移 `0–1`**（`Protocol Major`/`Minor`）。若 `Major` ≠ 3
-   立即中止；若客户端依赖 v3.3 特性则同时检查 `Minor >= 3`。
-3. **FC04 读取 System Input 偏移 `0–16`**（共 17 个寄存器），获取 `Variant ID`、
+   立即中止；若客户端依赖 v3.4 特性则同时检查 `Minor >= 4`。
+3. **FC04 读取 System Input 偏移 `0–20`**（共 21 个寄存器），获取 `Variant ID`、
    `Capability Flags`、`Supported Channels`、`Active Channel Mask`、
-   `Current Unit Exp`（偏移 15）与 `Board HW Revision`（偏移 16）。切勿写死通道数
+   `Current Unit Exp`（偏移 15）、`Board HW Revision`（偏移 16）以及（当 `0x0008`
+   置位时）外部环境传感器遥测（偏移 17–20）。切勿写死通道数
    或电流单位（例如 `jw_hvb` 为 2 通道、`0.1 nA/LSB`，而 `jw_lvb` 为 10 通道、
    `1 mA/LSB`）。
 4. **对每个活跃通道，先通过 FC04 读取 Channel Input 偏移 `9`（`Capability Flags`）**
@@ -144,21 +151,25 @@ EXT_BASE    = 40 + 16 × 40 = 680
 | 偏移 | 寄存器 | 类型 | 轮询类别 | 说明 |
 |---:|---|---|---|---|
 | 0 | Protocol Major | UINT16 | FIXED | 务必最先校验（当前为 `3`）——见第 1 节 |
-| 1 | Protocol Minor | UINT16 | FIXED | 当前为 `3`；同一主版本内仅做增量扩展 |
+| 1 | Protocol Minor | UINT16 | FIXED | 当前为 `4`；同一主版本内仅做增量扩展 |
 | 2 | Variant ID | UINT16 | FIXED | 板卡变体标识：`1`=`jw_hvb`，`2`=`jw_lvb`（第 14 节） |
-| 3 | Capability Flags | UINT16 | FIXED | `0x0001`=Automatic 模式，`0x0002`=板载环境传感器，`0x0004`=Calibration 模式——见第 12.1 节 |
+| 3 | Capability Flags | UINT16 | FIXED | `0x0001`=Automatic 模式，`0x0002`=板载环境传感器，`0x0004`=Calibration 模式，`0x0008`=外部环境传感器——见第 12.1 节 |
 | 4 | Supported Channels | UINT16 | FIXED | 该板卡固件编址的通道总数 |
 | 5 | Active Channel Mask | UINT16 | REALTIME | 第 `N` 位置位表示通道 `N` 当前可寻址 |
-| 6 | Board Temperature | INT16 | REALTIME | `×0.1 °C`。未编译环境状态模块（如 `jw_lvb`，`CONFIG_SYS_STATUS=n`）时读回 `0`；编译了环境传感器（如 `jw_hvb`）但 SHT3x 传感器未插或读取故障时返回哨兵值 **`0x8000`（`INT16_MIN`）** |
-| 7 | Board Humidity | UINT16 | REALTIME | `×0.1 %RH`。无环境状态模块时读回 `0`；传感器未插或读取故障时返回哨兵值 **`0xFFFF`** |
+| 6 | Board Temperature | INT16 | REALTIME | `×0.1 °C`。未编译板载环境传感器（如 `jw_lvb`，`CONFIG_SYS_STATUS_BOARD_ENV=n`）时读回 `0`；启用 `CONFIG_SYS_STATUS_BOARD_ENV=y`（`board-env-sensor` DT 别名，如 `jw_hvb`）但传感器未插或读取故障时返回哨兵值 **`0x8000`（`INT16_MIN`）** |
+| 7 | Board Humidity | UINT16 | REALTIME | `×0.1 %RH`。`CONFIG_SYS_STATUS_BOARD_ENV=n` 时读回 `0`；传感器未插或读取故障时返回哨兵值 **`0xFFFF`** |
 | 8–9 | Uptime HI/LO | UINT32 | REALTIME | 开机运行秒数 |
 | 10–11 | FW Version HI/LO | UINT32 | FIXED | 打包的 SemVer（v3.3）：`bits 31..24 = major`，`bits 23..16 = minor`，`bits 15..0 = patch`（编译时由 `firmware-vX.Y.Z` Git 标签生成；无标签构建读回 `0.0.0`） |
 | 12 | Active Operating Mode | UINT16 | REALTIME | 当前实际生效的工作模式——见第 11.1 节 |
 | 13 | System Status | UINT16 | REALTIME | 全局状态位掩码（预留，当前恒为 `0`） |
 | 14 | Fault Cause | UINT16 | REALTIME | 所有通道活跃故障的按位或汇总（位定义见第 13.2 节） |
 | 15 | Current Unit Exp | INT16 | FIXED | 电流单位十进制指数（v3.2 新增）：`MEASURED_CURRENT` 与 `CURRENT_LIMIT_THRESHOLD` 的 LSB 单位为 `10^exp A`。`jw_hvb` 为 `-10`（`0.1 nA/LSB`），`jw_lvb` 为 `-3`（`1 mA/LSB`）。电压无类似指数，所有变体固定为 `0.1 V/LSB`。 |
-| 16 | Board HW Revision | UINT16 | FIXED | 板卡变体内部的 Zephyr `board.yml` 硬件修订索引（v3.3 新增，`0` = 默认/`rev A`） |
-| 17–39 | Reserved | — | — | 读回 `0`，拒绝写入（`0x02`） |
+| 16 | Board HW Revision | UINT16 | FIXED | 板卡变体内部的 Zephyr `board.yml` 硬件修订索引（v3.3 新增，`0` = `rev A`，`1` = `rev B`） |
+| 17 | Ext Env Temperature | INT16 | REALTIME | 外部环境温度，`×0.1 °C`（v3.4 新增）。仅在 `SYS_CAP_EXT_ENV_SENSOR`（`0x0008`）置位（`CONFIG_ENV_MONITOR=y`）时有效；未插或故障时返回 **`0x8000`（`INT16_MIN`）**，未编译时读回 `0` |
+| 18 | Ext Env Humidity | UINT16 | REALTIME | 外部环境相对湿度，`×0.1 %RH`（v3.4 新增）。未插或故障时返回 **`0xFFFF`**，未编译时读回 `0` |
+| 19 | Ext Env Pressure | UINT16 | REALTIME | 外部环境气压，`×0.1 hPa`（`10 Pa/LSB`，v3.4 新增，如 `10132` = `1013.2 hPa`）。未插或故障时返回 **`0xFFFF`**，未编译时读回 `0` |
+| 20 | Ext Env Status | UINT16 | REALTIME | 外部环境传感器状态位掩码（v3.4 新增，见第 13.3 节：`PRESENT`/`VALID`/`STALE`/`FAULT`/`PAUSED`）；未编译时读回 `0` |
+| 21–39 | Reserved | — | — | 读回 `0`，拒绝写入（`0x02`） |
 
 ---
 
@@ -170,7 +181,8 @@ EXT_BASE    = 40 + 16 × 40 = 680
 | 1 | Startup Channel Policy | RW | CONFIG | `0`=上电时从 NVS 加载通道运行参数，`1`=上电时加载编译期默认运行参数 |
 | 2 | Slave Address | RW | CONFIG | `1–247`。FC06 写入后**立即持久化至 NVS `"mb/cfg"`**，但须复位后才在总线上生效——见下方说明 |
 | 3 | Baud Rate Code | RW | CONFIG | `0`=115200，`1`=9600，`2`=19200，`3`=38400。持久化与复位生效规则同偏移 2 |
-| 4–38 | Reserved | — | — | 读回 `0`，拒绝写入（`0x02`） |
+| 4 | Ext Env Poll Interval | RW | CONFIG | 外部环境传感器轮询周期（v3.4 新增，`CONFIG_ENV_MONITOR=y`）：整数秒 `1 s/LSB`，`0`=暂停轮询，`1..3600 s`=生效周期（默认 `5 s`）。写入立即在 RAM 生效；执行系统级 `Param Action = Save (1)` 时通过 `VC_SYS_PARAM_HOOK_DEFINE` 持久化到 NVS（`env/poll_s`）。未启用模块时写返回 `0x02`，超出 `3600` 返回 `0x03` |
+| 5–38 | Reserved | — | — | 读回 `0`，拒绝写入（`0x02`） |
 | 39 | Param Action | RW | COMMAND | `1`=Save，`2`=Load，`3`=Factory Reset，`255`=Software Reset——见第 11.4 节 |
 
 ### 修改从站地址或波特率（ADR 002）
@@ -376,8 +388,9 @@ Calibration 模式后解锁状态同样清零。Calibration 模式本身不落�
 | 位 | 掩码 | 含义 |
 |---:|---:|---|
 | 0 | `0x0001` | 支持 Automatic 工作模式 |
-| 1 | `0x0002` | 板载环境传感器存在（偏移 6/7 温湿度有效） |
+| 1 | `0x0002` | 板载环境传感器存在（`CONFIG_SYS_STATUS_BOARD_ENV=y`，偏移 6/7 温湿度有效） |
 | 2 | `0x0004` | 支持 Calibration 模式 |
+| 3 | `0x0008` | 外部环境传感器监测模块存在（`CONFIG_ENV_MONITOR=y`，偏移 17–20 遥测与保持偏移 4 轮询周期有效，v3.4 新增） |
 
 ### 12.2 Channel Capability Flags（Channel Input 偏移 9）
 
@@ -419,6 +432,16 @@ Calibration 模式后解锁状态同样清零。Calibration 模式本身不落�
 
 第 0 位（`0x0001`）当前未分配；多个故障位可同时置位（如 `0x0022` = 过流 + 重试耗尽）。
 
+### 13.3 External Environment Status Bits（System Input 偏移 20，v3.4+）
+
+| 位 | 掩码 | 名称 | 含义 |
+|---:|---:|---|---|
+| 0 | `0x0001` | `EXT_ENV_STATUS_PRESENT` | 传感器探测（`device_init`）成功，当前总线上在线 |
+| 1 | `0x0002` | `EXT_ENV_STATUS_VALID` | 偏移 17–19 当前持有至少一次有效 T/RH/P 采样值 |
+| 2 | `0x0004` | `EXT_ENV_STATUS_STALE` | 最近采样失败，偏移 17–19 暂时保留上次有效值，正在重试/恢复 |
+| 3 | `0x0008` | `EXT_ENV_STATUS_FAULT` | 连续失败达到阈值，已触发总线恢复并将偏移 17–19 置回无效哨兵值（`0x8000` / `0xFFFF`） |
+| 4 | `0x0010` | `EXT_ENV_STATUS_PAUSED` | 轮询已暂停（`EXT_ENV_POLL_INTERVAL == 0`），恢复前不再产生 I2C 总线通信 |
+
 ---
 
 ## 14. 已量产板卡变体档案
@@ -429,11 +452,11 @@ Calibration 模式后解锁状态同样清零。Calibration 模式本身不落�
 
 | 字段 | 取值 |
 |---|---|
-| Variant ID / HW Revision | `1` / `0`（`rev A`） |
+| Variant ID / HW Revision | `1` / `0`（`jw_hvb@A`，`rev A`）或 `1`（`jw_hvb@B`，`rev B`，默认） |
 | 通道数与能力 | 默认 2 通道（支持 `jw_hvb_1ch.overlay` 单通道构建）；每通道 `0x000F`（全能力 DAC + V/I 测量） |
 | 电压 / 电流量程 | `0.1 V/LSB` / `0.1 nA/LSB`（`Current Unit Exp = -10`） |
 | 默认工作模式 / 斜坡 | `Normal`；默认斜坡步进 `150`（`15.0 V`）/ 间隔 `1 s` |
-| 板载环境传感器 | 具备 SHT3x（`SYS_CAP_ENV_SENSOR = 0x0002`） |
+| 环境传感器 | 板载 SHT3x（`SYS_CAP_ENV_SENSOR = 0x0002`）；`jw_hvb@B` 另含外部 BME280 监测（`SYS_CAP_EXT_ENV_SENSOR = 0x0008`，`I2C3 @ 0x76`） |
 
 ### 14.2 `jw_lvb`（低压板，`Variant ID = 2`）
 
@@ -485,7 +508,7 @@ Calibration 模式后解锁状态同样清零。Calibration 模式本身不落�
 响应  : 01 06 00 2B 13 88 F4 94
 ```
 
-**尝试写入保留寄存器（System Holding 偏移 4）——被拒绝（异常 `0x02`）：**
+**尝试写入不支持/保留寄存器（在无 `SYS_CAP_EXT_ENV_SENSOR` 的板卡上写 System Holding 偏移 4，或任意保留偏移 5–38）——被拒绝（异常 `0x02`）：**
 
 ```
 请求  : 01 06 00 04 00 01 09 CB
@@ -496,10 +519,10 @@ Calibration 模式后解锁状态同样清零。Calibration 模式本身不落�
 
 ## 17. 自行实现客户端——检查清单
 
-- [ ] 最先校验 `Protocol Major` == `3`（并按需检查 `Protocol Minor >= 3`）。
+- [ ] 最先校验 `Protocol Major` == `3`（并按需检查 `Protocol Minor >= 4`）。
 - [ ] 先读 `Supported Channels` / `Active Channel Mask` 再访问通道块；先读并缓存每通道 `Capability Flags`（偏移 9）再按能力裁剪批量读写区间。
 - [ ] 常规模式下通道 FC04 批量读取在偏移 `11`（数量 `12`）截止——偏移 `12–15` 原始 ADC 在非校准模式下会返回 `0x02`。
 - [ ] 切勿轮询 `COMMAND` 类寄存器。
-- [ ] 按字段应用正确比例：电压固定 `0.1 V/LSB`，**电流按偏移 15 `Current Unit Exp`（`10^exp A/LSB`）动态换算**，斜坡间隔与重试延时/窗口均为整数秒 `1 s/LSB`，校准增益为 `K × 10^K_EXP + B`。
-- [ ] 处理环境传感器缺失/故障：既兼容 `0`（无传感器模块），也识别 `0x8000`（温度故障）与 `0xFFFF`（湿度故障）。
+- [ ] 按字段应用正确比例：电压固定 `0.1 V/LSB`，**电流按偏移 15 `Current Unit Exp`（`10^exp A/LSB`）动态换算**，斜坡间隔与重试延时/窗口及外部环境轮询周期均为整数秒 `1 s/LSB`，外部气压为 `0.1 hPa/LSB`，校准增益为 `K × 10^K_EXP + B`。
+- [ ] 处理环境传感器缺失/故障：既兼容 `0`（无传感器模块），也识别 `0x8000`（温度故障）与 `0xFFFF`（湿度/气压故障）；仅在 `SYS_CAP_EXT_ENV_SENSOR`（`0x0008`）置位时解读偏移 `17–20` 与写保持偏移 `4`。
 - [ ] 牢记 NVS 边界：FC06 写从站地址/波特率（偏移 2/3）会**立即写入 NVS `"mb/cfg"`** 并于复位后生效；系统级 `Save` 仅保存 `vc/sys`（通道配置须对各通道单独执行通道级 `Save`）；`Cal Commit`（通道偏移 33）是校准系数的唯一落盘路径；系统级 `Factory Reset` 会抹除全板校准系数！

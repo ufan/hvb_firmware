@@ -30,6 +30,7 @@ public:
                          std::string& error) = 0;
     virtual bool poll(BoardSnapshot& snapshot, std::string& error, int timeoutMs) = 0;
     virtual bool writeOperatingMode(psb::OpMode mode, std::string& error) = 0;
+    virtual bool setExtEnvPollInterval(uint16_t seconds, std::string& error) = 0;
     virtual bool writeConfiguredTargetVoltage(int channelIndex, int16_t raw, std::string& error) = 0;
     virtual bool sendOutputAction(int channelIndex, psb::OutputAction action, std::string& error) = 0;
     virtual bool sendChannelFaultCommand(int channelIndex, psb::ChannelFaultCommand command, std::string& error) = 0;
@@ -57,6 +58,7 @@ public:
     void startPolling(int pollIntervalMs);
     void pollOnce();
     bool setOperatingMode(psb::OpMode mode, std::string& error);
+    bool setExtEnvPollInterval(uint16_t seconds, std::string& error);
     bool setConfiguredTargetVoltage(int channelIndex, int16_t raw, std::string& error);
     bool sendOutputAction(int channelIndex, psb::OutputAction action, std::string& error);
     bool sendChannelFaultCommand(int channelIndex, psb::ChannelFaultCommand command, std::string& error);

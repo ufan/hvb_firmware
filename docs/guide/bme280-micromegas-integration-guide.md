@@ -1,7 +1,7 @@
 # BME280 Stamp Module on Micromegas Detector (`jw_hvb` `1v1_rev_b`) — Mutual Evaluation, Design & Implementation Guide
 
 > [!IMPORTANT]
-> **Implementation Status:** **Sections 1–3** (and the hardware checks in **Section 5**) provide active hardware, grounding, creepage, and inline-protection engineering guidance for deploying `jw_bme280_breakout_v2` with `jw_hvb`. **Section 4 is a proposed / not-yet-implemented firmware & protocol specification** (`board.yml` rev `A`/`B`, `&i2c3` `bme280@76`, `sys_status` BME280 polling, and Modbus **Protocol v3.4** `CHAMBER_*` registers at System Input offsets 17–19). Current shipping firmware implements **Protocol v3.3** (offsets 17–39 reserved; see [`modbus-reference.md`](modbus-reference.md)).
+> **Implementation Status:** **Implemented (Protocol v3.4).** **Sections 1–3** (and the hardware checks in **Section 5**) provide active hardware, grounding, creepage, and inline-protection engineering guidance for deploying `jw_bme280_breakout_v2` with `jw_hvb`. **Section 4** documents the **as-built** Zephyr firmware (`jw_hvb@A`/`jw_hvb@B`, `&i2c3` `bme280@76` with `zephyr,deferred-init` and `CONFIG_BME280_MODE_FORCED=y`, standalone `lib/env_monitor/` separate from `lib/sys_status/`), **Protocol v3.4** (`EXT_ENV_*` at FC04 offsets `17–20` + `EXT_ENV_POLL_INTERVAL` at FC03/06 offset `4`, `SYS_CAP_EXT_ENV_SENSOR = 0x0008`), and full C++17 host & service stack support (`psb_modbus_core`, `psb_demo_cli`/`psb_demo_tui`, `psb-svc`, `psb-gateway`, `psbctl`; see [`modbus-reference.md`](modbus-reference.md)).
 
 ## 1. Scope & Physical Deployment Topology
 
@@ -111,82 +111,71 @@ Because `jw_hvb` `1v1_rev_b` (`schematic_1v1_rev_b.pdf` p. 8) connects `J7` dire
 
 ---
 
-## 4. Firmware Design & Implementation Guide (`jw_hvb` `1v1_rev_b`) — *Proposed*
-
-> [!IMPORTANT]
-> **Proposed / Not Yet Implemented:** None of the Zephyr board revisions (`jw_hvb@A`/`B`), `&i2c3` `bme280@76` devicetree nodes, `sys_status` BME280 polling changes, or **Protocol v3.4** registers (`CHAMBER_TEMPERATURE`, `CHAMBER_HUMIDITY`, `CHAMBER_PRESSURE` at System Input offsets 17–19, `SYS_CAP_EXT_ENV_SENSOR = 0x0008`) described in §4.1–§4.3 (or the firmware-dependent bench checks at the end of §5) exist in the tree yet. Current firmware ships **Protocol v3.3** with `board.yml` unrevisioned and System Input offsets 17–39 reserved.
+## 4. As-Built Firmware, Protocol v3.4 & Host Stack Architecture (`jw_hvb@B`)
 
 ### 4.1 Zephyr Board & Devicetree Architecture (`jw_hvb@A` / `jw_hvb@B`)
 
-Do **not** create a separate board variant (`VARIANT_ID` remains `1 = jw_hvb`). Use Zephyr HWMv2 `board.yml` revisions + **single-image runtime optional probing**:
+`jw_hvb` keeps a single board variant (`VARIANT_ID = 1`) and uses Zephyr HWMv2 `board.yml` revisions (`A` = rev `0`, `B` = rev `1`, default `B`):
 
-1. **`boards/jianwei/jw_hvb/board.yml`** — declare revisions `A` and `B` (default `B`):
-   ```yaml
-   board:
-     name: jw_hvb
-     vendor: jianwei
-     socs:
-       - name: stm32f429xx
-     revision:
-       format: letter
-       default: "B"
-       revisions:
-         - name: "A"
-         - name: "B"
-   ```
-2. **Revision Kconfig fragments**:
-   - `boards/jianwei/jw_hvb/jw_hvb_A.conf`: `CONFIG_VC_BOARD_HW_REVISION=0`
-   - `boards/jianwei/jw_hvb/jw_hvb_B.conf`: `CONFIG_VC_BOARD_HW_REVISION=1`
-3. **Devicetree (`boards/jianwei/jw_hvb/jw_hvb.dts` or `jw_hvb_B.overlay`)**:
-   - Enable `&i2c3` on `PA8`/`PC9` at `100 kHz` (`I2C_BITRATE_STANDARD` for cable margin and lower `dV/dt`) with internal `bias-pull-up` retained (defined in upstream `i2c3_scl_pa8` / `i2c3_sda_pc9`) so unplugged `PA8`/`PC9` pins idle HIGH (`3.3 V`):
-   ```dts
-   &i2c3 {
-       pinctrl-0 = <&i2c3_scl_pa8 &i2c3_sda_pc9>;
-       pinctrl-names = "default";
-       status = "okay";
-       clock-frequency = <I2C_BITRATE_STANDARD>;
-
-       bme280_ext: bme280@76 {
-           compatible = "bosch,bme280";
-           reg = <0x76>;
-       };
-   };
-   ```
-4. **Board Kconfig (`boards/jianwei/jw_hvb/jw_hvb_defconfig`)**:
-   ```kconfig
-   CONFIG_BME280=y
-   CONFIG_I2C_STM32_BUS_RECOVERY=y
-   ```
-   *(Note: `CONFIG_I2C_STM32_BUS_RECOVERY=y` allows `i2c_recover_bus(i2c3_dev)` to toggle 9 SCL clocks and release a stuck-LOW `SDA` line if a Micromegas spark glitches an in-flight byte!)*
+1. **`boards/jianwei/jw_hvb/board.yml`** declares revisions `A` and `B` (default `"B"`).
+2. **Revision Kconfig defconfigs**:
+   - `boards/jianwei/jw_hvb/jw_hvb_A_defconfig`: `CONFIG_VC_BOARD_HW_REVISION=0` (no external I2C3 BME280; `SYS_CAP_EXT_ENV_SENSOR = 0`).
+   - `boards/jianwei/jw_hvb/jw_hvb_B_defconfig`:
+     ```kconfig
+     CONFIG_VC_BOARD_HW_REVISION=1
+     CONFIG_BME280=y
+     CONFIG_BME280_MODE_FORCED=y
+     CONFIG_I2C_STM32_BUS_RECOVERY=y
+     CONFIG_ENV_MONITOR=y
+     ```
+     - `CONFIG_BME280_MODE_FORCED=y` triggers one-shot conversions on demand instead of free-running internal sampling, minimizing power/self-heating and keeping I2C activity strictly bounded by `EXT_ENV_POLL_INTERVAL`.
+     - `CONFIG_I2C_STM32_BUS_RECOVERY=y` enables `i2c_recover_bus()` to clock out a stuck-LOW `SDA` line if a Micromegas mesh spark glitches an in-flight byte.
+3. **Revision Devicetree Overlay (`boards/jianwei/jw_hvb/jw_hvb_B.overlay`)**:
+   - Binds the sensor-agnostic alias `ext-env-sensor = &bme280_ext;` so `lib/env_monitor/` works with any Zephyr sensor driver exposing `TEMPERATURE` / `HUMIDITY` / `PRESS` (and uses `board-env-sensor` in base `jw_hvb.dts` for onboard SHT3x).
+   - Enables `&i2c3` on `PA8`/`PC9` at `100 kHz` (`I2C_BITRATE_STANDARD`) with internal `bias-pull-up` and `scl-gpios` / `sda-gpios` for hardware bus recovery.
+   - Marks `bme280@76` with **`zephyr,deferred-init;`** so booting with `J7` unplugged never fails kernel init and allows runtime hot-plug / brownout re-probing via `device_init()`.
 
 ---
 
-### 4.2 `sys_status` Polling, Spark Resilience & Init Ordering (`lib/sys_status/`)
+### 4.2 Standalone `lib/env_monitor/` & Refactored `lib/sys_status/`
 
-1. **Fix Init-Priority Ordering**:
-   - Upstream `bosch,bme280` initializes at `POST_KERNEL`, `CONFIG_SENSOR_INIT_PRIORITY` (default `90`).
-   - Change `SYS_INIT(sys_status_init, POST_KERNEL, 90)` in `lib/sys_status/sys_status.c` to **`POST_KERNEL, 95`** so `bme280_chip_init()` always finishes before `sys_status_init()` checks `device_is_ready(bme280_dev)`.
-2. **Graceful Unplugged Behavior**:
-   - When `J7` is unplugged at boot, `i2c_ll_stm32_v1` catches the address NACK in `~100 µs`, logs only at `LOG_DBG`, and sets `device_is_ready(bme280_dev) == false`. `sys_status` leaves chamber T/H/P registers at their invalid sentinels (`INT16_MIN` / `0xFFFF`) without error spam.
-3. **Low-Noise Slow Polling & Bus Recovery**:
-   - Poll `BME280` at a **slow cadence (`5–10 s` period)** rather than fast `100 ms–1 s` loops: chamber pressure/humidity drift over minutes, and polling `50×` less often reduces any residual capacitive I2C trigger pickup in Micromegas physics runs by `50×`.
-   - On transient `-EIO` during `sensor_sample_fetch(bme280_dev)` (e.g. during a mesh spark): call `i2c_recover_bus(DEVICE_DT_GET(DT_NODELABEL(i2c3)))`, keep the last-known reading for up to `N` consecutive misses (e.g. `3` misses), and revert registers to invalid sentinels if the cable was disconnected or latched.
+External environment monitoring lives in its own standalone module **`lib/env_monitor/`** (`REG_MODULE_ENV_MONITOR = 4`), strictly decoupled from **`lib/sys_status/`** (which was refactored into independently configurable `CONFIG_SYS_STATUS_HEARTBEAT` and sensor-agnostic `CONFIG_SYS_STATUS_BOARD_ENV`):
+
+1. **Dedicated Low-Priority Workqueue**: `lib/env_monitor/` runs all I2C probing, forced-mode fetches, and `i2c_recover_bus()` calls on its own low-priority workqueue so external cable faults or bus recovery can never stall the voltage-control runtime or Modbus RTU server.
+2. **Hot-Plug & Brownout Re-Probe (`zephyr,deferred-init`)**:
+   - When `J7` is unplugged at boot or momentarily browns out, `env_monitor` retries `device_init()` on its poll cadence without error spam, keeping `EXT_ENV_STATUS_PRESENT = 0` and telemetry at invalid sentinels (`INT16_MIN` / `0xFFFF`).
+   - Once `J7` is connected, `device_init()` succeeds, `EXT_ENV_STATUS_PRESENT` asserts, and valid forced-mode readings populate offsets `17–19` with `EXT_ENV_STATUS_VALID`.
+3. **Spark Resilience & Slow Polling**:
+   - Default poll cadence is **`5 s`** (`CONFIG_ENV_MONITOR_DEFAULT_POLL_INTERVAL_S=5`), runtime-configurable from `1..3600 s` or **`0` = paused** (`EXT_ENV_STATUS_PAUSED`, emitting zero I2C traffic during ultra-quiet physics runs).
+   - On transient `-EIO`: asserts `EXT_ENV_STATUS_STALE` while retaining the last-known reading; after consecutive failures reach threshold, runs `i2c_recover_bus()`, asserts `EXT_ENV_STATUS_FAULT`, clears `VALID`, and reverts offsets `17–19` to invalid sentinels.
+4. **NVS Persistence & Shell**:
+   - `EXT_ENV_POLL_INTERVAL` persists to NVS key `env/poll_s` via the ROM iterable hook **`VC_SYS_PARAM_HOOK_DEFINE`** (`include/voltage_control/vc_param_hook.h`) on System `Param Action = Save / Load / Factory Reset` — zero compile-time coupling inside `lib/voltage_control/`.
+   - Interactive technician shell: `env status`, `env interval [0..3600]`, `env probe`.
 
 ---
 
 ### 4.3 Semantic Registers & Modbus Protocol v3.4 Extension
 
-Because `jw_hvb` `1v1_rev_b` populates **both** onboard `U30` (`SHT31A` on `I2C1 @ 0x44`, measuring HV power-board electronics temperature/humidity) **and** optional external `BME280` (`I2C3 @ 0x76`, measuring Micromegas gas-chamber ambient $T$, $RH$, and $P$), keep both distinct via an **additive Protocol v3.3 → v3.4 minor bump**:
+Because `jw_hvb@B` populates **both** onboard `U30` (`SHT31A` on `I2C1 @ 0x44`, `board-env-sensor`) **and** optional external `BME280` (`I2C3 @ 0x76`, `ext-env-sensor`), both remain distinct in **Protocol v3.4** (`SYS_CAP_ENV_SENSOR = 0x0002` vs. `SYS_CAP_EXT_ENV_SENSOR = 0x0008`):
 
-| Register Name | System Input Offset | Type | Scale / Unit | Invalid / Unplugged Sentinel | Notes |
+| Register Name | Bank & Offset | Type | Scale / Unit | Invalid Sentinel | Notes |
 | --- | --- | --- | --- | --- | --- |
-| `BOARD_TEMPERATURE` *(existing)* | `6` | `S16` | `0.1 °C / LSB` | `0x8000` (`INT16_MIN`) | Onboard `SHT31A` (`I2C1 @ 0x44`) |
-| `BOARD_HUMIDITY` *(existing)* | `7` | `U16` | `0.1 %RH / LSB` | `0xFFFF` | Onboard `SHT31A` (`I2C1 @ 0x44`) |
-| `CHAMBER_TEMPERATURE` *(new v3.4)* | `17` | `S16` | `0.1 °C / LSB` | `0x8000` (`INT16_MIN`) | External `BME280` (`I2C3 @ 0x76`) |
-| `CHAMBER_HUMIDITY` *(new v3.4)* | `18` | `U16` | `0.1 %RH / LSB` | `0xFFFF` | External `BME280` (`I2C3 @ 0x76`) |
-| `CHAMBER_PRESSURE` *(new v3.4)* | `19` | `U16` | **`0.1 hPa / LSB`** (`10 Pa`) | `0xFFFF` | Maps `300.0..1100.0 hPa` → `3000..11000` (`1013.2 hPa` = `10132`). *(Note: Zephyr `SENSOR_CHAN_PRESS` reports **kPa**, so `raw = val1 * 100 + val2 / 10000`.)* |
+| `BOARD_TEMPERATURE` *(existing)* | FC04 Input `6` | `S16` | `0.1 °C / LSB` | `0x8000` (`INT16_MIN`) | Onboard `board-env-sensor` (`CONFIG_SYS_STATUS_BOARD_ENV=y`) |
+| `BOARD_HUMIDITY` *(existing)* | FC04 Input `7` | `U16` | `0.1 %RH / LSB` | `0xFFFF` | Onboard `board-env-sensor` (`CONFIG_SYS_STATUS_BOARD_ENV=y`) |
+| `EXT_ENV_TEMPERATURE` *(v3.4)* | FC04 Input `17` | `S16` | `0.1 °C / LSB` | `0x8000` (`INT16_MIN`) | External `ext-env-sensor` (`CONFIG_ENV_MONITOR=y`) |
+| `EXT_ENV_HUMIDITY` *(v3.4)* | FC04 Input `18` | `U16` | `0.1 %RH / LSB` | `0xFFFF` | External `ext-env-sensor` (`CONFIG_ENV_MONITOR=y`) |
+| `EXT_ENV_PRESSURE` *(v3.4)* | FC04 Input `19` | `U16` | **`0.1 hPa / LSB`** (`10 Pa`) | `0xFFFF` | `300.0..1100.0 hPa` → `3000..11000` (`1013.2 hPa` = `10132`); Zephyr `SENSOR_CHAN_PRESS` (kPa) converts as `val1 * 100 + val2 / 10000` |
+| `EXT_ENV_STATUS` *(v3.4)* | FC04 Input `20` | `U16` | Bitmask | `0` (absent) | `0x0001` `PRESENT`, `0x0002` `VALID`, `0x0004` `STALE`, `0x0008` `FAULT`, `0x0010` `PAUSED` |
+| `EXT_ENV_POLL_INTERVAL` *(v3.4)* | FC03/06 Holding `4` | `U16` | `1 s / LSB` | — | `0` = paused, `1..3600 s` active (default `5 s`); writes return `0x02` when `CONFIG_ENV_MONITOR=n`, `0x03` if `> 3600` |
 
-Add system capability flag `SYS_CAP_EXT_ENV_SENSOR = 0x0008` in `include/reg_store/reg_map.h` when `DT_NODE_HAS_STATUS(DT_NODELABEL(bme280_ext), okay)` is true so `psb_demo_tui`, `psb_demo_cli`, and `psb-svc` only display chamber T/H/P on capable builds.
+### 4.4 Host & Service Stack Support
+
+All C++17 host tools and production services gate external environment features on `SYS_CAP_EXT_ENV_SENSOR` (`hasExtEnvSensor()`) so `jw_lvb` and `jw_hvb@A` operate without regression:
+
+- **`psb_modbus_core`**: Decodes `EXT_ENV_*` in `readSystemInfo()` and contiguous realtime `readSystemStatus()` (`offsets 6..20`), exposes `SystemInfo::extEnvTempC()` / `extEnvHumidityPct()` / `extEnvPressureHpa()` / `formatExtEnvStatus()`, and provides `setExtEnvPollInterval(uint16_t)`.
+- **`psb_demo_cli` & `psb_demo_tui`**: Displays external T/RH/P + status/interval in `info`/`status` and TUI dashboard bar (color-coded for `STALE`/`PAUSED`/`FAULT`/`ABSENT`), plus `psb_demo_cli system ext-env-interval [0..3600]`.
+- **`psb-svc` (`psb_service_core` + `psb_service_grpc`)**: Exposes `ext_env_*` fields on `BoardSnapshot` and the write-leased/audited `SetExtEnvPollInterval` RPC.
+- **`psb-gateway` & `psbctl`**: Exposes `ext_env` (raw + scaled values, JSON `null` on invalid sentinels) on `GET /api/snapshot` and `psbctl --json status`, `POST /api/boards/{board_id}/ext-env/poll-interval` (`{"interval_sec": 0..3600}`), and `psbctl ext-env-interval <board> <0..3600>`.
 
 ---
 

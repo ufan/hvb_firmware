@@ -1,4 +1,5 @@
 #include "gateway_json.h"
+#include "types.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -126,4 +127,40 @@ TEST_CASE("Gateway JSON - write lease projection includes ownership and timing f
     CHECK(json.find("\"forceAcquired\":true") != std::string::npos);
     CHECK(json.find("\"expiresAtUnixMs\":123456789") != std::string::npos);
     CHECK(json.find("\"ttlMs\":30000") != std::string::npos);
+}
+
+TEST_CASE("Gateway JSON - board snapshot projects ext_env scaled values and invalid sentinels as null",
+          "[gateway_json][ext-env]") {
+    psb::service::v1::ServiceSnapshot snapshot;
+
+    // Board 1: supported with valid values
+    auto* b1 = snapshot.add_boards();
+    b1->set_board_id("hvb-b");
+    b1->set_ext_env_supported(true);
+    b1->set_ext_env_temperature_raw(234);
+    b1->set_ext_env_humidity_raw(452);
+    b1->set_ext_env_pressure_raw(10132);
+    b1->set_ext_env_status(psb::ExtEnvStatus::PRESENT | psb::ExtEnvStatus::VALID);
+    b1->set_ext_env_poll_interval_sec(5);
+
+    // Board 2: supported but faulted with invalid sentinels
+    auto* b2 = snapshot.add_boards();
+    b2->set_board_id("hvb-b-fault");
+    b2->set_ext_env_supported(true);
+    b2->set_ext_env_temperature_raw(ENV_TEMP_INVALID_RAW);
+    b2->set_ext_env_humidity_raw(ENV_HUMIDITY_INVALID_RAW);
+    b2->set_ext_env_pressure_raw(ENV_PRESSURE_INVALID_RAW);
+    b2->set_ext_env_status(psb::ExtEnvStatus::FAULT | psb::ExtEnvStatus::PAUSED);
+    b2->set_ext_env_poll_interval_sec(0);
+
+    // Board 3: unsupported (v3.3 / jw_lvb)
+    auto* b3 = snapshot.add_boards();
+    b3->set_board_id("lvb-1");
+    b3->set_ext_env_supported(false);
+
+    const auto json = psb::gateway::snapshotToJson(snapshot);
+
+    CHECK(json.find("\"ext_env\":{\"supported\":true,\"present\":true,\"valid\":true,\"stale\":false,\"fault\":false,\"paused\":false,\"status_mask\":3,\"temperature_raw\":234,\"humidity_raw\":452,\"pressure_raw\":10132,\"temperature_c\":23.4,\"humidity_pct\":45.2,\"pressure_hpa\":1013.2,\"poll_interval_sec\":5}") != std::string::npos);
+    CHECK(json.find("\"ext_env\":{\"supported\":true,\"present\":false,\"valid\":false,\"stale\":false,\"fault\":true,\"paused\":true,\"status_mask\":24,\"temperature_raw\":-32768,\"humidity_raw\":65535,\"pressure_raw\":65535,\"temperature_c\":null,\"humidity_pct\":null,\"pressure_hpa\":null,\"poll_interval_sec\":0}") != std::string::npos);
+    CHECK(json.find("\"ext_env\":{\"supported\":false,\"present\":false,\"valid\":false,\"stale\":false,\"fault\":false,\"paused\":false,\"status_mask\":0,\"temperature_raw\":null,\"humidity_raw\":null,\"pressure_raw\":null,\"temperature_c\":null,\"humidity_pct\":null,\"pressure_hpa\":null,\"poll_interval_sec\":0}") != std::string::npos);
 }
