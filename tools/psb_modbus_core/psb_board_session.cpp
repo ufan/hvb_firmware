@@ -10,9 +10,28 @@ struct PsbBoardSession::Impl {
     int slaveId = 1;
     bool verified = false;
     std::string errorText;
+    int protoMajor = VC_PROTOCOL_MAJOR;
+    int protoMinor = VC_PROTOCOL_MINOR;
+    bool protoKnown = false;
     int16_t currentUnitExp = -10;  // see PsbBoardSession::currentUnitExp()
     uint16_t sysCapFlags = 0;
     bool sysCapKnown = false;
+
+    bool hasProtocolAtLeast(int reqMajor, int reqMinor) const {
+        if (!protoKnown) {
+            return reg::protocolAtLeast(VC_PROTOCOL_MAJOR, VC_PROTOCOL_MINOR, reqMajor, reqMinor);
+        }
+        return reg::protocolAtLeast(protoMajor, protoMinor, reqMajor, reqMinor);
+    }
+
+    void resetBoardState() {
+        verified = false;
+        protoMajor = VC_PROTOCOL_MAJOR;
+        protoMinor = VC_PROTOCOL_MINOR;
+        protoKnown = false;
+        sysCapFlags = 0;
+        sysCapKnown = false;
+    }
 };
 
 PsbBoardSession::PsbBoardSession(std::shared_ptr<PsbSerialBus> bus, int slaveId)
@@ -46,32 +65,32 @@ bool PsbBoardSession::verifyProtocol(int timeoutOverrideMs) {
         m_impl->verified = false;
         return false;
     }
-    // Real compatibility gate (design spec §6): refuse to operate, not just
-    // warn, on a protocol mismatch — an exact major mismatch means this
-    // client cannot correctly speak the wire format at all, and a lower
-    // minor means the firmware predates a register this client may rely on.
+    // Real compatibility gate (ADR 005 §6): refuse to operate, not just warn,
+    // on a protocol major mismatch — a major bump is a breaking wire change
+    // this client cannot speak. Within the same major series, minor bumps are
+    // strictly additive (new registers in reserved slots), so higher-minor
+    // clients support all lower-minor firmwares via per-feature minor gates.
     if (!reg::protocolCompatible(protoMajor, protoMinor)) {
         m_impl->errorText = "firmware protocol v" + std::to_string(protoMajor) + "."
                             + std::to_string(protoMinor) + " is incompatible with this tool "
-                            + "(requires v" + std::to_string(VC_PROTOCOL_MAJOR) + "."
-                            + std::to_string(VC_PROTOCOL_MINOR) + " or newer, same major version)";
-        m_impl->verified = false;
+                            + "(requires protocol v" + std::to_string(VC_PROTOCOL_MAJOR)
+                            + ".x, same major version)";
+        m_impl->resetBoardState();
         return false;
     }
+    m_impl->protoMajor = protoMajor;
+    m_impl->protoMinor = protoMinor;
+    m_impl->protoKnown = true;
     m_impl->verified = true;
     return true;
 }
 
 void PsbBoardSession::disconnect() {
-    m_impl->verified = false;
-    m_impl->sysCapKnown = false;
-    m_impl->sysCapFlags = 0;
+    m_impl->resetBoardState();
 }
 void PsbBoardSession::rebind(int slaveId) {
     m_impl->slaveId = slaveId;
-    m_impl->verified = false;
-    m_impl->sysCapKnown = false;
-    m_impl->sysCapFlags = 0;
+    m_impl->resetBoardState();
 }
 bool PsbBoardSession::isConnected() const { return m_impl->verified; }
 std::string PsbBoardSession::lastError() const { return m_impl->errorText; }
@@ -83,16 +102,13 @@ int16_t PsbBoardSession::currentUnitExp() const { return m_impl->currentUnitExp;
 // immediately, with no probe).
 void PsbBoardSession::attachTestArrays(uint16_t* inputRegs, uint16_t* holdingRegs, int maxAddr) {
     m_impl->bus->attachTestArrays(m_impl->slaveId, inputRegs, holdingRegs, maxAddr);
+    m_impl->resetBoardState();
     m_impl->verified = true;
-    m_impl->sysCapKnown = false;
-    m_impl->sysCapFlags = 0;
 }
 
 void PsbBoardSession::detachTestArrays() {
     m_impl->bus->detachTestArrays(m_impl->slaveId);
-    m_impl->verified = false;
-    m_impl->sysCapKnown = false;
-    m_impl->sysCapFlags = 0;
+    m_impl->resetBoardState();
 }
 
 // ============================================================================
@@ -141,7 +157,7 @@ bool PsbBoardSession::writeRegsInternal(uint16_t addr, uint16_t count, const uin
 bool PsbBoardSession::readSystemStatus(SystemInfo& info, int timeoutOverrideMs) {
     if (!checkConnected()) return false;
 
-    if (info.hasExtEnvSensor()) {
+    if (m_impl->hasProtocolAtLeast(3, 4) && info.hasExtEnvSensor()) {
         /* Read dynamic system tail + external env telemetry in one contiguous FC04 batch:
            offsets 6..20 (SYS_BOARD_TEMPERATURE..SYS_EXT_ENV_STATUS).
            Static fields at 10-11 (FW_VERSION) and 15-16 (CURRENT_UNIT_EXP/HW_REV) are skipped. */
@@ -254,7 +270,9 @@ void PsbBoardSession::readSystemInfo(SystemInfo& out) {
     out.protoMajor       = static_cast<int>(buf[SYS_PROTOCOL_MAJOR]);
     out.protoMinor       = static_cast<int>(buf[SYS_PROTOCOL_MINOR]);
     out.variantId        = static_cast<int>(buf[SYS_VARIANT_ID]);
-    out.boardHwRevision  = static_cast<int>(buf[SYS_BOARD_HW_REVISION]);
+    out.boardHwRevision  = reg::protocolAtLeast(out.protoMajor, out.protoMinor, 3, 3)
+        ? static_cast<int>(buf[SYS_BOARD_HW_REVISION])
+        : 0;
     out.sysCapFlags      = buf[SYS_CAPABILITY_FLAGS];
     out.supportedChannels = static_cast<int>(buf[SYS_SUPPORTED_CHANNELS]);
     out.activeChMask     = buf[SYS_ACTIVE_CHANNEL_MASK];
@@ -271,15 +289,17 @@ void PsbBoardSession::readSystemInfo(SystemInfo& out) {
     // protocol convention is reserved registers read 0, not an exception), so
     // reading 0 there does NOT mean "0.1nA/LSB" for an old board; it means
     // "no such register." Gate on the protocol version, not the raw value.
-    out.currentUnitExp = (out.protoMajor > 3 ||
-                          (out.protoMajor == 3 && out.protoMinor >= 2))
+    out.currentUnitExp = reg::protocolAtLeast(out.protoMajor, out.protoMinor, 3, 2)
         ? static_cast<int16_t>(buf[SYS_CURRENT_UNIT_EXP])
         : -10;
+    m_impl->protoMajor     = out.protoMajor;
+    m_impl->protoMinor     = out.protoMinor;
+    m_impl->protoKnown     = true;
     m_impl->currentUnitExp = out.currentUnitExp;
-    m_impl->sysCapFlags = out.sysCapFlags;
-    m_impl->sysCapKnown = true;
+    m_impl->sysCapFlags    = out.sysCapFlags;
+    m_impl->sysCapKnown    = true;
 
-    if (out.hasExtEnvSensor()) {
+    if (reg::protocolAtLeast(out.protoMajor, out.protoMinor, 3, 4) && out.hasExtEnvSensor()) {
         out.extEnvTempRaw     = static_cast<int16_t>(buf[SYS_EXT_ENV_TEMPERATURE]);
         out.extEnvHumidityRaw = buf[SYS_EXT_ENV_HUMIDITY];
         out.extEnvPressureRaw = buf[SYS_EXT_ENV_PRESSURE];
@@ -395,8 +415,9 @@ SystemConfig PsbBoardSession::readSystemConfig() {
     SystemConfig cfg;
     if (!checkConnected()) return cfg;
 
-    const bool skipExtEnv = m_impl->sysCapKnown &&
-                            ((m_impl->sysCapFlags & SysCap::EXT_ENV_SENSOR) == 0);
+    const bool skipExtEnv = !m_impl->hasProtocolAtLeast(3, 4) ||
+                            (m_impl->sysCapKnown &&
+                             ((m_impl->sysCapFlags & SysCap::EXT_ENV_SENSOR) == 0));
     if (skipExtEnv) {
         /* v3.0..v3.3 or v3.4 without EXT_ENV_SENSOR: sys holding 0..3 only */
         constexpr uint16_t kBaseCount = SYS_BAUD_RATE_CODE + 1;
@@ -538,22 +559,40 @@ void PsbBoardSession::readChannelCalConfig(int ch, uint16_t caps, ChannelCalConf
     bool haveV     = ChannelPolicy::supportsMeasuredVCal(caps);
     bool haveI     = ChannelPolicy::supportsMeasuredICal(caps);
 
-    /* Offsets 20-28: calibration coefficients (K/B pairs at 20-25, decimal
-       exponents at 26-28 — contiguous, so the fast path below reads all 9 in
-       one transaction). Each triplet (K, B, K_EXP) is gated by a different
-       capability; read contiguous supported blocks. */
+    const bool hasCalKExp = m_impl->hasProtocolAtLeast(3, 1);
+
+    /* Offsets 20-28: calibration coefficients (K/B pairs at 20-25, v3.1+
+       decimal exponents at 26-28 — contiguous, so the fast path below reads
+       all 9 in one transaction on v3.1+, or 6 on v3.0). On v3.0 boards,
+       offsets 26-28 are reserved and read back 0, so restore v3.0's fixed
+       legacy divisors (/10000 -> -4 for output, /1000000 -> -6 for V/I). */
     if (haveDrive && haveV && haveI) {
-        uint16_t buf[9] = {};
-        if (readRegsInternal(true, base + CH_OUTPUT_CAL_K, 9, buf)) {
-            out.outCalK      = buf[0];
-            out.outCalB      = static_cast<int16_t>(buf[1]);
-            out.measVCalK    = buf[2];
-            out.measVCalB    = static_cast<int16_t>(buf[3]);
-            out.measICalK    = buf[4];
-            out.measICalB    = static_cast<int16_t>(buf[5]);
-            out.outCalKExp   = static_cast<int16_t>(buf[6]);
-            out.measVCalKExp = static_cast<int16_t>(buf[7]);
-            out.measICalKExp = static_cast<int16_t>(buf[8]);
+        if (hasCalKExp) {
+            uint16_t buf[9] = {};
+            if (readRegsInternal(true, base + CH_OUTPUT_CAL_K, 9, buf)) {
+                out.outCalK      = buf[0];
+                out.outCalB      = static_cast<int16_t>(buf[1]);
+                out.measVCalK    = buf[2];
+                out.measVCalB    = static_cast<int16_t>(buf[3]);
+                out.measICalK    = buf[4];
+                out.measICalB    = static_cast<int16_t>(buf[5]);
+                out.outCalKExp   = static_cast<int16_t>(buf[6]);
+                out.measVCalKExp = static_cast<int16_t>(buf[7]);
+                out.measICalKExp = static_cast<int16_t>(buf[8]);
+            }
+        } else {
+            uint16_t buf[6] = {};
+            if (readRegsInternal(true, base + CH_OUTPUT_CAL_K, 6, buf)) {
+                out.outCalK      = buf[0];
+                out.outCalB      = static_cast<int16_t>(buf[1]);
+                out.measVCalK    = buf[2];
+                out.measVCalB    = static_cast<int16_t>(buf[3]);
+                out.measICalK    = buf[4];
+                out.measICalB    = static_cast<int16_t>(buf[5]);
+                out.outCalKExp   = -4;
+                out.measVCalKExp = -6;
+                out.measICalKExp = -6;
+            }
         }
         return;
     }
@@ -564,9 +603,13 @@ void PsbBoardSession::readChannelCalConfig(int ch, uint16_t caps, ChannelCalConf
             out.outCalK = buf[0];
             out.outCalB = static_cast<int16_t>(buf[1]);
         }
-        uint16_t expBuf = 0;
-        if (readRegsInternal(true, base + CH_OUTPUT_CAL_K_EXP, 1, &expBuf)) {
-            out.outCalKExp = static_cast<int16_t>(expBuf);
+        if (hasCalKExp) {
+            uint16_t expBuf = 0;
+            if (readRegsInternal(true, base + CH_OUTPUT_CAL_K_EXP, 1, &expBuf)) {
+                out.outCalKExp = static_cast<int16_t>(expBuf);
+            }
+        } else {
+            out.outCalKExp = -4;
         }
     }
     if (haveV) {
@@ -575,9 +618,13 @@ void PsbBoardSession::readChannelCalConfig(int ch, uint16_t caps, ChannelCalConf
             out.measVCalK = buf[0];
             out.measVCalB = static_cast<int16_t>(buf[1]);
         }
-        uint16_t expBuf = 0;
-        if (readRegsInternal(true, base + CH_MEASURED_V_CAL_K_EXP, 1, &expBuf)) {
-            out.measVCalKExp = static_cast<int16_t>(expBuf);
+        if (hasCalKExp) {
+            uint16_t expBuf = 0;
+            if (readRegsInternal(true, base + CH_MEASURED_V_CAL_K_EXP, 1, &expBuf)) {
+                out.measVCalKExp = static_cast<int16_t>(expBuf);
+            }
+        } else {
+            out.measVCalKExp = -6;
         }
     }
     if (haveI) {
@@ -586,9 +633,13 @@ void PsbBoardSession::readChannelCalConfig(int ch, uint16_t caps, ChannelCalConf
             out.measICalK = buf[0];
             out.measICalB = static_cast<int16_t>(buf[1]);
         }
-        uint16_t expBuf = 0;
-        if (readRegsInternal(true, base + CH_MEASURED_I_CAL_K_EXP, 1, &expBuf)) {
-            out.measICalKExp = static_cast<int16_t>(expBuf);
+        if (hasCalKExp) {
+            uint16_t expBuf = 0;
+            if (readRegsInternal(true, base + CH_MEASURED_I_CAL_K_EXP, 1, &expBuf)) {
+                out.measICalKExp = static_cast<int16_t>(expBuf);
+            }
+        } else {
+            out.measICalKExp = -6;
         }
     }
 }
@@ -619,6 +670,10 @@ bool PsbBoardSession::setExtEnvPollInterval(uint16_t seconds) {
     if (!checkConnected()) return false;
     if (seconds > EXT_ENV_POLL_INTERVAL_MAX_SEC) {
         m_impl->errorText = "ext env poll interval out of range (0..3600 s)";
+        return false;
+    }
+    if (!m_impl->hasProtocolAtLeast(3, 4)) {
+        m_impl->errorText = "external environment sensor requires protocol v3.4+";
         return false;
     }
     if (m_impl->sysCapKnown && ((m_impl->sysCapFlags & SysCap::EXT_ENV_SENSOR) == 0)) {
@@ -704,14 +759,29 @@ bool PsbBoardSession::writeCalibrationMeasI(int ch, uint16_t k, int16_t b) {
     return CHWN(CH_MEASURED_I_CAL_K, 2, buf);
 }
 bool PsbBoardSession::writeCalibrationOutputExp(int ch, int16_t exp) {
+    if (!checkConnected()) return false;
+    if (!m_impl->hasProtocolAtLeast(3, 1)) {
+        m_impl->errorText = "calibration K exponent registers require protocol v3.1+";
+        return false;
+    }
     uint16_t reg = static_cast<uint16_t>(exp);
     return CHW(CH_OUTPUT_CAL_K_EXP, &reg);
 }
 bool PsbBoardSession::writeCalibrationMeasVExp(int ch, int16_t exp) {
+    if (!checkConnected()) return false;
+    if (!m_impl->hasProtocolAtLeast(3, 1)) {
+        m_impl->errorText = "calibration K exponent registers require protocol v3.1+";
+        return false;
+    }
     uint16_t reg = static_cast<uint16_t>(exp);
     return CHW(CH_MEASURED_V_CAL_K_EXP, &reg);
 }
 bool PsbBoardSession::writeCalibrationMeasIExp(int ch, int16_t exp) {
+    if (!checkConnected()) return false;
+    if (!m_impl->hasProtocolAtLeast(3, 1)) {
+        m_impl->errorText = "calibration K exponent registers require protocol v3.1+";
+        return false;
+    }
     uint16_t reg = static_cast<uint16_t>(exp);
     return CHW(CH_MEASURED_I_CAL_K_EXP, &reg);
 }

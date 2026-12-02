@@ -177,13 +177,27 @@ fabricating pin mappings.
 ## 6. Compatibility rules
 
 **Host tool ↔ firmware, at connect time:** a host tool checks
-`PROTOCOL_MAJOR == <the major it was built against>` and
-`PROTOCOL_MINOR >= <the minor it was built against>`, and refuses to operate
-(not just warn) on a mismatch. Standard SemVer client/server rule: an exact
-major mismatch means the tool cannot correctly speak the wire format at all;
-a firmware minor at or above what the tool expects means every register the
-tool knows about is guaranteed present, with new unknown registers simply
-unused. **Firmware version and hardware revision are read and displayed for
+`PROTOCOL_MAJOR == <the major it was built against>` and `PROTOCOL_MINOR >= 0`,
+refusing to operate (not just warn) on a major-version mismatch. Within the
+same major protocol series, every minor bump is **strictly additive**: new
+registers only occupy previously-reserved slots, existing offsets and semantics
+never change, and reserved slots read back `0` and reject writes. Consequently,
+compatibility within a major series is **symmetric**:
+
+- **Higher-minor host ↔ lower-minor firmware** (e.g. a `v3.4` tool talking to a
+  `v3.0–v3.3` board on a mixed RS-485 bus): always supported. The host tool
+  records the board's reported `PROTOCOL_MINOR` and gates each additive feature
+  via `protocolAtLeast()` + capability flags (e.g. falling back to legacy
+  `/10000` & `/1000000` calibration divisors on `v3.0`, defaulting
+  `CURRENT_UNIT_EXP = -10` on `≤v3.1`, defaulting `BOARD_HW_REVISION = 0` on
+  `≤v3.2`, and treating `EXT_ENV_*` as absent on `≤v3.3`).
+- **Lower-minor host ↔ higher-minor firmware** (e.g. a `v3.3` tool talking to a
+  `v3.4` board): supported whenever the board does not require a newer minor
+  register to interpret existing fields safely (see
+  `docs/guide/compatibility-matrix.md` for variant-specific minimum host
+  protocols such as `jw_lvb` requiring `3.2+` for `CURRENT_UNIT_EXP`).
+
+**Firmware version and hardware revision are read and displayed for
 diagnostics only — they never gate host-tool behavior.** This is the direct
 consequence of decoupling "firmware release" from "protocol contract":
 tools depend on the contract, not on which framework release happens to be

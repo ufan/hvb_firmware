@@ -1,4 +1,6 @@
 #include "psb_modbus_client.h"
+#include "psb_board_session.h"
+#include "psb_serial_bus.h"
 #include "types.h"
 #include "register_map.h"
 #include "board_catalog.h"
@@ -114,6 +116,7 @@ TEST_CASE("SystemInfo — board hardware revision decoded", "[system-reads]") {
     uint16_t inputRegs[280] = {};
     uint16_t holdingRegs[280] = {};
     fillDefaultInputRegs(inputRegs);
+    inputRegs[SYS_PROTOCOL_MINOR] = 3; // BOARD_HW_REVISION introduced in v3.3
     inputRegs[16] = 2;  // Board HW revision (offset 16, "rev C")
 
     psb::PsbModbusClient client;
@@ -143,13 +146,22 @@ TEST_CASE("reg::formatFwVersion — decodes packed major/minor/patch", "[system-
     CHECK(psb::reg::formatFwVersion(0x01020003u) == "v1.2.3");
 }
 
-TEST_CASE("reg::protocolCompatible — major must match, minor must be >=", "[system-reads]") {
-    // Client built against VC_PROTOCOL_MAJOR.VC_PROTOCOL_MINOR (currently 3.4).
+TEST_CASE("reg::protocolCompatible — exact major match, any non-negative minor", "[system-reads]") {
+    // Higher-minor host tools support all lower-minor firmwares in the same
+    // major series (additive minor bumps) as well as future minor versions.
+    CHECK(psb::reg::protocolCompatible(VC_PROTOCOL_MAJOR, 0));
+    CHECK(psb::reg::protocolCompatible(VC_PROTOCOL_MAJOR, VC_PROTOCOL_MINOR - 1));
     CHECK(psb::reg::protocolCompatible(VC_PROTOCOL_MAJOR, VC_PROTOCOL_MINOR));
     CHECK(psb::reg::protocolCompatible(VC_PROTOCOL_MAJOR, VC_PROTOCOL_MINOR + 1));
-    CHECK_FALSE(psb::reg::protocolCompatible(VC_PROTOCOL_MAJOR, VC_PROTOCOL_MINOR - 1));
+    CHECK_FALSE(psb::reg::protocolCompatible(VC_PROTOCOL_MAJOR, -1));
     CHECK_FALSE(psb::reg::protocolCompatible(VC_PROTOCOL_MAJOR + 1, VC_PROTOCOL_MINOR));
     CHECK_FALSE(psb::reg::protocolCompatible(VC_PROTOCOL_MAJOR - 1, 99));
+
+    CHECK(psb::reg::protocolAtLeast(3, 4, 3, 4));
+    CHECK(psb::reg::protocolAtLeast(3, 5, 3, 4));
+    CHECK_FALSE(psb::reg::protocolAtLeast(3, 3, 3, 4));
+    CHECK(psb::reg::protocolAtLeast(4, 0, 3, 99));
+    CHECK_FALSE(psb::reg::protocolAtLeast(2, 99, 3, 0));
 }
 
 TEST_CASE("SystemInfo v3.4 — external environment sensor telemetry, status, and poll interval", "[system-reads][ext-env]") {
@@ -263,15 +275,131 @@ TEST_CASE("SystemInfo backward compatibility — v3.3 or v3.4 without SYS_CAP_EX
     auto cfg = client.readSystemConfig();
     CHECK(cfg.extEnvPollIntervalSec == 0);
 
-    // Writing poll interval is refused when board lacks SYS_CAP_EXT_ENV_SENSOR
+    // Writing poll interval is refused on pre-v3.4 firmware
     CHECK_FALSE(client.setExtEnvPollInterval(5));
-    CHECK(client.lastError().find("not supported") != std::string::npos);
+    CHECK(client.lastError().find("v3.4+") != std::string::npos);
 
     // Realtime status poll only reads offsets 6..14 and leaves invalid sentinels intact
     inputRegs[SYS_BOARD_TEMPERATURE] = 268;
     REQUIRE(client.readSystemStatus(info));
     CHECK(info.boardTempRaw == 268);
     CHECK(info.extEnvTempRaw == ENV_TEMP_INVALID_RAW);
+}
+
+TEST_CASE("Protocol v3.0..v3.5 additive compatibility — higher minor host supports lower minor firmware", "[system-reads][compat]") {
+    uint16_t inputRegs[280] = {};
+    uint16_t holdingRegs[280] = {};
+    fillDefaultInputRegs(inputRegs);
+    fillDefaultHoldingRegs(holdingRegs);
+
+    const uint16_t ch0Caps = CH_CAP_OUTPUT_ENABLE | CH_CAP_RAW_OUTPUT_DRIVE |
+                             CH_CAP_VOLTAGE_MEASUREMENT | CH_CAP_CURRENT_MEASUREMENT;
+    inputRegs[psb::reg::chAddr(0, CH_CAPABILITY_FLAGS)] = ch0Caps;
+    holdingRegs[psb::reg::chAddr(0, CH_OUTPUT_CAL_K)]     = 32768;
+    holdingRegs[psb::reg::chAddr(0, CH_OUTPUT_CAL_B)]     = 0;
+    holdingRegs[psb::reg::chAddr(0, CH_MEASURED_V_CAL_K)] = 2387;
+    holdingRegs[psb::reg::chAddr(0, CH_MEASURED_V_CAL_B)] = 0;
+    holdingRegs[psb::reg::chAddr(0, CH_MEASURED_I_CAL_K)] = 14901;
+    holdingRegs[psb::reg::chAddr(0, CH_MEASURED_I_CAL_B)] = 0;
+
+    SECTION("v3.0 firmware: connects, falls back to legacy cal divisors (-4/-6/-6) and -10 current exp") {
+        inputRegs[SYS_PROTOCOL_MAJOR] = 3;
+        inputRegs[SYS_PROTOCOL_MINOR] = 0;
+        inputRegs[SYS_CURRENT_UNIT_EXP] = 0;   // reserved on v3.0
+        inputRegs[SYS_BOARD_HW_REVISION] = 7;  // reserved on v3.0
+        // Reserved K_EXP offsets read 0 on v3.0 — must NOT overwrite legacy divisors
+        holdingRegs[psb::reg::chAddr(0, CH_OUTPUT_CAL_K_EXP)]     = 0;
+        holdingRegs[psb::reg::chAddr(0, CH_MEASURED_V_CAL_K_EXP)] = 0;
+        holdingRegs[psb::reg::chAddr(0, CH_MEASURED_I_CAL_K_EXP)] = 0;
+
+        auto bus = std::make_shared<psb::PsbSerialBus>();
+        bus->attachTestArrays(1, inputRegs, holdingRegs, 280);
+        psb::PsbBoardSession session(bus, 1);
+        REQUIRE(session.verifyProtocol());
+
+        auto info = session.readSystemInfo();
+        CHECK(info.protoMajor == 3);
+        CHECK(info.protoMinor == 0);
+        CHECK(info.currentUnitExp == -10);
+        CHECK(info.boardHwRevision == 0);
+        CHECK(info.extEnvTempRaw == ENV_TEMP_INVALID_RAW);
+
+        auto cal = session.readChannelCalConfig(0, ch0Caps);
+        CHECK(cal.outCalK == 32768);
+        CHECK(cal.outCalKExp == -4);
+        CHECK(cal.measVCalK == 2387);
+        CHECK(cal.measVCalKExp == -6);
+        CHECK(cal.measICalK == 14901);
+        CHECK(cal.measICalKExp == -6);
+
+        // v3.1+ and v3.4+ writes are rejected cleanly on v3.0
+        CHECK_FALSE(session.writeCalibrationOutputExp(0, -4));
+        CHECK(session.lastError().find("v3.1+") != std::string::npos);
+        CHECK_FALSE(session.writeCalibrationMeasVExp(0, -6));
+        CHECK_FALSE(session.writeCalibrationMeasIExp(0, -6));
+        CHECK_FALSE(session.setExtEnvPollInterval(5));
+        CHECK(session.lastError().find("v3.4+") != std::string::npos);
+    }
+
+    SECTION("v3.1 firmware: reads K_EXP registers, keeps v3.0/v3.1 -10 current unit exp") {
+        inputRegs[SYS_PROTOCOL_MAJOR] = 3;
+        inputRegs[SYS_PROTOCOL_MINOR] = 1;
+        inputRegs[SYS_CURRENT_UNIT_EXP] = 0;   // reserved on v3.1
+        holdingRegs[psb::reg::chAddr(0, CH_OUTPUT_CAL_K_EXP)]     = static_cast<uint16_t>(static_cast<int16_t>(-3));
+        holdingRegs[psb::reg::chAddr(0, CH_MEASURED_V_CAL_K_EXP)] = static_cast<uint16_t>(static_cast<int16_t>(-5));
+        holdingRegs[psb::reg::chAddr(0, CH_MEASURED_I_CAL_K_EXP)] = static_cast<uint16_t>(static_cast<int16_t>(-7));
+
+        auto bus = std::make_shared<psb::PsbSerialBus>();
+        bus->attachTestArrays(1, inputRegs, holdingRegs, 280);
+        psb::PsbBoardSession session(bus, 1);
+        REQUIRE(session.verifyProtocol());
+
+        auto info = session.readSystemInfo();
+        CHECK(info.currentUnitExp == -10);
+        CHECK(info.boardHwRevision == 0);
+
+        auto cal = session.readChannelCalConfig(0, ch0Caps);
+        CHECK(cal.outCalKExp == -3);
+        CHECK(cal.measVCalKExp == -5);
+        CHECK(cal.measICalKExp == -7);
+        CHECK(session.writeCalibrationOutputExp(0, -4));
+    }
+
+    SECTION("v3.3 firmware: connects cleanly to v3.4 host, reads hw rev, ignores ext_env") {
+        inputRegs[SYS_PROTOCOL_MAJOR] = 3;
+        inputRegs[SYS_PROTOCOL_MINOR] = 3;
+        inputRegs[SYS_CURRENT_UNIT_EXP] = static_cast<uint16_t>(static_cast<int16_t>(-1));
+        inputRegs[SYS_BOARD_HW_REVISION] = 0;
+
+        auto bus = std::make_shared<psb::PsbSerialBus>();
+        bus->attachTestArrays(1, inputRegs, holdingRegs, 280);
+        psb::PsbBoardSession session(bus, 1);
+        REQUIRE(session.verifyProtocol());
+
+        auto info = session.readSystemInfo();
+        CHECK(info.currentUnitExp == -1);
+        CHECK(info.boardHwRevision == 0);
+        CHECK_FALSE(info.hasExtEnvSensor());
+    }
+
+    SECTION("v3.4 without EXT_ENV_SENSOR and future v3.5 firmware: both compatible") {
+        inputRegs[SYS_PROTOCOL_MAJOR] = 3;
+        inputRegs[SYS_PROTOCOL_MINOR] = 4;
+        inputRegs[SYS_CAPABILITY_FLAGS] &= static_cast<uint16_t>(~SYS_CAP_EXT_ENV_SENSOR);
+
+        auto bus = std::make_shared<psb::PsbSerialBus>();
+        bus->attachTestArrays(1, inputRegs, holdingRegs, 280);
+        psb::PsbBoardSession session(bus, 1);
+        REQUIRE(session.verifyProtocol());
+        (void)session.readSystemInfo();
+        CHECK_FALSE(session.setExtEnvPollInterval(5));
+        CHECK(session.lastError().find("not supported") != std::string::npos);
+
+        // Future v3.5 board connects seamlessly
+        inputRegs[SYS_PROTOCOL_MINOR] = 5;
+        session.rebind(1);
+        REQUIRE(session.verifyProtocol());
+    }
 }
 
 TEST_CASE("VirtualBoard — EXT_ENV capability and poll interval validation", "[system-reads][ext-env]") {

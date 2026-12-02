@@ -101,7 +101,7 @@ hardware change lives in the design doc §3; the short version:
 |---|---|---|---|
 | Family | "HVB family" | Naming convention only | N/A |
 | Variant | `jw_hvb` (`VARIANT_ID=1`), `jw_lvb` (`VARIANT_ID=2`) | Distinct Zephyr board name | Parallel — siblings, neither supersedes the other |
-| Hardware revision | `rev A` (index 0) | `board.yml` `revisions:` → `BOARD_HW_REVISION` register | Sequential — default is always the latest |
+| Hardware revision | `rev A` (`0`), `rev B` (`1`) | `board.yml` `revisions:` → `BOARD_HW_REVISION` register | Sequential — default is always the latest |
 
 **Adding a new board variant**: update `tools/psb_modbus_core/board_catalog.h`'s
 `variantName()`/`variantFamily()` switch statements — that's the one place
@@ -110,11 +110,12 @@ Kconfig (documented in `lib/voltage_control/Kconfig`) is the numeric source
 of truth; `board_catalog.h` must stay in sync with it (same discipline as
 `channel-capability-model.md`'s capability-flag table).
 
-**Adding a real hardware revision**: no board in this tree declares
-`board.yml` `revisions:` yet — every board defaults to
-`CONFIG_VC_BOARD_HW_REVISION=0`. When one is added, extend
-`board_catalog.h`'s `hwRevisionLabel()` if the generic `0=rev A, 1=rev B, ...`
-scheme isn't descriptive enough for that variant.
+**Adding a real hardware revision**: declare `revision:` entries in
+`boards/jianwei/<board>/board.yml` (as `jw_hvb` does for `A` = `0` and
+`B` = `1`, with `<board>_<rev>_defconfig` setting `CONFIG_VC_BOARD_HW_REVISION`
+and optional `<board>_<rev>.overlay`). Extend `board_catalog.h`'s
+`hwRevisionLabel()` if the generic `0=rev A, 1=rev B, ...` scheme isn't
+descriptive enough for that variant.
 
 **Channel count is not part of this hierarchy** — it's a devicetree build
 parameter (e.g. `jw_hvb_1ch.overlay`), not a board variant or revision. See

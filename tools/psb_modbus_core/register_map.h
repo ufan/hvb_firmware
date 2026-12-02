@@ -151,13 +151,23 @@ inline std::string formatFwVersion(uint32_t packed) {
     return buf;
 }
 
-// Protocol compatibility rule (design spec §6): exact major match required
-// (a major bump means a breaking wire-format change this client literally
-// cannot speak), minor must be at least what this client was built against
-// (a newer firmware may add registers this client doesn't know about, which
-// is fine — it simply won't request them).
+// Protocol compatibility rule (ADR 005 §6): exact major match required
+// (a major bump is a breaking wire-format change this client cannot speak),
+// and any non-negative minor within the same major series is compatible.
+// Every minor bump within a major series is strictly additive (new registers
+// only occupy previously-reserved slots; existing offsets and semantics never
+// change), so higher-minor host tools always support lower-minor firmwares
+// (gating newer additive registers via protocolAtLeast() + capability flags)
+// and lower-minor host tools continue working with newer firmwares.
 inline bool protocolCompatible(int major, int minor) {
-    return major == VC_PROTOCOL_MAJOR && minor >= VC_PROTOCOL_MINOR;
+    return major == VC_PROTOCOL_MAJOR && minor >= 0;
+}
+
+// Feature-level minor-version gate for additive registers within the same
+// major protocol series (e.g. v3.1 CAL_K_EXP, v3.2 CURRENT_UNIT_EXP,
+// v3.3 BOARD_HW_REVISION, v3.4 EXT_ENV_*).
+inline bool protocolAtLeast(int major, int minor, int reqMajor, int reqMinor) {
+    return major > reqMajor || (major == reqMajor && minor >= reqMinor);
 }
 
 // Time — single-register UINT16 seconds
