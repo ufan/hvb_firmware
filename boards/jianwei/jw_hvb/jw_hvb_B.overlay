@@ -33,6 +33,8 @@
 	clock-frequency = <I2C_BITRATE_STANDARD>;
 	scl-gpios = <&gpioa 8 (GPIO_OPEN_DRAIN | GPIO_PULL_UP)>;
 	sda-gpios = <&gpioc 9 (GPIO_OPEN_DRAIN | GPIO_PULL_UP)>;
+	/* Keep I2C3 below &usart6 (Modbus RTU, priority 0). */
+	interrupts = <72 2>, <73 2>;
 	status = "okay";
 
 	bme280_ext: bme280@76 {

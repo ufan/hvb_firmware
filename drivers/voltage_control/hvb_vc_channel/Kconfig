@@ -8,3 +8,16 @@ config HVB_VC_CHANNEL
 	help
 	  Virtual voltage channel provider for Jianwei HVB boards.
 	  Uses interrupt-driven ADC reads via adc_read_async().
+
+if HVB_VC_CHANNEL
+
+config HVB_VC_WORKQ_PRIORITY
+	int "HVB sampling workqueue preemptible thread priority"
+	default 7
+	range 0 14
+	help
+	  Preemptible thread priority for hvb_vc_workq so higher-priority
+	  system workqueue (Modbus RTU) and vc_runtime always preempt
+	  background ADS1232 sample dispatch.
+
+endif # HVB_VC_CHANNEL

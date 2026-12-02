@@ -139,6 +139,14 @@
 	status = "okay";
 };
 
+/*
+ * Lower non-Modbus peripheral IRQs below &usart6 (Modbus RTU, priority 0) so
+ * single-byte-DR USART6 RX always preempts EXTI, I2C, and debug console ISRs.
+ */
+&exti {
+	interrupts = <6 2>, <7 2>, <8 2>, <9 2>, <10 2>, <23 2>, <40 2>;
+};
+
 &usart3 {
 	/*
 	 * The debug header nets are named USART1_TX/RX in the schematic, but
@@ -147,6 +155,7 @@
 	pinctrl-0 = <&usart3_tx_pc10 &usart3_rx_pc11>;
 	pinctrl-names = "default";
 	current-speed = <115200>;
+	interrupts = <39 3>;
 	status = "okay";
 };
 
@@ -156,6 +165,7 @@
 	clock-frequency = <I2C_BITRATE_STANDARD>;
 	scl-gpios = <&gpiob 8 (GPIO_OPEN_DRAIN | GPIO_PULL_UP)>;
 	sda-gpios = <&gpiob 9 (GPIO_OPEN_DRAIN | GPIO_PULL_UP)>;
+	interrupts = <31 2>, <32 2>;
 	status = "okay";
 
 	sht31: sht3xd@44 {
