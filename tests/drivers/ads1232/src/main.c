@@ -224,4 +224,63 @@ ZTEST(ads1232, test_read_async_normal_cancels_timeout_cleanly)
 	zassert_equal(pwdn_low_edges, 0U, "normal read must not pulse ~PWDN");
 }
 
+static struct k_sem sys_wq_entered;
+static struct k_sem sys_wq_release;
+static struct k_work sys_wq_blocker;
+
+static void sys_wq_blocker_handler(struct k_work *work)
+{
+	ARG_UNUSED(work);
+
+	k_sem_give(&sys_wq_entered);
+	(void)k_sem_take(&sys_wq_release, K_MSEC(2000));
+}
+
+ZTEST(ads1232, test_read_async_not_blocked_by_sys_workq)
+{
+	struct adc_sequence sequence = { 0 };
+	struct k_poll_signal sig;
+	struct k_poll_event evt;
+	unsigned int signaled = 0U;
+	int result = 0;
+	int32_t sample = 0;
+
+	k_sem_init(&sys_wq_entered, 0, 1);
+	k_sem_init(&sys_wq_release, 0, 1);
+	k_work_init(&sys_wq_blocker, sys_wq_blocker_handler);
+
+	k_poll_signal_init(&sig);
+	k_poll_event_init(&evt, K_POLL_TYPE_SIGNAL, K_POLL_MODE_NOTIFY_ONLY, &sig);
+
+	zassert_ok(gpio_emul_input_set(drdy.port, drdy.pin, 1));
+	sample_bits = 0x13579bU;
+
+	/* Hold k_sys_work_q busy (like a synchronous Modbus command) while
+	 * triggering an async ADS1232 conversion. */
+	k_work_submit(&sys_wq_blocker);
+	zassert_ok(k_sem_take(&sys_wq_entered, K_MSEC(500)),
+		   "blocker work failed to start on k_sys_work_q");
+
+	sequence.channels = BIT(0);
+	sequence.buffer = &sample;
+	sequence.buffer_size = sizeof(sample);
+	sequence.resolution = 24;
+
+	zassert_ok(adc_read_async(adc, &sequence, &sig));
+	k_msleep(10);
+	zassert_ok(gpio_emul_input_set(drdy.port, drdy.pin, 0));
+
+	/* Must complete promptly without waiting for k_sys_work_q. */
+	zassert_ok(k_poll(&evt, 1, K_MSEC(200)),
+		   "ads1232 async read was starved by blocked k_sys_work_q");
+	k_poll_signal_check(&sig, &signaled, &result);
+	zassert_equal(signaled, 1U);
+	zassert_equal(result, 0);
+	zassert_equal(sample, 0x13579b);
+	zassert_equal(rising_edges, 25U);
+
+	k_sem_give(&sys_wq_release);
+	k_msleep(20);
+}
+
 ZTEST_SUITE(ads1232, NULL, ads1232_setup, ads1232_before, NULL, NULL);

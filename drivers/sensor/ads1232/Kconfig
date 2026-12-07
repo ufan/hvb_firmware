@@ -31,3 +31,23 @@ config ADC_ADS1232_ASYNC_TIMEOUT_MS
 	  to reset the ADC (per ADS1232 datasheet §7.4.4/§7.4.5), and
 	  signaling the caller with -ETIMEDOUT. Must exceed the worst-case
 	  10 SPS conversion plus offset-calibration time (803 ms).
+
+config ADC_ADS1232_WORKQ_STACK_SIZE
+	int "ADS1232 dedicated async workqueue stack size (bytes)"
+	default 1024
+	depends on ADS1232_INTERRUPT_DRIVEN
+	help
+	  Stack size for the dedicated ADS1232 bit-bang workqueue. Keeping
+	  ADS1232 reads off k_sys_work_q prevents blocking callers on the
+	  system workqueue (e.g. Modbus synchronous calibration sample
+	  commands) from starving DRDY servicing and colliding with the
+	  ADS1232 t_UP data-update pulse.
+
+config ADC_ADS1232_WORKQ_PRIORITY
+	int "ADS1232 dedicated async workqueue priority"
+	default 3
+	depends on ADS1232_INTERRUPT_DRIVEN
+	help
+	  Preemptive thread priority for the dedicated ADS1232 async
+	  workqueue. Should be higher priority (lower numeric value) than
+	  consumer channel workqueues so DRDY bit-bang completes promptly.

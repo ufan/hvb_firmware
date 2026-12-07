@@ -22,6 +22,25 @@ enum ads1232_async_state {
 	ADS1232_ASYNC_WAITING,
 	ADS1232_ASYNC_COMPLETING,
 };
+
+static K_THREAD_STACK_DEFINE(ads1232_workq_stack,
+			     CONFIG_ADC_ADS1232_WORKQ_STACK_SIZE);
+static struct k_work_q ads1232_workq;
+static bool ads1232_workq_started;
+
+static void ads1232_ensure_workq(void)
+{
+	if (!ads1232_workq_started) {
+		k_work_queue_init(&ads1232_workq);
+		k_work_queue_start(
+			&ads1232_workq, ads1232_workq_stack,
+			K_THREAD_STACK_SIZEOF(ads1232_workq_stack),
+			K_PRIO_PREEMPT(CONFIG_ADC_ADS1232_WORKQ_PRIORITY),
+			NULL);
+		k_thread_name_set(&ads1232_workq.thread, "ads1232_wq");
+		ads1232_workq_started = true;
+	}
+}
 #endif
 
 struct ads1232_config {
@@ -95,12 +114,21 @@ static int32_t ads1232_bitbang_read(const struct ads1232_config *cfg)
 {
 	int32_t val = 0;
 
+	/*
+	 * Lock IRQs strictly around each ~1-2 us SCLK HIGH pulse so a preempting
+	 * ISR can never hold SCLK HIGH >= 100 us (which enters ADS1232 power-down,
+	 * datasheet §7.4.4). IRQs stay enabled while SCLK is LOW between bits,
+	 * keeping interrupt latency well below a single 115200-baud UART byte.
+	 */
 	for (int i = 0; i < 24; i++) {
+		unsigned int key = irq_lock();
+
 		gpio_pin_set_dt(&cfg->sclk, 1);
 		k_busy_wait(1);
 		val = (val << 1) |
 		      gpio_pin_get_raw(cfg->drdy.port, cfg->drdy.pin);
 		gpio_pin_set_dt(&cfg->sclk, 0);
+		irq_unlock(key);
 		k_busy_wait(1);
 	}
 
@@ -108,9 +136,14 @@ static int32_t ads1232_bitbang_read(const struct ads1232_config *cfg)
 	 * Never retry this clock: the falling edge of clock 26 starts offset
 	 * calibration (§7.4.1) and stalls conversions for up to 801 ms.
 	 */
-	gpio_pin_set_dt(&cfg->sclk, 1);
-	k_busy_wait(1);
-	gpio_pin_set_dt(&cfg->sclk, 0);
+	{
+		unsigned int key = irq_lock();
+
+		gpio_pin_set_dt(&cfg->sclk, 1);
+		k_busy_wait(1);
+		gpio_pin_set_dt(&cfg->sclk, 0);
+		irq_unlock(key);
+	}
 	k_busy_wait(1);
 
 	/* Sign-extend 24-bit two's complement to 32-bit */
@@ -286,7 +319,7 @@ static void ads1232_drdy_isr(const struct device *port,
 	gpio_pin_interrupt_configure_dt(&cfg->drdy, GPIO_INT_DISABLE);
 	if (atomic_cas(&data->async_state, ADS1232_ASYNC_WAITING,
 		       ADS1232_ASYNC_COMPLETING)) {
-		k_work_submit(&data->async_work);
+		k_work_submit_to_queue(&ads1232_workq, &data->async_work);
 	}
 }
 
@@ -365,11 +398,13 @@ static int ads1232_read_async(const struct device *dev,
 			       ADS1232_ASYNC_COMPLETING)) {
 			gpio_pin_interrupt_configure_dt(&cfg->drdy,
 							GPIO_INT_DISABLE);
-			k_work_submit(&data->async_work);
+			k_work_submit_to_queue(&ads1232_workq,
+					       &data->async_work);
 		}
 	} else {
-		k_work_reschedule(&data->timeout_work,
-				  K_MSEC(CONFIG_ADC_ADS1232_ASYNC_TIMEOUT_MS));
+		k_work_reschedule_for_queue(
+			&ads1232_workq, &data->timeout_work,
+			K_MSEC(CONFIG_ADC_ADS1232_ASYNC_TIMEOUT_MS));
 	}
 
 	k_mutex_unlock(&data->lock);
@@ -390,6 +425,7 @@ static int ads1232_init(const struct device *dev)
 	k_mutex_init(&data->lock);
 	data->dev = dev;
 #ifdef CONFIG_ADS1232_INTERRUPT_DRIVEN
+	ads1232_ensure_workq();
 	k_work_init(&data->async_work, ads1232_async_work_handler);
 	k_work_init_delayable(&data->timeout_work, ads1232_timeout_work_handler);
 	data->async_signal = NULL;
