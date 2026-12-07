@@ -49,6 +49,10 @@ TEMP_FILES=("$BODY")
 CAL_ENTERED=0
 CLEANUP_OK=1
 ERROR_MESSAGE=""
+CURRENT_CH=""
+CURRENT_DAC=0
+RAMP_DOWN_STEP=10000
+RAMP_DOWN_DELAY_SECONDS=1
 DAC_CHANNELS=()
 CHANNEL_CAPS=()
 WORDS=()
@@ -249,12 +253,29 @@ render_report() {
     mv "$temp" "$REPORT"
 }
 
+ramp_down_channel() {
+    local ch=$1 dac=$2 base=$((40 + $1 * 40)) rc=0
+    while ((dac > RAMP_DOWN_STEP)); do
+        dac=$((dac - RAMP_DOWN_STEP))
+        write_reg "$((base + 31))" "$dac" || rc=1
+        sleep "$RAMP_DOWN_DELAY_SECONDS"
+    done
+    write_reg "$((base + 31))" 0 || rc=1
+    (( $2 > 0 )) && sleep "$RAMP_DOWN_DELAY_SECONDS"
+    write_reg "$((base + 30))" 0 || rc=1
+    return "$rc"
+}
+
 finish() {
     local original_rc=$? ch cleanup_result="PASS" result="PASS"
     trap - EXIT INT TERM
     set +e
 
     if ((CAL_ENTERED)); then
+        if [[ -n "$CURRENT_CH" && "$CURRENT_DAC" -gt 0 ]]; then
+            ramp_down_channel "$CURRENT_CH" "$CURRENT_DAC" || CLEANUP_OK=0
+            CURRENT_DAC=0
+        fi
         for ch in "${DAC_CHANNELS[@]}"; do
             write_reg "$((40 + ch * 40 + 31))" 0 || CLEANUP_OK=0
             write_reg "$((40 + ch * 40 + 30))" 0 || CLEANUP_OK=0
@@ -359,10 +380,13 @@ for ch in "${DAC_CHANNELS[@]}"; do
         echo "|---:|---:|---:|---:|---:|---:|"
     } >> "$BODY"
 
+    CURRENT_CH="$ch"
+    CURRENT_DAC=0
     write_reg "$((base + 30))" 1 || fail "CH$ch calibration output enable failed"
 
     for dac in "${SWEEP_CODES[@]}"; do
         write_reg "$((base + 31))" "$dac" || fail "CH$ch DAC write failed at $dac"
+        CURRENT_DAC="$dac"
         sleep "$SETTLE_SECONDS"
 
         raw_v="N/A" raw_v_hex="N/A" raw_i="N/A" raw_i_hex="N/A"
@@ -388,8 +412,9 @@ for ch in "${DAC_CHANNELS[@]}"; do
         ((has_i)) && echo "$dac $raw_i" >> "$fit_i_file"
     done
 
-    write_reg "$((base + 31))" 0 || fail "CH$ch DAC zero failed"
-    write_reg "$((base + 30))" 0 || fail "CH$ch calibration output disable failed"
+    ramp_down_channel "$ch" "$CURRENT_DAC" || fail "CH$ch calibration ramp-down/disable failed"
+    CURRENT_DAC=0
+    CURRENT_CH=""
     echo >> "$BODY"
     if ((has_v || has_i)); then
         {

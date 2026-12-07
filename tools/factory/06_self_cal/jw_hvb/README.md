@@ -93,6 +93,12 @@ Options:
                         considering it settled (default: 3)
 --inter-sample-s SECONDS
                         Delay between samples at the same point (default: 0.3)
+--ramp-down-step-s SECONDS
+                        Delay at each reverse step while ramping DAC back down
+                        to 0 after a channel finishes or errors out (default: 1.0)
+--post-cal-settle-s SECONDS
+                        Delay after exiting Calibration Mode before reading
+                        Normal-mode zero-point verification (default: 2.0)
 --load-suspect-fraction FRACTION
                         Fraction of the int16 register range above which a
                         current reading (or the spread across test points)
@@ -100,6 +106,9 @@ Options:
                         leakage (default: 0.05)
 --max-residual-v VOLTS  Max acceptable voltage-fit residual before refusing
                         to commit it (default: 20.0)
+--report-dir DIR        Directory for timestamped JSON/Markdown calibration
+                        reports (default: tools/factory/06_self_cal/jw_hvb/reports)
+--no-report             Skip writing JSON/Markdown calibration reports
 --dry-run               Print the plan (voltages, DAC codes) for every
                         channel, command nothing
 -y, --yes               Skip the per-channel typed HV confirmation

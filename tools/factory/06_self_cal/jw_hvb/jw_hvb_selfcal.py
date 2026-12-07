@@ -48,6 +48,9 @@ Source of truth for register addresses: docs/guide/modbus-reference.md.
 """
 
 import argparse
+import datetime
+import json
+import pathlib
 import statistics
 import sys
 import time
@@ -57,14 +60,21 @@ import minimalmodbus
 # ---------------------------------------------------------------------------
 # Register map (absolute Modbus addresses, 0-based).
 # ---------------------------------------------------------------------------
+SYS_PROTO_MAJOR = 0
+SYS_PROTO_MINOR = 1
 SYS_VARIANT_ID = 2
 SYS_SUPPORTED_CH = 4
+SYS_FW_VERSION_HI = 10
+SYS_ACTIVE_MODE = 12
 SYS_CURRENT_UNIT_EXP = 15
+SYS_BOARD_HW_REV = 16
 SYS_OPERATING_MODE = 0  # holding
 
 CH_BASE = lambda c: 40 + c * 40
 CH_STATUS = lambda c: CH_BASE(c) + 0             # input
 CH_CAPABILITIES = lambda c: CH_BASE(c) + 9       # input
+CH_MEASURED_VOLTAGE = lambda c: CH_BASE(c) + 10  # input, INT16 (×0.1 V)
+CH_MEASURED_CURRENT = lambda c: CH_BASE(c) + 11  # input, INT16 (×10^exp A)
 CH_RAW_ADC_VOLTAGE_HI = lambda c: CH_BASE(c) + 12  # input, INT32 (hi,lo)
 CH_RAW_ADC_CURRENT_HI = lambda c: CH_BASE(c) + 14  # input, INT32 (hi,lo)
 
@@ -151,10 +161,12 @@ def read_input(instr, addr, signed=False):
     return _with_retries(lambda: instr.read_register(addr, 0, functioncode=4, signed=signed))
 
 
-def read_input32(instr, addr_hi):
+def read_input32(instr, addr_hi, signed=True):
     hi, lo = _with_retries(lambda: instr.read_registers(addr_hi, 2, functioncode=4))
     val = (hi << 16) | lo
-    return val - 0x100000000 if val >= 0x80000000 else val
+    if signed and val >= 0x80000000:
+        return val - 0x100000000
+    return val
 
 
 def read_holding(instr, addr, signed=False):
@@ -166,13 +178,40 @@ def write_holding(instr, addr, value, signed=False):
         addr, value, number_of_decimals=0, functioncode=6, signed=signed))
 
 
-def check_board_is_jw_hvb(instr):
+def read_board_info(instr):
+    proto_major = read_input(instr, SYS_PROTO_MAJOR)
+    proto_minor = read_input(instr, SYS_PROTO_MINOR)
     variant = read_input(instr, SYS_VARIANT_ID)
-    if variant != JW_HVB_VARIANT_ID:
-        print(f"ERROR: connected board reports VARIANT_ID={variant}, "
+    supported_ch = read_input(instr, SYS_SUPPORTED_CH) or 0
+    fw_raw = read_input32(instr, SYS_FW_VERSION_HI, signed=False)
+    fw_ver = f"{(fw_raw >> 24) & 0xFF}.{(fw_raw >> 16) & 0xFF}.{fw_raw & 0xFFFF}"
+    current_unit_exp = -10
+    if (proto_major, proto_minor) >= (3, 2):
+        current_unit_exp = read_input(instr, SYS_CURRENT_UNIT_EXP, signed=True)
+    hw_rev = None
+    if (proto_major, proto_minor) >= (3, 3):
+        hw_rev = read_input(instr, SYS_BOARD_HW_REV)
+    return {
+        "protocol": f"{proto_major}.{proto_minor}",
+        "proto_major": proto_major,
+        "proto_minor": proto_minor,
+        "variant_id": variant,
+        "supported_channels": supported_ch,
+        "fw_version": fw_ver,
+        "fw_version_hex": f"0x{fw_raw:08X}",
+        "current_unit_exp": current_unit_exp,
+        "hw_rev": hw_rev,
+    }
+
+
+def check_board_is_jw_hvb(instr):
+    info = read_board_info(instr)
+    if info["variant_id"] != JW_HVB_VARIANT_ID:
+        print(f"ERROR: connected board reports VARIANT_ID={info['variant_id']}, "
               f"not {JW_HVB_VARIANT_ID} (jw_hvb). This tool is jw_hvb-only. "
               f"Aborting.")
         sys.exit(1)
+    return info
 
 
 def apply_gain(raw, k, k_exp):
@@ -226,7 +265,7 @@ def unlock_calibration(instr):
     write_holding(instr, EXT_CAL_UNLOCK, CAL_UNLOCK_STEP1)
     write_holding(instr, EXT_CAL_UNLOCK, CAL_UNLOCK_STEP2)
     write_holding(instr, SYS_OPERATING_MODE, OPERATING_MODE_CALIBRATION)
-    mode = read_input(instr, 12)
+    mode = read_input(instr, SYS_ACTIVE_MODE)
     if mode != OPERATING_MODE_CALIBRATION:
         print(f"ERROR: expected Calibration mode, board reports {mode}. Aborting.")
         sys.exit(1)
@@ -299,6 +338,32 @@ def sample_point(instr, ch, n_samples, inter_sample_s):
     return vs, ins
 
 
+def ramp_down_channel(instr, ch, visited_codes, step_delay_s):
+    """Step back down through visited DAC codes in reverse order before
+    zeroing and disabling output, avoiding an abrupt HV drop."""
+    descent = sorted({c for c in visited_codes[:-1] if c > 0}, reverse=True)
+    for code in descent:
+        try:
+            print(f"    <- ramping down CH{ch} to DAC code {code}...")
+            write_holding(instr, CH_CAL_DAC_CODE(ch), code)
+            if step_delay_s > 0:
+                time.sleep(step_delay_s)
+        except Exception as exc:
+            print(f"    WARNING: ramp-down step to {code} failed: {exc}")
+    try:
+        if visited_codes:
+            print(f"    <- ramping down CH{ch} to DAC code 0...")
+        write_holding(instr, CH_CAL_DAC_CODE(ch), 0)
+        if visited_codes and step_delay_s > 0:
+            time.sleep(step_delay_s)
+    except Exception as exc:
+        print(f"    WARNING: failed to zero CH{ch} DAC code: {exc}")
+    try:
+        write_holding(instr, CH_CAL_OUTPUT_ENABLE(ch), 0)
+    except Exception as exc:
+        print(f"    WARNING: failed to disable CH{ch} cal output: {exc}")
+
+
 def calibrate_channel(instr, ch, args, dry_run):
     caps = read_input(instr, CH_CAPABILITIES(ch))
     if caps is None or not (caps & CH_CAP_RAW_OUTPUT_DRIVE):
@@ -317,6 +382,12 @@ def calibrate_channel(instr, ch, args, dry_run):
     i_k = read_holding(instr, CH_MEASURED_I_CAL_K(ch))
     i_kexp = read_holding(instr, CH_MEASURED_I_CAL_K_EXP(ch), signed=True)
     i_b_old = read_holding(instr, CH_MEASURED_I_CAL_B(ch), signed=True)
+
+    before_cal = {
+        "out_k": out_k, "out_k_exp": out_k_exp, "out_b": out_b,
+        "v_k": v_k_old, "v_kexp": v_kexp_old, "v_b": v_b_old,
+        "i_k": i_k, "i_kexp": i_kexp, "i_b": i_b_old,
+    }
 
     points_v_raw = [round(f * args.max_voltage_raw) for f in args.fractions]
     dac_codes = [dac_code_for_voltage_raw(v, out_k, out_k_exp, out_b) for v in points_v_raw]
@@ -339,9 +410,12 @@ def calibrate_channel(instr, ch, args, dry_run):
     write_holding(instr, CH_CAL_OUTPUT_ENABLE(ch), 1)
 
     raw_v_avg, raw_i_avg = [], []
+    visited_codes = []
+    point_records = []
     try:
         for v_raw, code, n in zip(points_v_raw, dac_codes, args.samples_per_point):
             write_holding(instr, CH_CAL_DAC_CODE(ch), code)
+            visited_codes.append(code)
             print(f"    -> {v_raw/10:.1f} V (code {code}), waiting for settle "
                   f"(up to {args.settle_timeout_s:.0f}s)...")
             settled_v, settled = wait_for_stable_voltage(
@@ -357,12 +431,22 @@ def calibrate_channel(instr, ch, args, dry_run):
                 print(f"    WARNING: no valid samples at {v_raw/10:.1f}V, skipping channel")
                 raw_v_avg, raw_i_avg = [], []
                 break
-            raw_v_avg.append(statistics.mean(vs))
-            raw_i_avg.append(statistics.mean(ins))
-            print(f"       raw_v={raw_v_avg[-1]:.1f}  raw_i={raw_i_avg[-1]:.1f}  (n={len(vs)})")
+            mean_v = statistics.mean(vs)
+            mean_i = statistics.mean(ins)
+            raw_v_avg.append(mean_v)
+            raw_i_avg.append(mean_i)
+            point_records.append({
+                "target_v": v_raw / 10.0,
+                "target_v_raw": v_raw,
+                "dac_code": code,
+                "settled": settled,
+                "n_samples": len(vs),
+                "raw_v_mean": mean_v,
+                "raw_i_mean": mean_i,
+            })
+            print(f"       raw_v={mean_v:.1f}  raw_i={mean_i:.1f}  (n={len(vs)})")
     finally:
-        write_holding(instr, CH_CAL_DAC_CODE(ch), 0)
-        write_holding(instr, CH_CAL_OUTPUT_ENABLE(ch), 0)
+        ramp_down_channel(instr, ch, visited_codes, args.ramp_down_step_s)
 
     if not raw_v_avg:
         return None
@@ -440,13 +524,25 @@ def calibrate_channel(instr, ch, args, dry_run):
           f"  (spread={i_spread:.0f} — large spread suggests voltage-dependent "
           f"leakage, which a single offset can't fully correct)")
 
+    if not (-32768 <= i_b_new <= 32767):
+        print(f"  CH{ch}: current fit B={i_b_new} out of int16 range — SKIPPING current axis")
+        i_b_new = None
+
     if v_k_new is None and i_b_new is None:
         print(f"  CH{ch}: nothing passed quality gates — not committing anything.")
         return None
 
     return {
-        "ch": ch, "v_k": v_k_new, "v_kexp": v_kexp_new, "v_b": v_b_new,
+        "ch": ch,
+        "v_k": v_k_new, "v_kexp": v_kexp_new, "v_b": v_b_new,
         "i_b": i_b_new, "i_k": i_k, "i_kexp": i_kexp,
+        "before": before_cal,
+        "points": point_records,
+        "max_resid_v": max_resid_v,
+        "implied_i_b_per_point": [round(b) for b in implied_b_per_point],
+        "i_spread": i_spread,
+        "committed": False,
+        "post_cal": None,
     }
 
 
@@ -459,10 +555,133 @@ def commit_channel(instr, plan):
     if plan["i_b"] is not None:
         write_holding(instr, CH_MEASURED_I_CAL_B(ch), plan["i_b"], signed=True)
     write_holding(instr, CH_CAL_COMMIT_CMD(ch), 1)
+    plan["committed"] = True
     print(f"  CH{ch}: committed.")
 
 
+def verify_post_cal(instr, plans, current_unit_exp, settle_s):
+    """After exiting Calibration Mode, read back committed calibration
+    registers and check Normal-mode zero-point status/measurements."""
+    if not plans:
+        return
+    if settle_s > 0:
+        time.sleep(settle_s)
+    print("\nPost-calibration Normal-mode verification (0.0 V OFF):")
+    i_scale_na = 10.0 ** (current_unit_exp + 9)  # convert raw LSB -> nA
+    for plan in plans:
+        ch = plan["ch"]
+        v_k_rb = read_holding(instr, CH_MEASURED_V_CAL_K(ch))
+        v_kexp_rb = read_holding(instr, CH_MEASURED_V_CAL_K_EXP(ch), signed=True)
+        v_b_rb = read_holding(instr, CH_MEASURED_V_CAL_B(ch), signed=True)
+        i_k_rb = read_holding(instr, CH_MEASURED_I_CAL_K(ch))
+        i_kexp_rb = read_holding(instr, CH_MEASURED_I_CAL_K_EXP(ch), signed=True)
+        i_b_rb = read_holding(instr, CH_MEASURED_I_CAL_B(ch), signed=True)
+
+        status = read_input(instr, CH_STATUS(ch))
+        meas_v_raw = read_input(instr, CH_MEASURED_VOLTAGE(ch), signed=True)
+        meas_i_raw = read_input(instr, CH_MEASURED_CURRENT(ch), signed=True)
+
+        readback_ok = True
+        if plan["v_k"] is not None:
+            readback_ok &= (v_k_rb == plan["v_k"] and v_kexp_rb == plan["v_kexp"]
+                            and v_b_rb == plan["v_b"])
+        if plan["i_b"] is not None:
+            readback_ok &= (i_b_rb == plan["i_b"])
+
+        stale = bool(status & STATUS_MEASUREMENT_STALE)
+        meas_v = meas_v_raw / 10.0
+        meas_i_na = meas_i_raw * i_scale_na
+
+        plan["post_cal"] = {
+            "v_k": v_k_rb, "v_kexp": v_kexp_rb, "v_b": v_b_rb,
+            "i_k": i_k_rb, "i_kexp": i_kexp_rb, "i_b": i_b_rb,
+            "readback_ok": readback_ok,
+            "status_hex": f"0x{status:04X}",
+            "status": status,
+            "meas_stale": stale,
+            "meas_v_raw": meas_v_raw,
+            "meas_v": meas_v,
+            "meas_i_raw": meas_i_raw,
+            "meas_i_na": meas_i_na,
+        }
+        rb_tag = "OK" if readback_ok else "MISMATCH"
+        stale_tag = "STALE!" if stale else "fresh"
+        print(f"  CH{ch}: readback={rb_tag}  status=0x{status:04X} ({stale_tag})  "
+              f"V={meas_v:+.1f} V  I={meas_i_na:+.1f} nA")
+
+
+def write_reports(report_dir, board_info, args, plans):
+    ts = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d_%H%M%S")
+    out_dir = pathlib.Path(report_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    stem = f"jw_hvb_selfcal_slave{args.slave}_{ts}"
+    json_path = out_dir / f"{stem}.json"
+    md_path = out_dir / f"{stem}.md"
+
+    payload = {
+        "timestamp_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        "port": args.port,
+        "baud": args.baud,
+        "slave": args.slave,
+        "max_voltage": args.max_voltage,
+        "fractions": args.fractions,
+        "samples_per_point": args.samples_per_point,
+        "board": board_info,
+        "channels": plans,
+    }
+    json_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+
+    hw_rev_str = f"rev {chr(ord('A') + board_info['hw_rev'])}" if board_info["hw_rev"] is not None else "unknown"
+    lines = [
+        f"# jw_hvb Self-Calibration Report",
+        "",
+        f"- **Timestamp (UTC)**: {payload['timestamp_utc']}",
+        f"- **Port / Baud / Slave**: `{args.port}` / `{args.baud}` / `{args.slave}`",
+        f"- **Board**: `jw_hvb` ({hw_rev_str}), Protocol `{board_info['protocol']}`, FW `{board_info['fw_version']}` (`{board_info['fw_version_hex']}`)",
+        f"- **Test Points**: `{[round(f * args.max_voltage) for f in args.fractions]}` V (max `{args.max_voltage:.0f}` V)",
+        "",
+    ]
+    for plan in plans:
+        ch = plan["ch"]
+        b = plan["before"]
+        pc = plan.get("post_cal") or {}
+        v_after = (f"`({plan['v_k']}, {plan['v_kexp']}, {plan['v_b']})`"
+                   if plan["v_k"] is not None else "unchanged (skipped)")
+        i_after = (f"`({plan['i_k']}, {plan['i_kexp']}, {plan['i_b']})`"
+                   if plan["i_b"] is not None else "unchanged (skipped)")
+        lines += [
+            f"## Channel {ch}",
+            "",
+            "| Axis | Before (k, k_exp, b) | After (k, k_exp, b) | Metric |",
+            "|---|---|---|---|",
+            f"| Output DAC | `({b['out_k']}, {b['out_k_exp']}, {b['out_b']})` | unchanged | — |",
+            f"| Measured V | `({b['v_k']}, {b['v_kexp']}, {b['v_b']})` | {v_after} | max resid `{plan['max_resid_v']:.2f} V` |",
+            f"| Measured I | `({b['i_k']}, {b['i_kexp']}, {b['i_b']})` | {i_after} | spread `{plan['i_spread']:.0f}` raw (`{plan['implied_i_b_per_point']}`) |",
+            "",
+            "| Target V (V) | DAC Code | Settled | Samples | Mean Raw V | Mean Raw I |",
+            "|---:|---:|:---:|---:|---:|---:|",
+        ]
+        for pt in plan["points"]:
+            lines.append(
+                f"| {pt['target_v']:.1f} | {pt['dac_code']} | {'yes' if pt['settled'] else 'NO'} | "
+                f"{pt['n_samples']} | {pt['raw_v_mean']:.1f} | {pt['raw_i_mean']:.1f} |"
+            )
+        if pc:
+            lines += [
+                "",
+                f"- **Post-cal Normal mode (0 V OFF)**: readback `{'OK' if pc['readback_ok'] else 'MISMATCH'}`, "
+                f"status `{pc['status_hex']}` (`{'STALE' if pc['meas_stale'] else 'fresh'}`), "
+                f"V = `{pc['meas_v']:+.1f} V`, I = `{pc['meas_i_na']:+.1f} nA`",
+            ]
+        lines.append("")
+
+    md_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print(f"\nSaved calibration reports:\n  JSON: {json_path}\n  MD:   {md_path}")
+    return json_path, md_path
+
+
 def main():
+    default_report_dir = str(pathlib.Path(__file__).resolve().parent / "reports")
     parser = argparse.ArgumentParser(
         description="jw_hvb self-calibration (no external instruments) — "
                      "FALLBACK ONLY, drives real high voltage.")
@@ -509,6 +728,14 @@ def main():
                               "(default 3)")
     parser.add_argument("--inter-sample-s", type=float, default=0.3,
                          help="Delay between samples at the same point")
+    parser.add_argument("--ramp-down-step-s", type=float, default=1.0,
+                         help="Delay (s) at each reverse step while ramping "
+                              "DAC back down to 0 after a channel finishes or "
+                              "errors out (default 1.0)")
+    parser.add_argument("--post-cal-settle-s", type=float, default=2.0,
+                         help="Delay (s) after exiting Calibration Mode before "
+                              "reading Normal-mode zero-point verification "
+                              "(default 2.0)")
     parser.add_argument("--load-suspect-fraction", type=float,
                          default=DEFAULT_LOAD_SUSPECT_FRACTION,
                          help="Fraction of the int16 register range above "
@@ -520,6 +747,11 @@ def main():
                          default=DEFAULT_MAX_RESIDUAL_V,
                          help="Max acceptable voltage-fit residual in volts "
                               "before refusing to commit it (default 20.0)")
+    parser.add_argument("--report-dir", default=default_report_dir,
+                         help="Directory for JSON/Markdown calibration reports "
+                              "(default: tools/factory/06_self_cal/jw_hvb/reports)")
+    parser.add_argument("--no-report", action="store_true",
+                         help="Do not write JSON/Markdown calibration reports")
     parser.add_argument("--dry-run", action="store_true",
                          help="Print the plan (DAC codes, voltages) for every "
                               "channel, command nothing")
@@ -541,15 +773,17 @@ def main():
     args.max_voltage_raw = args.max_voltage * 10
 
     instr = connect(args)
-    check_board_is_jw_hvb(instr)
+    board_info = check_board_is_jw_hvb(instr)
 
     if args.channels:
         channels = [int(c) for c in args.channels.split(",")]
     else:
-        n = read_input(instr, SYS_SUPPORTED_CH) or 0
-        channels = list(range(n))
+        channels = list(range(board_info["supported_channels"]))
 
-    print(f"jw_hvb self-calibration — {args.port}, channels {channels}")
+    hw_rev = (f"rev {chr(ord('A') + board_info['hw_rev'])}"
+              if board_info["hw_rev"] is not None else "rev ?")
+    print(f"jw_hvb ({hw_rev}, proto {board_info['protocol']}, fw {board_info['fw_version']}) "
+          f"self-calibration — {args.port}, slave {args.slave}, channels {channels}")
     print(f"Test points: {[f'{f*100:.0f}%' for f in args.fractions]} of "
           f"{args.max_voltage:.0f}V = "
           f"{[round(f*args.max_voltage) for f in args.fractions]} V")
@@ -574,6 +808,10 @@ def main():
             # force-disables every channel's output) on an error.
             exit_calibration(instr)
             print("\nExited Calibration Mode.")
+        if plans:
+            verify_post_cal(instr, plans, board_info["current_unit_exp"], args.post_cal_settle_s)
+            if not args.no_report:
+                write_reports(args.report_dir, board_info, args, plans)
     else:
         for ch in channels:
             calibrate_channel(instr, ch, args, args.dry_run)
