@@ -300,7 +300,10 @@ export function DebugDrawer() {
                 <label for="ext-poll-sec">Ext Env Poll (s):</label>
                 <input
                   id="ext-poll-sec"
+                  name="ext_env_poll_sec"
                   type="number"
+                  inputMode="numeric"
+                  autocomplete="off"
                   min="0"
                   max="3600"
                   class="thresh-input telemetry-num"

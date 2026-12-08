@@ -7,10 +7,8 @@ import {
   events,
   histogramData,
   jumpToRange,
+  searchOpen,
   selectedChannel,
-  timePreset,
-  windowFromMs,
-  windowToMs,
 } from '../store';
 import {
   formatCurrentValue,
@@ -21,7 +19,7 @@ import {
 } from '../format';
 import type { AxisHistogram, SearchEpisode } from '../types';
 
-function HistogramSvg({
+function WideHistogramSvg({
   hist,
   barColor,
   scale,
@@ -35,10 +33,10 @@ function HistogramSvg({
   unit: string;
 }) {
   const bins = hist?.bins ?? [];
-  const width = 276;
-  const height = 84;
-  const padTop = 6;
-  const padBot = 2;
+  const width = 560;
+  const height = 114;
+  const padTop = 8;
+  const padBot = 3;
   const plotH = height - padTop - padBot;
 
   if (!hist || hist.sampleCount === 0 || bins.length === 0) {
@@ -59,19 +57,19 @@ function HistogramSvg({
   const meanFrac = span > 0 ? Math.max(0, Math.min(1, (hist.mean - hist.min) / span)) : 0.5;
   const meanX = meanFrac * width;
 
-  const minLabel = (hist.min * scale).toFixed(decimals);
-  const meanLabel = `${(hist.mean * scale).toFixed(decimals)} ${unit}`;
-  const maxLabel = (hist.max * scale).toFixed(decimals);
+  const minLabel = `${(hist.min * scale).toFixed(decimals)}\u00A0${unit}`;
+  const meanLabel = `${(hist.mean * scale).toFixed(decimals)}\u00A0${unit}`;
+  const maxLabel = `${(hist.max * scale).toFixed(decimals)}\u00A0${unit}`;
 
   return (
     <div class="hist-viz">
       <svg
         viewBox={`0 0 ${width} ${height}`}
+        preserveAspectRatio="none"
         class="hist-svg"
         role="img"
         aria-label={`Distribution histogram, mean ${meanLabel}`}
       >
-        {/* Baseline */}
         <line
           x1="0"
           y1={height - padBot}
@@ -81,10 +79,10 @@ function HistogramSvg({
           stroke-width="1"
         />
         {bins.map((b, i) => {
-          const h = b.count > 0 ? Math.max(2, (b.count / maxCount) * plotH) : 0;
-          const x = i * barW + 0.6;
+          const h = b.count > 0 ? Math.max(2.2, (b.count / maxCount) * plotH) : 0;
+          const x = i * barW + 0.9;
           const y = height - padBot - h;
-          const w = Math.max(1.5, barW - 1.2);
+          const w = Math.max(2, barW - 1.8);
           return (
             <rect
               key={i}
@@ -93,6 +91,7 @@ function HistogramSvg({
               width={w.toFixed(1)}
               height={h.toFixed(1)}
               fill={barColor}
+              fill-opacity="0.88"
               rx="1"
             >
               <title>
@@ -101,15 +100,14 @@ function HistogramSvg({
             </rect>
           );
         })}
-        {/* Dashed mean line */}
         <line
           x1={meanX.toFixed(1)}
           y1={padTop}
           x2={meanX.toFixed(1)}
           y2={height - padBot}
           stroke="var(--ink-primary)"
-          stroke-opacity="0.7"
-          stroke-width="1"
+          stroke-opacity="0.78"
+          stroke-width="1.2"
           stroke-dasharray="3 2"
         />
       </svg>
@@ -122,17 +120,18 @@ function HistogramSvg({
   );
 }
 
-function episodeKindLabel(ep: SearchEpisode): string {
-  switch (ep.kind) {
-    case 'spike':
-      return 'Micro-spark';
-    case 'fault':
-      return 'Fault';
-    case 'tracking':
-      return 'Tracking Deviation';
-    default:
-      return 'Event';
+function episodeLineSummary(ep: SearchEpisode, unitExp: number): string {
+  const chPrefix = ep.ch >= 0 ? `CH${ep.ch} ` : ep.boardId ? `${ep.boardId} ` : '';
+  if (ep.kind === 'spike') {
+    return `${chPrefix}Spike ${formatCurrentValue(ep.peakIA, unitExp)}`;
   }
+  if (ep.kind === 'fault') {
+    return `${chPrefix}${ep.summary || 'Fault Trip'}`;
+  }
+  if (ep.kind === 'tracking') {
+    return `${chPrefix}${ep.summary || `Tracking ΔV ${ep.maxVErrV.toFixed(1)} V`}`;
+  }
+  return `${chPrefix}${ep.summary || `Event (${formatDurationMs(ep.durationMs)})`}`;
 }
 
 export function HistogramRail() {
@@ -141,11 +140,6 @@ export function HistogramRail() {
   const hist = histogramData.value;
   const eps = anomalies.value;
   const evs = events.value;
-  const preset = timePreset.value;
-  const spanLabel =
-    preset !== 'custom'
-      ? preset
-      : formatDurationMs(Math.max(0, windowToMs.value - windowFromMs.value));
 
   const unitExp = hist?.currentUnitExp ?? board?.system.currentUnitExp ?? -10;
   const iMaxAbs = hist?.current ? Math.max(Math.abs(hist.current.min), Math.abs(hist.current.max)) : 0;
@@ -156,7 +150,6 @@ export function HistogramRail() {
   const vPkPk = vHist && vHist.sampleCount > 0 ? vHist.max - vHist.min : 0;
   const spikeCount = eps.filter((e) => e.kind === 'spike').length;
 
-  // Deduplicate service events already present in search episodes
   const epEventKeys = new Set(
     eps.filter((e) => e.kind === 'event').map((e) => `${e.startMs}:${e.summary}`),
   );
@@ -165,91 +158,103 @@ export function HistogramRail() {
     .slice(0, 6);
 
   return (
-    <aside class="right-rail" aria-label="Active window distribution and anomalies">
-      <div class="rail-header">
-        <div class="rail-title">Active-Window Distribution</div>
-        <span class="rail-meta-tag telemetry-num">
-          CH{ch} · {spanLabel}
-        </span>
-      </div>
+    <section class="bottom-analysis-row" aria-label="Active window distributions and anomaly locator">
+      {/* Pane 1: Wide Voltage Distribution */}
+      <section class="dist-pane" aria-label="Voltage distribution in active window">
+        <div class="dist-hd">
+          <h2 class="dist-title">CH{ch} Voltage Distribution</h2>
+          <div class="inline-stats telemetry-num">
+            <span>
+              μ{' '}
+              <strong>
+                {vHist && vHist.sampleCount > 0 ? `${vHist.mean.toFixed(2)}\u00A0V` : '—'}
+              </strong>
+            </span>
+            <span>
+              σ{' '}
+              <strong>
+                {vHist && vHist.sampleCount > 0 ? `${vHist.stddev.toFixed(2)}\u00A0V` : '—'}
+              </strong>
+            </span>
+            <span>
+              P99{' '}
+              <strong>
+                {vHist && vHist.sampleCount > 0 ? `${vHist.p99.toFixed(2)}\u00A0V` : '—'}
+              </strong>
+            </span>
+            <span>
+              Pk-Pk{' '}
+              <strong>
+                {vHist && vHist.sampleCount > 0 ? `${vPkPk.toFixed(2)}\u00A0V` : '—'}
+              </strong>
+            </span>
+          </div>
+        </div>
 
-      <section class="hist-section" aria-label="Voltage ripple histogram">
-        <div class="hist-section-title">Voltage Ripple Histogram</div>
-        <HistogramSvg
+        <WideHistogramSvg
           hist={vHist}
           barColor="var(--trace-v-meas)"
           scale={1}
           decimals={2}
           unit="V"
         />
-        <div class="stat-grid">
-          <div class="stat-cell">
-            <span class="stat-k">Mean μ</span>
-            <span class="stat-v telemetry-num">
-              {vHist && vHist.sampleCount > 0 ? `${vHist.mean.toFixed(2)} V` : '—'}
+      </section>
+
+      {/* Pane 2: Wide Current Distribution */}
+      <section class="dist-pane" aria-label="Current distribution in active window">
+        <div class="dist-hd">
+          <h2 class="dist-title">CH{ch} Current Distribution</h2>
+          <div class="inline-stats telemetry-num">
+            <span>
+              μ{' '}
+              <strong>
+                {iHist && iHist.sampleCount > 0 ? formatCurrentValue(iHist.mean, unitExp, iSpec) : '—'}
+              </strong>
             </span>
-          </div>
-          <div class="stat-cell">
-            <span class="stat-k">StdDev σ</span>
-            <span class="stat-v telemetry-num">
-              {vHist && vHist.sampleCount > 0 ? `${vHist.stddev.toFixed(2)} V` : '—'}
+            <span>
+              σ{' '}
+              <strong>
+                {iHist && iHist.sampleCount > 0 ? formatCurrentValue(iHist.stddev, unitExp, iSpec) : '—'}
+              </strong>
             </span>
-          </div>
-          <div class="stat-cell">
-            <span class="stat-k">P99</span>
-            <span class="stat-v telemetry-num">
-              {vHist && vHist.sampleCount > 0 ? `${vHist.p99.toFixed(2)} V` : '—'}
+            <span>
+              Max{' '}
+              <strong class="stat-v--warn">
+                {iHist && iHist.sampleCount > 0 ? formatCurrentValue(iHist.max, unitExp, iSpec) : '—'}
+              </strong>
             </span>
-          </div>
-          <div class="stat-cell">
-            <span class="stat-k">Pk-Pk</span>
-            <span class="stat-v telemetry-num">
-              {vHist && vHist.sampleCount > 0 ? `${vPkPk.toFixed(2)} V` : '—'}
+            <span>
+              Spikes{' '}
+              <strong class={spikeCount > 0 ? 'stat-v--warn' : ''}>{spikeCount}</strong>
             </span>
           </div>
         </div>
-      </section>
 
-      <section class="hist-section" aria-label="Leakage current histogram">
-        <div class="hist-section-title">Leakage Current Histogram</div>
-        <HistogramSvg
+        <WideHistogramSvg
           hist={iHist}
           barColor="var(--trace-i-meas)"
           scale={iSpec.scale}
           decimals={iSpec.decimals}
           unit={iSpec.unit}
         />
-        <div class="stat-grid">
-          <div class="stat-cell">
-            <span class="stat-k">Mean μ</span>
-            <span class="stat-v telemetry-num">
-              {iHist && iHist.sampleCount > 0 ? formatCurrentValue(iHist.mean, unitExp, iSpec) : '—'}
-            </span>
-          </div>
-          <div class="stat-cell">
-            <span class="stat-k">StdDev σ</span>
-            <span class="stat-v telemetry-num">
-              {iHist && iHist.sampleCount > 0 ? formatCurrentValue(iHist.stddev, unitExp, iSpec) : '—'}
-            </span>
-          </div>
-          <div class="stat-cell">
-            <span class="stat-k">Max Peak</span>
-            <span class="stat-v stat-v--warn telemetry-num">
-              {iHist && iHist.sampleCount > 0 ? formatCurrentValue(iHist.max, unitExp, iSpec) : '—'}
-            </span>
-          </div>
-          <div class="stat-cell">
-            <span class="stat-k">Spikes</span>
-            <span class={`stat-v telemetry-num${spikeCount > 0 ? ' stat-v--warn' : ''}`}>
-              {spikeCount}
-            </span>
-          </div>
-        </div>
       </section>
 
-      <section class="anomaly-section" aria-label="Located anomalies and events">
-        <div class="hist-section-title">Located Anomalies &amp; Events</div>
-        <div class="anomaly-list">
+      {/* Pane 3: Compact Anomaly & Event Locator */}
+      <section class="dist-pane dist-pane--locator" aria-label="Anomaly and event locator">
+        <div class="dist-hd">
+          <h2 class="dist-title">Anomaly &amp; Event Locator</h2>
+          <button
+            type="button"
+            class="btn-locate-link"
+            onClick={() => {
+              searchOpen.value = true;
+            }}
+          >
+            Locate →
+          </button>
+        </div>
+
+        <div class="evt-mini-list">
           {eps.length === 0 && recentEvents.length === 0 && (
             <div class="anomaly-empty">No anomalies or events in active window.</div>
           )}
@@ -258,22 +263,14 @@ export function HistogramRail() {
             <button
               key={`ep-${ep.startMs}-${idx}`}
               type="button"
-              class={`anomaly-item anomaly-item--${ep.kind}`}
+              class={`evt-line evt-line--${ep.kind}`}
+              title={ep.summary || `${ep.kind} (${formatDurationMs(ep.durationMs)})`}
               onClick={() => {
                 jumpToRange(ep.boardId || board?.boardId || '', ep.ch >= 0 ? ep.ch : ch, ep.startMs, ep.endMs);
               }}
             >
-              <div class="anomaly-top">
-                <span class="anomaly-title">
-                  {episodeKindLabel(ep)}
-                  {ep.ch >= 0 ? ` · CH${ep.ch}` : ep.boardId ? ` · ${ep.boardId}` : ''}
-                </span>
-                <span class="anomaly-time telemetry-num">{formatTimeHms(ep.startMs)}</span>
-              </div>
-              <div class="anomaly-sub">
-                {ep.summary ||
-                  `Peak ${formatCurrentValue(ep.peakIA, unitExp)} (${formatDurationMs(ep.durationMs)})`}
-              </div>
+              <span class="evt-line-label">{episodeLineSummary(ep, unitExp)}</span>
+              <span class="evt-line-time telemetry-num">{formatTimeHms(ep.startMs)}</span>
             </button>
           ))}
 
@@ -281,22 +278,20 @@ export function HistogramRail() {
             <button
               key={`ev-${ev.sequence}-${ev.tsMs}`}
               type="button"
-              class="anomaly-item anomaly-item--event"
+              class="evt-line evt-line--event"
+              title={`${ev.source || 'monitor'}: ${ev.text}`}
               onClick={() => {
                 if (board) {
                   jumpToRange(board.boardId, ch, ev.tsMs - 30_000, ev.tsMs + 30_000);
                 }
               }}
             >
-              <div class="anomaly-top">
-                <span class="anomaly-title">{ev.source || 'Service Event'}</span>
-                <span class="anomaly-time telemetry-num">{formatTimeHms(ev.tsMs)}</span>
-              </div>
-              <div class="anomaly-sub">{ev.text}</div>
+              <span class="evt-line-label">{ev.text}</span>
+              <span class="evt-line-time telemetry-num">{formatTimeHms(ev.tsMs)}</span>
             </button>
           ))}
         </div>
       </section>
-    </aside>
+    </section>
   );
 }

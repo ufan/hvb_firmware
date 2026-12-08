@@ -83,24 +83,32 @@ export function showToast(text: string, tone: 'ok' | 'warn' | 'err' = 'ok', ms =
   }, ms);
 }
 
+function syncThemeDom(mode: ThemeMode): void {
+  document.documentElement.setAttribute('data-theme', mode);
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) {
+    meta.setAttribute('content', mode === 'light' ? '#f3f5f9' : '#080c14');
+  }
+}
+
 function loadInitialTheme(): ThemeMode {
   try {
     const saved = localStorage.getItem('psb-monitor-theme');
     if (saved === 'light' || saved === 'dark') {
-      document.documentElement.setAttribute('data-theme', saved);
+      syncThemeDom(saved);
       return saved;
     }
   } catch {
     // ignore storage errors
   }
-  document.documentElement.setAttribute('data-theme', 'dark');
+  syncThemeDom('dark');
   return 'dark';
 }
 
 export function toggleTheme(): void {
   const next: ThemeMode = theme.value === 'dark' ? 'light' : 'dark';
   theme.value = next;
-  document.documentElement.setAttribute('data-theme', next);
+  syncThemeDom(next);
   try {
     localStorage.setItem('psb-monitor-theme', next);
   } catch {

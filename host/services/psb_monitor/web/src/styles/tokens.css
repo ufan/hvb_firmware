@@ -27,52 +27,54 @@
 
   /* Semantic hardware status (ALWAYS pair with icon + uppercase label) */
   --state-off-fg:    light-dark(#475569, #94a3b8);
-  --state-off-bg:    light-dark(#f1f5f9, #1e293b);
-  --state-off-bd:    light-dark(#cbd5e1, #334155);
+  --state-off-bg:    light-dark(#f1f5f9, #131c2e);
+  --state-off-bd:    light-dark(#cbd5e1, #1e293b);
 
   --state-ok-fg:     light-dark(#047857, #34d399);
-  --state-ok-bg:     light-dark(#ecfdf5, #064e3b66);
-  --state-ok-bd:     light-dark(#a7f3d0, #065f46);
+  --state-ok-bg:     light-dark(#ecfdf5, #064e3b59);
+  --state-ok-bd:     light-dark(#a7f3d0, #34d39959);
 
   --state-hv-fg:     light-dark(#c2410c, #fb923c);
-  --state-hv-bg:     light-dark(#fff7ed, #7c2d1259);
-  --state-hv-bd:     light-dark(#fdba74, #c2410c);
+  --state-hv-bg:     light-dark(#fff7ed, #7c2d1261);
+  --state-hv-bd:     light-dark(#fdba74, #fb923c73);
 
   --state-ramp-fg:   light-dark(#0369a1, #38bdf8);
   --state-ramp-bg:   light-dark(#f0f9ff, #0c4a6e59);
-  --state-ramp-bd:   light-dark(#7dd3fc, #0369a1);
+  --state-ramp-bd:   light-dark(#7dd3fc, #38bdf873);
 
   --state-stale-fg:  light-dark(#a16207, #facc15);
   --state-stale-bg:  light-dark(#fefce8, #713f1259);
   --state-stale-bd:  light-dark(#fde047, #a16207);
 
   --state-fault-fg:  light-dark(#be123c, #fb7185);
-  --state-fault-bg:  light-dark(#fff1f2, #88133766);
-  --state-fault-bd:  light-dark(#fda4af, #9f1239);
+  --state-fault-bg:  light-dark(#fff1f2, #88133773);
+  --state-fault-bd:  light-dark(#fda4af, #fb718599);
 
   /* Colorblind-safe (Okabe-Ito tuned) uPlot telemetry & histogram traces */
   --trace-v-meas:    light-dark(#0284c7, #38bdf8);
-  --trace-v-band:    light-dark(#0284c722, #38bdf824);
-  --trace-v-target:  light-dark(#64748b, #94a3b8);
+  --trace-v-band:    light-dark(#0284c722, #38bdf829);
+  --trace-v-target:  light-dark(#64748b, #64748b);
 
   --trace-i-meas:    light-dark(#7c3aed, #c084fc);
-  --trace-i-band:    light-dark(#7c3aed22, #c084fc29);
+  --trace-i-band:    light-dark(#7c3aed22, #c084fc33);
+  --trace-i-peak-line: light-dark(#7c3aed8c, #c084fc94);
 
   --trace-env-temp:  light-dark(#d97706, #fbbf24);
   --trace-env-rh:    light-dark(#0d9488, #2dd4bf);
   --trace-env-hpa:   light-dark(#4f46e5, #818cf8);
 
-  --chart-grid:      light-dark(#e2e8f0, #1e293b99);
+  --chart-grid:      light-dark(#e2e8f0, #1e293b);
   --chart-axis:      light-dark(#475569, #94a3b8);
 
   /* Spacing & radius (4px grid, crisp instrument corners) */
   --radius-sm: 4px;
-  --radius-md: 6px;
+  --radius-md: 5px;
   --radius-lg: 8px;
 
+  /* Concept AB Horizontal-First Instrument Dimensions */
   --topbar-h: 48px;
-  --left-rail-w: 304px;
-  --right-rail-w: 312px;
+  --strip-right-w: 380px;
+  --bottom-row-h: 194px;
 }
 
 :root[data-theme="dark"] {

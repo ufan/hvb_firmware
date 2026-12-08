@@ -7,7 +7,9 @@ import {
   liveFollow,
   resumeLive,
   searchOpen,
+  selectBoardAndChannel,
   selectTimePreset,
+  snapshot,
   sseConnected,
   theme,
   timePreset,
@@ -27,6 +29,8 @@ import type { TimePreset } from '../types';
 const PRESETS: Exclude<TimePreset, 'custom'>[] = ['5m', '1h', '6h', '24h', '7d'];
 
 export function TopBar() {
+  const snap = snapshot.value;
+  const boards = snap?.boards ?? [];
   const board = activeBoard.value;
   const connected = sseConnected.value;
   const preset = timePreset.value;
@@ -35,7 +39,7 @@ export function TopBar() {
   const currentTheme = theme.value;
 
   const boardOnline = board?.state === 'online';
-  const hwRev = board?.system.hwRevisionLabel ? ` ${board.system.hwRevisionLabel}` : '';
+  const hwRev = board?.system.hwRevisionLabel ? ` rev ${board.system.hwRevisionLabel.replace(/^rev\s*/i, '')}` : '';
   const portPart = board?.port ? ` · ${board.port}` : '';
   const statusText = board
     ? `${board.boardId}${hwRev}${portPart}`
@@ -56,7 +60,7 @@ export function TopBar() {
       <div class="topbar-left">
         <div class="brand">
           <span class="brand-mark" aria-hidden="true">JW</span>
-          <span class="brand-title">PSB Monitor</span>
+          <h1 class="brand-title">PSB Monitor</h1>
         </div>
 
         <div
@@ -69,6 +73,28 @@ export function TopBar() {
             <span class="conn-state-tag">{board.state.toUpperCase()}</span>
           )}
         </div>
+
+        {boards.length > 1 && (
+          <div class="topbar-board-picker">
+            <label class="sr-only" for="topbar-board-select">Active Board</label>
+            <select
+              id="topbar-board-select"
+              name="active_board"
+              class="board-select"
+              value={board?.boardId ?? ''}
+              onChange={(e) => {
+                const nextId = (e.currentTarget as HTMLSelectElement).value;
+                selectBoardAndChannel(nextId, 0);
+              }}
+            >
+              {boards.map((b) => (
+                <option key={b.boardId} value={b.boardId}>
+                  {b.boardId} ({b.state})
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
       </div>
 
       <div class="topbar-center">
@@ -77,7 +103,7 @@ export function TopBar() {
           class={`search-trigger${searchOpen.value ? ' is-open' : ''}`}
           aria-expanded={searchOpen.value}
           aria-controls="psb-search-popover"
-          aria-label="Search anomalies, spikes, faults, and events (Ctrl+K)"
+          aria-label="Search anomalies, spikes, faults, and timestamps (Ctrl+K)"
           onClick={() => {
             searchOpen.value = !searchOpen.value;
           }}
@@ -113,7 +139,7 @@ export function TopBar() {
             }}
           >
             <span class="live-dot" aria-hidden="true" />
-            <span>{isLive ? 'LIVE 1 Hz' : 'PAUSED'}</span>
+            <span>{isLive ? 'LIVE 1\u00A0Hz' : 'PAUSED'}</span>
           </button>
         </div>
       </div>
@@ -128,7 +154,7 @@ export function TopBar() {
               uiMode.value = 'normal';
             }}
           >
-            Normal
+            Operation
           </button>
           <button
             type="button"
@@ -161,7 +187,7 @@ export function TopBar() {
               void dispatchAllHvOff(false);
             }}
           >
-            <IconPower size={14} />
+            <IconPower size={13} />
             <span>GLOBAL HV ALL-OFF</span>
           </button>
           <button

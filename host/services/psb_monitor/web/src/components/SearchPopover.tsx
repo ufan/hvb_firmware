@@ -92,6 +92,8 @@ export function SearchPopover() {
           <input
             ref={inputRef}
             type="search"
+            name="anomaly_filter_q"
+            autocomplete="off"
             class="search-pop-input"
             placeholder="Filter event text or summary…"
             aria-label="Filter anomalies and events"
@@ -133,6 +135,9 @@ export function SearchPopover() {
           <span>I &gt;</span>
           <input
             type="number"
+            name="anomaly_i_threshold"
+            inputMode="decimal"
+            autocomplete="off"
             step="0.5"
             min="0"
             class="thresh-input telemetry-num"

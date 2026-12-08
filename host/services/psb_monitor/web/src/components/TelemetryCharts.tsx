@@ -130,7 +130,7 @@ function buildAlignedSeries(
     iMin.push(imn);
     iAvg.push(iav);
 
-    if (Math.abs(imx) > Math.abs(iPeakScaled)) {
+    if (iPeakTsSec === null || Math.abs(imx) > Math.abs(iPeakScaled)) {
       iPeakScaled = imx;
       iPeakTsSec = sec;
     }
@@ -164,13 +164,16 @@ function buildEnvSeries(env: EnvPoint[]): uPlot.AlignedData {
   return [ts, bTemp, bRh, ePress];
 }
 
+function fmtHm(tsMs: number): string {
+  if (!Number.isFinite(tsMs) || tsMs <= 0) return '--:--';
+  const d = new Date(tsMs);
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
+
 function fmtAxisTime(_u: uPlot, splits: number[]): string[] {
-  return splits.map((s) => {
-    const d = new Date(s * 1000);
-    const hh = String(d.getHours()).padStart(2, '0');
-    const mm = String(d.getMinutes()).padStart(2, '0');
-    return `${hh}:${mm}`;
-  });
+  return splits.map((s) => fmtHm(s * 1000));
 }
 
 export function TelemetryCharts() {
@@ -203,6 +206,7 @@ export function TelemetryCharts() {
   epsRef.current = eps;
 
   const unitExp = sData?.currentUnitExp ?? board?.system.currentUnitExp ?? -10;
+  const isHvBoard = unitExp <= -7;
   const built = buildAlignedSeries(sData?.points ?? [], unitExp);
   builtRef.current = built;
 
@@ -215,11 +219,12 @@ export function TelemetryCharts() {
     const syncKey = uPlot.sync('psb-telemetry');
     const colors = resolveCssColors({
       '--trace-v-meas': '#38bdf8',
-      '--trace-v-band': 'rgba(56, 189, 248, 0.14)',
-      '--trace-v-target': '#94a3b8',
+      '--trace-v-band': 'rgba(56, 189, 248, 0.16)',
+      '--trace-v-target': '#64748b',
       '--trace-i-meas': '#c084fc',
-      '--trace-i-band': 'rgba(192, 132, 252, 0.16)',
-      '--chart-grid': 'rgba(30, 41, 59, 0.6)',
+      '--trace-i-band': 'rgba(192, 132, 252, 0.20)',
+      '--trace-i-peak-line': 'rgba(192, 132, 252, 0.58)',
+      '--chart-grid': '#1e293b',
       '--chart-axis': '#94a3b8',
       '--state-hv-fg': '#fb923c',
       '--state-fault-fg': '#fb7185',
@@ -234,6 +239,7 @@ export function TelemetryCharts() {
     const cVTarget = colors['--trace-v-target'];
     const cIMeas = colors['--trace-i-meas'];
     const cIBand = colors['--trace-i-band'];
+    const cIPeakLine = colors['--trace-i-peak-line'];
     const cGrid = colors['--chart-grid'];
     const cAxis = colors['--chart-axis'];
     const cHv = colors['--state-hv-fg'];
@@ -242,7 +248,6 @@ export function TelemetryCharts() {
     const cRh = colors['--trace-env-rh'];
     const cHpa = colors['--trace-env-hpa'];
     const cPanel = colors['--bg-panel'];
-    const cInk = colors['--ink-primary'];
 
     const monoFont = '11px ui-monospace, "JetBrains Mono", Menlo, Consolas, monospace';
 
@@ -260,8 +265,8 @@ export function TelemetryCharts() {
         const xPx = u.valToPos(xSec, 'x', true);
         if (xPx < left || xPx > left + width) continue;
         ctx.strokeStyle = ep.kind === 'fault' ? cFault : cHv;
-        ctx.lineWidth = 1 * devicePixelRatio;
-        ctx.setLineDash([4 * devicePixelRatio, 3 * devicePixelRatio]);
+        ctx.lineWidth = 1.1 * devicePixelRatio;
+        ctx.setLineDash([3 * devicePixelRatio, 3 * devicePixelRatio]);
         ctx.beginPath();
         ctx.moveTo(xPx, top);
         ctx.lineTo(xPx, top + height);
@@ -271,7 +276,6 @@ export function TelemetryCharts() {
       if (showSpikeBadge && builtRef.current?.iPeakTsSec != null) {
         const peakVal = builtRef.current.iPeakScaled;
         const spec = builtRef.current.iSpec;
-        // Only annotate prominent spikes (> 3x last avg or > 5 units)
         const avg = Math.abs(builtRef.current.lastIAvgScaled ?? 0);
         if (Math.abs(peakVal) > Math.max(5, avg * 4)) {
           const xPx = u.valToPos(builtRef.current.iPeakTsSec, 'x', true);
@@ -279,7 +283,7 @@ export function TelemetryCharts() {
           if (xPx >= left && xPx <= left + width && yPx >= top && yPx <= top + height) {
             const label = `Spike ${peakVal.toFixed(spec.decimals)} ${spec.unit}`;
             ctx.setLineDash([]);
-            ctx.font = `${11 * devicePixelRatio}px ui-monospace, Menlo, monospace`;
+            ctx.font = `600 ${10.5 * devicePixelRatio}px ui-monospace, Menlo, monospace`;
             const tw = ctx.measureText(label).width;
             const padX = 8 * devicePixelRatio;
             const boxW = tw + padX * 2;
@@ -290,7 +294,10 @@ export function TelemetryCharts() {
                 ? xPx - boxW - 10 * devicePixelRatio
                 : xPx + 10 * devicePixelRatio,
             );
-            const boxY = Math.max(top + 4 * devicePixelRatio, Math.min(top + height - boxH - 4, yPx - boxH / 2));
+            const boxY = Math.max(
+              top + 4 * devicePixelRatio,
+              Math.min(top + height - boxH - 4 * devicePixelRatio, yPx - boxH / 2),
+            );
 
             ctx.fillStyle = cPanel;
             ctx.strokeStyle = cHv;
@@ -306,7 +313,7 @@ export function TelemetryCharts() {
             ctx.fillText(label, boxX + padX, boxY + boxH / 2);
 
             ctx.beginPath();
-            ctx.arc(xPx, yPx, 3.2 * devicePixelRatio, 0, Math.PI * 2);
+            ctx.arc(xPx, yPx, 3.3 * devicePixelRatio, 0, Math.PI * 2);
             ctx.fill();
           }
         }
@@ -386,13 +393,13 @@ export function TelemetryCharts() {
 
     const vOpts: uPlot.Options = {
       width: Math.max(300, vEl.clientWidth),
-      height: Math.max(180, vEl.clientHeight),
+      height: Math.max(130, vEl.clientHeight),
       legend: { show: false },
-      padding: [10, 14, 4, 0],
+      padding: [8, 16, 2, 0],
       cursor: {
         sync: { key: syncKey.key },
         drag: { x: true, y: false, setScale: false },
-        points: { size: 6, fill: cVMeas, stroke: cInk },
+        points: { size: 7, fill: cVMeas, stroke: cPanel, width: 1.5 },
       },
       scales: {
         x: { time: true, min: fromMs / 1000, max: toMs / 1000 },
@@ -403,16 +410,16 @@ export function TelemetryCharts() {
           stroke: cAxis,
           font: monoFont,
           grid: { stroke: cGrid, width: 1, dash: [2, 3] },
-          ticks: { stroke: cGrid, width: 1, size: 4 },
+          ticks: { stroke: cGrid, width: 1, size: 3 },
           values: fmtAxisTime,
-          size: 24,
+          size: 22,
         },
         {
           stroke: cAxis,
           font: monoFont,
           grid: { stroke: cGrid, width: 1 },
           ticks: { show: false },
-          size: 58,
+          size: 56,
           values: (_u, vals) => vals.map((v) => v.toFixed(1)),
         },
       ],
@@ -421,8 +428,8 @@ export function TelemetryCharts() {
         {},
         { label: 'V max', stroke: 'transparent', width: 0, points: { show: false } },
         { label: 'V min', stroke: 'transparent', width: 0, points: { show: false } },
-        { label: 'V set', stroke: cVTarget, width: 1, dash: [5, 4], points: { show: false } },
-        { label: 'V avg', stroke: cVMeas, width: 1.75, points: { show: false } },
+        { label: 'V set', stroke: cVTarget, width: 1.2, dash: [5, 4], points: { show: false } },
+        { label: 'V avg', stroke: cVMeas, width: 1.8, points: { show: false } },
       ],
       plugins: [makeWheelPlugin()],
       hooks: {
@@ -434,13 +441,13 @@ export function TelemetryCharts() {
 
     const iOpts: uPlot.Options = {
       width: Math.max(300, iEl.clientWidth),
-      height: Math.max(180, iEl.clientHeight),
+      height: Math.max(130, iEl.clientHeight),
       legend: { show: false },
-      padding: [10, 14, 4, 0],
+      padding: [8, 16, 2, 0],
       cursor: {
         sync: { key: syncKey.key },
         drag: { x: true, y: false, setScale: false },
-        points: { size: 6, fill: cIMeas, stroke: cInk },
+        points: { size: 7, fill: cIMeas, stroke: cPanel, width: 1.5 },
       },
       scales: {
         x: { time: true, min: fromMs / 1000, max: toMs / 1000 },
@@ -451,25 +458,25 @@ export function TelemetryCharts() {
           stroke: cAxis,
           font: monoFont,
           grid: { stroke: cGrid, width: 1, dash: [2, 3] },
-          ticks: { stroke: cGrid, width: 1, size: 4 },
+          ticks: { stroke: cGrid, width: 1, size: 3 },
           values: fmtAxisTime,
-          size: 24,
+          size: 22,
         },
         {
           stroke: cAxis,
           font: monoFont,
           grid: { stroke: cGrid, width: 1 },
           ticks: { show: false },
-          size: 58,
+          size: 56,
           values: (_u, vals) => vals.map((v) => v.toFixed(builtRef.current?.iSpec.decimals ?? 2)),
         },
       ],
       bands: [{ series: [1, 2], fill: cIBand }],
       series: [
         {},
-        { label: 'I max', stroke: 'transparent', width: 0, points: { show: false } },
+        { label: 'I max', stroke: cIPeakLine, width: 1.1, points: { show: false } },
         { label: 'I min', stroke: 'transparent', width: 0, points: { show: false } },
-        { label: 'I avg', stroke: cIMeas, width: 1.75, points: { show: false } },
+        { label: 'I avg', stroke: cIMeas, width: 1.8, points: { show: false } },
       ],
       plugins: [makeWheelPlugin()],
       hooks: {
@@ -492,9 +499,9 @@ export function TelemetryCharts() {
       eEl.innerHTML = '';
       const eOpts: uPlot.Options = {
         width: Math.max(300, eEl.clientWidth),
-        height: Math.max(110, eEl.clientHeight),
+        height: Math.max(96, eEl.clientHeight),
         legend: { show: false },
-        padding: [8, 14, 4, 0],
+        padding: [6, 16, 2, 0],
         cursor: {
           sync: { key: syncKey.key },
           drag: { x: true, y: false, setScale: false },
@@ -510,14 +517,14 @@ export function TelemetryCharts() {
             font: monoFont,
             grid: { stroke: cGrid, width: 1, dash: [2, 3] },
             values: fmtAxisTime,
-            size: 22,
+            size: 20,
           },
           {
             stroke: cAxis,
             font: monoFont,
             grid: { stroke: cGrid, width: 1 },
             ticks: { show: false },
-            size: 58,
+            size: 56,
             values: (_u, vals) => vals.map((v) => v.toFixed(1)),
           },
           {
@@ -546,21 +553,21 @@ export function TelemetryCharts() {
     const ro = new ResizeObserver(() => {
       if (vEl && vPlotRef.current) {
         const w = Math.max(240, vEl.clientWidth);
-        const h = Math.max(160, vEl.clientHeight);
+        const h = Math.max(110, vEl.clientHeight);
         if (vPlotRef.current.width !== w || vPlotRef.current.height !== h) {
           vPlotRef.current.setSize({ width: w, height: h });
         }
       }
       if (iEl && iPlotRef.current) {
         const w = Math.max(240, iEl.clientWidth);
-        const h = Math.max(160, iEl.clientHeight);
+        const h = Math.max(110, iEl.clientHeight);
         if (iPlotRef.current.width !== w || iPlotRef.current.height !== h) {
           iPlotRef.current.setSize({ width: w, height: h });
         }
       }
       if (envWrapRef.current && envPlotRef.current) {
         const w = Math.max(240, envWrapRef.current.clientWidth);
-        const h = Math.max(100, envWrapRef.current.clientHeight);
+        const h = Math.max(88, envWrapRef.current.clientHeight);
         if (envPlotRef.current.width !== w || envPlotRef.current.height !== h) {
           envPlotRef.current.setSize({ width: w, height: h });
         }
@@ -633,7 +640,7 @@ export function TelemetryCharts() {
         height: 36,
         legend: { show: false },
         cursor: { show: false },
-        padding: [4, 4, 4, 4],
+        padding: [4, 6, 4, 6],
         scales: { x: { time: true }, y: { auto: true } },
         axes: [{ show: false }, { show: false }],
         series: [
@@ -679,7 +686,6 @@ export function TelemetryCharts() {
     const initTo = toMs;
     const span = initTo - initFrom;
 
-    // If clicking outside brush, jump center there; otherwise drag brush
     const clickFrac = (startX - rect.left) / rect.width;
     const clickMs = ovMinMs + clickFrac * ovSpan;
     const insideBrush = clickMs >= initFrom && clickMs <= initTo;
@@ -704,8 +710,35 @@ export function TelemetryCharts() {
     window.addEventListener('pointerup', onUp);
   };
 
+  const onBrushKeyDown = (e: KeyboardEvent) => {
+    const span = Math.max(5_000, toMs - fromMs);
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      e.preventDefault();
+      const step = (e.key === 'ArrowLeft' ? -0.2 : 0.2) * span;
+      const nextFrom = Math.max(ovMinMs, Math.min(ovMaxMs - span, fromMs + step));
+      setCustomWindow(nextFrom, nextFrom + span, true);
+    } else if (e.key === 'Home') {
+      e.preventDefault();
+      setCustomWindow(ovMinMs, ovMinMs + span, true);
+    } else if (e.key === 'End') {
+      e.preventDefault();
+      resumeLive();
+    }
+  };
+
+  const peakText =
+    built.iPeakTsSec !== null
+      ? `${built.iPeakScaled.toFixed(built.iSpec.decimals)}\u00A0${built.iSpec.unit} @ ${formatTimeHms(
+          built.iPeakTsSec * 1000,
+        )}`
+      : '—';
+
   return (
-    <main class="chart-stage" aria-label="Live and historical telemetry charts">
+    <main
+      id="telemetry-main"
+      class="chart-stage"
+      aria-label="Live and historical telemetry charts"
+    >
       <div class="tooltip-anchor">
         <div ref={tooltipRef} class="chart-tooltip telemetry-num" style={{ display: 'none' }} />
       </div>
@@ -714,9 +747,11 @@ export function TelemetryCharts() {
       <section class="chart-panel chart-panel--v" aria-label={`Channel ${ch} voltage chart`}>
         <div class="chart-panel-head">
           <div class="chart-panel-title">
-            <strong>CH{ch} Voltage (V)</strong>
-            <span class="chart-panel-sub">Min–Max Envelope + Avg</span>
+            <h2 class="plot-heading">
+              CH{ch} Voltage (V) — Synchronized Time-Series
+            </h2>
           </div>
+
           <div class="chart-panel-legend">
             {!isLive && (
               <button
@@ -742,11 +777,23 @@ export function TelemetryCharts() {
             </button>
             <span class="legend-item telemetry-num">
               <span class="legend-swatch legend-swatch--v" />
-              V meas <strong>{built.lastVAvg !== null ? `${built.lastVAvg.toFixed(2)} V` : '—'}</strong>
+              Meas{' '}
+              <strong class="legend-v-val">
+                {built.lastVAvg !== null ? `${built.lastVAvg.toFixed(2)}\u00A0V` : '—'}
+              </strong>
             </span>
             <span class="legend-item telemetry-num">
               <span class="legend-swatch legend-swatch--target" />
-              Target <strong>{built.lastVTarget !== null ? `${built.lastVTarget.toFixed(1)} V` : '—'}</strong>
+              Target{' '}
+              <strong>
+                {built.lastVTarget !== null ? `${built.lastVTarget.toFixed(1)}\u00A0V` : '—'}
+              </strong>
+            </span>
+            <span class="legend-item telemetry-num">
+              Window{' '}
+              <strong>
+                {fmtHm(fromMs)} – {fmtHm(toMs)}
+              </strong>
             </span>
           </div>
         </div>
@@ -757,27 +804,24 @@ export function TelemetryCharts() {
       <section class="chart-panel chart-panel--i" aria-label={`Channel ${ch} current chart`}>
         <div class="chart-panel-head">
           <div class="chart-panel-title">
-            <strong>CH{ch} Current ({built.iSpec.unit})</strong>
-            <span class="chart-panel-sub">Peak-Preserving Spark Band</span>
+            <h2 class="plot-heading">
+              CH{ch} {isHvBoard ? 'Leakage Current' : 'Current'} ({built.iSpec.unit}) — Min–Max Spark Envelope
+            </h2>
           </div>
+
           <div class="chart-panel-legend">
             <span class="legend-item telemetry-num">
               <span class="legend-swatch legend-swatch--i" />
-              I avg{' '}
-              <strong>
+              Avg{' '}
+              <strong class="legend-i-val">
                 {built.lastIAvgScaled !== null
-                  ? `${built.lastIAvgScaled.toFixed(built.iSpec.decimals)} ${built.iSpec.unit}`
+                  ? `${built.lastIAvgScaled.toFixed(built.iSpec.decimals)}\u00A0${built.iSpec.unit}`
                   : '—'}
               </strong>
             </span>
             <span class="legend-item telemetry-num">
               <span class="legend-swatch legend-swatch--peak" />
-              Peak{' '}
-              <strong class="legend-peak-val">
-                {built.iPeakTsSec !== null
-                  ? `${built.iPeakScaled.toFixed(built.iSpec.decimals)} ${built.iSpec.unit}`
-                  : '—'}
-              </strong>
+              Peak <strong class="legend-peak-val">{peakText}</strong>
             </span>
           </div>
         </div>
@@ -789,8 +833,9 @@ export function TelemetryCharts() {
         <section class="chart-panel chart-panel--env" aria-label="Environment telemetry chart">
           <div class="chart-panel-head">
             <div class="chart-panel-title">
-              <strong>Environment</strong>
-              <span class="chart-panel-sub">Board SHT31 (°C / %RH) &amp; Ext BME280 (hPa)</span>
+              <h2 class="plot-heading">
+                Environment — Board SHT31 (°C / %RH) &amp; Ext BME280 (hPa)
+              </h2>
             </div>
             <div class="chart-panel-legend">
               <span class="legend-item"><span class="legend-swatch legend-swatch--temp" />°C</span>
@@ -802,15 +847,31 @@ export function TelemetryCharts() {
         </section>
       )}
 
-      {/* Overview Minimap Brush */}
-      <section class="overview-panel" aria-label="Burn-in overview timeline scrubber">
-        <div class="overview-head">
-          <span>7-Day Burn-In Overview ({sData?.tier === 'rollup_1m' ? 'SQLite 1m Rollup' : 'Raw 1 Hz'} · 100% Spark Fidelity)</span>
-          <span class="telemetry-num">
-            Window: {formatTimeHms(fromMs)} – {formatTimeHms(toMs)} ({formatCount(built.totalRawSamples)} samples)
+      {/* Compact Horizontal 7d Brush Minimap Bar */}
+      <section class="minimap-bar" aria-label="7-day burn-in overview timeline scrubber">
+        <div
+          class="minimap-label"
+          title={`${sData?.tier === 'rollup_1m' ? 'SQLite 1m rollup' : 'Raw 1 Hz'} · ${formatCount(
+            built.totalRawSamples,
+          )} samples in active window`}
+        >
+          <span class="minimap-title">7d Brush</span>
+          <span class="minimap-tier telemetry-num">
+            {sData?.tier === 'rollup_1m' ? '1m' : '1\u00A0Hz'}
           </span>
         </div>
-        <div class="overview-track" onPointerDown={onBrushPointerDown}>
+
+        <div
+          class="overview-track"
+          tabIndex={0}
+          role="slider"
+          aria-label="7-day overview timeline window scrubber (use Left and Right arrow keys to pan)"
+          aria-valuemin={Math.round(ovMinMs)}
+          aria-valuemax={Math.round(ovMaxMs)}
+          aria-valuenow={Math.round(fromMs)}
+          onPointerDown={onBrushPointerDown}
+          onKeyDown={onBrushKeyDown}
+        >
           <div ref={ovWrapRef} class="overview-uplot" />
           <div
             class="overview-brush"
@@ -818,7 +879,10 @@ export function TelemetryCharts() {
               left: `${brushLeftPct}%`,
               width: `${brushWidthPct}%`,
             }}
-          />
+          >
+            <span class="overview-grip overview-grip--left" aria-hidden="true" />
+            <span class="overview-grip overview-grip--right" aria-hidden="true" />
+          </div>
         </div>
       </section>
     </main>

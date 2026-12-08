@@ -24,7 +24,6 @@ import {
 } from '../format';
 import {
   IconBolt,
-  IconDatabase,
   IconOffCircle,
   IconRamp,
   IconWarning,
@@ -42,11 +41,18 @@ function StateIcon({ state }: { state: ChannelDisplayState }) {
       return <IconWarning size={12} />;
     case 'off':
     case 'offline':
-      return <IconOffCircle size={12} />;
+      return <IconOffCircle size={11} />;
   }
 }
 
-function ChannelRow({
+function stripStatePillText(state: ChannelDisplayState, isHvBoard: boolean): string {
+  if (state === 'hv_on') {
+    return isHvBoard ? 'HV ARMED' : 'OUTPUT ON';
+  }
+  return channelStateLabel(state);
+}
+
+function ChannelStripCell({
   board,
   ch,
   isSelected,
@@ -66,17 +72,26 @@ function ChannelRow({
     }
   }, [ch.targetVoltageV, editing]);
 
+  const isHvBoard = board.system.currentUnitExp <= -7;
   const dispState = getChannelDisplayState(board, ch);
-  const label = channelStateLabel(dispState);
+  const pillLabel = stripStatePillText(dispState, isHvBoard);
   const isStaleOrOffline = dispState === 'stale' || dispState === 'offline';
   const curParts = formatSignedCurrentParts(ch.currentA, board.system.currentUnitExp);
   const ocpText =
     ch.config.iLimitThresholdRaw > 0
       ? formatCurrentValue(ch.config.iLimitThresholdA, board.system.currentUnitExp)
-      : 'Off';
+      : 'OCP Off';
 
-  const handleSetTarget = (e: Event) => {
-    e.stopPropagation();
+  const cleanAlias =
+    ch.name && ch.name.trim() !== '' && ch.name.trim().toUpperCase() !== `CH${ch.ch}`
+      ? ch.name.trim()
+      : '';
+
+  const parsedDraft = Number.parseFloat(draftV);
+  const hasPendingEdit =
+    Number.isFinite(parsedDraft) && Math.abs(parsedDraft - ch.targetVoltageV) >= 0.05;
+
+  const handleSetTarget = () => {
     const parsed = Number.parseFloat(draftV);
     if (!Number.isFinite(parsed)) return;
     setEditing(false);
@@ -88,7 +103,7 @@ function ChannelRow({
         boardId: board.boardId,
         boardLabel: board.boardId,
         ch: ch.ch,
-        chName: ch.name || `CH${ch.ch}`,
+        chName: cleanAlias || `CH${ch.ch}`,
         currentV: ch.voltageV,
         targetV: parsed,
         ocpLimitText: ocpText,
@@ -102,8 +117,7 @@ function ChannelRow({
     }
   };
 
-  const handleToggleOutput = (e: Event) => {
-    e.stopPropagation();
+  const handleToggleOutput = () => {
     if (ch.isOn) {
       // Graceful ramp-down is safe and immediate (no modal friction)
       void dispatchChannelOutput(board.boardId, ch.ch, 'disable');
@@ -115,7 +129,7 @@ function ChannelRow({
         boardId: board.boardId,
         boardLabel: board.boardId,
         ch: ch.ch,
-        chName: ch.name || `CH${ch.ch}`,
+        chName: cleanAlias || `CH${ch.ch}`,
         currentV: ch.voltageV,
         targetV,
         ocpLimitText: ocpText,
@@ -134,87 +148,95 @@ function ChannelRow({
 
   return (
     <section
-      class={`ch-block ch-block--${dispState}${isSelected ? ' is-selected' : ''}`}
-      aria-label={`Channel ${ch.ch} ${ch.name || ''}`}
-      onClick={onSelect}
+      class={`strip-ch-cell strip-ch-cell--${dispState}${isSelected ? ' is-selected' : ''}`}
+      aria-label={`Channel ${ch.ch}${cleanAlias ? ` ${cleanAlias}` : ''}`}
     >
-      <div class="ch-head">
-        <div class="ch-title-wrap">
-          <span class="ch-id">CH{ch.ch}</span>
-          {ch.name && <span class="ch-alias">{ch.name}</span>}
+      <div class="ch-row-top">
+        <div class="ch-head-left">
+          <button
+            type="button"
+            class="ch-pick-btn"
+            aria-pressed={isSelected}
+            onClick={onSelect}
+            title={`Focus CH${ch.ch} on synchronized telemetry charts`}
+          >
+            <span class="ch-id">
+              CH{ch.ch}
+              {cleanAlias ? ` · ${cleanAlias}` : ''}
+            </span>
+            {isSelected && <span class="ch-active-tag">Active Plot</span>}
+          </button>
+          <span class="ch-meta-inline telemetry-num" title="Operational ramp target and over-current protection threshold">
+            Set {ch.opTargetVoltageV.toFixed(1)}&nbsp;V · {ocpText}
+          </span>
         </div>
+
         <span class={`state-pill state-pill--${dispState}`}>
           <StateIcon state={dispState} />
-          <span>{label}</span>
+          <span>{pillLabel}</span>
         </span>
       </div>
 
-      <div class={`ch-readouts${isStaleOrOffline ? ' is-dimmed' : ''}`}>
-        <div class="readout-col">
-          <span class="readout-label">Measured Voltage</span>
-          <div class={`readout-val telemetry-num${ch.isOn ? ' is-v-live' : ''}`}>
+      <div class="ch-row-main">
+        <button
+          type="button"
+          class={`ch-readouts-inline${isStaleOrOffline ? ' is-dimmed' : ''}`}
+          onClick={onSelect}
+          aria-label={`Select CH${ch.ch} telemetry plot`}
+        >
+          <span class={`big-readout telemetry-num${ch.isOn ? ' is-v-live' : ' is-idle'}`}>
             <span>{formatSignedVoltage(ch.voltageV, 1)}</span>
             <span class="readout-unit">V</span>
-          </div>
-        </div>
-        <div class="readout-col">
-          <span class="readout-label">Measured Current</span>
-          <div class={`readout-val telemetry-num${ch.isOn ? ' is-i-live' : ''}`}>
+          </span>
+          <span class={`mid-readout telemetry-num${ch.isOn ? ' is-i-live' : ' is-idle'}`}>
             <span>{curParts.value}</span>
             <span class="readout-unit">{curParts.unit}</span>
+          </span>
+        </button>
+
+        <div class="ch-controls-inline">
+          <div class="v-input-wrap">
+            <input
+              id={`target-v-${board.boardId}-${ch.ch}`}
+              name={`target_v_${board.boardId}_${ch.ch}`}
+              type="number"
+              inputMode="decimal"
+              step="0.1"
+              autocomplete="off"
+              class="v-input telemetry-num"
+              aria-label={`CH${ch.ch} target voltage in Volts`}
+              value={draftV}
+              disabled={disabledControls}
+              onFocus={() => setEditing(true)}
+              onBlur={() => setEditing(false)}
+              onInput={(e) => setDraftV((e.currentTarget as HTMLInputElement).value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  handleSetTarget();
+                }
+              }}
+            />
+            <span class="v-input-unit" aria-hidden="true">V</span>
           </div>
-        </div>
-      </div>
 
-      <div class="ch-meta-row">
-        <span>
-          Op Target:{' '}
-          <strong class="telemetry-num">{ch.opTargetVoltageV.toFixed(1)} V</strong>
-        </span>
-        <span>
-          OCP Limit:{' '}
-          <strong class="telemetry-num">{ocpText}</strong>
-        </span>
-      </div>
-
-      <div class="ch-controls" onClick={(e) => e.stopPropagation()}>
-        <div class="v-input-wrap">
-          <input
-            type="number"
-            step="0.1"
-            class="v-input telemetry-num"
-            aria-label={`CH${ch.ch} target voltage in Volts`}
-            value={draftV}
+          <button
+            type="button"
+            class={`btn-apply${ch.isOn || hasPendingEdit ? ' is-primary' : ''}`}
             disabled={disabledControls}
-            onFocus={() => setEditing(true)}
-            onBlur={() => setEditing(false)}
-            onInput={(e) => setDraftV((e.currentTarget as HTMLInputElement).value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                handleSetTarget(e);
-              }
-            }}
-          />
-          <span class="v-input-unit" aria-hidden="true">V</span>
+            onClick={handleSetTarget}
+          >
+            Apply
+          </button>
+
+          <button
+            type="button"
+            class={ch.isOn ? 'btn-ramp-off' : 'btn-enable-hv'}
+            disabled={disabledControls}
+            onClick={handleToggleOutput}
+          >
+            {ch.isOn ? 'Ramp Off' : isHvBoard ? 'Enable HV' : 'Enable'}
+          </button>
         </div>
-
-        <button
-          type="button"
-          class="btn-set"
-          disabled={disabledControls}
-          onClick={handleSetTarget}
-        >
-          Set
-        </button>
-
-        <button
-          type="button"
-          class={ch.isOn ? 'btn-ramp-off' : 'btn-enable-hv'}
-          disabled={disabledControls}
-          onClick={handleToggleOutput}
-        >
-          {ch.isOn ? 'Ramp Off' : 'Enable HV'}
-        </button>
       </div>
     </section>
   );
@@ -226,54 +248,49 @@ export function ChannelRail() {
   const h = health.value;
   const selCh = selectedChannel.value;
 
-  const boards = snap?.boards ?? [];
-  const onlineCount = board ? board.channels.filter((c) => c.online).length : 0;
-  const totalCount = board ? board.channels.length : 0;
+  const channels = board?.channels ?? [];
+  const isMultiChannel = channels.length > 2;
 
   const influx = snap?.influx ?? h?.influx;
   const influxLabel = !influx || !influx.enabled
     ? 'InfluxDB off'
     : influx.connected
-      ? `InfluxDB ok${influx.lagRows > 0 ? ` (lag ${influx.lagRows})` : ''}`
+      ? influx.lagRows > 0
+        ? `InfluxDB lag ${influx.lagRows}`
+        : 'InfluxDB synced'
       : 'InfluxDB err';
   const influxTone = !influx || !influx.enabled ? 'muted' : influx.connected ? 'ok' : 'fault';
 
+  const extEnvSummary =
+    board?.extEnv.valid && board.extEnv.pressureHpa !== null
+      ? `${board.extEnv.pressureHpa.toFixed(1)}\u00A0hPa`
+      : board?.extEnv.supported
+        ? board.extEnv.statusText
+        : 'N/A';
+
+  const extEnvTitle =
+    board?.extEnv.valid
+      ? `BME280: ${board.extEnv.temperatureC?.toFixed(1) ?? '—'} °C · ${board.extEnv.humidityPct?.toFixed(1) ?? '—'} %RH · ${board.extEnv.pressureHpa?.toFixed(1) ?? '—'} hPa`
+      : 'External BME280 sensor status';
+
+  const walText =
+    h && h.dbSizeBytes > 0
+      ? formatBytes(h.dbSizeBytes)
+      : '0s lag';
+
   return (
-    <aside class="left-rail" aria-label="Channels and environment">
-      <div class="rail-header">
-        <div class="rail-title">
-          Channels{board ? ` · ${board.boardId}` : ''}
-        </div>
-        <span class={`rail-status-count telemetry-num${onlineCount === totalCount && totalCount > 0 ? ' is-ok' : ''}`}>
-          {onlineCount}/{totalCount} online
-        </span>
-      </div>
-
-      {boards.length > 1 && (
-        <div class="board-selector">
-          <label class="sr-only" for="board-select">Active Board</label>
-          <select
-            id="board-select"
-            class="board-select"
-            value={board?.boardId ?? ''}
-            onChange={(e) => {
-              const nextId = (e.currentTarget as HTMLSelectElement).value;
-              selectBoardAndChannel(nextId, 0);
-            }}
-          >
-            {boards.map((b) => (
-              <option key={b.boardId} value={b.boardId}>
-                {b.boardId} ({b.state})
-              </option>
-            ))}
-          </select>
-        </div>
-      )}
-
-      <div class="channel-list">
-        {board && board.channels.length > 0 ? (
-          board.channels.map((ch) => (
-            <ChannelRow
+    <section class="control-strip" aria-label="Channel controls and environment telemetry">
+      <div
+        class={`strip-channels${isMultiChannel ? ' is-scrollable' : ''}`}
+        style={
+          !isMultiChannel && channels.length > 0
+            ? { gridTemplateColumns: `repeat(${channels.length}, minmax(0, 1fr))` }
+            : undefined
+        }
+      >
+        {board && channels.length > 0 ? (
+          channels.map((ch) => (
+            <ChannelStripCell
               key={`${board.boardId}:${ch.ch}`}
               board={board}
               ch={ch}
@@ -282,51 +299,52 @@ export function ChannelRail() {
             />
           ))
         ) : (
-          <div class="empty-rail-state">
-            No channels reported yet. Waiting for board snapshot…
+          <div class="strip-empty-state">
+            Waiting for board channel telemetry snapshot…
           </div>
         )}
       </div>
 
-      <section class="env-footer" aria-label="Environment and persistence">
-        <div class="env-footer-title">Environment &amp; Persistence</div>
-        <div class="env-grid">
-          <div class="env-cell">
-            <span class="env-cell-label">Board SHT31</span>
-            <span class="env-cell-val telemetry-num">
-              {board
-                ? `${board.system.boardTempC.toFixed(1)} °C · ${board.system.boardHumidityPct.toFixed(1)}%`
-                : '—'}
-            </span>
-          </div>
-          <div class="env-cell">
-            <span class="env-cell-label">Ext BME280</span>
-            <span class="env-cell-val telemetry-num">
-              {board?.extEnv.valid && board.extEnv.pressureHpa !== null
-                ? `${board.extEnv.pressureHpa.toFixed(1)} hPa`
-                : board?.extEnv.supported
-                  ? board.extEnv.statusText
-                  : 'N/A'}
-            </span>
-          </div>
-        </div>
-
-        <div class="persist-bar">
+      <aside class="strip-env-cell" aria-label="Environment and telemetry storage">
+        <div class="env-strip-head">
+          <h2 class="env-strip-title">Environment &amp; Telemetry Storage</h2>
           <span
-            class="persist-sqlite"
-            title={`SQLite WAL local store · ${formatCount(h?.sampleCount ?? 0)} samples`}
+            class={`persist-influx persist-influx--${influxTone}`}
+            title={
+              influx?.lastError
+                ? `InfluxDB error: ${influx.lastError}`
+                : `${influxLabel} · ${formatCount(influx?.pushedRows ?? 0)} rows pushed`
+            }
           >
-            <IconDatabase size={12} />
-            <span class="telemetry-num">
-              SQLite WAL · {formatBytes(h?.dbSizeBytes ?? 0)}
-            </span>
-          </span>
-          <span class={`persist-influx persist-influx--${influxTone}`} title={influx?.lastError || influxLabel}>
             <span>{influxLabel}</span>
             <span class="persist-dot" aria-hidden="true" />
           </span>
         </div>
-      </section>
-    </aside>
+
+        <div class="env-strip-cols">
+          <div class="env-stat-col">
+            <span class="env-stat-label">Board SHT31</span>
+            <strong class="env-stat-val telemetry-num">
+              {board
+                ? `${board.system.boardTempC.toFixed(1)}\u00A0°C · ${board.system.boardHumidityPct.toFixed(1)}%`
+                : '—'}
+            </strong>
+          </div>
+
+          <div class="env-stat-col" title={extEnvTitle}>
+            <span class="env-stat-label">Ext BME280</span>
+            <strong class="env-stat-val telemetry-num">{extEnvSummary}</strong>
+          </div>
+
+          <div
+            class="env-stat-col"
+            title={`SQLite WAL local store · ${formatCount(h?.sampleCount ?? 0)} samples`}
+          >
+            <span class="env-stat-label">SQLite WAL</span>
+            <strong class="env-stat-val telemetry-num">{walText}</strong>
+          </div>
+        </div>
+      </aside>
+    </section>
   );
 }

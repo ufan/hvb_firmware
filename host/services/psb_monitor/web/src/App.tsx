@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useEffect } from 'preact/hooks';
-import { startMonitorStore, toast } from './store';
+import { startMonitorStore, toast, uiMode } from './store';
 import { TopBar } from './components/TopBar';
 import { ChannelRail } from './components/ChannelRail';
 import { TelemetryCharts } from './components/TelemetryCharts';
@@ -17,19 +17,21 @@ export function App() {
   }, []);
 
   const currentToast = toast.value;
+  const isDebug = uiMode.value === 'debug';
 
   return (
     <div class="instrument-shell">
+      <a href="#telemetry-main" class="skip-link">
+        Skip to telemetry charts
+      </a>
+
       <TopBar />
       <SearchPopover />
 
-      <div class="workspace-grid">
+      <div class="workspace-stack">
         <ChannelRail />
-        <div class="center-column">
-          <TelemetryCharts />
-          <DebugDrawer />
-        </div>
-        <HistogramRail />
+        <TelemetryCharts />
+        {isDebug ? <DebugDrawer /> : <HistogramRail />}
       </div>
 
       <SafetyDialog />
