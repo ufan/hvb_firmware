@@ -44,10 +44,30 @@ export const windowFromMs = signal<number>(nowInit - PRESET_DURATION_MS['6h']);
 export const windowToMs = signal<number>(nowInit);
 
 export const uiMode = signal<UiMode>('normal');
+export const bottomPanel = signal<'none' | 'histograms' | 'debug'>('none');
 export const theme = signal<ThemeMode>(loadInitialTheme());
-export const showEnvChart = signal<boolean>(false);
+export const showEnvChart = signal<boolean>(true);
 export const searchOpen = signal<boolean>(false);
 export const safetyRequest = signal<SafetyConfirmationRequest | null>(null);
+
+export function setUiMode(mode: UiMode): void {
+  uiMode.value = mode;
+  if (mode === 'debug') {
+    bottomPanel.value = 'debug';
+  } else if (bottomPanel.value === 'debug') {
+    bottomPanel.value = 'none';
+  }
+}
+
+export function toggleHistogramsPanel(): void {
+  if (bottomPanel.value === 'histograms') {
+    bottomPanel.value = 'none';
+  } else {
+    uiMode.value = 'normal';
+    bottomPanel.value = 'histograms';
+    void refreshHistory(false);
+  }
+}
 
 export const seriesData = signal<SeriesResponse | null>(null);
 export const overviewData = signal<SeriesResponse | null>(null);
@@ -199,6 +219,7 @@ export function selectBoardAndChannel(boardId: string, ch: number): void {
   selectedBoardId.value = boardId;
   selectedChannel.value = ch;
   if (changed) {
+    anomalies.value = [];
     void refreshHistory(true);
   }
 }
@@ -421,54 +442,67 @@ function handleIncomingSnapshot(snap: SnapshotResponse): void {
       const nextFrom = nextTo - span;
 
       const cur = seriesData.value;
-      const pts = cur.points;
-      const lastTs = pts.length > 0 ? pts[pts.length - 1].tsMs : 0;
-      if (snap.tsMs > lastTs) {
-        const pt: SeriesPoint = {
-          tsMs: snap.tsMs,
-          sampleCount: 1,
-          vMin: ch.voltageV,
-          vMax: ch.voltageV,
-          vAvg: ch.voltageV,
-          targetV: ch.targetVoltageV,
-          iMinA: ch.currentA,
-          iMaxA: ch.currentA,
-          iAvgA: ch.currentA,
-          statusOr: ch.status,
-          faultOr: ch.activeFault,
-        };
-        pts.push(pt);
-        // Trim points older than windowFromMs (keep a small buffer)
-        const cutoff = nextFrom - 10_000;
-        while (pts.length > 2 && pts[0].tsMs < cutoff) {
-          pts.shift();
+      if (cur.boardId === b.boardId && cur.ch === ch.ch) {
+        const pts = cur.points;
+        const lastTs = pts.length > 0 ? pts[pts.length - 1].tsMs : 0;
+        if (snap.tsMs > lastTs) {
+          const pt: SeriesPoint = {
+            tsMs: snap.tsMs,
+            sampleCount: 1,
+            vMin: ch.voltageV,
+            vMax: ch.voltageV,
+            vAvg: ch.voltageV,
+            targetV: ch.targetVoltageV,
+            iMinA: ch.currentA,
+            iMaxA: ch.currentA,
+            iAvgA: ch.currentA,
+            statusOr: ch.status,
+            faultOr: ch.activeFault,
+          };
+          pts.push(pt);
+          // Trim points older than windowFromMs (keep a small buffer)
+          const cutoff = nextFrom - 10_000;
+          while (pts.length > 2 && pts[0].tsMs < cutoff) {
+            pts.shift();
+          }
+          cur.env.push({
+            tsMs: snap.tsMs,
+            boardTempC: b.system.boardTempC,
+            boardRhPct: b.system.boardHumidityPct,
+            extTempC: b.extEnv.temperatureC,
+            extRhPct: b.extEnv.humidityPct,
+            extPressHpa: b.extEnv.pressureHpa,
+            extStatus: b.extEnv.status,
+          });
+          while (cur.env.length > 2 && cur.env[0].tsMs < cutoff) {
+            cur.env.shift();
+          }
+          windowToMs.value = nextTo;
+          windowFromMs.value = nextFrom;
+          livePointCounter.value = livePointCounter.value + 1;
         }
-        cur.env.push({
-          tsMs: snap.tsMs,
-          boardTempC: b.system.boardTempC,
-          boardRhPct: b.system.boardHumidityPct,
-          extTempC: b.extEnv.temperatureC,
-          extRhPct: b.extEnv.humidityPct,
-          extPressHpa: b.extEnv.pressureHpa,
-          extStatus: b.extEnv.status,
-        });
-        while (cur.env.length > 2 && cur.env[0].tsMs < cutoff) {
-          cur.env.shift();
-        }
-        windowToMs.value = nextTo;
-        windowFromMs.value = nextFrom;
-        livePointCounter.value = livePointCounter.value + 1;
       }
 
-      // Periodically refresh histogram & anomalies every 10s while live
+      // Periodically refresh anomalies (and histograms when drawer is open) every 10s while live
       if (Date.now() - lastHistogramRefreshMs > 10_000) {
         lastHistogramRefreshMs = Date.now();
         const qs = `board=${encodeURIComponent(b.boardId)}&ch=${ch.ch}&from=${Math.floor(nextFrom)}&to=${Math.floor(nextTo)}`;
-        void fetchJson<HistogramResponse>(`/api/history/histogram?${qs}&bins=40`)
-          .then((h) => {
-            histogramData.value = h;
+        void fetchJson<SearchResponse>(`/api/history/search?${qs}&limit=30`)
+          .then((res) => {
+            if (selectedBoardId.value === b.boardId && selectedChannel.value === ch.ch) {
+              anomalies.value = res.episodes ?? [];
+            }
           })
           .catch(() => {});
+        if (bottomPanel.value === 'histograms') {
+          void fetchJson<HistogramResponse>(`/api/history/histogram?${qs}&bins=40`)
+            .then((h) => {
+              if (selectedBoardId.value === b.boardId && selectedChannel.value === ch.ch) {
+                histogramData.value = h;
+              }
+            })
+            .catch(() => {});
+        }
       }
     }
   }

@@ -10,6 +10,7 @@ import {
   dispatchChannelParam,
   events,
   health,
+  setUiMode,
   snapshot,
   uiMode,
   windowFromMs,
@@ -121,7 +122,7 @@ export function DebugDrawer() {
             class="icon-btn icon-btn--sm"
             aria-label="Close Debug & Export drawer"
             onClick={() => {
-              uiMode.value = 'normal';
+              setUiMode('normal');
             }}
           >
             <IconClose size={14} />

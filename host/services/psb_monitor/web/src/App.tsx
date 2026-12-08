@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useEffect } from 'preact/hooks';
-import { startMonitorStore, toast, uiMode } from './store';
+import { bottomPanel, startMonitorStore, toast } from './store';
 import { TopBar } from './components/TopBar';
 import { ChannelRail } from './components/ChannelRail';
 import { TelemetryCharts } from './components/TelemetryCharts';
@@ -10,6 +10,7 @@ import { HistogramRail } from './components/HistogramRail';
 import { SearchPopover } from './components/SearchPopover';
 import { SafetyDialog } from './components/SafetyDialog';
 import { DebugDrawer } from './components/DebugDrawer';
+import { StatusBar } from './components/StatusBar';
 
 export function App() {
   useEffect(() => {
@@ -17,7 +18,7 @@ export function App() {
   }, []);
 
   const currentToast = toast.value;
-  const isDebug = uiMode.value === 'debug';
+  const activeBottom = bottomPanel.value;
 
   return (
     <div class="instrument-shell">
@@ -31,7 +32,9 @@ export function App() {
       <div class="workspace-stack">
         <ChannelRail />
         <TelemetryCharts />
-        {isDebug ? <DebugDrawer /> : <HistogramRail />}
+        {activeBottom === 'histograms' && <HistogramRail />}
+        {activeBottom === 'debug' && <DebugDrawer />}
+        <StatusBar />
       </div>
 
       <SafetyDialog />

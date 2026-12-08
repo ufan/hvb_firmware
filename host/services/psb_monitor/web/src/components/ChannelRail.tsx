@@ -6,16 +6,12 @@ import {
   activeBoard,
   dispatchChannelOutput,
   dispatchTargetVoltage,
-  health,
   safetyRequest,
   selectBoardAndChannel,
   selectedChannel,
-  snapshot,
 } from '../store';
 import {
   channelStateLabel,
-  formatBytes,
-  formatCount,
   formatCurrentValue,
   formatSignedCurrentParts,
   formatSignedVoltage,
@@ -119,7 +115,6 @@ function ChannelStripCell({
 
   const handleToggleOutput = () => {
     if (ch.isOn) {
-      // Graceful ramp-down is safe and immediate (no modal friction)
       void dispatchChannelOutput(board.boardId, ch.ch, 'disable');
     } else {
       const parsed = Number.parseFloat(draftV);
@@ -150,6 +145,7 @@ function ChannelStripCell({
     <section
       class={`strip-ch-cell strip-ch-cell--${dispState}${isSelected ? ' is-selected' : ''}`}
       aria-label={`Channel ${ch.ch}${cleanAlias ? ` ${cleanAlias}` : ''}`}
+      onClick={onSelect}
     >
       <div class="ch-row-top">
         <div class="ch-head-left">
@@ -157,16 +153,24 @@ function ChannelStripCell({
             type="button"
             class="ch-pick-btn"
             aria-pressed={isSelected}
-            onClick={onSelect}
-            title={`Focus CH${ch.ch} on synchronized telemetry charts`}
+            onClick={(e) => {
+              e.stopPropagation();
+              onSelect();
+            }}
+            title={`Show CH${ch.ch} on synchronized telemetry charts`}
           >
             <span class="ch-id">
               CH{ch.ch}
               {cleanAlias ? ` · ${cleanAlias}` : ''}
             </span>
-            {isSelected && <span class="ch-active-tag">Active Plot</span>}
+            <span class={`ch-plot-pill${isSelected ? ' is-active' : ''}`}>
+              {isSelected ? 'Plotting' : 'View Plot'}
+            </span>
           </button>
-          <span class="ch-meta-inline telemetry-num" title="Operational ramp target and over-current protection threshold">
+          <span
+            class="ch-meta-inline telemetry-num"
+            title="Operational ramp target and over-current protection threshold"
+          >
             Set {ch.opTargetVoltageV.toFixed(1)}&nbsp;V · {ocpText}
           </span>
         </div>
@@ -178,12 +182,7 @@ function ChannelStripCell({
       </div>
 
       <div class="ch-row-main">
-        <button
-          type="button"
-          class={`ch-readouts-inline${isStaleOrOffline ? ' is-dimmed' : ''}`}
-          onClick={onSelect}
-          aria-label={`Select CH${ch.ch} telemetry plot`}
-        >
+        <div class={`ch-readouts-inline${isStaleOrOffline ? ' is-dimmed' : ''}`}>
           <span class={`big-readout telemetry-num${ch.isOn ? ' is-v-live' : ' is-idle'}`}>
             <span>{formatSignedVoltage(ch.voltageV, 1)}</span>
             <span class="readout-unit">V</span>
@@ -192,9 +191,9 @@ function ChannelStripCell({
             <span>{curParts.value}</span>
             <span class="readout-unit">{curParts.unit}</span>
           </span>
-        </button>
+        </div>
 
-        <div class="ch-controls-inline">
+        <div class="ch-controls-inline" onClick={(e) => e.stopPropagation()}>
           <div class="v-input-wrap">
             <input
               id={`target-v-${board.boardId}-${ch.ch}`}
@@ -243,43 +242,29 @@ function ChannelStripCell({
 }
 
 export function ChannelRail() {
-  const snap = snapshot.value;
   const board = activeBoard.value;
-  const h = health.value;
   const selCh = selectedChannel.value;
 
   const channels = board?.channels ?? [];
   const isMultiChannel = channels.length > 2;
 
-  const influx = snap?.influx ?? h?.influx;
-  const influxLabel = !influx || !influx.enabled
-    ? 'InfluxDB off'
-    : influx.connected
-      ? influx.lagRows > 0
-        ? `InfluxDB lag ${influx.lagRows}`
-        : 'InfluxDB synced'
-      : 'InfluxDB err';
-  const influxTone = !influx || !influx.enabled ? 'muted' : influx.connected ? 'ok' : 'fault';
+  const hasBoardEnv = board
+    ? (board.system.sysCapFlags & 0x01) !== 0 ||
+      board.system.boardTempRaw !== 0 ||
+      board.system.boardHumidityRaw !== 0
+    : false;
+  const extValid = Boolean(board?.extEnv.valid);
 
-  const extEnvSummary =
-    board?.extEnv.valid && board.extEnv.pressureHpa !== null
-      ? `${board.extEnv.pressureHpa.toFixed(1)}\u00A0hPa`
-      : board?.extEnv.supported
-        ? board.extEnv.statusText
-        : 'N/A';
-
-  const extEnvTitle =
-    board?.extEnv.valid
-      ? `BME280: ${board.extEnv.temperatureC?.toFixed(1) ?? '—'} °C · ${board.extEnv.humidityPct?.toFixed(1) ?? '—'} %RH · ${board.extEnv.pressureHpa?.toFixed(1) ?? '—'} hPa`
-      : 'External BME280 sensor status';
-
-  const walText =
-    h && h.dbSizeBytes > 0
-      ? formatBytes(h.dbSizeBytes)
-      : '0s lag';
+  const sensorBadgeText = !board
+    ? 'Waiting…'
+    : extValid
+      ? 'SHT31 + BME280'
+      : hasBoardEnv
+        ? 'SHT31 only'
+        : 'No sensors';
 
   return (
-    <section class="control-strip" aria-label="Channel controls and environment telemetry">
+    <section class="control-strip" aria-label="Channel controls and environment sensors">
       <div
         class={`strip-channels${isMultiChannel ? ' is-scrollable' : ''}`}
         style={
@@ -305,44 +290,52 @@ export function ChannelRail() {
         )}
       </div>
 
-      <aside class="strip-env-cell" aria-label="Environment and telemetry storage">
+      <aside class="strip-env-cell" aria-label="Environment sensors summary">
         <div class="env-strip-head">
-          <h2 class="env-strip-title">Environment &amp; Telemetry Storage</h2>
-          <span
-            class={`persist-influx persist-influx--${influxTone}`}
-            title={
-              influx?.lastError
-                ? `InfluxDB error: ${influx.lastError}`
-                : `${influxLabel} · ${formatCount(influx?.pushedRows ?? 0)} rows pushed`
-            }
-          >
-            <span>{influxLabel}</span>
-            <span class="persist-dot" aria-hidden="true" />
-          </span>
+          <h2 class="env-strip-title">Environment Sensors</h2>
+          <span class="env-sensor-badge telemetry-num">{sensorBadgeText}</span>
         </div>
 
         <div class="env-strip-cols">
           <div class="env-stat-col">
-            <span class="env-stat-label">Board SHT31</span>
+            <span class="env-stat-label">On-Board SHT31</span>
             <strong class="env-stat-val telemetry-num">
-              {board
+              {board && hasBoardEnv
                 ? `${board.system.boardTempC.toFixed(1)}\u00A0°C · ${board.system.boardHumidityPct.toFixed(1)}%`
-                : '—'}
+                : 'N/A'}
             </strong>
           </div>
 
-          <div class="env-stat-col" title={extEnvTitle}>
-            <span class="env-stat-label">Ext BME280</span>
-            <strong class="env-stat-val telemetry-num">{extEnvSummary}</strong>
-          </div>
-
-          <div
-            class="env-stat-col"
-            title={`SQLite WAL local store · ${formatCount(h?.sampleCount ?? 0)} samples`}
-          >
-            <span class="env-stat-label">SQLite WAL</span>
-            <strong class="env-stat-val telemetry-num">{walText}</strong>
-          </div>
+          {board && extValid ? (
+            <>
+              <div class="env-stat-col">
+                <span class="env-stat-label">Ext BME280</span>
+                <strong class="env-stat-val telemetry-num">
+                  {board.extEnv.temperatureC !== null
+                    ? `${board.extEnv.temperatureC.toFixed(1)}\u00A0°C`
+                    : '—'}
+                  {board.extEnv.humidityPct !== null
+                    ? ` · ${board.extEnv.humidityPct.toFixed(1)}%`
+                    : ''}
+                </strong>
+              </div>
+              <div class="env-stat-col">
+                <span class="env-stat-label">Ext Pressure</span>
+                <strong class="env-stat-val telemetry-num">
+                  {board.extEnv.pressureHpa !== null
+                    ? `${board.extEnv.pressureHpa.toFixed(1)}\u00A0hPa`
+                    : '—'}
+                </strong>
+              </div>
+            </>
+          ) : (
+            <div class="env-stat-col">
+              <span class="env-stat-label">External BME280</span>
+              <strong class="env-stat-val env-stat-val--muted">
+                {board?.extEnv.supported ? 'Not connected' : 'N/A'}
+              </strong>
+            </div>
+          )}
         </div>
       </aside>
     </section>

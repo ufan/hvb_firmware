@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Jianwei
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useRef } from 'preact/hooks';
+import { Fragment } from 'preact';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import uPlot from 'uplot';
 import 'uplot/dist/uPlot.min.css';
 import {
@@ -29,6 +30,18 @@ import {
 } from '../format';
 import { IconRefresh, IconThermo } from '../icons';
 import type { EnvPoint, SearchEpisode, SeriesPoint } from '../types';
+
+type PlotPaneId = 'v' | 'i' | 'boardEnv' | 'extEnv' | 'extPress';
+
+const DEFAULT_WEIGHTS: Record<PlotPaneId, number> = {
+  v: 1.25,
+  i: 1.25,
+  boardEnv: 0.95,
+  extEnv: 0.9,
+  extPress: 0.85,
+};
+
+const MIN_WEIGHT = 0.35;
 
 function resolveCssColors(vars: Record<string, string>): Record<string, string> {
   const probe = document.createElement('div');
@@ -59,6 +72,24 @@ interface BuiltSeries {
   totalRawSamples: number;
 }
 
+function estimateGapThreshMs(tsList: number[]): number {
+  let gapThreshMs = 15_000;
+  if (tsList.length >= 3) {
+    const diffs: number[] = [];
+    const step = Math.max(1, Math.floor(tsList.length / 40));
+    for (let i = step; i < tsList.length; i += step) {
+      const dt = tsList[i] - tsList[i - step];
+      if (dt > 0) diffs.push(dt / step);
+    }
+    if (diffs.length > 0) {
+      diffs.sort((a, b) => a - b);
+      const med = diffs[Math.floor(diffs.length / 2)];
+      gapThreshMs = Math.max(15_000, med * 4);
+    }
+  }
+  return gapThreshMs;
+}
+
 function buildAlignedSeries(
   points: SeriesPoint[],
   currentUnitExp: number,
@@ -71,22 +102,7 @@ function buildAlignedSeries(
     totalRawSamples += p.sampleCount || 1;
   }
   const iSpec = pickCurrentUnit(currentUnitExp, maxAbsI);
-
-  // Estimate median interval to detect offline outages cleanly
-  let gapThreshMs = 15_000;
-  if (points.length >= 3) {
-    const diffs: number[] = [];
-    const step = Math.max(1, Math.floor(points.length / 40));
-    for (let i = step; i < points.length; i += step) {
-      const dt = points[i].tsMs - points[i - step].tsMs;
-      if (dt > 0) diffs.push(dt / step);
-    }
-    if (diffs.length > 0) {
-      diffs.sort((a, b) => a - b);
-      const med = diffs[Math.floor(diffs.length / 2)];
-      gapThreshMs = Math.max(15_000, med * 4);
-    }
-  }
+  const gapThreshMs = estimateGapThreshMs(points.map((p) => p.tsMs));
 
   const ts: number[] = [];
   const vMax: (number | null)[] = [];
@@ -150,18 +166,58 @@ function buildAlignedSeries(
   };
 }
 
-function buildEnvSeries(env: EnvPoint[]): uPlot.AlignedData {
+function buildBoardEnvSeries(env: EnvPoint[]): uPlot.AlignedData {
+  const gapThreshMs = estimateGapThreshMs(env.map((e) => e.tsMs));
   const ts: number[] = [];
   const bTemp: (number | null)[] = [];
   const bRh: (number | null)[] = [];
-  const ePress: (number | null)[] = [];
-  for (const e of env) {
+  for (let i = 0; i < env.length; i++) {
+    const e = env[i];
+    if (i > 0 && e.tsMs - env[i - 1].tsMs > gapThreshMs) {
+      ts.push((env[i - 1].tsMs + 1000) / 1000);
+      bTemp.push(null);
+      bRh.push(null);
+    }
     ts.push(e.tsMs / 1000);
-    bTemp.push(e.boardTempC);
-    bRh.push(e.boardRhPct);
+    bTemp.push(e.boardTempC > -100 && e.boardTempC < 150 ? e.boardTempC : null);
+    bRh.push(e.boardRhPct >= 0 && e.boardRhPct <= 100 ? e.boardRhPct : null);
+  }
+  return [ts, bTemp, bRh];
+}
+
+function buildExtEnvSeries(env: EnvPoint[]): uPlot.AlignedData {
+  const gapThreshMs = estimateGapThreshMs(env.map((e) => e.tsMs));
+  const ts: number[] = [];
+  const eTemp: (number | null)[] = [];
+  const eRh: (number | null)[] = [];
+  for (let i = 0; i < env.length; i++) {
+    const e = env[i];
+    if (i > 0 && e.tsMs - env[i - 1].tsMs > gapThreshMs) {
+      ts.push((env[i - 1].tsMs + 1000) / 1000);
+      eTemp.push(null);
+      eRh.push(null);
+    }
+    ts.push(e.tsMs / 1000);
+    eTemp.push(e.extTempC);
+    eRh.push(e.extRhPct);
+  }
+  return [ts, eTemp, eRh];
+}
+
+function buildExtPressSeries(env: EnvPoint[]): uPlot.AlignedData {
+  const gapThreshMs = estimateGapThreshMs(env.map((e) => e.tsMs));
+  const ts: number[] = [];
+  const ePress: (number | null)[] = [];
+  for (let i = 0; i < env.length; i++) {
+    const e = env[i];
+    if (i > 0 && e.tsMs - env[i - 1].tsMs > gapThreshMs) {
+      ts.push((env[i - 1].tsMs + 1000) / 1000);
+      ePress.push(null);
+    }
+    ts.push(e.tsMs / 1000);
     ePress.push(e.extPressHpa);
   }
-  return [ts, bTemp, bRh, ePress];
+  return [ts, ePress];
 }
 
 function fmtHm(tsMs: number): string {
@@ -189,28 +245,82 @@ export function TelemetryCharts() {
   const toMs = windowToMs.value;
   const tickVer = livePointCounter.value;
 
+  const [weights, setWeights] = useState<Record<PlotPaneId, number>>(DEFAULT_WEIGHTS);
+
+  const stagePlotsRef = useRef<HTMLDivElement>(null);
   const vWrapRef = useRef<HTMLDivElement>(null);
   const iWrapRef = useRef<HTMLDivElement>(null);
-  const envWrapRef = useRef<HTMLDivElement>(null);
+  const boardEnvWrapRef = useRef<HTMLDivElement>(null);
+  const extEnvWrapRef = useRef<HTMLDivElement>(null);
+  const extPressWrapRef = useRef<HTMLDivElement>(null);
   const ovWrapRef = useRef<HTMLDivElement>(null);
   const tooltipRef = useRef<HTMLDivElement>(null);
 
   const vPlotRef = useRef<uPlot | null>(null);
   const iPlotRef = useRef<uPlot | null>(null);
-  const envPlotRef = useRef<uPlot | null>(null);
+  const boardEnvPlotRef = useRef<uPlot | null>(null);
+  const extEnvPlotRef = useRef<uPlot | null>(null);
+  const extPressPlotRef = useRef<uPlot | null>(null);
   const ovPlotRef = useRef<uPlot | null>(null);
 
   const builtRef = useRef<BuiltSeries | null>(null);
   const prevSeriesRef = useRef<typeof sData>(null);
-  const epsRef = useRef<SearchEpisode[]>(eps);
-  epsRef.current = eps;
+  const chartAnomaliesRef = useRef<SearchEpisode[]>([]);
 
-  const unitExp = sData?.currentUnitExp ?? board?.system.currentUnitExp ?? -10;
+  // Only render channel points matching the currently selected board & channel
+  const matchedSeries =
+    sData && (!board || sData.boardId === board.boardId) && sData.ch === ch ? sData : null;
+  const matchedOverview =
+    ovData && (!board || ovData.boardId === board.boardId) && ovData.ch === ch ? ovData : null;
+
+  // Environment data is board-wide (preserve across CH0 <-> CH1 switches on the same board)
+  const envPoints: EnvPoint[] =
+    sData && (!board || sData.boardId === board.boardId) ? sData.env : [];
+
+  const hasBoardEnv =
+    (board
+      ? (board.system.sysCapFlags & 0x01) !== 0 ||
+        board.system.boardTempRaw !== 0 ||
+        board.system.boardHumidityRaw !== 0
+      : false) ||
+    envPoints.some((e) => e.boardTempC !== 0 || e.boardRhPct !== 0);
+
+  const hasExtTempRh =
+    Boolean(
+      board?.extEnv.valid &&
+        (board.extEnv.temperatureC !== null || board.extEnv.humidityPct !== null),
+    ) || envPoints.some((e) => e.extTempC !== null || e.extRhPct !== null);
+
+  const hasExtPress =
+    Boolean(board?.extEnv.valid && board.extEnv.pressureHpa !== null) ||
+    envPoints.some((e) => e.extPressHpa !== null);
+
+  const showBoardEnv = envVisible && hasBoardEnv;
+  const showExtEnv = envVisible && hasExtTempRh;
+  const showExtPress = envVisible && hasExtPress;
+
+  const visiblePanes: PlotPaneId[] = ['v', 'i'];
+  if (showBoardEnv) visiblePanes.push('boardEnv');
+  if (showExtEnv) visiblePanes.push('extEnv');
+  if (showExtPress) visiblePanes.push('extPress');
+
+  // Filter strictly to real channel anomalies (spikes & faults) for chart overlays
+  const chartAnomalies = eps.filter(
+    (ep) => (ep.kind === 'spike' || ep.kind === 'fault') && (ep.ch < 0 || ep.ch === ch),
+  );
+  chartAnomaliesRef.current = chartAnomalies;
+  const spikeCount = chartAnomalies.filter((e) => e.kind === 'spike').length;
+
+  const unitExp = matchedSeries?.currentUnitExp ?? board?.system.currentUnitExp ?? -10;
   const isHvBoard = unitExp <= -7;
-  const built = buildAlignedSeries(sData?.points ?? [], unitExp);
+  const built = buildAlignedSeries(matchedSeries?.points ?? [], unitExp);
   builtRef.current = built;
 
-  // Create / recreate uPlot instances when theme, channel, or env visibility changes
+  const boardEnvData = showBoardEnv ? buildBoardEnvSeries(envPoints) : null;
+  const extEnvData = showExtEnv ? buildExtEnvSeries(envPoints) : null;
+  const extPressData = showExtPress ? buildExtPressSeries(envPoints) : null;
+
+  // Create / recreate uPlot instances when theme, channel, board, or visible env panes change
   useEffect(() => {
     const vEl = vWrapRef.current;
     const iEl = iWrapRef.current;
@@ -254,12 +364,15 @@ export function TelemetryCharts() {
     const drawAnomalyLines = (u: uPlot, showSpikeBadge: boolean) => {
       const ctx = u.ctx;
       const { left, top, width, height } = u.bbox;
-      const list = epsRef.current;
+      const list = chartAnomaliesRef.current;
+      if (list.length === 0) return;
+
       ctx.save();
       ctx.beginPath();
       ctx.rect(left, top, width, height);
       ctx.clip();
 
+      let topSpike: SearchEpisode | null = null;
       for (const ep of list) {
         const xSec = ep.startMs / 1000;
         const xPx = u.valToPos(xSec, 'x', true);
@@ -271,51 +384,52 @@ export function TelemetryCharts() {
         ctx.moveTo(xPx, top);
         ctx.lineTo(xPx, top + height);
         ctx.stroke();
+
+        if (ep.kind === 'spike' && (!topSpike || Math.abs(ep.peakIA) > Math.abs(topSpike.peakIA))) {
+          topSpike = ep;
+        }
       }
 
-      if (showSpikeBadge && builtRef.current?.iPeakTsSec != null) {
-        const peakVal = builtRef.current.iPeakScaled;
+      if (showSpikeBadge && topSpike && builtRef.current) {
         const spec = builtRef.current.iSpec;
-        const avg = Math.abs(builtRef.current.lastIAvgScaled ?? 0);
-        if (Math.abs(peakVal) > Math.max(5, avg * 4)) {
-          const xPx = u.valToPos(builtRef.current.iPeakTsSec, 'x', true);
-          const yPx = u.valToPos(peakVal, 'y', true);
-          if (xPx >= left && xPx <= left + width && yPx >= top && yPx <= top + height) {
-            const label = `Spike ${peakVal.toFixed(spec.decimals)} ${spec.unit}`;
-            ctx.setLineDash([]);
-            ctx.font = `600 ${10.5 * devicePixelRatio}px ui-monospace, Menlo, monospace`;
-            const tw = ctx.measureText(label).width;
-            const padX = 8 * devicePixelRatio;
-            const boxW = tw + padX * 2;
-            const boxH = 22 * devicePixelRatio;
-            const boxX = Math.max(
-              left + 4 * devicePixelRatio,
-              xPx - boxW - 10 * devicePixelRatio > left
-                ? xPx - boxW - 10 * devicePixelRatio
-                : xPx + 10 * devicePixelRatio,
-            );
-            const boxY = Math.max(
-              top + 4 * devicePixelRatio,
-              Math.min(top + height - boxH - 4 * devicePixelRatio, yPx - boxH / 2),
-            );
+        const peakVal = topSpike.peakIA * spec.scale;
+        const xPx = u.valToPos(topSpike.startMs / 1000, 'x', true);
+        const yPx = u.valToPos(peakVal, 'y', true);
+        if (xPx >= left && xPx <= left + width && yPx >= top && yPx <= top + height) {
+          const label = `Spike ${peakVal.toFixed(spec.decimals)} ${spec.unit}`;
+          ctx.setLineDash([]);
+          ctx.font = `600 ${10.5 * devicePixelRatio}px ui-monospace, Menlo, monospace`;
+          const tw = ctx.measureText(label).width;
+          const padX = 8 * devicePixelRatio;
+          const boxW = tw + padX * 2;
+          const boxH = 22 * devicePixelRatio;
+          const boxX = Math.max(
+            left + 4 * devicePixelRatio,
+            xPx - boxW - 10 * devicePixelRatio > left
+              ? xPx - boxW - 10 * devicePixelRatio
+              : xPx + 10 * devicePixelRatio,
+          );
+          const boxY = Math.max(
+            top + 4 * devicePixelRatio,
+            Math.min(top + height - boxH - 4 * devicePixelRatio, yPx - boxH / 2),
+          );
 
-            ctx.fillStyle = cPanel;
-            ctx.strokeStyle = cHv;
-            ctx.lineWidth = 1 * devicePixelRatio;
-            ctx.beginPath();
-            ctx.roundRect(boxX, boxY, boxW, boxH, 4 * devicePixelRatio);
-            ctx.fill();
-            ctx.stroke();
+          ctx.fillStyle = cPanel;
+          ctx.strokeStyle = cHv;
+          ctx.lineWidth = 1 * devicePixelRatio;
+          ctx.beginPath();
+          ctx.roundRect(boxX, boxY, boxW, boxH, 4 * devicePixelRatio);
+          ctx.fill();
+          ctx.stroke();
 
-            ctx.fillStyle = cHv;
-            ctx.textAlign = 'left';
-            ctx.textBaseline = 'middle';
-            ctx.fillText(label, boxX + padX, boxY + boxH / 2);
+          ctx.fillStyle = cHv;
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(label, boxX + padX, boxY + boxH / 2);
 
-            ctx.beginPath();
-            ctx.arc(xPx, yPx, 3.3 * devicePixelRatio, 0, Math.PI * 2);
-            ctx.fill();
-          }
+          ctx.beginPath();
+          ctx.arc(xPx, yPx, 3.3 * devicePixelRatio, 0, Math.PI * 2);
+          ctx.fill();
         }
       }
       ctx.restore();
@@ -391,9 +505,61 @@ export function TelemetryCharts() {
       },
     });
 
+    const makeTempRhOpts = (el: HTMLDivElement): uPlot.Options => ({
+      width: Math.max(280, el.clientWidth),
+      height: Math.max(96, el.clientHeight),
+      legend: { show: false },
+      padding: [8, 12, 2, 0],
+      cursor: {
+        sync: { key: syncKey.key },
+        drag: { x: true, y: false, setScale: false },
+      },
+      scales: {
+        x: { time: true, min: fromMs / 1000, max: toMs / 1000 },
+        temp: { auto: true },
+        rh: { auto: true },
+      },
+      axes: [
+        {
+          stroke: cAxis,
+          font: monoFont,
+          grid: { stroke: cGrid, width: 1, dash: [2, 3] },
+          ticks: { stroke: cGrid, width: 1, size: 3 },
+          values: fmtAxisTime,
+          size: 22,
+        },
+        {
+          scale: 'temp',
+          stroke: cTemp,
+          font: monoFont,
+          grid: { stroke: cGrid, width: 1 },
+          ticks: { show: false },
+          size: 56,
+          values: (_u, vals) => vals.map((v) => `${v.toFixed(1)}°`),
+        },
+        {
+          side: 1,
+          scale: 'rh',
+          stroke: cRh,
+          font: monoFont,
+          grid: { show: false },
+          ticks: { show: false },
+          size: 48,
+          values: (_u, vals) => vals.map((v) => `${v.toFixed(0)}%`),
+        },
+      ],
+      series: [
+        {},
+        { label: 'Temp °C', scale: 'temp', stroke: cTemp, width: 1.6, points: { show: false } },
+        { label: 'Humidity %RH', scale: 'rh', stroke: cRh, width: 1.6, points: { show: false } },
+      ],
+      plugins: [makeWheelPlugin()],
+      hooks: { setSelect: [handleSelectZoom] },
+    });
+
     const vOpts: uPlot.Options = {
-      width: Math.max(300, vEl.clientWidth),
-      height: Math.max(130, vEl.clientHeight),
+      width: Math.max(280, vEl.clientWidth),
+      height: Math.max(100, vEl.clientHeight),
       legend: { show: false },
       padding: [8, 16, 2, 0],
       cursor: {
@@ -440,8 +606,8 @@ export function TelemetryCharts() {
     };
 
     const iOpts: uPlot.Options = {
-      width: Math.max(300, iEl.clientWidth),
-      height: Math.max(130, iEl.clientHeight),
+      width: Math.max(280, iEl.clientWidth),
+      height: Math.max(100, iEl.clientHeight),
       legend: { show: false },
       padding: [8, 16, 2, 0],
       cursor: {
@@ -493,15 +659,31 @@ export function TelemetryCharts() {
     vPlotRef.current = vp;
     iPlotRef.current = ip;
 
+    let bePlot: uPlot | null = null;
+    if (showBoardEnv && boardEnvWrapRef.current) {
+      const el = boardEnvWrapRef.current;
+      el.innerHTML = '';
+      bePlot = new uPlot(makeTempRhOpts(el), boardEnvData ?? [[], [], []], el);
+      boardEnvPlotRef.current = bePlot;
+    }
+
+    let eePlot: uPlot | null = null;
+    if (showExtEnv && extEnvWrapRef.current) {
+      const el = extEnvWrapRef.current;
+      el.innerHTML = '';
+      eePlot = new uPlot(makeTempRhOpts(el), extEnvData ?? [[], [], []], el);
+      extEnvPlotRef.current = eePlot;
+    }
+
     let epPlot: uPlot | null = null;
-    if (envVisible && envWrapRef.current) {
-      const eEl = envWrapRef.current;
-      eEl.innerHTML = '';
-      const eOpts: uPlot.Options = {
-        width: Math.max(300, eEl.clientWidth),
-        height: Math.max(96, eEl.clientHeight),
+    if (showExtPress && extPressWrapRef.current) {
+      const el = extPressWrapRef.current;
+      el.innerHTML = '';
+      const pOpts: uPlot.Options = {
+        width: Math.max(280, el.clientWidth),
+        height: Math.max(96, el.clientHeight),
         legend: { show: false },
-        padding: [6, 16, 2, 0],
+        padding: [8, 16, 2, 0],
         cursor: {
           sync: { key: syncKey.key },
           drag: { x: true, y: false, setScale: false },
@@ -509,84 +691,72 @@ export function TelemetryCharts() {
         scales: {
           x: { time: true, min: fromMs / 1000, max: toMs / 1000 },
           y: { auto: true },
-          hpa: { auto: true },
         },
         axes: [
           {
             stroke: cAxis,
             font: monoFont,
             grid: { stroke: cGrid, width: 1, dash: [2, 3] },
+            ticks: { stroke: cGrid, width: 1, size: 3 },
             values: fmtAxisTime,
-            size: 20,
+            size: 22,
           },
           {
-            stroke: cAxis,
+            stroke: cHpa,
             font: monoFont,
             grid: { stroke: cGrid, width: 1 },
             ticks: { show: false },
-            size: 56,
+            size: 62,
             values: (_u, vals) => vals.map((v) => v.toFixed(1)),
-          },
-          {
-            side: 1,
-            scale: 'hpa',
-            stroke: cHpa,
-            font: monoFont,
-            grid: { show: false },
-            ticks: { show: false },
-            size: 52,
-            values: (_u, vals) => vals.map((v) => v.toFixed(0)),
           },
         ],
         series: [
           {},
-          { label: 'Board °C', stroke: cTemp, width: 1.5, points: { show: false } },
-          { label: 'Board %RH', stroke: cRh, width: 1.5, points: { show: false } },
-          { label: 'Ext hPa', scale: 'hpa', stroke: cHpa, width: 1.25, dash: [4, 3], points: { show: false } },
+          { label: 'Ext Pressure (hPa)', stroke: cHpa, width: 1.75, points: { show: false } },
         ],
+        plugins: [makeWheelPlugin()],
         hooks: { setSelect: [handleSelectZoom] },
       };
-      epPlot = new uPlot(eOpts, buildEnvSeries(sData?.env ?? []), eEl);
-      envPlotRef.current = epPlot;
+      epPlot = new uPlot(pOpts, extPressData ?? [[], []], el);
+      extPressPlotRef.current = epPlot;
     }
 
+    const resizePlot = (el: HTMLDivElement | null, plot: uPlot | null, minH: number) => {
+      if (!el || !plot) return;
+      const w = Math.max(240, el.clientWidth);
+      const h = Math.max(minH, el.clientHeight);
+      if (plot.width !== w || plot.height !== h) {
+        plot.setSize({ width: w, height: h });
+      }
+    };
+
     const ro = new ResizeObserver(() => {
-      if (vEl && vPlotRef.current) {
-        const w = Math.max(240, vEl.clientWidth);
-        const h = Math.max(110, vEl.clientHeight);
-        if (vPlotRef.current.width !== w || vPlotRef.current.height !== h) {
-          vPlotRef.current.setSize({ width: w, height: h });
-        }
-      }
-      if (iEl && iPlotRef.current) {
-        const w = Math.max(240, iEl.clientWidth);
-        const h = Math.max(110, iEl.clientHeight);
-        if (iPlotRef.current.width !== w || iPlotRef.current.height !== h) {
-          iPlotRef.current.setSize({ width: w, height: h });
-        }
-      }
-      if (envWrapRef.current && envPlotRef.current) {
-        const w = Math.max(240, envWrapRef.current.clientWidth);
-        const h = Math.max(88, envWrapRef.current.clientHeight);
-        if (envPlotRef.current.width !== w || envPlotRef.current.height !== h) {
-          envPlotRef.current.setSize({ width: w, height: h });
-        }
-      }
+      resizePlot(vWrapRef.current, vPlotRef.current, 92);
+      resizePlot(iWrapRef.current, iPlotRef.current, 92);
+      resizePlot(boardEnvWrapRef.current, boardEnvPlotRef.current, 88);
+      resizePlot(extEnvWrapRef.current, extEnvPlotRef.current, 88);
+      resizePlot(extPressWrapRef.current, extPressPlotRef.current, 88);
     });
     ro.observe(vEl);
     ro.observe(iEl);
-    if (envWrapRef.current) ro.observe(envWrapRef.current);
+    if (boardEnvWrapRef.current) ro.observe(boardEnvWrapRef.current);
+    if (extEnvWrapRef.current) ro.observe(extEnvWrapRef.current);
+    if (extPressWrapRef.current) ro.observe(extPressWrapRef.current);
 
     return () => {
       ro.disconnect();
       vp.destroy();
       ip.destroy();
+      bePlot?.destroy();
+      eePlot?.destroy();
       epPlot?.destroy();
       vPlotRef.current = null;
       iPlotRef.current = null;
-      envPlotRef.current = null;
+      boardEnvPlotRef.current = null;
+      extEnvPlotRef.current = null;
+      extPressPlotRef.current = null;
     };
-  }, [currentTheme, ch, board?.boardId, envVisible]);
+  }, [currentTheme, ch, board?.boardId, showBoardEnv, showExtEnv, showExtPress]);
 
   // Update uPlot data without remounting (live SSE append & history refresh)
   useEffect(() => {
@@ -594,8 +764,8 @@ export function TelemetryCharts() {
     const ip = iPlotRef.current;
     if (!vp || !ip) return;
 
-    const isFreshHistory = prevSeriesRef.current !== sData;
-    prevSeriesRef.current = sData;
+    const isFreshHistory = prevSeriesRef.current !== matchedSeries;
+    prevSeriesRef.current = matchedSeries;
 
     vp.setData(built.vData, isFreshHistory);
     ip.setData(built.iData, isFreshHistory);
@@ -606,13 +776,19 @@ export function TelemetryCharts() {
       vp.setScale('x', { min: minSec, max: maxSec });
       ip.setScale('x', { min: minSec, max: maxSec });
     }
-    if (envPlotRef.current) {
-      envPlotRef.current.setData(buildEnvSeries(sData?.env ?? []), isFreshHistory);
-      if (maxSec > minSec) {
-        envPlotRef.current.setScale('x', { min: minSec, max: maxSec });
-      }
+    if (boardEnvPlotRef.current && boardEnvData) {
+      boardEnvPlotRef.current.setData(boardEnvData, isFreshHistory);
+      if (maxSec > minSec) boardEnvPlotRef.current.setScale('x', { min: minSec, max: maxSec });
     }
-  }, [sData, tickVer, fromMs, toMs, eps]);
+    if (extEnvPlotRef.current && extEnvData) {
+      extEnvPlotRef.current.setData(extEnvData, isFreshHistory);
+      if (maxSec > minSec) extEnvPlotRef.current.setScale('x', { min: minSec, max: maxSec });
+    }
+    if (extPressPlotRef.current && extPressData) {
+      extPressPlotRef.current.setData(extPressData, isFreshHistory);
+      if (maxSec > minSec) extPressPlotRef.current.setScale('x', { min: minSec, max: maxSec });
+    }
+  }, [matchedSeries, sData, tickVer, fromMs, toMs, eps]);
 
   // Overview minimap uPlot
   useEffect(() => {
@@ -625,7 +801,10 @@ export function TelemetryCharts() {
     const cVMeas = ovColors['--trace-v-meas'];
     const cVBand = ovColors['--trace-v-band'];
 
-    const pts = (ovData?.points && ovData.points.length > 0 ? ovData.points : sData?.points) ?? [];
+    const pts =
+      (matchedOverview?.points && matchedOverview.points.length > 0
+        ? matchedOverview.points
+        : matchedSeries?.points) ?? [];
     const ts: number[] = [];
     const vals: number[] = [];
     for (const p of pts) {
@@ -637,10 +816,10 @@ export function TelemetryCharts() {
     const ovPlot = new uPlot(
       {
         width: Math.max(240, ovEl.clientWidth),
-        height: 36,
+        height: 32,
         legend: { show: false },
         cursor: { show: false },
-        padding: [4, 6, 4, 6],
+        padding: [3, 6, 3, 6],
         scales: { x: { time: true }, y: { auto: true } },
         axes: [{ show: false }, { show: false }],
         series: [
@@ -657,7 +836,7 @@ export function TelemetryCharts() {
       if (ovEl && ovPlotRef.current) {
         const w = Math.max(240, ovEl.clientWidth);
         if (ovPlotRef.current.width !== w) {
-          ovPlotRef.current.setSize({ width: w, height: 36 });
+          ovPlotRef.current.setSize({ width: w, height: 32 });
         }
       }
     });
@@ -668,10 +847,13 @@ export function TelemetryCharts() {
       ovPlot.destroy();
       ovPlotRef.current = null;
     };
-  }, [ovData, sData, currentTheme]);
+  }, [matchedOverview, matchedSeries, currentTheme]);
 
   // Minimap brush bounds calculation
-  const ovPts = (ovData?.points && ovData.points.length > 0 ? ovData.points : sData?.points) ?? [];
+  const ovPts =
+    (matchedOverview?.points && matchedOverview.points.length > 0
+      ? matchedOverview.points
+      : matchedSeries?.points) ?? [];
   const ovMinMs = ovPts.length > 0 ? Math.min(ovPts[0].tsMs, fromMs) : fromMs;
   const ovMaxMs = ovPts.length > 0 ? Math.max(ovPts[ovPts.length - 1].tsMs, toMs) : toMs;
   const ovSpan = Math.max(1000, ovMaxMs - ovMinMs);
@@ -726,12 +908,236 @@ export function TelemetryCharts() {
     }
   };
 
+  // Vertical pane drag-resizing between adjacent visible panes
+  const startSplitterDrag = (topId: PlotPaneId, botId: PlotPaneId, e: PointerEvent) => {
+    e.preventDefault();
+    const container = stagePlotsRef.current;
+    if (!container) return;
+    const totalH = Math.max(240, container.clientHeight);
+    const sumWeights = visiblePanes.reduce((acc, id) => acc + weights[id], 0);
+    const startY = e.clientY;
+    const initTop = weights[topId];
+    const initBot = weights[botId];
+    const pairSum = initTop + initBot;
+
+    document.body.classList.add('is-resizing-rows');
+    const onMove = (ev: PointerEvent) => {
+      const dy = ev.clientY - startY;
+      const dWeight = (dy / totalH) * sumWeights;
+      const nextTop = Math.max(MIN_WEIGHT, Math.min(pairSum - MIN_WEIGHT, initTop + dWeight));
+      const nextBot = pairSum - nextTop;
+      setWeights((prev) => ({ ...prev, [topId]: nextTop, [botId]: nextBot }));
+    };
+    const onUp = () => {
+      document.body.classList.remove('is-resizing-rows');
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
+
+  const nudgeSplitter = (topId: PlotPaneId, botId: PlotPaneId, delta: number) => {
+    setWeights((prev) => {
+      const pairSum = prev[topId] + prev[botId];
+      const nextTop = Math.max(MIN_WEIGHT, Math.min(pairSum - MIN_WEIGHT, prev[topId] + delta));
+      return { ...prev, [topId]: nextTop, [botId]: pairSum - nextTop };
+    });
+  };
+
   const peakText =
     built.iPeakTsSec !== null
       ? `${built.iPeakScaled.toFixed(built.iSpec.decimals)}\u00A0${built.iSpec.unit} @ ${formatTimeHms(
           built.iPeakTsSec * 1000,
         )}`
       : '—';
+
+  const lastEnv = envPoints.length > 0 ? envPoints[envPoints.length - 1] : null;
+  const boardTempNow = board ? board.system.boardTempC : lastEnv?.boardTempC ?? null;
+  const boardRhNow = board ? board.system.boardHumidityPct : lastEnv?.boardRhPct ?? null;
+  const extTempNow = board?.extEnv.valid ? board.extEnv.temperatureC : lastEnv?.extTempC ?? null;
+  const extRhNow = board?.extEnv.valid ? board.extEnv.humidityPct : lastEnv?.extRhPct ?? null;
+  const extPressNow = board?.extEnv.valid ? board.extEnv.pressureHpa : lastEnv?.extPressHpa ?? null;
+
+  const renderPane = (paneId: PlotPaneId) => {
+    const flexStyle = { flex: `${weights[paneId]} 1 0px` };
+    switch (paneId) {
+      case 'v':
+        return (
+          <section
+            class="chart-panel chart-panel--v"
+            style={flexStyle}
+            aria-label={`Channel ${ch} voltage chart`}
+          >
+            <div class="chart-panel-head">
+              <div class="chart-panel-title">
+                <h2 class="plot-heading">
+                  CH{ch} Voltage (V) — Synchronized Time-Series
+                </h2>
+              </div>
+
+              <div class="chart-panel-legend">
+                {!isLive && (
+                  <button type="button" class="btn-resume-live" onClick={resumeLive}>
+                    <IconRefresh size={12} />
+                    <span>Resume Live</span>
+                  </button>
+                )}
+                {(hasBoardEnv || hasExtTempRh || hasExtPress) && (
+                  <button
+                    type="button"
+                    class={`btn-env-toggle${envVisible ? ' is-active' : ''}`}
+                    aria-pressed={envVisible}
+                    title="Show or hide synchronized environment sensor charts"
+                    onClick={() => {
+                      showEnvChart.value = !envVisible;
+                    }}
+                  >
+                    <IconThermo size={12} />
+                    <span>Env</span>
+                  </button>
+                )}
+                <span class="legend-item telemetry-num">
+                  <span class="legend-swatch legend-swatch--v" />
+                  Meas{' '}
+                  <strong class="legend-v-val">
+                    {built.lastVAvg !== null ? `${built.lastVAvg.toFixed(2)}\u00A0V` : '—'}
+                  </strong>
+                </span>
+                <span class="legend-item telemetry-num">
+                  <span class="legend-swatch legend-swatch--target" />
+                  Target{' '}
+                  <strong>
+                    {built.lastVTarget !== null ? `${built.lastVTarget.toFixed(1)}\u00A0V` : '—'}
+                  </strong>
+                </span>
+                <span class="legend-item telemetry-num">
+                  Window{' '}
+                  <strong>
+                    {fmtHm(fromMs)} – {fmtHm(toMs)}
+                  </strong>
+                </span>
+              </div>
+            </div>
+            <div ref={vWrapRef} class="uplot-host" />
+          </section>
+        );
+
+      case 'i':
+        return (
+          <section
+            class="chart-panel chart-panel--i"
+            style={flexStyle}
+            aria-label={`Channel ${ch} current chart`}
+          >
+            <div class="chart-panel-head">
+              <div class="chart-panel-title">
+                <h2 class="plot-heading">
+                  CH{ch} {isHvBoard ? 'Leakage Current' : 'Current'} ({built.iSpec.unit}) — Min–Max Spark Envelope
+                </h2>
+              </div>
+
+              <div class="chart-panel-legend">
+                <span class="legend-item telemetry-num">
+                  <span class="legend-swatch legend-swatch--i" />
+                  Avg{' '}
+                  <strong class="legend-i-val">
+                    {built.lastIAvgScaled !== null
+                      ? `${built.lastIAvgScaled.toFixed(built.iSpec.decimals)}\u00A0${built.iSpec.unit}`
+                      : '—'}
+                  </strong>
+                </span>
+                <span class="legend-item telemetry-num">
+                  <span class="legend-swatch legend-swatch--peak" />
+                  Peak <strong>{peakText}</strong>
+                </span>
+                {spikeCount > 0 && (
+                  <span class="legend-spike-pill telemetry-num">
+                    {spikeCount} {spikeCount === 1 ? 'Spike' : 'Spikes'}
+                  </span>
+                )}
+              </div>
+            </div>
+            <div ref={iWrapRef} class="uplot-host" />
+          </section>
+        );
+
+      case 'boardEnv':
+        return (
+          <section
+            class="chart-panel chart-panel--env"
+            style={flexStyle}
+            aria-label="On-board environment sensor chart"
+          >
+            <div class="chart-panel-head">
+              <div class="chart-panel-title">
+                <h2 class="plot-heading">On-Board Environment — SHT31 (°C &amp; %RH)</h2>
+              </div>
+              <div class="chart-panel-legend telemetry-num">
+                <span class="legend-item">
+                  <span class="legend-swatch legend-swatch--temp" />
+                  Temp <strong>{boardTempNow !== null ? `${boardTempNow.toFixed(1)}\u00A0°C` : '—'}</strong>
+                </span>
+                <span class="legend-item">
+                  <span class="legend-swatch legend-swatch--rh" />
+                  RH <strong>{boardRhNow !== null ? `${boardRhNow.toFixed(1)}%` : '—'}</strong>
+                </span>
+              </div>
+            </div>
+            <div ref={boardEnvWrapRef} class="uplot-host" />
+          </section>
+        );
+
+      case 'extEnv':
+        return (
+          <section
+            class="chart-panel chart-panel--env"
+            style={flexStyle}
+            aria-label="External environment sensor chart"
+          >
+            <div class="chart-panel-head">
+              <div class="chart-panel-title">
+                <h2 class="plot-heading">External Environment — BME280 (°C &amp; %RH)</h2>
+              </div>
+              <div class="chart-panel-legend telemetry-num">
+                <span class="legend-item">
+                  <span class="legend-swatch legend-swatch--temp" />
+                  Temp <strong>{extTempNow !== null ? `${extTempNow.toFixed(1)}\u00A0°C` : '—'}</strong>
+                </span>
+                <span class="legend-item">
+                  <span class="legend-swatch legend-swatch--rh" />
+                  RH <strong>{extRhNow !== null ? `${extRhNow.toFixed(1)}%` : '—'}</strong>
+                </span>
+              </div>
+            </div>
+            <div ref={extEnvWrapRef} class="uplot-host" />
+          </section>
+        );
+
+      case 'extPress':
+        return (
+          <section
+            class="chart-panel chart-panel--env"
+            style={flexStyle}
+            aria-label="External barometric pressure chart"
+          >
+            <div class="chart-panel-head">
+              <div class="chart-panel-title">
+                <h2 class="plot-heading">External Barometric Pressure — BME280 (hPa)</h2>
+              </div>
+              <div class="chart-panel-legend telemetry-num">
+                <span class="legend-item">
+                  <span class="legend-swatch legend-swatch--hpa" />
+                  Pressure{' '}
+                  <strong>{extPressNow !== null ? `${extPressNow.toFixed(1)}\u00A0hPa` : '—'}</strong>
+                </span>
+              </div>
+            </div>
+            <div ref={extPressWrapRef} class="uplot-host" />
+          </section>
+        );
+    }
+  };
 
   return (
     <main
@@ -743,121 +1149,51 @@ export function TelemetryCharts() {
         <div ref={tooltipRef} class="chart-tooltip telemetry-num" style={{ display: 'none' }} />
       </div>
 
-      {/* Voltage Panel */}
-      <section class="chart-panel chart-panel--v" aria-label={`Channel ${ch} voltage chart`}>
-        <div class="chart-panel-head">
-          <div class="chart-panel-title">
-            <h2 class="plot-heading">
-              CH{ch} Voltage (V) — Synchronized Time-Series
-            </h2>
-          </div>
-
-          <div class="chart-panel-legend">
-            {!isLive && (
-              <button
-                type="button"
-                class="btn-resume-live"
-                onClick={resumeLive}
+      <div ref={stagePlotsRef} class="chart-panes-stack">
+        {visiblePanes.map((paneId, idx) => (
+          <Fragment key={paneId}>
+            {idx > 0 && (
+              <div
+                class="plot-splitter"
+                role="separator"
+                aria-orientation="horizontal"
+                aria-label={`Resize ${visiblePanes[idx - 1]} and ${paneId} plot panes (double-click to reset)`}
+                tabIndex={0}
+                title="Drag to resize plots · Double-click to reset heights"
+                onPointerDown={(e) => startSplitterDrag(visiblePanes[idx - 1], paneId, e)}
+                onDblClick={() => setWeights(DEFAULT_WEIGHTS)}
+                onKeyDown={(e) => {
+                  if (e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    nudgeSplitter(visiblePanes[idx - 1], paneId, -0.14);
+                  } else if (e.key === 'ArrowDown') {
+                    e.preventDefault();
+                    nudgeSplitter(visiblePanes[idx - 1], paneId, 0.14);
+                  } else if (e.key === 'Home') {
+                    e.preventDefault();
+                    setWeights(DEFAULT_WEIGHTS);
+                  }
+                }}
               >
-                <IconRefresh size={12} />
-                <span>Resume Live</span>
-              </button>
+                <span class="plot-splitter-grip" aria-hidden="true" />
+              </div>
             )}
-            <button
-              type="button"
-              class={`btn-env-toggle${envVisible ? ' is-active' : ''}`}
-              aria-pressed={envVisible}
-              title="Toggle synchronized environment chart (Board SHT31 & Ext BME280)"
-              onClick={() => {
-                showEnvChart.value = !envVisible;
-              }}
-            >
-              <IconThermo size={12} />
-              <span>Env</span>
-            </button>
-            <span class="legend-item telemetry-num">
-              <span class="legend-swatch legend-swatch--v" />
-              Meas{' '}
-              <strong class="legend-v-val">
-                {built.lastVAvg !== null ? `${built.lastVAvg.toFixed(2)}\u00A0V` : '—'}
-              </strong>
-            </span>
-            <span class="legend-item telemetry-num">
-              <span class="legend-swatch legend-swatch--target" />
-              Target{' '}
-              <strong>
-                {built.lastVTarget !== null ? `${built.lastVTarget.toFixed(1)}\u00A0V` : '—'}
-              </strong>
-            </span>
-            <span class="legend-item telemetry-num">
-              Window{' '}
-              <strong>
-                {fmtHm(fromMs)} – {fmtHm(toMs)}
-              </strong>
-            </span>
-          </div>
-        </div>
-        <div ref={vWrapRef} class="uplot-host" />
-      </section>
-
-      {/* Current Panel */}
-      <section class="chart-panel chart-panel--i" aria-label={`Channel ${ch} current chart`}>
-        <div class="chart-panel-head">
-          <div class="chart-panel-title">
-            <h2 class="plot-heading">
-              CH{ch} {isHvBoard ? 'Leakage Current' : 'Current'} ({built.iSpec.unit}) — Min–Max Spark Envelope
-            </h2>
-          </div>
-
-          <div class="chart-panel-legend">
-            <span class="legend-item telemetry-num">
-              <span class="legend-swatch legend-swatch--i" />
-              Avg{' '}
-              <strong class="legend-i-val">
-                {built.lastIAvgScaled !== null
-                  ? `${built.lastIAvgScaled.toFixed(built.iSpec.decimals)}\u00A0${built.iSpec.unit}`
-                  : '—'}
-              </strong>
-            </span>
-            <span class="legend-item telemetry-num">
-              <span class="legend-swatch legend-swatch--peak" />
-              Peak <strong class="legend-peak-val">{peakText}</strong>
-            </span>
-          </div>
-        </div>
-        <div ref={iWrapRef} class="uplot-host" />
-      </section>
-
-      {/* Collapsible Environment Panel */}
-      {envVisible && (
-        <section class="chart-panel chart-panel--env" aria-label="Environment telemetry chart">
-          <div class="chart-panel-head">
-            <div class="chart-panel-title">
-              <h2 class="plot-heading">
-                Environment — Board SHT31 (°C / %RH) &amp; Ext BME280 (hPa)
-              </h2>
-            </div>
-            <div class="chart-panel-legend">
-              <span class="legend-item"><span class="legend-swatch legend-swatch--temp" />°C</span>
-              <span class="legend-item"><span class="legend-swatch legend-swatch--rh" />%RH</span>
-              <span class="legend-item"><span class="legend-swatch legend-swatch--hpa" />hPa</span>
-            </div>
-          </div>
-          <div ref={envWrapRef} class="uplot-host uplot-host--env" />
-        </section>
-      )}
+            {renderPane(paneId)}
+          </Fragment>
+        ))}
+      </div>
 
       {/* Compact Horizontal 7d Brush Minimap Bar */}
       <section class="minimap-bar" aria-label="7-day burn-in overview timeline scrubber">
         <div
           class="minimap-label"
-          title={`${sData?.tier === 'rollup_1m' ? 'SQLite 1m rollup' : 'Raw 1 Hz'} · ${formatCount(
+          title={`${matchedSeries?.tier === 'rollup_1m' ? 'SQLite 1m rollup' : 'Raw 1 Hz'} · ${formatCount(
             built.totalRawSamples,
           )} samples in active window`}
         >
           <span class="minimap-title">7d Brush</span>
           <span class="minimap-tier telemetry-num">
-            {sData?.tier === 'rollup_1m' ? '1m' : '1\u00A0Hz'}
+            {matchedSeries?.tier === 'rollup_1m' ? '1m' : '1\u00A0Hz'}
           </span>
         </div>
 

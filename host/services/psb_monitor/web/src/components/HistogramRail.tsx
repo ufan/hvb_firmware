@@ -4,12 +4,14 @@
 import {
   activeBoard,
   anomalies,
+  bottomPanel,
   events,
   histogramData,
   jumpToRange,
   searchOpen,
   selectedChannel,
 } from '../store';
+import { IconClose } from '../icons';
 import {
   formatCurrentValue,
   formatDurationMs,
@@ -243,15 +245,28 @@ export function HistogramRail() {
       <section class="dist-pane dist-pane--locator" aria-label="Anomaly and event locator">
         <div class="dist-hd">
           <h2 class="dist-title">Anomaly &amp; Event Locator</h2>
-          <button
-            type="button"
-            class="btn-locate-link"
-            onClick={() => {
-              searchOpen.value = true;
-            }}
-          >
-            Locate →
-          </button>
+          <div class="dist-hd-actions">
+            <button
+              type="button"
+              class="btn-locate-link"
+              onClick={() => {
+                searchOpen.value = true;
+              }}
+            >
+              Locate →
+            </button>
+            <button
+              type="button"
+              class="icon-btn icon-btn--xs"
+              aria-label="Hide distributions panel"
+              title="Hide distributions panel"
+              onClick={() => {
+                bottomPanel.value = 'none';
+              }}
+            >
+              <IconClose size={12} />
+            </button>
+          </div>
         </div>
 
         <div class="evt-mini-list">

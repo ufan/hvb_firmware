@@ -802,7 +802,9 @@ SeriesResult TelemetryStore::querySeries(const std::string& boardId,
                 int64_t tsSum = 0;
                 int64_t count = 0;
                 double bTempSum = 0.0;
+                int64_t bTempCnt = 0;
                 double bRhSum = 0.0;
+                int64_t bRhCnt = 0;
                 double eTempSum = 0.0;
                 int64_t eTempCnt = 0;
                 double eRhSum = 0.0;
@@ -818,8 +820,8 @@ SeriesResult TelemetryStore::querySeries(const std::string& boardId,
                 }
                 EnvSeriesPoint pt;
                 pt.tsMs = e.tsSum / e.count;
-                pt.boardTempC = (e.bTempSum / static_cast<double>(e.count)) * 0.1;
-                pt.boardRhPct = (e.bRhSum / static_cast<double>(e.count)) * 0.1;
+                pt.boardTempC = e.bTempCnt > 0 ? (e.bTempSum / static_cast<double>(e.bTempCnt)) * 0.1 : -3276.8;
+                pt.boardRhPct = e.bRhCnt > 0 ? (e.bRhSum / static_cast<double>(e.bRhCnt)) * 0.1 : 6553.5;
                 if (e.eTempCnt > 0) pt.extTempC = (e.eTempSum / static_cast<double>(e.eTempCnt)) * 0.1;
                 if (e.eRhCnt > 0) pt.extRhPct = (e.eRhSum / static_cast<double>(e.eRhCnt)) * 0.1;
                 if (e.ePressCnt > 0) pt.extPressHpa = (e.ePressSum / static_cast<double>(e.ePressCnt)) * 0.1;
@@ -846,8 +848,14 @@ SeriesResult TelemetryStore::querySeries(const std::string& boardId,
                 }
                 ea.tsSum += ts;
                 ea.count += 1;
-                ea.bTempSum += static_cast<double>(bTemp);
-                ea.bRhSum += static_cast<double>(bRh);
+                if (bTemp > -1000 && bTemp < 1500) {
+                    ea.bTempSum += static_cast<double>(bTemp);
+                    ea.bTempCnt += 1;
+                }
+                if (bRh >= 0 && bRh <= 1000) {
+                    ea.bRhSum += static_cast<double>(bRh);
+                    ea.bRhCnt += 1;
+                }
                 if (psb::isExtEnvTempValid(eTemp)) {
                     ea.eTempSum += static_cast<double>(eTemp);
                     ea.eTempCnt += 1;
@@ -1005,27 +1013,253 @@ std::vector<SearchEpisode> TelemetryStore::searchEpisodes(const std::string& boa
         }
     };
 
-    if (wantAll || kind == "spike") {
-        runChannelEpisodeQuery("spike", "ABS(i_raw) >= ?", std::max(0, iThresholdRaw));
+    const bool needSpike = wantAll || kind == "spike";
+    const bool needTracking = wantAll || kind == "tracking";
+
+    if ((needSpike || needTracking) && meta.has_value()) {
+        struct RawRow {
+            int64_t tsMs = 0;
+            int online = 0;
+            int vRaw = 0;
+            int iRaw = 0;
+            int targetVRaw = 0;
+            int opTargetVRaw = 0;
+            int statusFlags = 0;
+            int activeFault = 0;
+        };
+
+        constexpr int64_t kContextPadMs = 20000LL;
+        constexpr int64_t kPreRampGuardMs = 2000LL;
+        constexpr int64_t kPostRampGuardMs = 5000LL;
+        constexpr int kHalfMedWin = 15;
+        constexpr int kRampStepVRaw = 5; // >= 0.5 V step between adjacent samples
+        constexpr int kChOutEnableBit = 0x0002;
+        constexpr int kChRampingBit = 0x0004;
+
+        std::vector<RawRow> rows;
+        {
+            StmtGuard g;
+            if (sqlite3_prepare_v2(
+                    db.db,
+                    "SELECT ts_ms, online, v_raw, i_raw, target_v_raw, op_target_v_raw, "
+                    "       status_flags, active_fault "
+                    "FROM channel_samples "
+                    "WHERE board_pk = ? AND ch = ? AND ts_ms >= ? AND ts_ms <= ? "
+                    "ORDER BY ts_ms ASC;",
+                    -1, &g.stmt, nullptr) == SQLITE_OK) {
+                sqlite3_bind_int64(g.stmt, 1, meta->boardPk);
+                sqlite3_bind_int(g.stmt, 2, ch);
+                sqlite3_bind_int64(g.stmt, 3, fromMs - kContextPadMs);
+                sqlite3_bind_int64(g.stmt, 4, toMs + kContextPadMs);
+                while (sqlite3_step(g.stmt) == SQLITE_ROW) {
+                    RawRow r;
+                    r.tsMs = sqlite3_column_int64(g.stmt, 0);
+                    r.online = sqlite3_column_int(g.stmt, 1);
+                    r.vRaw = sqlite3_column_int(g.stmt, 2);
+                    r.iRaw = sqlite3_column_int(g.stmt, 3);
+                    r.targetVRaw = sqlite3_column_int(g.stmt, 4);
+                    r.opTargetVRaw = sqlite3_column_int(g.stmt, 5);
+                    r.statusFlags = sqlite3_column_int(g.stmt, 6);
+                    r.activeFault = sqlite3_column_int(g.stmt, 7);
+                    rows.push_back(r);
+                }
+            }
+        }
+
+        const size_t n = rows.size();
+        if (n > 0) {
+            const double iScale = currentScale(meta->currentUnitExp);
+
+            // Step 1: Identify raw ramping / output-transition samples.
+            std::vector<uint8_t> rawTrans(n, 0);
+            for (size_t i = 0; i < n; ++i) {
+                const auto& r = rows[i];
+                const bool rampingBit = (r.statusFlags & kChRampingBit) != 0;
+                const bool outEn = (r.statusFlags & kChOutEnableBit) != 0;
+                bool trans = rampingBit || (outEn && r.targetVRaw != r.opTargetVRaw);
+                if (i > 0) {
+                    const auto& prev = rows[i - 1];
+                    const bool prevOutEn = (prev.statusFlags & kChOutEnableBit) != 0;
+                    if (outEn != prevOutEn ||
+                        r.opTargetVRaw != prev.opTargetVRaw ||
+                        (!outEn && std::abs(r.vRaw - prev.vRaw) >= kRampStepVRaw)) {
+                        trans = true;
+                    }
+                }
+                if (trans) {
+                    rawTrans[i] = 1;
+                }
+            }
+
+            // Step 2: Expand transition mask by [-2s, +5s] to exempt ramp edges & RC discharge tails.
+            std::vector<uint8_t> inTransition(n, 0);
+            {
+                int64_t guardUntilMs = std::numeric_limits<int64_t>::min();
+                for (size_t i = 0; i < n; ++i) {
+                    if (rawTrans[i]) {
+                        guardUntilMs = rows[i].tsMs + kPostRampGuardMs;
+                        inTransition[i] = 1;
+                    } else if (rows[i].tsMs <= guardUntilMs) {
+                        inTransition[i] = 1;
+                    }
+                }
+                int64_t guardFromMs = std::numeric_limits<int64_t>::max();
+                for (size_t i = n; i-- > 0;) {
+                    if (rawTrans[i]) {
+                        guardFromMs = rows[i].tsMs - kPreRampGuardMs;
+                        inTransition[i] = 1;
+                    } else if (rows[i].tsMs >= guardFromMs) {
+                        inTransition[i] = 1;
+                    }
+                }
+            }
+
+            auto emitGrouped = [&](const std::string& epKind,
+                                   const std::vector<size_t>& hitIdx,
+                                   const std::vector<int>& hitDeltaI) {
+                if (hitIdx.empty()) {
+                    return;
+                }
+                std::vector<SearchEpisode> localEps;
+                size_t grpStart = 0;
+                while (grpStart < hitIdx.size()) {
+                    size_t grpEnd = grpStart;
+                    while (grpEnd + 1 < hitIdx.size() &&
+                           (rows[hitIdx[grpEnd + 1]].tsMs - rows[hitIdx[grpEnd]].tsMs) <= 2500LL) {
+                        ++grpEnd;
+                    }
+                    SearchEpisode ep;
+                    ep.kind = epKind;
+                    ep.boardId = boardId;
+                    ep.ch = ch;
+                    ep.startMs = rows[hitIdx[grpStart]].tsMs;
+                    ep.endMs = rows[hitIdx[grpEnd]].tsMs;
+                    ep.durationMs = std::max<int64_t>(0, ep.endMs - ep.startMs);
+                    ep.sampleCount = static_cast<int64_t>(grpEnd - grpStart + 1);
+
+                    int maxAbsI = 0;
+                    int maxDeltaI = 0;
+                    int maxV = std::numeric_limits<int>::min();
+                    int maxVErr = 0;
+                    int stOr = 0;
+                    int fltOr = 0;
+                    for (size_t k = grpStart; k <= grpEnd; ++k) {
+                        const auto& r = rows[hitIdx[k]];
+                        maxAbsI = std::max(maxAbsI, std::abs(r.iRaw));
+                        if (!hitDeltaI.empty()) {
+                            maxDeltaI = std::max(maxDeltaI, hitDeltaI[k]);
+                        }
+                        maxV = std::max(maxV, r.vRaw);
+                        maxVErr = std::max(maxVErr, std::abs(r.vRaw - r.opTargetVRaw));
+                        stOr |= r.statusFlags;
+                        fltOr |= r.activeFault;
+                    }
+                    ep.peakIA = static_cast<double>(maxAbsI) * iScale;
+                    ep.peakV = static_cast<double>(maxV) * 0.1;
+                    ep.maxVErrV = static_cast<double>(maxVErr) * 0.1;
+                    ep.statusOr = stOr;
+                    ep.faultOr = fltOr;
+
+                    std::ostringstream sum;
+                    if (epKind == "spike") {
+                        sum << "Current spike peak=" << formatFloat10g(ep.peakIA)
+                            << " A (Δ=" << formatFloat10g(static_cast<double>(maxDeltaI) * iScale)
+                            << " A, " << ep.sampleCount << " samples)";
+                    } else {
+                        sum << "Voltage tracking error max=" << formatFloat10g(ep.maxVErrV)
+                            << " V (" << ep.sampleCount << " samples)";
+                    }
+                    ep.summary = sum.str();
+                    localEps.push_back(std::move(ep));
+                    grpStart = grpEnd + 1;
+                }
+                // Newest first, capped to limit
+                std::reverse(localEps.begin(), localEps.end());
+                if (static_cast<int>(localEps.size()) > limit) {
+                    localEps.resize(static_cast<size_t>(limit));
+                }
+                for (auto& ep : localEps) {
+                    results.push_back(std::move(ep));
+                }
+            };
+
+            if (needSpike) {
+                const int minThresh = std::max(1, iThresholdRaw);
+                std::vector<size_t> spikeIdx;
+                std::vector<int> spikeDelta;
+                std::vector<int> winVals;
+                std::vector<int> absDevs;
+                winVals.reserve(2 * kHalfMedWin + 1);
+                absDevs.reserve(2 * kHalfMedWin + 1);
+
+                for (size_t i = 0; i < n; ++i) {
+                    const auto& r = rows[i];
+                    if (r.tsMs < fromMs || r.tsMs > toMs || r.online == 0 || inTransition[i]) {
+                        continue;
+                    }
+                    winVals.clear();
+                    const size_t lo = (i > static_cast<size_t>(kHalfMedWin)) ? (i - kHalfMedWin) : 0;
+                    const size_t hi = std::min(n - 1, i + static_cast<size_t>(kHalfMedWin));
+                    for (size_t j = lo; j <= hi; ++j) {
+                        if (rows[j].online != 0 && !inTransition[j]) {
+                            winVals.push_back(rows[j].iRaw);
+                        }
+                    }
+                    if (winVals.size() < 3) {
+                        continue;
+                    }
+                    const size_t mid = winVals.size() / 2;
+                    std::nth_element(winVals.begin(), winVals.begin() + static_cast<ptrdiff_t>(mid), winVals.end());
+                    const int medI = winVals[mid];
+
+                    absDevs.clear();
+                    for (int v : winVals) {
+                        absDevs.push_back(std::abs(v - medI));
+                    }
+                    std::nth_element(absDevs.begin(), absDevs.begin() + static_cast<ptrdiff_t>(mid), absDevs.end());
+                    const int madI = absDevs[mid];
+
+                    const int deltaI = std::abs(r.iRaw - medI);
+                    const int effThresh = std::max(minThresh, 6 * madI);
+                    if (deltaI >= effThresh) {
+                        spikeIdx.push_back(i);
+                        spikeDelta.push_back(deltaI);
+                    }
+                }
+                emitGrouped("spike", spikeIdx, spikeDelta);
+            }
+
+            if (needTracking) {
+                const int vErrMin = std::max(1, vErrThresholdRaw);
+                std::vector<size_t> trackIdx;
+                std::vector<int> emptyDelta;
+                for (size_t i = 0; i < n; ++i) {
+                    const auto& r = rows[i];
+                    if (r.tsMs < fromMs || r.tsMs > toMs || r.online == 0 || inTransition[i]) {
+                        continue;
+                    }
+                    if ((r.statusFlags & kChOutEnableBit) != 0 &&
+                        std::abs(r.vRaw - r.opTargetVRaw) >= vErrMin) {
+                        trackIdx.push_back(i);
+                    }
+                }
+                emitGrouped("tracking", trackIdx, emptyDelta);
+            }
+        }
     }
     if (wantAll || kind == "fault") {
         runChannelEpisodeQuery("fault", "active_fault != 0 OR (status_flags & 0x0068) != 0", -1);
-    }
-    if (wantAll || kind == "tracking") {
-        runChannelEpisodeQuery(
-            "tracking",
-            "online != 0 AND (status_flags & 0x0002) != 0 AND ABS(v_raw - op_target_v_raw) >= ?",
-            std::max(0, vErrThresholdRaw));
     }
     if (wantAll || kind == "event") {
         StmtGuard g;
         const bool hasText = !textQuery.empty();
         const char* sql = hasText
             ? "SELECT ts_ms, source, text FROM service_events "
-              "WHERE ts_ms >= ? AND ts_ms <= ? AND (text LIKE ? OR source LIKE ?) "
+              "WHERE ts_ms >= ? AND ts_ms <= ? AND kind != 6 AND text != 'snapshot updated' "
+              "  AND (text LIKE ? OR source LIKE ?) "
               "ORDER BY ts_ms DESC LIMIT ?;"
             : "SELECT ts_ms, source, text FROM service_events "
-              "WHERE ts_ms >= ? AND ts_ms <= ? "
+              "WHERE ts_ms >= ? AND ts_ms <= ? AND kind != 6 AND text != 'snapshot updated' "
               "ORDER BY ts_ms DESC LIMIT ?;";
         if (sqlite3_prepare_v2(db.db, sql, -1, &g.stmt, nullptr) == SQLITE_OK) {
             int idx = 1;
@@ -1074,7 +1308,8 @@ std::vector<StoredEvent> TelemetryStore::queryEvents(int64_t fromMs, int64_t toM
     if (sqlite3_prepare_v2(
             db.db,
             "SELECT event_id, seq, ts_ms, kind, source, text FROM service_events "
-            "WHERE ts_ms >= ? AND ts_ms <= ? ORDER BY ts_ms DESC LIMIT ?;",
+            "WHERE ts_ms >= ? AND ts_ms <= ? AND kind != 6 AND text != 'snapshot updated' "
+            "ORDER BY ts_ms DESC LIMIT ?;",
             -1, &g.stmt, nullptr) != SQLITE_OK) {
         return out;
     }

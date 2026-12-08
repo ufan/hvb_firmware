@@ -424,6 +424,70 @@ TEST_CASE("TelemetryStore searchEpisodes groups contiguous spikes, faults, track
     REQUIRE(events[0].summary.find("1000V") != std::string::npos);
 }
 
+TEST_CASE("TelemetryStore spike detector exempts ramping, RC discharge tails, and steady DC loads",
+          "[psb_monitor][search][spike]") {
+    const std::string dbPath = psb::test::tempPath("ramp_exempt_spikes.sqlite");
+    TelemetryStore store;
+    std::string err;
+    REQUIRE(store.open(dbPath, err));
+
+    const int64_t t0 = 1700002500000LL;
+    const uint16_t kOn = psb::ChStatus::OUTPUT_ENABLE_ACTIVE | psb::ChStatus::OUTPUT_DRIVE_NONZERO;
+    const uint16_t kRamp = kOn | psb::ChStatus::RAMPING_ACTIVE;
+
+    // 0..9s: OFF idle (0 V, 0 nA)
+    for (int s = 0; s < 10; ++s) {
+        auto snap = makeSyntheticSnapshot("jw_hvb", 2, -1, 1000, 0, psb::ChStatus::OUTPUT_DRIVE_NONZERO, 0);
+        REQUIRE(store.recordSnapshot(snap, t0 + s * 1000LL));
+    }
+    // 10..16s: Ramp up 0 -> 100V with displacement/load current ramping up to 120 nA (1200 raw)
+    for (int s = 10; s <= 16; ++s) {
+        const int16_t v = static_cast<int16_t>((s - 9) * 140);
+        const int16_t i = static_cast<int16_t>((s - 9) * 170);
+        auto snap = makeSyntheticSnapshot("jw_hvb", v, i, 1000, v, kRamp, 0);
+        REQUIRE(store.recordSnapshot(snap, t0 + s * 1000LL));
+    }
+    // 17..79s: Steady 100V on 1 GOhm load (~101.9 nA = 1019 raw), with ONE true micro-spark at s=48 (+45 nA -> 1469 raw)
+    for (int s = 17; s < 80; ++s) {
+        const int16_t i = (s == 48) ? 1469 : 1019;
+        auto snap = makeSyntheticSnapshot("jw_hvb", 998, i, 1000, 1000, kOn, 0);
+        REQUIRE(store.recordSnapshot(snap, t0 + s * 1000LL));
+    }
+    // 80..86s: Ramp down 100 -> 0V
+    for (int s = 80; s <= 86; ++s) {
+        const int16_t v = static_cast<int16_t>((86 - s) * 150);
+        const int16_t i = static_cast<int16_t>((86 - s) * 150);
+        auto snap = makeSyntheticSnapshot("jw_hvb", v, i, 1000, v, kRamp, 0);
+        REQUIRE(store.recordSnapshot(snap, t0 + s * 1000LL));
+    }
+    // 87..94s: Post-ramp RC capacitive discharge tail after RAMPING_ACTIVE clears
+    const int16_t tailV[] = {77, 41, 24, 15, 10, 7, 5, 2};
+    const int16_t tailI[] = {74, 40, 21, 13, 8, 5, 3, -1};
+    for (int k = 0; k < 8; ++k) {
+        auto snap = makeSyntheticSnapshot("jw_hvb", tailV[k], tailI[k], 1000, 0, psb::ChStatus::OUTPUT_DRIVE_NONZERO, 0);
+        REQUIRE(store.recordSnapshot(snap, t0 + (87 + k) * 1000LL));
+    }
+
+    // Legacy BoardSnapshotUpdated event must be filtered out of queries.
+    psb::svc::ServiceEvent noisy;
+    noisy.sequence = 1;
+    noisy.kind = psb::svc::ServiceEventKind::BoardSnapshotUpdated;
+    noisy.source = "jw_hvb";
+    noisy.text = "snapshot updated";
+    REQUIRE(store.recordEvent(noisy, t0 + 30000LL));
+    REQUIRE(store.queryEvents(t0, t0 + 100000LL, 50).empty());
+
+    // Only the true steady-state micro-spark at s=48 should be detected (threshold 10 nA = 100 raw).
+    auto spikes = store.searchEpisodes("jw_hvb", 0, "spike", t0, t0 + 100000LL, 100, 20, "", 50);
+    REQUIRE(spikes.size() == 1);
+    REQUIRE(spikes[0].startMs == t0 + 48000LL);
+    REQUIRE(spikes[0].peakIA == Catch::Approx(146.9e-9).epsilon(1e-5));
+
+    // Zero false tracking errors during ramp-up, ramp-down, or discharge tail.
+    auto tracking = store.searchEpisodes("jw_hvb", 0, "tracking", t0, t0 + 100000LL, 100, 20, "", 50);
+    REQUIRE(tracking.empty());
+}
+
 TEST_CASE("TelemetryStore exportCsv preserves 1e-10 A precision and VACUUM INTO creates valid snapshot",
           "[psb_monitor][export]") {
     const std::string dbPath = psb::test::tempPath("export.sqlite");

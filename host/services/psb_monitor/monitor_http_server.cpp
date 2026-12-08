@@ -572,6 +572,11 @@ void MonitorHttpServer::samplerLoop() {
             if (ev.sequence > lastEventSeq) {
                 lastEventSeq = ev.sequence;
             }
+            // Skip high-frequency 1 Hz poll heartbeat events so service_events stays
+            // strictly operator commands, faults, and connection transitions.
+            if (ev.kind == psb::svc::ServiceEventKind::BoardSnapshotUpdated) {
+                continue;
+            }
             const int64_t evMs = std::chrono::duration_cast<std::chrono::milliseconds>(
                                      ev.timestamp.time_since_epoch())
                                      .count();

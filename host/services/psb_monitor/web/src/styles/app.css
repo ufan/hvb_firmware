@@ -393,6 +393,17 @@ select:disabled {
   height: 24px;
 }
 
+.icon-btn--xs {
+  width: 20px;
+  height: 20px;
+}
+
+body.is-resizing-rows,
+body.is-resizing-rows * {
+  cursor: row-resize !important;
+  user-select: none !important;
+}
+
 /* Global HV All-Off + Emergency Kill Popover */
 .hv-alloff-group {
   display: inline-flex;
@@ -535,11 +546,17 @@ select:disabled {
   gap: 10px;
   min-width: 0;
   background: transparent;
-  transition: background-color 120ms ease-out;
+  cursor: pointer;
+  transition: background-color 120ms ease-out, box-shadow 120ms ease-out;
+}
+
+.strip-ch-cell:hover:not(.is-selected) {
+  background: var(--bg-panel-hover);
 }
 
 .strip-ch-cell.is-selected {
-  background: color-mix(in srgb, var(--trace-v-meas) 4.5%, var(--bg-panel));
+  background: color-mix(in srgb, var(--trace-v-meas) 5.5%, var(--bg-panel));
+  box-shadow: inset 0 -2px 0 0 var(--trace-v-meas);
 }
 
 .ch-row-top {
@@ -552,7 +569,7 @@ select:disabled {
 
 .ch-head-left {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 10px;
   min-width: 0;
   overflow: hidden;
@@ -560,7 +577,7 @@ select:disabled {
 
 .ch-pick-btn {
   display: inline-flex;
-  align-items: baseline;
+  align-items: center;
   gap: 8px;
   padding: 1px 4px;
   margin-left: -4px;
@@ -589,11 +606,30 @@ select:disabled {
   color: var(--ink-primary);
 }
 
-.ch-active-tag {
-  font-size: 11px;
+.ch-plot-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 19px;
+  padding: 0 7px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-input);
+  color: var(--ink-secondary);
+  font-size: 10.5px;
   font-weight: 600;
-  color: var(--trace-v-meas);
   white-space: nowrap;
+  transition: border-color 120ms ease-out, color 120ms ease-out, background-color 120ms ease-out;
+}
+
+.strip-ch-cell:hover .ch-plot-pill:not(.is-active) {
+  border-color: var(--border-strong);
+  color: var(--ink-primary);
+}
+
+.ch-plot-pill.is-active {
+  border-color: color-mix(in srgb, var(--trace-v-meas) 50%, transparent);
+  background: color-mix(in srgb, var(--trace-v-meas) 14%, transparent);
+  color: var(--trace-v-meas);
 }
 
 .ch-meta-inline {
@@ -830,6 +866,18 @@ select:disabled {
   text-overflow: ellipsis;
 }
 
+.env-sensor-badge {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--ink-muted);
+  white-space: nowrap;
+}
+
+.env-stat-val--muted {
+  color: var(--ink-muted);
+  font-weight: 500;
+}
+
 .persist-influx {
   display: inline-flex;
   align-items: center;
@@ -931,17 +979,80 @@ select:disabled {
   gap: 12px;
 }
 
-.chart-panel {
+.chart-panes-stack {
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
-  border-bottom: 1px solid var(--border-subtle);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.chart-panel {
+  min-height: 118px;
+  display: flex;
+  flex-direction: column;
   padding: 6px 18px 2px;
 }
 
-.chart-panel--env {
-  flex: 0 0 132px;
+.plot-splitter {
+  flex: 0 0 7px;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: row-resize;
+  background: var(--bg-canvas);
+  user-select: none;
+  touch-action: none;
+}
+
+.plot-splitter::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 1px;
+  background: var(--border-subtle);
+  transition: background-color 120ms ease-out, height 120ms ease-out;
+}
+
+.plot-splitter-grip {
+  position: relative;
+  z-index: 1;
+  width: 34px;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--border-strong);
+  opacity: 0.65;
+  transition: background-color 120ms ease-out, opacity 120ms ease-out, width 120ms ease-out;
+}
+
+.plot-splitter:hover::before,
+.plot-splitter:focus-visible::before {
+  background: var(--border-focus);
+  height: 1.5px;
+}
+
+.plot-splitter:hover .plot-splitter-grip,
+.plot-splitter:focus-visible .plot-splitter-grip {
+  background: var(--trace-v-meas);
+  opacity: 1;
+  width: 48px;
+}
+
+.legend-spike-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 19px;
+  padding: 0 7px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--state-hv-bd);
+  background: var(--state-hv-bg);
+  color: var(--state-hv-fg);
+  font-size: 10.5px;
+  font-weight: 700;
 }
 
 .chart-panel-head {
@@ -1073,9 +1184,10 @@ select:disabled {
 
 /* Compact Horizontal 7d Brush Minimap Bar */
 .minimap-bar {
-  flex: 0 0 50px;
-  padding: 6px 18px;
+  flex: 0 0 44px;
+  padding: 5px 18px;
   background: var(--bg-panel);
+  border-top: 1px solid var(--border-subtle);
   display: flex;
   align-items: center;
   gap: 14px;
@@ -1104,7 +1216,7 @@ select:disabled {
   flex: 1;
   min-width: 0;
   position: relative;
-  height: 36px;
+  height: 32px;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
   background: var(--bg-input);
@@ -1115,7 +1227,7 @@ select:disabled {
 
 .overview-uplot {
   width: 100%;
-  height: 36px;
+  height: 32px;
   pointer-events: none;
 }
 
@@ -1157,6 +1269,85 @@ select:disabled {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) var(--strip-right-w);
   background: var(--bg-panel);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.dist-hd-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* ==========================================================================
+   Bottom Instrument Status Bar (30px — Database, Remote Push & Drawer Toggles)
+   ========================================================================== */
+
+.status-bar {
+  flex: 0 0 30px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 18px;
+  background: var(--bg-panel-subtle);
+  border-top: 1px solid var(--border-subtle);
+  font-size: 11px;
+  color: var(--ink-secondary);
+  z-index: 20;
+}
+
+.status-bar-left,
+.status-bar-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.status-db-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+}
+
+.status-sep {
+  width: 1px;
+  height: 12px;
+  background: var(--border-strong);
+}
+
+.status-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  height: 21px;
+  padding: 0 9px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-panel);
+  color: var(--ink-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: border-color 120ms ease-out, color 120ms ease-out, background-color 120ms ease-out;
+}
+
+.status-toggle-btn:hover {
+  border-color: var(--border-strong);
+  color: var(--ink-primary);
+  background: var(--bg-panel-hover);
+}
+
+.status-toggle-btn.is-active {
+  border-color: var(--border-focus);
+  background: color-mix(in srgb, var(--trace-v-meas) 14%, var(--bg-panel));
+  color: var(--trace-v-meas);
+}
+
+.status-toggle-btn.has-alert {
+  border-color: var(--state-hv-bd);
+  color: var(--state-hv-fg);
 }
 
 .dist-pane {
@@ -1831,7 +2022,7 @@ select:disabled {
 
 .toast {
   position: fixed;
-  bottom: 14px;
+  bottom: 40px;
   left: 50%;
   transform: translateX(-50%);
   padding: 7px 14px;

@@ -9,6 +9,7 @@ import {
   searchOpen,
   selectBoardAndChannel,
   selectTimePreset,
+  setUiMode,
   snapshot,
   sseConnected,
   theme,
@@ -151,7 +152,7 @@ export function TopBar() {
             class={`seg-btn${mode === 'normal' ? ' is-active' : ''}`}
             aria-pressed={mode === 'normal'}
             onClick={() => {
-              uiMode.value = 'normal';
+              setUiMode('normal');
             }}
           >
             Operation
@@ -161,7 +162,7 @@ export function TopBar() {
             class={`seg-btn${mode === 'debug' ? ' is-active' : ''}`}
             aria-pressed={mode === 'debug'}
             onClick={() => {
-              uiMode.value = 'debug';
+              setUiMode('debug');
             }}
           >
             Debug &amp; Export
