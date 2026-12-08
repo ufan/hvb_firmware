@@ -470,6 +470,9 @@ bool TelemetryStore::recordSnapshot(const psb::svc::ServiceSnapshot& snap, int64
     bool ok = true;
 
     for (const auto& board : snap.boards) {
+        if (board.state != psb::svc::BoardConnectionState::Online) {
+            continue;
+        }
         const int64_t boardPk = upsertBoardLocked(board);
         if (boardPk <= 0) {
             ok = false;

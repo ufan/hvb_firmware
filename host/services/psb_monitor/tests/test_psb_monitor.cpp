@@ -19,6 +19,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <mutex>
@@ -251,6 +252,30 @@ TEST_CASE("MonitorConfig parses listen address and synthesizes single-board topo
     REQUIRE(topo.buses[0].boards.size() == 1);
     REQUIRE(topo.buses[0].boards[0].slaveId == 3);
     REQUIRE(topo.buses[0].boards[0].nickname == "jw_hvb_revB");
+
+    const std::string tomlPath = psb::test::tempPath("monitor_aliases.toml");
+    {
+        FILE* fp = std::fopen(tomlPath.c_str(), "wb");
+        REQUIRE(fp != nullptr);
+        const char* txt =
+            "port = \"/dev/ttyUSB2\"\n"
+            "baud_rate = 57600\n"
+            "slave_id = 2\n"
+            "board_id = \"jw_hvb\"\n"
+            "db_path = \"/tmp/test_alias.sqlite\"\n"
+            "poll_interval_ms = 500\n"
+            "influx_batch_size = 250\n";
+        std::fwrite(txt, 1, std::strlen(txt), fp);
+        std::fclose(fp);
+    }
+    auto loaded = MonitorConfig::loadToml(tomlPath);
+    REQUIRE(loaded.has_value());
+    REQUIRE(loaded->baudRate == 57600);
+    REQUIRE(loaded->slaveId == 2);
+    REQUIRE(loaded->boardName == "jw_hvb");
+    REQUIRE(loaded->dbPath == "/tmp/test_alias.sqlite");
+    REQUIRE(loaded->pollIntervalMs == 500);
+    REQUIRE(loaded->influxBatchSize == 250);
 }
 
 TEST_CASE("TelemetryStore WAL ingestion preserves 1s 450 nA micro-spark across 1m rollup and series tiers",
@@ -273,6 +298,12 @@ TEST_CASE("TelemetryStore WAL ingestion preserves 1s 450 nA micro-spark across 1
 
     REQUIRE(store.totalSampleCount() == 120);
     REQUIRE(store.dbFileSizeBytes() > 0);
+
+    // Offline snapshots are skipped cleanly so outages create true time gaps without stale-row bloat.
+    auto offlineSnap = makeSyntheticSnapshot("jw_hvb", 15000, 10, 15000, 15000, 0, 0);
+    offlineSnap.boards[0].state = psb::svc::BoardConnectionState::Offline;
+    REQUIRE(store.recordSnapshot(offlineSnap, t0 + 121000LL));
+    REQUIRE(store.totalSampleCount() == 120);
 
     // Raw tier (<= 6h)
     auto rawSeries = store.querySeries("jw_hvb", 0, t0, t0 + 120000LL, 20);

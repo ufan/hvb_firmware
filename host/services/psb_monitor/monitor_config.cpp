@@ -51,11 +51,17 @@ std::optional<MonitorConfig> MonitorConfig::loadToml(const std::string& path) {
 
         if (auto v = tbl["port"].value<std::string>()) cfg.port = *v;
         if (auto v = tbl["slave"].value<int64_t>()) cfg.slaveId = static_cast<int>(*v);
+        if (auto v = tbl["slave_id"].value<int64_t>()) cfg.slaveId = static_cast<int>(*v);
         if (auto v = tbl["baud"].value<int64_t>()) cfg.baudRate = static_cast<int>(*v);
+        if (auto v = tbl["baud_rate"].value<int64_t>()) cfg.baudRate = static_cast<int>(*v);
         if (auto v = tbl["board"].value<std::string>()) cfg.boardName = *v;
+        if (auto v = tbl["board_id"].value<std::string>()) cfg.boardName = *v;
         if (auto v = tbl["topology"].value<std::string>()) cfg.topologyPath = *v;
+        if (auto v = tbl["topology_path"].value<std::string>()) cfg.topologyPath = *v;
         if (auto v = tbl["db"].value<std::string>()) cfg.dbPath = *v;
+        if (auto v = tbl["db_path"].value<std::string>()) cfg.dbPath = *v;
         if (auto v = tbl["poll_ms"].value<int64_t>()) cfg.pollIntervalMs = static_cast<int>(*v);
+        if (auto v = tbl["poll_interval_ms"].value<int64_t>()) cfg.pollIntervalMs = static_cast<int>(*v);
         if (auto v = tbl["static_dir"].value<std::string>()) cfg.staticDir = *v;
 
         if (auto listen = tbl["listen"].value<std::string>()) {
@@ -82,6 +88,7 @@ std::optional<MonitorConfig> MonitorConfig::loadToml(const std::string& path) {
         if (auto v = tbl["influx_bucket"].value<std::string>()) cfg.influxBucket = *v;
         if (auto v = tbl["influx_token"].value<std::string>()) cfg.influxToken = *v;
         if (auto v = tbl["influx_batch"].value<int64_t>()) cfg.influxBatchSize = static_cast<int>(*v);
+        if (auto v = tbl["influx_batch_size"].value<int64_t>()) cfg.influxBatchSize = static_cast<int>(*v);
         if (auto v = tbl["influx_interval_ms"].value<int64_t>()) cfg.influxIntervalMs = static_cast<int>(*v);
 
         return cfg;

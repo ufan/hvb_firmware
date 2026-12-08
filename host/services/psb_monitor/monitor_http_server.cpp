@@ -534,12 +534,29 @@ void MonitorHttpServer::samplerLoop() {
     uint64_t lastEventSeq = m_backend.latestEventSequence();
     const int pollMs = std::max(100, m_config.pollIntervalMs);
     auto lastKeepalive = std::chrono::steady_clock::now();
+    auto lastReconnectTry = std::chrono::steady_clock::now();
 
     while (!m_stopSampler.load()) {
         const auto tickStart = std::chrono::steady_clock::now();
         const int64_t tsMs = nowEpochMs();
 
-        const auto snap = m_backend.snapshot();
+        auto snap = m_backend.snapshot();
+        if (tickStart - lastReconnectTry >= std::chrono::seconds(5)) {
+            lastReconnectTry = tickStart;
+            bool reconnectedAny = false;
+            for (const auto& b : snap.boards) {
+                if (m_stopSampler.load()) break;
+                if (b.state == psb::svc::BoardConnectionState::Offline) {
+                    const auto res = m_backend.reconnectBoard(b.boardId);
+                    if (res.completed) {
+                        reconnectedAny = true;
+                    }
+                }
+            }
+            if (reconnectedAny) {
+                snap = m_backend.snapshot();
+            }
+        }
         m_store.recordSnapshot(snap, tsMs);
 
         const InfluxSinkStatus influx = m_sink ? m_sink->status() : InfluxSinkStatus{};

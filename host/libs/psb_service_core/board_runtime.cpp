@@ -37,6 +37,9 @@ public:
         }
         if (!session->verifyProtocol(timeoutMs)) {
             error = session->lastError().empty() ? "verify protocol failed" : session->lastError();
+            if (m_bus && m_bus.use_count() == 1) {
+                m_bus->disconnect();
+            }
             return false;
         }
 
@@ -164,9 +167,13 @@ public:
     }
 
     void disconnect() override {
+        std::lock_guard<std::mutex> busLock(*m_busMutex);
         if (m_session) {
             m_session->disconnect();
             m_session.reset();
+        }
+        if (m_bus && m_bus.use_count() == 1) {
+            m_bus->disconnect();
         }
     }
 
