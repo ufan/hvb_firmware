@@ -5,6 +5,7 @@ option(BUILD_GUI "Build Qt Quick GUIs (requires Qt 6.x)" OFF)
 option(BUILD_APPS "Build interactive operator apps (psb_demo_cli, psb_demo_tui, psb_demo_gui)" ON)
 option(BUILD_FACTORY "Build factory calibration tool" ON)
 option(BUILD_SERVICE "Build psb-svc headless service and psbctl" OFF)
+option(BUILD_MONITOR "Build standalone psb-monitor web server" ON)
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "Build shared libraries (default OFF → static ModbusLib)")
 
 set(PSB_FIRMWARE_INCLUDE_DIR "${CMAKE_SOURCE_DIR}/../include")
@@ -154,6 +155,14 @@ if(BUILD_SERVICE)
     set(JSONCPP_INCLUDE_DIRS "${jsoncpp_SOURCE_DIR}/include" CACHE PATH "" FORCE)
     set(JSONCPP_LIBRARIES jsoncpp_static CACHE STRING "" FORCE)
 
+    if(BUILD_MONITOR)
+        find_package(SQLite3 REQUIRED)
+        if(NOT TARGET SQLite3::SQLite3)
+            add_library(SQLite3::SQLite3 ALIAS SQLite::SQLite3)
+        endif()
+        find_package(ZLIB REQUIRED)
+    endif()
+
     # Drogon — production HTTP gateway framework for psb-gateway.
     FetchContent_Declare(drogon
         GIT_REPOSITORY https://github.com/drogonframework/drogon.git
@@ -232,6 +241,9 @@ if(BUILD_SERVICE)
     add_subdirectory(services/psb_gateway)
     add_subdirectory(services/psb_svc)
     add_subdirectory(services/psbctl)
+    if(BUILD_MONITOR)
+        add_subdirectory(services/psb_monitor)
+    endif()
 endif()
 if(BUILD_APPS)
     add_subdirectory(apps/psb_demo_app)

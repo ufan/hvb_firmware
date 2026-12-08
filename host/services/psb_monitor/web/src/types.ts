@@ -1,0 +1,280 @@
+// Copyright (c) 2026 Jianwei
+// SPDX-License-Identifier: Apache-2.0
+
+export interface InfluxStatus {
+  enabled: boolean;
+  connected: boolean;
+  pushedRows: number;
+  lagRows: number;
+  lastPushMs: number;
+  lastError: string;
+}
+
+export interface HealthResponse {
+  ok: boolean;
+  status: string;
+  uptimeMs: number;
+  boardsOnline: number;
+  boardsTotal: number;
+  sampleCount: number;
+  dbSizeBytes: number;
+  influx: InfluxStatus;
+}
+
+export interface BoardSystemInfo {
+  protoMajor: number;
+  protoMinor: number;
+  variantId: number;
+  variantName: string;
+  hwRevision: number;
+  hwRevisionLabel: string;
+  sysCapFlags: number;
+  supportedChannels: number;
+  activeChMask: number;
+  boardTempC: number;
+  boardTempRaw: number;
+  boardHumidityPct: number;
+  boardHumidityRaw: number;
+  uptimeSec: number;
+  fwVersion: number;
+  activeOpMode: string;
+  sysStatus: number;
+  faultCause: number;
+  currentUnitExp: number;
+}
+
+export interface ExtEnvInfo {
+  supported: boolean;
+  valid: boolean;
+  status: number;
+  statusText: string;
+  pollIntervalSec: number;
+  temperatureRaw: number;
+  humidityRaw: number;
+  pressureRaw: number;
+  temperatureC: number | null;
+  humidityPct: number | null;
+  pressureHpa: number | null;
+}
+
+export interface SystemConfigInfo {
+  operatingMode: string;
+  startupChannelPolicy: number;
+  slaveAddr: number;
+  baudRateCode: number;
+  extEnvPollIntervalSec: number;
+}
+
+export interface ChannelConfigInfo {
+  configuredTargetVRaw: number;
+  outputEnabledCfg: number;
+  rampUpStepRaw: number;
+  rampUpInterval: number;
+  rampDownStepRaw: number;
+  rampDownInterval: number;
+  recoveryPolicy: string;
+  autoRetryDelay: number;
+  autoRetryMaxCount: number;
+  autoRetryWindow: number;
+  currentSafeBandPct: number;
+  iProtMode: string;
+  iProtOutputAction: string;
+  iLimitThresholdRaw: number;
+  iLimitThresholdA: number;
+  derateStepRaw: number;
+}
+
+export interface ChannelCalibrationInfo {
+  outCalK: number;
+  outCalKExp: number;
+  outCalB: number;
+  measVCalK: number;
+  measVCalKExp: number;
+  measVCalB: number;
+  measICalK: number;
+  measICalKExp: number;
+  measICalB: number;
+}
+
+export interface ChannelSnapshot {
+  ch: number;
+  name: string;
+  online: boolean;
+  capabilityFlags: number;
+  isOn: boolean;
+  voltageV: number;
+  voltageRaw: number;
+  currentA: number;
+  currentRaw: number;
+  targetVoltageV: number;
+  targetVoltageRaw: number;
+  opTargetVoltageV: number;
+  opTargetVoltageRaw: number;
+  status: number;
+  activeFault: number;
+  faultHistory: number;
+  lastProtOutputAction: number;
+  retryCount: number;
+  cooldownSec: number;
+  lastFaultTimestamp: number;
+  rawAdcVoltage: number;
+  rawAdcCurrent: number;
+  config: ChannelConfigInfo;
+  calibration: ChannelCalibrationInfo;
+}
+
+export interface BoardSnapshot {
+  boardId: string;
+  port: string;
+  baudRate: number;
+  slaveId: number;
+  state: 'offline' | 'connecting' | 'online';
+  lastError: string;
+  system: BoardSystemInfo;
+  extEnv: ExtEnvInfo;
+  systemConfig: SystemConfigInfo;
+  channels: ChannelSnapshot[];
+}
+
+export interface TopologyGroupChannel {
+  groupChannelId: string;
+  alias: string;
+  boardId: string;
+  ch: number;
+}
+
+export interface TopologyGroup {
+  groupId: string;
+  channels: TopologyGroupChannel[];
+}
+
+export interface SnapshotResponse {
+  ok: boolean;
+  tsMs: number;
+  serviceInstanceId: string;
+  topologyRevision: number;
+  eventSequence: number;
+  influx: InfluxStatus;
+  boards: BoardSnapshot[];
+  groups: TopologyGroup[];
+}
+
+export interface SeriesPoint {
+  tsMs: number;
+  sampleCount: number;
+  vMin: number;
+  vMax: number;
+  vAvg: number;
+  targetV: number;
+  iMinA: number;
+  iMaxA: number;
+  iAvgA: number;
+  statusOr: number;
+  faultOr: number;
+}
+
+export interface EnvPoint {
+  tsMs: number;
+  boardTempC: number;
+  boardRhPct: number;
+  extTempC: number | null;
+  extRhPct: number | null;
+  extPressHpa: number | null;
+  extStatus: number;
+}
+
+export interface SeriesResponse {
+  ok: boolean;
+  boardId: string;
+  ch: number;
+  tier: 'raw' | 'rollup_1m';
+  currentUnitExp: number;
+  points: SeriesPoint[];
+  env: EnvPoint[];
+}
+
+export interface HistogramBin {
+  lo: number;
+  hi: number;
+  count: number;
+}
+
+export interface AxisHistogram {
+  sampleCount: number;
+  mean: number;
+  stddev: number;
+  min: number;
+  max: number;
+  p99: number;
+  bins: HistogramBin[];
+}
+
+export interface HistogramResponse {
+  ok: boolean;
+  boardId: string;
+  ch: number;
+  currentUnitExp: number;
+  voltage: AxisHistogram;
+  current: AxisHistogram;
+}
+
+export interface SearchEpisode {
+  kind: string;
+  boardId: string;
+  ch: number;
+  startMs: number;
+  endMs: number;
+  durationMs: number;
+  sampleCount: number;
+  peakIA: number;
+  peakV: number;
+  maxVErrV: number;
+  statusOr: number;
+  faultOr: number;
+  summary: string;
+}
+
+export interface SearchResponse {
+  ok: boolean;
+  episodes: SearchEpisode[];
+}
+
+export interface ServiceEvent {
+  eventId?: number;
+  sequence: number;
+  tsMs: number;
+  kind: number;
+  source: string;
+  text: string;
+}
+
+export interface EventsResponse {
+  ok: boolean;
+  events: ServiceEvent[];
+}
+
+export interface CommandResponse {
+  ok: boolean;
+  status?: string;
+  accepted?: boolean;
+  completed?: boolean;
+  message?: string;
+  error?: string;
+}
+
+export type TimePreset = '5m' | '1h' | '6h' | '24h' | '7d' | 'custom';
+export type UiMode = 'normal' | 'debug';
+export type ThemeMode = 'dark' | 'light';
+
+export interface SafetyConfirmationRequest {
+  action: 'enable' | 'set_target';
+  boardId: string;
+  boardLabel: string;
+  ch: number;
+  chName: string;
+  currentV: number;
+  targetV: number;
+  ocpLimitText: string;
+  ocpMode: string;
+  onConfirm: () => Promise<void>;
+}

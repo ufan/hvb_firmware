@@ -27,3 +27,7 @@ __pycache__/
 /tests/bench.local.md
 reports
 *.zh.pdf
+
+# Web frontend build artifacts & dependencies (sources & embedded_assets.h are tracked)
+/host/services/psb_monitor/web/node_modules/
+/host/services/psb_monitor/web/dist/
