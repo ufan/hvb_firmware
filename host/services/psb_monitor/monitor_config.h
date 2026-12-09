@@ -27,6 +27,8 @@ struct MonitorConfig {
 
     // Local SQLite WAL telemetry database
     std::string dbPath = "./psb_monitor.sqlite";
+    int rawRetentionDays = 7;     // 0 = unlimited (1 Hz channel_samples & board_samples)
+    int rollupRetentionDays = 90; // 0 = unlimited (channel_rollup_1m & service_events)
 
     // Polling & static override
     int pollIntervalMs = 1000;
@@ -44,6 +46,7 @@ struct MonitorConfig {
     static std::optional<MonitorConfig> loadToml(const std::string& path);
     static bool parseListenAddress(const std::string& spec, std::string& host, int& port);
     static psb::TopologyConfig synthesizeSingleBoardTopology(const MonitorConfig& cfg);
+    static std::string resolveTopologyPath(const MonitorConfig& cfg);
 };
 
 } // namespace psb::monitor

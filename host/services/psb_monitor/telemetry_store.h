@@ -137,6 +137,19 @@ struct SinkCursor {
     int64_t updatedMs = 0;
 };
 
+struct RetentionConfig {
+    int rawRetentionDays = 7;
+    int rollupRetentionDays = 90;
+};
+
+struct PruneResult {
+    int64_t deletedChannelSamples = 0;
+    int64_t deletedBoardSamples = 0;
+    int64_t deletedRollups = 0;
+    int64_t deletedEvents = 0;
+    int64_t prunedAtMs = 0;
+};
+
 class TelemetryStore {
 public:
     TelemetryStore() = default;
@@ -152,6 +165,13 @@ public:
 
     bool recordSnapshot(const psb::svc::ServiceSnapshot& snap, int64_t tsMs);
     bool recordEvent(const psb::svc::ServiceEvent& ev, int64_t tsMs);
+
+    bool canRenameBoard(const std::string& previousBoardId,
+                        const std::string& nextBoardId,
+                        std::string& errorOut) const;
+    bool renameBoard(const std::string& previousBoardId,
+                     const std::string& nextBoardId,
+                     std::string& errorOut);
 
     SeriesResult querySeries(const std::string& boardId,
                              int ch,
@@ -170,7 +190,7 @@ public:
                                               const std::string& kind,
                                               int64_t fromMs,
                                               int64_t toMs,
-                                              int iThresholdRaw = 100,
+                                              int iThresholdRaw = 50,
                                               int vErrThresholdRaw = 20,
                                               const std::string& textQuery = {},
                                               int limit = 100) const;
@@ -198,6 +218,15 @@ public:
     int64_t totalSampleCount() const;
     int64_t dbFileSizeBytes() const;
 
+    void initRetentionDefaults(const RetentionConfig& defaults);
+    RetentionConfig getRetentionConfig() const;
+    bool setRetentionConfig(const RetentionConfig& cfg, std::string& errorOut);
+    PruneResult pruneOldData(int64_t nowMs,
+                             std::optional<int64_t> maxSafeChannelSampleId = std::nullopt,
+                             std::optional<int64_t> maxSafeBoardSampleId = std::nullopt,
+                             bool compact = true);
+    PruneResult lastPruneResult() const;
+
 private:
     struct BoardMeta {
         int64_t boardPk = 0;
@@ -216,6 +245,8 @@ private:
     mutable std::mutex m_writeMutex;
 
     std::unordered_map<std::string, int64_t> m_boardPkCache;
+    RetentionConfig m_retention;
+    PruneResult m_lastPruneResult;
 
     sqlite3_stmt* m_stmtBegin = nullptr;
     sqlite3_stmt* m_stmtCommit = nullptr;

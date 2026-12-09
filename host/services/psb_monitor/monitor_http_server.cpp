@@ -13,14 +13,20 @@
 #include <zlib.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <limits>
 #include <optional>
+#include <set>
 #include <sstream>
+#ifdef _WIN32
+#include <process.h>
+#else
 #include <unistd.h>
+#endif
 
 namespace psb::monitor {
 
@@ -68,12 +74,61 @@ drogon::HttpResponsePtr errorJson(int status, const std::string& msg) {
     return jsonResponse(status, v);
 }
 
+drogon::HttpResponsePtr corsOptionsResponse() {
+    auto res = drogon::HttpResponse::newHttpResponse();
+    res->setStatusCode(drogon::k204NoContent);
+    res->addHeader("Access-Control-Allow-Origin", "*");
+    res->addHeader("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
+    res->addHeader("Access-Control-Allow-Headers", "Content-Type");
+    return res;
+}
+
+std::atomic<uint64_t> g_tempTomlSeq{0};
+
+int currentPid() {
+#ifdef _WIN32
+    return ::_getpid();
+#else
+    return static_cast<int>(::getpid());
+#endif
+}
+
+std::string makeUniqueTempTomlPath(const char* prefix) {
+    const auto seq = ++g_tempTomlSeq;
+    return (std::filesystem::temp_directory_path() /
+            (std::string(prefix) + "_" + std::to_string(currentPid()) + "_" +
+             std::to_string(seq) + "_" + std::to_string(nowEpochMs()) + ".toml"))
+        .string();
+}
+
 int commandStatusToHttp(const psb::svc::ServiceCommandResult& res) {
     switch (res.status) {
         case psb::svc::ServiceCommandStatus::Completed: return 200;
         case psb::svc::ServiceCommandStatus::Rejected:  return 403;
         case psb::svc::ServiceCommandStatus::NotFound:  return 404;
         case psb::svc::ServiceCommandStatus::Failed:    return 502;
+    }
+    return 500;
+}
+
+int topologyCommandStatusToHttp(const psb::svc::ServiceCommandResult& res) {
+    switch (res.status) {
+        case psb::svc::ServiceCommandStatus::Completed: return 200;
+        case psb::svc::ServiceCommandStatus::Rejected:  return 403;
+        case psb::svc::ServiceCommandStatus::NotFound:  return 404;
+        case psb::svc::ServiceCommandStatus::Failed:
+            if (!res.accepted) {
+                if (res.message.find("not found") != std::string::npos) {
+                    return 404;
+                }
+                if (res.message.find("already") != std::string::npos ||
+                    res.message.find("different baud rate") != std::string::npos ||
+                    res.message.find("topology changed") != std::string::npos) {
+                    return 409;
+                }
+                return 400;
+            }
+            return 500;
     }
     return 500;
 }
@@ -90,11 +145,266 @@ const char* commandStatusName(psb::svc::ServiceCommandStatus st) {
 
 Json::Value commandResultToJson(const psb::svc::ServiceCommandResult& res) {
     Json::Value v(Json::objectValue);
-    v["ok"] = (res.status == psb::svc::ServiceCommandStatus::Completed);
+    const bool ok = (res.status == psb::svc::ServiceCommandStatus::Completed);
+    v["ok"] = ok;
     v["status"] = commandStatusName(res.status);
     v["accepted"] = res.accepted;
     v["completed"] = res.completed;
     v["message"] = res.message;
+    if (!ok) {
+        v["error"] = res.message;
+    }
+    return v;
+}
+
+bool parseStringArray(const Json::Value& val, std::vector<std::string>& out) {
+    if (!val.isArray()) {
+        return false;
+    }
+    out.clear();
+    out.reserve(val.size());
+    for (const auto& item : val) {
+        if (item.isNull()) {
+            out.emplace_back();
+        } else if (item.isString()) {
+            out.push_back(item.asString());
+        } else {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool parseTopologyFromJson(const Json::Value& body,
+                           psb::TopologyConfig& out,
+                           std::string& errorOut) {
+    out = psb::TopologyConfig{};
+    if (body.isMember("buses")) {
+        if (!body["buses"].isArray()) {
+            errorOut = "buses must be an array";
+            return false;
+        }
+        int busIdx = 0;
+        for (const auto& busVal : body["buses"]) {
+            ++busIdx;
+            if (!busVal.isObject()) {
+                errorOut = "each bus entry must be an object";
+                return false;
+            }
+            psb::BusConfig bus;
+            if (busVal.isMember("name") && busVal["name"].isString() && !busVal["name"].asString().empty()) {
+                bus.name = busVal["name"].asString();
+            } else {
+                bus.name = "bus" + std::to_string(busIdx);
+            }
+            if (!busVal.isMember("port") || !busVal["port"].isString() || busVal["port"].asString().empty()) {
+                errorOut = "bus port is required";
+                return false;
+            }
+            bus.port = busVal["port"].asString();
+            if (busVal.isMember("baudRate")) {
+                if (!busVal["baudRate"].isIntegral() || busVal["baudRate"].asInt64() <= 0) {
+                    errorOut = "bus baudRate must be a positive integer";
+                    return false;
+                }
+                bus.baudRate = static_cast<int>(busVal["baudRate"].asInt64());
+            } else if (busVal.isMember("baud_rate")) {
+                if (!busVal["baud_rate"].isIntegral() || busVal["baud_rate"].asInt64() <= 0) {
+                    errorOut = "bus baud_rate must be a positive integer";
+                    return false;
+                }
+                bus.baudRate = static_cast<int>(busVal["baud_rate"].asInt64());
+            } else {
+                bus.baudRate = 115200;
+            }
+
+            const Json::Value* boardsField = nullptr;
+            if (busVal.isMember("boards")) {
+                boardsField = &busVal["boards"];
+            } else if (busVal.isMember("board")) {
+                boardsField = &busVal["board"];
+            }
+            if (boardsField != nullptr) {
+                if (!boardsField->isArray()) {
+                    errorOut = "bus boards must be an array";
+                    return false;
+                }
+                for (const auto& bdVal : *boardsField) {
+                    if (!bdVal.isObject()) {
+                        errorOut = "each board entry must be an object";
+                        return false;
+                    }
+                    psb::BoardConfig bd;
+                    if (bdVal.isMember("boardId") && bdVal["boardId"].isString()) {
+                        bd.nickname = bdVal["boardId"].asString();
+                    } else if (bdVal.isMember("nickname") && bdVal["nickname"].isString()) {
+                        bd.nickname = bdVal["nickname"].asString();
+                    }
+                    if (bd.nickname.empty()) {
+                        errorOut = "boardId is required";
+                        return false;
+                    }
+                    if (bdVal.isMember("slaveId") && bdVal["slaveId"].isIntegral()) {
+                        bd.slaveId = static_cast<int>(bdVal["slaveId"].asInt64());
+                    } else if (bdVal.isMember("slave_id") && bdVal["slave_id"].isIntegral()) {
+                        bd.slaveId = static_cast<int>(bdVal["slave_id"].asInt64());
+                    } else {
+                        bd.slaveId = 1;
+                    }
+                    if (bdVal.isMember("channelAliases")) {
+                        if (!parseStringArray(bdVal["channelAliases"], bd.channelAliases)) {
+                            errorOut = "channelAliases must be an array of strings";
+                            return false;
+                        }
+                    } else if (bdVal.isMember("channel_aliases")) {
+                        if (!parseStringArray(bdVal["channel_aliases"], bd.channelAliases)) {
+                            errorOut = "channel_aliases must be an array of strings";
+                            return false;
+                        }
+                    }
+                    while (!bd.channelAliases.empty() && bd.channelAliases.back().empty()) {
+                        bd.channelAliases.pop_back();
+                    }
+                    bus.boards.push_back(std::move(bd));
+                }
+            }
+            out.buses.push_back(std::move(bus));
+        }
+    }
+
+    if (body.isMember("groups")) {
+        if (!body["groups"].isArray()) {
+            errorOut = "groups must be an array";
+            return false;
+        }
+        for (const auto& grpVal : body["groups"]) {
+            if (!grpVal.isObject()) {
+                errorOut = "each group entry must be an object";
+                return false;
+            }
+            psb::GroupConfig grp;
+            if (grpVal.isMember("groupId") && grpVal["groupId"].isString()) {
+                grp.name = grpVal["groupId"].asString();
+            } else if (grpVal.isMember("name") && grpVal["name"].isString()) {
+                grp.name = grpVal["name"].asString();
+            }
+            if (grp.name.empty()) {
+                errorOut = "groupId is required";
+                return false;
+            }
+            if (grpVal.isMember("channels")) {
+                if (!grpVal["channels"].isArray()) {
+                    errorOut = "group channels must be an array";
+                    return false;
+                }
+                for (const auto& chVal : grpVal["channels"]) {
+                    if (!chVal.isObject()) {
+                        errorOut = "each group channel entry must be an object";
+                        return false;
+                    }
+                    psb::GroupChannelRef ref;
+                    if (chVal.isMember("boardId") && chVal["boardId"].isString()) {
+                        ref.boardNickname = chVal["boardId"].asString();
+                    } else if (chVal.isMember("board") && chVal["board"].isString()) {
+                        ref.boardNickname = chVal["board"].asString();
+                    }
+                    if (ref.boardNickname.empty()) {
+                        errorOut = "group channel boardId is required";
+                        return false;
+                    }
+                    if (chVal.isMember("ch") && chVal["ch"].isIntegral()) {
+                        ref.channelIndex = static_cast<int>(chVal["ch"].asInt64());
+                    } else if (chVal.isMember("channel") && chVal["channel"].isIntegral()) {
+                        ref.channelIndex = static_cast<int>(chVal["channel"].asInt64());
+                    } else {
+                        errorOut = "group channel ch integer is required";
+                        return false;
+                    }
+                    if (chVal.isMember("alias") && chVal["alias"].isString()) {
+                        ref.alias = chVal["alias"].asString();
+                    }
+                    if (ref.alias.empty()) {
+                        ref.alias = psb::defaultChannelAlias(ref.channelIndex);
+                    }
+                    grp.channels.push_back(std::move(ref));
+                }
+            }
+            out.groups.push_back(std::move(grp));
+        }
+    }
+    return true;
+}
+
+std::string chooseBusNameForPort(const psb::TopologyConfig& topo,
+                                 const std::string& requestedName,
+                                 const std::string& port) {
+    for (const auto& bus : topo.buses) {
+        if (bus.port == port && !bus.name.empty()) {
+            return bus.name;
+        }
+    }
+    if (!requestedName.empty()) {
+        return requestedName;
+    }
+    std::set<std::string> used;
+    for (const auto& bus : topo.buses) {
+        used.insert(bus.name);
+    }
+    for (int n = 1;; ++n) {
+        const std::string candidate = "bus" + std::to_string(n);
+        if (used.find(candidate) == used.end()) {
+            return candidate;
+        }
+    }
+}
+
+Json::Value topologyToJson(const psb::TopologyConfig& topo,
+                           const std::string& topologyPath,
+                           uint64_t revision) {
+    Json::Value v(Json::objectValue);
+    v["ok"] = true;
+    v["topologyPath"] = topologyPath;
+    v["revision"] = static_cast<Json::UInt64>(revision);
+
+    Json::Value buses(Json::arrayValue);
+    for (const auto& bus : topo.buses) {
+        Json::Value bv(Json::objectValue);
+        bv["name"] = bus.name;
+        bv["port"] = bus.port;
+        bv["baudRate"] = bus.baudRate;
+        Json::Value bds(Json::arrayValue);
+        for (const auto& bd : bus.boards) {
+            Json::Value bdv(Json::objectValue);
+            bdv["boardId"] = bd.nickname;
+            bdv["slaveId"] = bd.slaveId;
+            Json::Value aliases(Json::arrayValue);
+            for (const auto& al : bd.channelAliases) {
+                aliases.append(al);
+            }
+            bdv["channelAliases"] = std::move(aliases);
+            bds.append(std::move(bdv));
+        }
+        bv["boards"] = std::move(bds);
+        buses.append(std::move(bv));
+    }
+    v["buses"] = std::move(buses);
+
+    Json::Value groups(Json::arrayValue);
+    for (const auto& grp : topo.groups) {
+        Json::Value gv(Json::objectValue);
+        gv["groupId"] = grp.name;
+        Json::Value chs(Json::arrayValue);
+        for (const auto& ch : grp.channels) {
+            Json::Value cv(Json::objectValue);
+            cv["boardId"] = ch.boardNickname;
+            cv["ch"] = ch.channelIndex;
+            cv["alias"] = ch.alias.empty() ? psb::defaultChannelAlias(ch.channelIndex) : ch.alias;
+            chs.append(std::move(cv));
+        }
+        gv["channels"] = std::move(chs);
+        groups.append(std::move(gv));
+    }
+    v["groups"] = std::move(groups);
     return v;
 }
 
@@ -115,6 +425,19 @@ Json::Value influxStatusToJson(const InfluxSinkStatus& s) {
     v["lagRows"] = static_cast<Json::Int64>(s.lagRows);
     v["lastPushMs"] = static_cast<Json::Int64>(s.lastPushMs);
     v["lastError"] = s.lastError;
+    return v;
+}
+
+Json::Value retentionStatusToJson(const RetentionConfig& cfg, const PruneResult& lastPrune) {
+    Json::Value v(Json::objectValue);
+    const int64_t lastDeleted = lastPrune.deletedChannelSamples +
+                                lastPrune.deletedBoardSamples +
+                                lastPrune.deletedRollups +
+                                lastPrune.deletedEvents;
+    v["rawRetentionDays"] = cfg.rawRetentionDays;
+    v["rollupRetentionDays"] = cfg.rollupRetentionDays;
+    v["lastPruneMs"] = static_cast<Json::Int64>(lastPrune.prunedAtMs);
+    v["lastDeletedRows"] = static_cast<Json::Int64>(lastDeleted);
     return v;
 }
 
@@ -226,14 +549,43 @@ bool MonitorHttpServer::gunzipBytes(const uint8_t* data, size_t size, std::strin
 
 std::string MonitorHttpServer::snapshotToJson(const psb::svc::ServiceSnapshot& snap,
                                               int64_t tsMs,
-                                              const InfluxSinkStatus& influx) {
+                                              const InfluxSinkStatus& influx,
+                                              const psb::TopologyConfig* topoCfg) {
     Json::Value root(Json::objectValue);
     root["ok"] = true;
     root["tsMs"] = static_cast<Json::Int64>(tsMs);
     root["serviceInstanceId"] = snap.serviceInstanceId;
+    root["topologyPath"] = snap.topologyPath;
     root["topologyRevision"] = static_cast<Json::UInt64>(snap.topologyRevision);
     root["eventSequence"] = static_cast<Json::UInt64>(snap.eventSequence);
     root["influx"] = influxStatusToJson(influx);
+
+    auto findTopoBoard = [&](const std::string& boardId) -> const psb::svc::TopologyBoardSnapshot* {
+        for (const auto& tb : snap.topology.boards) {
+            if (tb.boardId == boardId) {
+                return &tb;
+            }
+        }
+        return nullptr;
+    };
+
+    auto findCfgBoard = [&](const std::string& boardId,
+                            std::string& outBusName,
+                            const std::vector<std::string>*& outAliases) -> bool {
+        if (!topoCfg) {
+            return false;
+        }
+        for (const auto& bus : topoCfg->buses) {
+            for (const auto& bd : bus.boards) {
+                if (bd.nickname == boardId) {
+                    outBusName = bus.name;
+                    outAliases = &bd.channelAliases;
+                    return true;
+                }
+            }
+        }
+        return false;
+    };
 
     Json::Value boards(Json::arrayValue);
     for (const auto& b : snap.boards) {
@@ -244,6 +596,23 @@ std::string MonitorHttpServer::snapshotToJson(const psb::svc::ServiceSnapshot& s
         bv["slaveId"] = b.slaveId;
         bv["state"] = boardStateName(b.state);
         bv["lastError"] = b.lastError;
+
+        std::string busName;
+        const std::vector<std::string>* aliasesPtr = nullptr;
+        if (const auto* tb = findTopoBoard(b.boardId)) {
+            busName = tb->busName;
+            aliasesPtr = &tb->channelNames;
+        } else {
+            (void)findCfgBoard(b.boardId, busName, aliasesPtr);
+        }
+        bv["busName"] = busName;
+        Json::Value aliasesJson(Json::arrayValue);
+        if (aliasesPtr) {
+            for (const auto& al : *aliasesPtr) {
+                aliasesJson.append(al);
+            }
+        }
+        bv["channelAliases"] = std::move(aliasesJson);
 
         const auto& si = b.systemInfo;
         const double iScale = std::pow(10.0, static_cast<double>(si.currentUnitExp));
@@ -363,6 +732,53 @@ std::string MonitorHttpServer::snapshotToJson(const psb::svc::ServiceSnapshot& s
         boards.append(std::move(bv));
     }
     root["boards"] = std::move(boards);
+
+    Json::Value buses(Json::arrayValue);
+    if (topoCfg != nullptr && (!topoCfg->buses.empty() || snap.topology.boards.empty())) {
+        for (const auto& bus : topoCfg->buses) {
+            Json::Value busVal(Json::objectValue);
+            busVal["name"] = bus.name;
+            busVal["port"] = bus.port;
+            busVal["baudRate"] = bus.baudRate;
+            Json::Value bIds(Json::arrayValue);
+            for (const auto& bd : bus.boards) {
+                bIds.append(bd.nickname);
+            }
+            busVal["boardIds"] = std::move(bIds);
+            buses.append(std::move(busVal));
+        }
+    } else {
+        struct BusAccum {
+            std::string name;
+            std::string port;
+            int baudRate = 115200;
+            std::vector<std::string> boardIds;
+        };
+        std::vector<BusAccum> acc;
+        for (const auto& tb : snap.topology.boards) {
+            auto it = std::find_if(acc.begin(), acc.end(), [&](const BusAccum& x) {
+                return x.port == tb.port && x.name == tb.busName;
+            });
+            if (it == acc.end()) {
+                acc.push_back({tb.busName, tb.port, tb.baudRate, {tb.boardId}});
+            } else {
+                it->boardIds.push_back(tb.boardId);
+            }
+        }
+        for (const auto& bus : acc) {
+            Json::Value busVal(Json::objectValue);
+            busVal["name"] = bus.name;
+            busVal["port"] = bus.port;
+            busVal["baudRate"] = bus.baudRate;
+            Json::Value bIds(Json::arrayValue);
+            for (const auto& bid : bus.boardIds) {
+                bIds.append(bid);
+            }
+            busVal["boardIds"] = std::move(bIds);
+            buses.append(std::move(busVal));
+        }
+    }
+    root["buses"] = std::move(buses);
 
     Json::Value groups(Json::arrayValue);
     for (const auto& grp : snap.topology.groups) {
@@ -530,6 +946,23 @@ void MonitorHttpServer::broadcastSse(const std::string& payload) {
     }
 }
 
+std::string MonitorHttpServer::currentSnapshotJson(int64_t tsMs) const {
+    auto snap = m_backend.snapshot();
+    if (snap.topologyPath.empty()) {
+        snap.topologyPath = m_backend.topologyPath();
+    }
+    const auto topoCfg = m_backend.topologyConfig();
+    const InfluxSinkStatus influx = m_sink ? m_sink->status() : InfluxSinkStatus{};
+    return snapshotToJson(snap, tsMs, influx, &topoCfg);
+}
+
+void MonitorHttpServer::pushSnapshotSse() {
+    std::string frame = "event: snapshot\ndata: ";
+    frame += currentSnapshotJson(nowEpochMs());
+    frame += "\n\n";
+    broadcastSse(frame);
+}
+
 void MonitorHttpServer::samplerLoop() {
     uint64_t lastEventSeq = m_backend.latestEventSequence();
     const int pollMs = std::max(100, m_config.pollIntervalMs);
@@ -559,10 +992,14 @@ void MonitorHttpServer::samplerLoop() {
         }
         m_store.recordSnapshot(snap, tsMs);
 
-        const InfluxSinkStatus influx = m_sink ? m_sink->status() : InfluxSinkStatus{};
         {
+            if (snap.topologyPath.empty()) {
+                snap.topologyPath = m_backend.topologyPath();
+            }
+            const auto topoCfg = m_backend.topologyConfig();
+            const InfluxSinkStatus influx = m_sink ? m_sink->status() : InfluxSinkStatus{};
             std::string frame = "event: snapshot\ndata: ";
-            frame += snapshotToJson(snap, tsMs, influx);
+            frame += snapshotToJson(snap, tsMs, influx, &topoCfg);
             frame += "\n\n";
             broadcastSse(frame);
         }
@@ -637,17 +1074,82 @@ void MonitorHttpServer::installRoutes() {
         v["sampleCount"] = static_cast<Json::Int64>(m_store.totalSampleCount());
         v["dbSizeBytes"] = static_cast<Json::Int64>(m_store.dbFileSizeBytes());
         v["influx"] = influxStatusToJson(influx);
+        v["retention"] = retentionStatusToJson(m_store.getRetentionConfig(), m_store.lastPruneResult());
         cb(jsonResponse(200, v));
     }, {drogon::Get});
 
+    // POST /api/storage/retention
+    app.registerHandler("/api/storage/retention", [this](const drogon::HttpRequestPtr& req, ResponseCallback&& cb) {
+        if (req->method() == drogon::Options) {
+            cb(corsOptionsResponse());
+            return;
+        }
+        const auto body = parseJsonBody(req);
+        if (!body.isObject()) {
+            cb(errorJson(400, "JSON object body required"));
+            return;
+        }
+        const bool hasRaw = body.isMember("rawRetentionDays");
+        const bool hasRollup = body.isMember("rollupRetentionDays");
+        if (!hasRaw && !hasRollup) {
+            cb(errorJson(400, "rawRetentionDays or rollupRetentionDays integer field is required"));
+            return;
+        }
+        RetentionConfig nextCfg = m_store.getRetentionConfig();
+        if (hasRaw) {
+            if (!body["rawRetentionDays"].isIntegral()) {
+                cb(errorJson(400, "rawRetentionDays must be an integer"));
+                return;
+            }
+            nextCfg.rawRetentionDays = static_cast<int>(body["rawRetentionDays"].asInt64());
+        }
+        if (hasRollup) {
+            if (!body["rollupRetentionDays"].isIntegral()) {
+                cb(errorJson(400, "rollupRetentionDays must be an integer"));
+                return;
+            }
+            nextCfg.rollupRetentionDays = static_cast<int>(body["rollupRetentionDays"].asInt64());
+        }
+        std::string err;
+        if (!m_store.setRetentionConfig(nextCfg, err)) {
+            cb(errorJson(400, err));
+            return;
+        }
+        Json::Value v(Json::objectValue);
+        v["ok"] = true;
+        v["retention"] = retentionStatusToJson(m_store.getRetentionConfig(), m_store.lastPruneResult());
+        cb(jsonResponse(200, v));
+    }, {drogon::Post, drogon::Options});
+
+    // POST /api/storage/prune
+    app.registerHandler("/api/storage/prune", [this](const drogon::HttpRequestPtr& req, ResponseCallback&& cb) {
+        if (req->method() == drogon::Options) {
+            cb(corsOptionsResponse());
+            return;
+        }
+        const auto res = m_store.pruneOldData(nowEpochMs(), std::nullopt, std::nullopt, true);
+        const int64_t totalDeleted = res.deletedChannelSamples +
+                                     res.deletedBoardSamples +
+                                     res.deletedRollups +
+                                     res.deletedEvents;
+        Json::Value v(Json::objectValue);
+        v["ok"] = true;
+        v["deletedChannelSamples"] = static_cast<Json::Int64>(res.deletedChannelSamples);
+        v["deletedBoardSamples"] = static_cast<Json::Int64>(res.deletedBoardSamples);
+        v["deletedRollups"] = static_cast<Json::Int64>(res.deletedRollups);
+        v["deletedEvents"] = static_cast<Json::Int64>(res.deletedEvents);
+        v["totalDeleted"] = static_cast<Json::Int64>(totalDeleted);
+        v["dbSizeBytes"] = static_cast<Json::Int64>(m_store.dbFileSizeBytes());
+        v["sampleCount"] = static_cast<Json::Int64>(m_store.totalSampleCount());
+        cb(jsonResponse(200, v));
+    }, {drogon::Post, drogon::Options});
+
     // GET /api/snapshot
     app.registerHandler("/api/snapshot", [this](const drogon::HttpRequestPtr&, ResponseCallback&& cb) {
-        const auto snap = m_backend.snapshot();
-        const InfluxSinkStatus influx = m_sink ? m_sink->status() : InfluxSinkStatus{};
         auto res = drogon::HttpResponse::newHttpResponse();
         res->setStatusCode(drogon::k200OK);
         res->setContentTypeString(kJsonContentType);
-        res->setBody(snapshotToJson(snap, nowEpochMs(), influx));
+        res->setBody(currentSnapshotJson(nowEpochMs()));
         res->addHeader("Cache-Control", "no-store");
         res->addHeader("Access-Control-Allow-Origin", "*");
         cb(res);
@@ -655,9 +1157,7 @@ void MonitorHttpServer::installRoutes() {
 
     // GET /api/live/stream (SSE)
     app.registerHandler("/api/live/stream", [this](const drogon::HttpRequestPtr&, ResponseCallback&& cb) {
-        const auto snap = m_backend.snapshot();
-        const InfluxSinkStatus influx = m_sink ? m_sink->status() : InfluxSinkStatus{};
-        std::string initial = "event: snapshot\ndata: " + snapshotToJson(snap, nowEpochMs(), influx) + "\n\n";
+        std::string initial = "event: snapshot\ndata: " + currentSnapshotJson(nowEpochMs()) + "\n\n";
 
         auto streamResp = drogon::HttpResponse::newAsyncStreamResponse(
             [this, initial = std::move(initial)](drogon::ResponseStreamPtr stream) {
@@ -782,7 +1282,7 @@ void MonitorHttpServer::installRoutes() {
         const int64_t nowMs = nowEpochMs();
         const int64_t toMs = int64Param(req, "to", nowMs);
         const int64_t fromMs = int64Param(req, "from", toMs - 24LL * 3600LL * 1000LL);
-        const int iThresh = intParam(req, "i_threshold_raw", 100);
+        const int iThresh = intParam(req, "i_threshold_raw", 50);
         const int vErrThresh = intParam(req, "v_err_threshold_raw", 20);
         const std::string q = req->getParameter("q");
         const int limit = intParam(req, "limit", 100);
@@ -864,7 +1364,7 @@ void MonitorHttpServer::installRoutes() {
     // GET /api/export/sqlite
     app.registerHandler("/api/export/sqlite", [this](const drogon::HttpRequestPtr&, ResponseCallback&& cb) {
         const auto tmpPath = (std::filesystem::temp_directory_path() /
-                              ("psb_monitor_export_" + std::to_string(::getpid()) + "_" +
+                              ("psb_monitor_export_" + std::to_string(currentPid()) + "_" +
                                std::to_string(nowEpochMs()) + ".sqlite"))
                                  .string();
         std::string err;
@@ -900,14 +1400,490 @@ void MonitorHttpServer::installRoutes() {
         cb(res);
     }, {drogon::Get});
 
+    // GET /api/serial/ports
+    app.registerHandler("/api/serial/ports", [this](const drogon::HttpRequestPtr&, ResponseCallback&& cb) {
+        const auto ports = m_backend.listSerialPorts();
+        auto bauds = m_backend.availableBaudRates();
+        if (bauds.empty()) {
+            bauds = psb::svc::ServiceRuntime::availableBaudRates();
+        }
+        Json::Value v(Json::objectValue);
+        v["ok"] = true;
+        Json::Value pArr(Json::arrayValue);
+        for (const auto& p : ports) {
+            Json::Value pv(Json::objectValue);
+            pv["port"] = p.port;
+            pv["inUse"] = p.inUse;
+            pv["busName"] = p.busName;
+            pv["baudRate"] = p.baudRate;
+            pArr.append(std::move(pv));
+        }
+        v["ports"] = std::move(pArr);
+        Json::Value bArr(Json::arrayValue);
+        for (int b : bauds) {
+            bArr.append(b);
+        }
+        v["baudRates"] = std::move(bArr);
+        cb(jsonResponse(200, v));
+    }, {drogon::Get});
+
+    // POST /api/serial/scan
+    app.registerHandler("/api/serial/scan", [this](const drogon::HttpRequestPtr& req, ResponseCallback&& cb) {
+        if (req->method() == drogon::Options) {
+            cb(corsOptionsResponse());
+            return;
+        }
+        const auto body = parseJsonBody(req);
+        if (!body.isObject()) {
+            cb(errorJson(400, "JSON object body required"));
+            return;
+        }
+        if (!body.isMember("port") || !body["port"].isString() || body["port"].asString().empty()) {
+            cb(errorJson(400, "port string is required"));
+            return;
+        }
+        const std::string port = body["port"].asString();
+        int baudRate = 115200;
+        if (body.isMember("baudRate")) {
+            if (!body["baudRate"].isIntegral() || body["baudRate"].asInt64() <= 0) {
+                cb(errorJson(400, "baudRate must be a positive integer"));
+                return;
+            }
+            baudRate = static_cast<int>(body["baudRate"].asInt64());
+        }
+        int startSlaveId = 1;
+        if (body.isMember("startSlaveId")) {
+            if (!body["startSlaveId"].isIntegral()) {
+                cb(errorJson(400, "startSlaveId must be an integer"));
+                return;
+            }
+            startSlaveId = static_cast<int>(body["startSlaveId"].asInt64());
+        }
+        int endSlaveId = 16;
+        if (body.isMember("endSlaveId")) {
+            if (!body["endSlaveId"].isIntegral()) {
+                cb(errorJson(400, "endSlaveId must be an integer"));
+                return;
+            }
+            endSlaveId = static_cast<int>(body["endSlaveId"].asInt64());
+        }
+        if (startSlaveId > endSlaveId) {
+            cb(errorJson(400, "startSlaveId must be <= endSlaveId"));
+            return;
+        }
+
+        const auto res = m_backend.scanSerialPort(port, baudRate, startSlaveId, endSlaveId);
+        if (!res.ok) {
+            int status = 500;
+            if (res.error.find("different baud rate") != std::string::npos ||
+                res.error.find("in use") != std::string::npos ||
+                res.error.find("lease") != std::string::npos) {
+                status = 409;
+            } else if (res.error.find("required") != std::string::npos ||
+                       res.error.find("startSlaveId") != std::string::npos) {
+                status = 400;
+            }
+            cb(errorJson(status, res.error));
+            return;
+        }
+
+        Json::Value v(Json::objectValue);
+        v["ok"] = true;
+        Json::Value arr(Json::arrayValue);
+        for (const auto& d : res.discovered) {
+            Json::Value dv(Json::objectValue);
+            dv["slaveId"] = d.slaveId;
+            dv["variantId"] = d.variantId;
+            dv["variantName"] = d.variantName;
+            dv["hwRevision"] = d.hwRevision;
+            dv["hwRevisionLabel"] = d.hwRevisionLabel;
+            dv["fwVersion"] = static_cast<Json::UInt64>(d.fwVersion);
+            dv["supportedChannels"] = d.supportedChannels;
+            arr.append(std::move(dv));
+        }
+        v["discovered"] = std::move(arr);
+        cb(jsonResponse(200, v));
+    }, {drogon::Post, drogon::Options});
+
+    // GET & PUT /api/topology
+    app.registerHandler("/api/topology", [this](const drogon::HttpRequestPtr& req, ResponseCallback&& cb) {
+        if (req->method() == drogon::Options) {
+            cb(corsOptionsResponse());
+            return;
+        }
+        if (req->method() == drogon::Get) {
+            const auto snap = m_backend.snapshot();
+            const auto topo = m_backend.topologyConfig();
+            const std::string topoPath =
+                !snap.topologyPath.empty() ? snap.topologyPath : m_backend.topologyPath();
+            cb(jsonResponse(200, topologyToJson(topo, topoPath, snap.topologyRevision)));
+            return;
+        }
+
+        // PUT /api/topology
+        psb::TopologyConfig nextTopo;
+        const std::string ctype = req->getHeader("content-type");
+        if (ctype.find("application/toml") != std::string::npos) {
+            const auto tmpPath = makeUniqueTempTomlPath("psb_monitor_import_topo");
+            {
+                std::ofstream ofs(tmpPath, std::ios::binary);
+                const auto rawBody = req->body();
+                ofs.write(rawBody.data(), static_cast<std::streamsize>(rawBody.size()));
+            }
+            auto loaded = psb::TopologyConfig::load(tmpPath);
+            std::error_code ec;
+            std::filesystem::remove(tmpPath, ec);
+            if (!loaded.has_value()) {
+                cb(errorJson(400, "invalid topology TOML"));
+                return;
+            }
+            nextTopo = std::move(*loaded);
+        } else {
+            const auto body = parseJsonBody(req);
+            if (!body.isObject()) {
+                cb(errorJson(400, "JSON object body required"));
+                return;
+            }
+            if (body.isMember("toml")) {
+                if (!body["toml"].isString()) {
+                    cb(errorJson(400, "toml field must be a string"));
+                    return;
+                }
+                const auto tmpPath = makeUniqueTempTomlPath("psb_monitor_import_topo");
+                {
+                    std::ofstream ofs(tmpPath, std::ios::binary);
+                    const std::string tomlText = body["toml"].asString();
+                    ofs.write(tomlText.data(), static_cast<std::streamsize>(tomlText.size()));
+                }
+                auto loaded = psb::TopologyConfig::load(tmpPath);
+                std::error_code ec;
+                std::filesystem::remove(tmpPath, ec);
+                if (!loaded.has_value()) {
+                    cb(errorJson(400, "invalid topology TOML"));
+                    return;
+                }
+                nextTopo = std::move(*loaded);
+            } else if (body.isMember("buses") || body.isMember("groups")) {
+                std::string parseErr;
+                if (!parseTopologyFromJson(body, nextTopo, parseErr)) {
+                    cb(errorJson(400, parseErr));
+                    return;
+                }
+            } else {
+                cb(errorJson(400, "expected 'toml' string or 'buses'/'groups' arrays"));
+                return;
+            }
+        }
+
+        const auto r = m_backend.replaceTopology(std::move(nextTopo), true);
+        if (r.status == psb::svc::ServiceCommandStatus::Completed) {
+            pushSnapshotSse();
+        }
+        cb(jsonResponse(topologyCommandStatusToHttp(r), commandResultToJson(r)));
+    }, {drogon::Get, drogon::Put, drogon::Options});
+
+    // GET /api/export/topology.toml
+    app.registerHandler("/api/export/topology.toml", [this](const drogon::HttpRequestPtr&, ResponseCallback&& cb) {
+        const auto topo = m_backend.topologyConfig();
+        const auto tmpPath = makeUniqueTempTomlPath("psb_monitor_export_topo");
+        if (!topo.save(tmpPath)) {
+            cb(errorJson(500, "failed to serialize topology.toml"));
+            return;
+        }
+        std::ifstream ifs(tmpPath, std::ios::binary);
+        std::ostringstream oss;
+        oss << ifs.rdbuf();
+        ifs.close();
+        std::error_code ec;
+        std::filesystem::remove(tmpPath, ec);
+
+        auto res = drogon::HttpResponse::newHttpResponse();
+        res->setStatusCode(drogon::k200OK);
+        res->setContentTypeString("application/toml; charset=utf-8");
+        res->addHeader("Content-Disposition", "attachment; filename=\"topology.toml\"");
+        res->addHeader("Cache-Control", "no-store");
+        res->addHeader("Access-Control-Allow-Origin", "*");
+        res->setBody(oss.str());
+        cb(res);
+    }, {drogon::Get});
+
+    // POST /api/topology/boards
+    app.registerHandler("/api/topology/boards", [this](const drogon::HttpRequestPtr& req, ResponseCallback&& cb) {
+        if (req->method() == drogon::Options) {
+            cb(corsOptionsResponse());
+            return;
+        }
+        const auto body = parseJsonBody(req);
+        if (!body.isObject()) {
+            cb(errorJson(400, "JSON object body required"));
+            return;
+        }
+        if (!body.isMember("port") || !body["port"].isString() || body["port"].asString().empty()) {
+            cb(errorJson(400, "port string is required"));
+            return;
+        }
+        if (!body.isMember("boardId") || !body["boardId"].isString() || body["boardId"].asString().empty()) {
+            cb(errorJson(400, "boardId string is required"));
+            return;
+        }
+        if (!body.isMember("slaveId") || !body["slaveId"].isIntegral()) {
+            cb(errorJson(400, "slaveId integer is required"));
+            return;
+        }
+        int baudRate = 115200;
+        if (body.isMember("baudRate")) {
+            if (!body["baudRate"].isIntegral() || body["baudRate"].asInt64() <= 0) {
+                cb(errorJson(400, "baudRate must be a positive integer"));
+                return;
+            }
+            baudRate = static_cast<int>(body["baudRate"].asInt64());
+        }
+        std::string reqBusName;
+        if (body.isMember("busName") && !body["busName"].isNull()) {
+            if (!body["busName"].isString()) {
+                cb(errorJson(400, "busName must be a string"));
+                return;
+            }
+            reqBusName = body["busName"].asString();
+        }
+        std::vector<std::string> aliases;
+        bool hasAliases = false;
+        if (body.isMember("channelAliases") && !body["channelAliases"].isNull()) {
+            if (!parseStringArray(body["channelAliases"], aliases)) {
+                cb(errorJson(400, "channelAliases must be an array of strings"));
+                return;
+            }
+            hasAliases = true;
+        }
+
+        const std::string port = body["port"].asString();
+        const std::string boardId = body["boardId"].asString();
+        const int slaveId = static_cast<int>(body["slaveId"].asInt64());
+        const std::string busName = chooseBusNameForPort(m_backend.topologyConfig(), reqBusName, port);
+
+        auto r = m_backend.addBoard(busName, port, baudRate, slaveId, boardId, true);
+        if (r.status == psb::svc::ServiceCommandStatus::Completed && hasAliases && !aliases.empty()) {
+            const auto aliasRes = m_backend.setBoardChannelAliases(boardId, aliases, true);
+            if (aliasRes.status != psb::svc::ServiceCommandStatus::Completed) {
+                r = aliasRes;
+            }
+        }
+        if (r.status == psb::svc::ServiceCommandStatus::Completed) {
+            pushSnapshotSse();
+        }
+        cb(jsonResponse(topologyCommandStatusToHttp(r), commandResultToJson(r)));
+    }, {drogon::Post, drogon::Options});
+
+    // PATCH & DELETE /api/topology/boards/{1}
+    app.registerHandler("/api/topology/boards/{1}",
+                        [this](const drogon::HttpRequestPtr& req,
+                               ResponseCallback&& cb,
+                               const std::string& board) {
+        if (req->method() == drogon::Options) {
+            cb(corsOptionsResponse());
+            return;
+        }
+        if (req->method() == drogon::Delete) {
+            const auto r = m_backend.removeBoard(board, true);
+            if (r.status == psb::svc::ServiceCommandStatus::Completed) {
+                pushSnapshotSse();
+            }
+            cb(jsonResponse(topologyCommandStatusToHttp(r), commandResultToJson(r)));
+            return;
+        }
+
+        // PATCH
+        const auto body = parseJsonBody(req);
+        if (!body.isObject()) {
+            cb(errorJson(400, "JSON object body required"));
+            return;
+        }
+        const bool hasNextIdField = body.isMember("nextBoardId") && !body["nextBoardId"].isNull();
+        std::string nextBoardId;
+        if (hasNextIdField) {
+            if (!body["nextBoardId"].isString() || body["nextBoardId"].asString().empty()) {
+                cb(errorJson(400, "nextBoardId must be a non-empty string"));
+                return;
+            }
+            nextBoardId = body["nextBoardId"].asString();
+        }
+        const bool hasAliases = body.isMember("channelAliases") && !body["channelAliases"].isNull();
+        std::vector<std::string> aliases;
+        if (hasAliases) {
+            if (!parseStringArray(body["channelAliases"], aliases)) {
+                cb(errorJson(400, "channelAliases must be an array of strings"));
+                return;
+            }
+        }
+        if (!hasNextIdField && !hasAliases) {
+            cb(errorJson(400, "nextBoardId or channelAliases is required"));
+            return;
+        }
+
+        std::string effectiveId = board;
+        psb::svc::ServiceCommandResult r{
+            psb::svc::ServiceCommandStatus::Completed, true, true, "topology updated"};
+
+        if (hasNextIdField && nextBoardId != board) {
+            std::string storeErr;
+            if (!m_store.canRenameBoard(board, nextBoardId, storeErr)) {
+                cb(errorJson(409, storeErr));
+                return;
+            }
+            r = m_backend.renameBoard(board, nextBoardId, true);
+            if (r.status != psb::svc::ServiceCommandStatus::Completed) {
+                cb(jsonResponse(topologyCommandStatusToHttp(r), commandResultToJson(r)));
+                return;
+            }
+            if (!m_store.renameBoard(board, nextBoardId, storeErr)) {
+                cb(errorJson(409, storeErr));
+                return;
+            }
+            effectiveId = nextBoardId;
+        }
+
+        if (hasAliases) {
+            r = m_backend.setBoardChannelAliases(effectiveId, aliases, true);
+            if (r.status != psb::svc::ServiceCommandStatus::Completed) {
+                cb(jsonResponse(topologyCommandStatusToHttp(r), commandResultToJson(r)));
+                return;
+            }
+        }
+
+        pushSnapshotSse();
+        cb(jsonResponse(200, commandResultToJson(r)));
+    }, {drogon::Patch, drogon::Delete, drogon::Options});
+
+    // POST /api/topology/groups
+    app.registerHandler("/api/topology/groups", [this](const drogon::HttpRequestPtr& req, ResponseCallback&& cb) {
+        if (req->method() == drogon::Options) {
+            cb(corsOptionsResponse());
+            return;
+        }
+        const auto body = parseJsonBody(req);
+        if (!body.isObject() || !body.isMember("groupId") || !body["groupId"].isString() ||
+            body["groupId"].asString().empty()) {
+            cb(errorJson(400, "groupId string is required"));
+            return;
+        }
+        const auto r = m_backend.addGroup(body["groupId"].asString(), true);
+        if (r.status == psb::svc::ServiceCommandStatus::Completed) {
+            pushSnapshotSse();
+        }
+        cb(jsonResponse(topologyCommandStatusToHttp(r), commandResultToJson(r)));
+    }, {drogon::Post, drogon::Options});
+
+    // PATCH & DELETE /api/topology/groups/{1}
+    app.registerHandler("/api/topology/groups/{1}",
+                        [this](const drogon::HttpRequestPtr& req,
+                               ResponseCallback&& cb,
+                               const std::string& group) {
+        if (req->method() == drogon::Options) {
+            cb(corsOptionsResponse());
+            return;
+        }
+        if (req->method() == drogon::Delete) {
+            const auto r = m_backend.removeGroup(group, true);
+            if (r.status == psb::svc::ServiceCommandStatus::Completed) {
+                pushSnapshotSse();
+            }
+            cb(jsonResponse(topologyCommandStatusToHttp(r), commandResultToJson(r)));
+            return;
+        }
+        const auto body = parseJsonBody(req);
+        if (!body.isObject() || !body.isMember("nextGroupId") || !body["nextGroupId"].isString() ||
+            body["nextGroupId"].asString().empty()) {
+            cb(errorJson(400, "nextGroupId string is required"));
+            return;
+        }
+        const auto r = m_backend.renameGroup(group, body["nextGroupId"].asString(), true);
+        if (r.status == psb::svc::ServiceCommandStatus::Completed) {
+            pushSnapshotSse();
+        }
+        cb(jsonResponse(topologyCommandStatusToHttp(r), commandResultToJson(r)));
+    }, {drogon::Patch, drogon::Delete, drogon::Options});
+
+    // POST /api/topology/groups/{1}/channels
+    app.registerHandler("/api/topology/groups/{1}/channels",
+                        [this](const drogon::HttpRequestPtr& req,
+                               ResponseCallback&& cb,
+                               const std::string& group) {
+        if (req->method() == drogon::Options) {
+            cb(corsOptionsResponse());
+            return;
+        }
+        const auto body = parseJsonBody(req);
+        if (!body.isObject() ||
+            !body.isMember("boardId") || !body["boardId"].isString() || body["boardId"].asString().empty() ||
+            !body.isMember("ch") || !body["ch"].isIntegral()) {
+            cb(errorJson(400, "boardId string and ch integer are required"));
+            return;
+        }
+        std::string alias;
+        if (body.isMember("alias") && !body["alias"].isNull()) {
+            if (!body["alias"].isString()) {
+                cb(errorJson(400, "alias must be a string"));
+                return;
+            }
+            alias = body["alias"].asString();
+        }
+        const auto r = m_backend.addGroupChannel(
+            group, body["boardId"].asString(), static_cast<int>(body["ch"].asInt64()), alias, true);
+        if (r.status == psb::svc::ServiceCommandStatus::Completed) {
+            pushSnapshotSse();
+        }
+        cb(jsonResponse(topologyCommandStatusToHttp(r), commandResultToJson(r)));
+    }, {drogon::Post, drogon::Options});
+
+    // PATCH & DELETE /api/topology/groups/{1}/channels/{2}
+    app.registerHandler("/api/topology/groups/{1}/channels/{2}",
+                        [this](const drogon::HttpRequestPtr& req,
+                               ResponseCallback&& cb,
+                               const std::string& group,
+                               const std::string& alias) {
+        if (req->method() == drogon::Options) {
+            cb(corsOptionsResponse());
+            return;
+        }
+        if (req->method() == drogon::Delete) {
+            const auto r = m_backend.removeGroupChannel(group, alias, true);
+            if (r.status == psb::svc::ServiceCommandStatus::Completed) {
+                pushSnapshotSse();
+            }
+            cb(jsonResponse(topologyCommandStatusToHttp(r), commandResultToJson(r)));
+            return;
+        }
+        const auto body = parseJsonBody(req);
+        if (!body.isObject() || !body.isMember("nextAlias") || !body["nextAlias"].isString() ||
+            body["nextAlias"].asString().empty()) {
+            cb(errorJson(400, "nextAlias string is required"));
+            return;
+        }
+        const auto r = m_backend.renameGroupChannel(group, alias, body["nextAlias"].asString(), true);
+        if (r.status == psb::svc::ServiceCommandStatus::Completed) {
+            pushSnapshotSse();
+        }
+        cb(jsonResponse(topologyCommandStatusToHttp(r), commandResultToJson(r)));
+    }, {drogon::Patch, drogon::Delete, drogon::Options});
+
     // POST /api/hv/all-off
     app.registerHandler("/api/hv/all-off", [this](const drogon::HttpRequestPtr& req, ResponseCallback&& cb) {
         bool immediate = false;
+        std::string boardId;
+        std::string groupId;
         const auto body = parseJsonBody(req);
-        if (body.isObject() && body.isMember("immediate") && body["immediate"].isBool()) {
-            immediate = body["immediate"].asBool();
+        if (body.isObject()) {
+            if (body.isMember("immediate") && body["immediate"].isBool()) {
+                immediate = body["immediate"].asBool();
+            }
+            if (body.isMember("boardId") && body["boardId"].isString()) {
+                boardId = body["boardId"].asString();
+            }
+            if (body.isMember("groupId") && body["groupId"].isString()) {
+                groupId = body["groupId"].asString();
+            }
         }
-        const auto items = m_backend.allHvOff(immediate);
+        const auto items = m_backend.allHvOffScoped(immediate, boardId, groupId);
         Json::Value v(Json::objectValue);
         bool allOk = true;
         Json::Value arr(Json::arrayValue);
@@ -982,6 +1958,22 @@ void MonitorHttpServer::installRoutes() {
     app.registerHandler("/api/boards/{1}/params/load",
                         [this](const drogon::HttpRequestPtr&, ResponseCallback&& cb, const std::string& board) {
         const auto r = m_backend.sendParamAction(board, std::nullopt, psb::ParamAction::Load);
+        cb(jsonResponse(commandStatusToHttp(r), commandResultToJson(r)));
+    }, {drogon::Post});
+
+    app.registerHandler("/api/boards/{1}/startup-policy",
+                        [this](const drogon::HttpRequestPtr& req, ResponseCallback&& cb, const std::string& board) {
+        const auto body = parseJsonBody(req);
+        if (!body.isObject() || !body.isMember("startupChannelPolicy") || !body["startupChannelPolicy"].isIntegral()) {
+            cb(errorJson(400, "startupChannelPolicy integer field (0 or 1) is required"));
+            return;
+        }
+        const auto pol = body["startupChannelPolicy"].asInt64();
+        if (pol < 0 || pol > 1) {
+            cb(errorJson(400, "startupChannelPolicy must be 0 or 1"));
+            return;
+        }
+        const auto r = m_backend.setStartupChannelPolicy(board, static_cast<uint16_t>(pol));
         cb(jsonResponse(commandStatusToHttp(r), commandResultToJson(r)));
     }, {drogon::Post});
 
@@ -1083,6 +2075,155 @@ void MonitorHttpServer::installRoutes() {
             return;
         }
         const auto r = m_backend.sendParamAction(board, ch, psb::ParamAction::Load);
+        cb(jsonResponse(commandStatusToHttp(r), commandResultToJson(r)));
+    }, {drogon::Post});
+
+    app.registerHandler("/api/boards/{1}/channels/{2}/ramp",
+                        [this](const drogon::HttpRequestPtr& req, ResponseCallback&& cb,
+                               const std::string& board, const std::string& chStr) {
+        int ch = 0;
+        if (!parseChannelIndex(chStr, ch)) {
+            cb(errorJson(400, "invalid channel index"));
+            return;
+        }
+        const auto body = parseJsonBody(req);
+        if (!body.isObject() ||
+            !body.isMember("rampUpStepRaw") || !body["rampUpStepRaw"].isIntegral() ||
+            !body.isMember("rampUpInterval") || !body["rampUpInterval"].isIntegral() ||
+            !body.isMember("rampDownStepRaw") || !body["rampDownStepRaw"].isIntegral() ||
+            !body.isMember("rampDownInterval") || !body["rampDownInterval"].isIntegral()) {
+            cb(errorJson(400, "rampUpStepRaw, rampUpInterval, rampDownStepRaw, rampDownInterval are required"));
+            return;
+        }
+        const auto upStep = body["rampUpStepRaw"].asInt64();
+        const auto upInt = body["rampUpInterval"].asInt64();
+        const auto downStep = body["rampDownStepRaw"].asInt64();
+        const auto downInt = body["rampDownInterval"].asInt64();
+        if (upStep < 0 || upStep > 65535 || upInt < 0 || upInt > 65535 ||
+            downStep < 0 || downStep > 65535 || downInt < 0 || downInt > 65535) {
+            cb(errorJson(400, "ramp parameters out of uint16 range"));
+            return;
+        }
+        const auto r = m_backend.setChannelRampConfig(board,
+                                                      ch,
+                                                      static_cast<uint16_t>(upStep),
+                                                      static_cast<uint16_t>(upInt),
+                                                      static_cast<uint16_t>(downStep),
+                                                      static_cast<uint16_t>(downInt));
+        cb(jsonResponse(commandStatusToHttp(r), commandResultToJson(r)));
+    }, {drogon::Post});
+
+    app.registerHandler("/api/boards/{1}/channels/{2}/protection",
+                        [this](const drogon::HttpRequestPtr& req, ResponseCallback&& cb,
+                               const std::string& board, const std::string& chStr) {
+        int ch = 0;
+        if (!parseChannelIndex(chStr, ch)) {
+            cb(errorJson(400, "invalid channel index"));
+            return;
+        }
+        const auto body = parseJsonBody(req);
+        if (!body.isObject() ||
+            !body.isMember("iProtMode") || !body["iProtMode"].isString() ||
+            !body.isMember("iProtOutputAction") || !body["iProtOutputAction"].isString() ||
+            !body.isMember("iLimitThresholdRaw") || !body["iLimitThresholdRaw"].isIntegral() ||
+            !body.isMember("currentSafeBandPct") || !body["currentSafeBandPct"].isIntegral() ||
+            !body.isMember("derateStepRaw") || !body["derateStepRaw"].isIntegral()) {
+            cb(errorJson(400, "iProtMode, iProtOutputAction, iLimitThresholdRaw, currentSafeBandPct, derateStepRaw are required"));
+            return;
+        }
+        const std::string modeStr = body["iProtMode"].asString();
+        psb::ProtectionMode mode = psb::ProtectionMode::Disabled;
+        if (modeStr == "Disabled") {
+            mode = psb::ProtectionMode::Disabled;
+        } else if (modeStr == "FlagOnly") {
+            mode = psb::ProtectionMode::FlagOnly;
+        } else if (modeStr == "ApplyAction" || modeStr == "ApplyOutputAction") {
+            mode = psb::ProtectionMode::ApplyOutputAction;
+        } else {
+            cb(errorJson(400, "invalid iProtMode"));
+            return;
+        }
+
+        const std::string actStr = body["iProtOutputAction"].asString();
+        psb::OutputAction act = psb::OutputAction::None;
+        if (actStr == "None") {
+            act = psb::OutputAction::None;
+        } else if (actStr == "DisableGraceful") {
+            act = psb::OutputAction::DisableGraceful;
+        } else if (actStr == "DisableImmediate") {
+            act = psb::OutputAction::DisableImmediate;
+        } else if (actStr == "ForceZero" || actStr == "ForceOutputZero") {
+            act = psb::OutputAction::ForceOutputZero;
+        } else {
+            cb(errorJson(400, "invalid iProtOutputAction"));
+            return;
+        }
+
+        const auto thresh = body["iLimitThresholdRaw"].asInt64();
+        const auto safeBand = body["currentSafeBandPct"].asInt64();
+        const auto derate = body["derateStepRaw"].asInt64();
+        if (thresh < std::numeric_limits<int16_t>::min() || thresh > std::numeric_limits<int16_t>::max() ||
+            safeBand < 0 || safeBand > 100 || derate < 0 || derate > 65535) {
+            cb(errorJson(400, "protection parameter out of range"));
+            return;
+        }
+
+        const auto r = m_backend.setChannelCurrentProtection(board,
+                                                             ch,
+                                                             mode,
+                                                             act,
+                                                             static_cast<int16_t>(thresh),
+                                                             static_cast<uint16_t>(safeBand),
+                                                             static_cast<uint16_t>(derate));
+        cb(jsonResponse(commandStatusToHttp(r), commandResultToJson(r)));
+    }, {drogon::Post});
+
+    app.registerHandler("/api/boards/{1}/channels/{2}/recovery",
+                        [this](const drogon::HttpRequestPtr& req, ResponseCallback&& cb,
+                               const std::string& board, const std::string& chStr) {
+        int ch = 0;
+        if (!parseChannelIndex(chStr, ch)) {
+            cb(errorJson(400, "invalid channel index"));
+            return;
+        }
+        const auto body = parseJsonBody(req);
+        if (!body.isObject() ||
+            !body.isMember("recoveryPolicy") || !body["recoveryPolicy"].isString() ||
+            !body.isMember("autoRetryDelay") || !body["autoRetryDelay"].isIntegral() ||
+            !body.isMember("autoRetryMaxCount") || !body["autoRetryMaxCount"].isIntegral() ||
+            !body.isMember("autoRetryWindow") || !body["autoRetryWindow"].isIntegral()) {
+            cb(errorJson(400, "recoveryPolicy, autoRetryDelay, autoRetryMaxCount, autoRetryWindow are required"));
+            return;
+        }
+        const std::string polStr = body["recoveryPolicy"].asString();
+        psb::RecoveryPolicy recPol = psb::RecoveryPolicy::ManualLatch;
+        if (polStr == "ManualLatch") {
+            recPol = psb::RecoveryPolicy::ManualLatch;
+        } else if (polStr == "AutoRetry") {
+            recPol = psb::RecoveryPolicy::AutoRetry;
+        } else if (polStr == "AutoDerate" || polStr == "AutoDerateRetry") {
+            recPol = psb::RecoveryPolicy::AutoDerateRetry;
+        } else if (polStr == "NeverRetry") {
+            recPol = psb::RecoveryPolicy::NeverRetry;
+        } else {
+            cb(errorJson(400, "invalid recoveryPolicy"));
+            return;
+        }
+
+        const auto delay = body["autoRetryDelay"].asInt64();
+        const auto maxCount = body["autoRetryMaxCount"].asInt64();
+        const auto window = body["autoRetryWindow"].asInt64();
+        if (delay < 0 || delay > 65535 || maxCount < 0 || maxCount > 65535 || window < 0 || window > 65535) {
+            cb(errorJson(400, "recovery parameter out of uint16 range"));
+            return;
+        }
+
+        const auto r = m_backend.setChannelRecovery(board,
+                                                    ch,
+                                                    recPol,
+                                                    static_cast<uint16_t>(delay),
+                                                    static_cast<uint16_t>(maxCount),
+                                                    static_cast<uint16_t>(window));
         cb(jsonResponse(commandStatusToHttp(r), commandResultToJson(r)));
     }, {drogon::Post});
 

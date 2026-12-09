@@ -1,6 +1,7 @@
 #pragma once
 
 #include "board_runtime.h"
+#include "bus_scanner.h"
 #include "service_audit.h"
 #include "service_command.h"
 #include "service_config.h"
@@ -11,17 +12,35 @@
 
 #include <chrono>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <string>
 #include <vector>
 
 namespace psb::svc {
 
 struct TopologyMutationOutcome;
 
+struct SerialPortEntry {
+    std::string port;
+    bool inUse = false;
+    std::string busName;
+    int baudRate = 0;
+};
+
+struct SerialScanResult {
+    bool ok = false;
+    std::string error;
+    std::vector<psb::DiscoveredBoard> discovered;
+};
+
 class ServiceRuntime {
 public:
+    using SerialPortEntry = psb::svc::SerialPortEntry;
+    using SerialScanResult = psb::svc::SerialScanResult;
+
     static std::optional<std::unique_ptr<ServiceRuntime>> create(const ServiceConfig& config);
     ~ServiceRuntime();
 
@@ -77,6 +96,35 @@ public:
                                          const std::string& boardId,
                                          std::optional<int> channelIndex,
                                          psb::ParamAction action);
+    ServiceCommandResult setStartupChannelPolicy(const ServiceAccessPolicy& policy,
+                                                 ServiceRequestContext request,
+                                                 const std::string& boardId,
+                                                 uint16_t startupPolicy);
+    ServiceCommandResult setChannelRampConfig(const ServiceAccessPolicy& policy,
+                                              ServiceRequestContext request,
+                                              const std::string& boardId,
+                                              int channelIndex,
+                                              uint16_t upStepRaw,
+                                              uint16_t upInterval,
+                                              uint16_t downStepRaw,
+                                              uint16_t downInterval);
+    ServiceCommandResult setChannelCurrentProtection(const ServiceAccessPolicy& policy,
+                                                     ServiceRequestContext request,
+                                                     const std::string& boardId,
+                                                     int channelIndex,
+                                                     psb::ProtectionMode mode,
+                                                     psb::OutputAction action,
+                                                     int16_t thresholdRaw,
+                                                     uint16_t safeBandPct,
+                                                     uint16_t derateStepRaw);
+    ServiceCommandResult setChannelRecovery(const ServiceAccessPolicy& policy,
+                                            ServiceRequestContext request,
+                                            const std::string& boardId,
+                                            int channelIndex,
+                                            psb::RecoveryPolicy recPolicy,
+                                            uint16_t delay,
+                                            uint16_t maxCount,
+                                            uint16_t window);
     ServiceCommandResult replaceTopology(const ServiceAccessPolicy& policy,
                                          ServiceRequestContext request,
                                          TopologyConfig topology,
@@ -86,6 +134,11 @@ public:
                                      const std::string& previousBoardId,
                                      const std::string& nextBoardId,
                                      bool persist);
+    ServiceCommandResult setBoardChannelAliases(const ServiceAccessPolicy& policy,
+                                                ServiceRequestContext request,
+                                                const std::string& boardId,
+                                                const std::vector<std::string>& channelAliases,
+                                                bool persist);
     ServiceCommandResult renameGroup(const ServiceAccessPolicy& policy,
                                      ServiceRequestContext request,
                                      const std::string& previousGroupId,
@@ -131,6 +184,17 @@ public:
                                             bool persist);
     ServiceCommandResult saveTopology(const ServiceAccessPolicy& policy,
                                       ServiceRequestContext request);
+    TopologyConfig topologyConfig() const;
+    std::vector<SerialPortEntry> listSerialPorts() const;
+    static std::vector<int> availableBaudRates();
+    SerialScanResult scanSerialPort(const ServiceAccessPolicy& policy,
+                                    ServiceRequestContext request,
+                                    const std::string& port,
+                                    int baudRate,
+                                    int startSlaveId,
+                                    int endSlaveId);
+    std::shared_ptr<SharedSerialBus> sharedBusForEndpoint(const std::string& port,
+                                                          int baudRate) const;
     ServiceSnapshot snapshot() const;
     EventRing& events();
     const EventRing& events() const;
@@ -143,6 +207,7 @@ private:
     uint64_t m_topologyRevision = 1;                     /* guarded by m_mutex */
     TopologyConfig m_topologyConfig;                     /* guarded by m_mutex */
     TopologySnapshot m_topology;                         /* guarded by m_mutex */
+    std::map<std::string, std::shared_ptr<SharedSerialBus>> m_buses; /* guarded by m_mutex */
     std::vector<std::shared_ptr<BoardRuntime>> m_boards; /* guarded by m_mutex */
     EventRing m_events;                                  /* internally thread-safe */
     ServiceWriteGate m_writeGate;                        /* lock after m_mutex */
@@ -152,6 +217,10 @@ private:
 
     /* requires m_mutex */
     std::shared_ptr<BoardRuntime> findBoardLocked(const std::string& boardId) const;
+    /* requires m_mutex */
+    std::shared_ptr<SharedSerialBus> ensureSharedBusLocked(const std::string& port, int baudRate);
+    /* requires m_mutex */
+    void pruneUnusedBusesLocked();
     /* requires m_mutex */
     ServiceCommandResult acceptCommandLocked(const ServiceAccessPolicy& policy,
                                              ServiceRequestContext request,

@@ -75,6 +75,17 @@ std::optional<MonitorConfig> MonitorConfig::loadToml(const std::string& path) {
         if (auto v = tbl["listen_host"].value<std::string>()) cfg.listenHost = *v;
         if (auto v = tbl["listen_port"].value<int64_t>()) cfg.listenPort = static_cast<int>(*v);
 
+        if (auto storage = tbl["storage"].as_table()) {
+            if (auto v = (*storage)["raw_retention_days"].value<int64_t>()) {
+                cfg.rawRetentionDays = static_cast<int>(*v);
+            }
+            if (auto v = (*storage)["rollup_retention_days"].value<int64_t>()) {
+                cfg.rollupRetentionDays = static_cast<int>(*v);
+            }
+        }
+        if (auto v = tbl["raw_retention_days"].value<int64_t>()) cfg.rawRetentionDays = static_cast<int>(*v);
+        if (auto v = tbl["rollup_retention_days"].value<int64_t>()) cfg.rollupRetentionDays = static_cast<int>(*v);
+
         if (auto influx = tbl["influx"].as_table()) {
             if (auto v = (*influx)["url"].value<std::string>()) cfg.influxUrl = *v;
             if (auto v = (*influx)["org"].value<std::string>()) cfg.influxOrg = *v;
@@ -100,6 +111,22 @@ std::optional<MonitorConfig> MonitorConfig::loadToml(const std::string& path) {
 psb::TopologyConfig MonitorConfig::synthesizeSingleBoardTopology(const MonitorConfig& cfg) {
     const std::string name = cfg.boardName.empty() ? "jw_hvb" : cfg.boardName;
     return psb::TopologyConfig::singleBoard(cfg.port, cfg.baudRate, cfg.slaveId, name);
+}
+
+std::string MonitorConfig::resolveTopologyPath(const MonitorConfig& cfg) {
+    if (!cfg.topologyPath.empty()) {
+        return cfg.topologyPath;
+    }
+    const std::filesystem::path dbFs(cfg.dbPath.empty() ? "./psb_monitor.sqlite" : cfg.dbPath);
+    std::filesystem::path dir = dbFs.parent_path();
+    if (dir.empty()) {
+        dir = ".";
+    }
+    const std::string stem = dbFs.stem().string();
+    if (stem.empty() || stem == "psb_monitor") {
+        return (dir / "topology.toml").string();
+    }
+    return (dir / (stem + ".topology.toml")).string();
 }
 
 } // namespace psb::monitor

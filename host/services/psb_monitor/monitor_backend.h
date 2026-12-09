@@ -54,7 +54,178 @@ public:
     virtual psb::svc::ServiceCommandResult sendParamAction(const std::string& boardId,
                                                            std::optional<int> channelIndex,
                                                            psb::ParamAction action) = 0;
+    virtual psb::svc::ServiceCommandResult setStartupChannelPolicy(const std::string& boardId,
+                                                                   uint16_t startupPolicy) {
+        (void)boardId;
+        (void)startupPolicy;
+        return {psb::svc::ServiceCommandStatus::Failed, false, false, "not supported"};
+    }
+    virtual psb::svc::ServiceCommandResult setChannelRampConfig(const std::string& boardId,
+                                                                int channelIndex,
+                                                                uint16_t upStepRaw,
+                                                                uint16_t upInterval,
+                                                                uint16_t downStepRaw,
+                                                                uint16_t downInterval) {
+        (void)boardId;
+        (void)channelIndex;
+        (void)upStepRaw;
+        (void)upInterval;
+        (void)downStepRaw;
+        (void)downInterval;
+        return {psb::svc::ServiceCommandStatus::Failed, false, false, "not supported"};
+    }
+    virtual psb::svc::ServiceCommandResult setChannelCurrentProtection(const std::string& boardId,
+                                                                       int channelIndex,
+                                                                       psb::ProtectionMode mode,
+                                                                       psb::OutputAction action,
+                                                                       int16_t thresholdRaw,
+                                                                       uint16_t safeBandPct,
+                                                                       uint16_t derateStepRaw) {
+        (void)boardId;
+        (void)channelIndex;
+        (void)mode;
+        (void)action;
+        (void)thresholdRaw;
+        (void)safeBandPct;
+        (void)derateStepRaw;
+        return {psb::svc::ServiceCommandStatus::Failed, false, false, "not supported"};
+    }
+    virtual psb::svc::ServiceCommandResult setChannelRecovery(const std::string& boardId,
+                                                              int channelIndex,
+                                                              psb::RecoveryPolicy recPolicy,
+                                                              uint16_t delay,
+                                                              uint16_t maxCount,
+                                                              uint16_t window) {
+        (void)boardId;
+        (void)channelIndex;
+        (void)recPolicy;
+        (void)delay;
+        (void)maxCount;
+        (void)window;
+        return {psb::svc::ServiceCommandStatus::Failed, false, false, "not supported"};
+    }
     virtual std::vector<AllOffItemResult> allHvOff(bool immediate) = 0;
+    virtual std::vector<AllOffItemResult> allHvOffScoped(bool immediate,
+                                                         const std::string& boardId,
+                                                         const std::string& groupId) {
+        if (boardId.empty() && groupId.empty()) {
+            return allHvOff(immediate);
+        }
+        (void)boardId;
+        (void)groupId;
+        return allHvOff(immediate);
+    }
+
+    virtual psb::TopologyConfig topologyConfig() const { return {}; }
+    virtual std::string topologyPath() const { return {}; }
+    virtual std::vector<psb::svc::ServiceRuntime::SerialPortEntry> listSerialPorts() const { return {}; }
+    virtual std::vector<int> availableBaudRates() const { return {}; }
+    virtual psb::svc::ServiceRuntime::SerialScanResult scanSerialPort(const std::string& port,
+                                                                      int baudRate,
+                                                                      int startSlaveId,
+                                                                      int endSlaveId) {
+        (void)port;
+        (void)baudRate;
+        (void)startSlaveId;
+        (void)endSlaveId;
+        return {false, "not supported", {}};
+    }
+    virtual psb::svc::ServiceCommandResult replaceTopology(psb::TopologyConfig topology,
+                                                           bool persist = true) {
+        (void)topology;
+        (void)persist;
+        return {psb::svc::ServiceCommandStatus::Failed, false, false, "not supported"};
+    }
+    virtual psb::svc::ServiceCommandResult saveTopology() {
+        return {psb::svc::ServiceCommandStatus::Failed, false, false, "not supported"};
+    }
+    virtual psb::svc::ServiceCommandResult addBoard(const std::string& busName,
+                                                    const std::string& port,
+                                                    int baudRate,
+                                                    int slaveId,
+                                                    const std::string& boardId,
+                                                    bool persist = true) {
+        (void)busName;
+        (void)port;
+        (void)baudRate;
+        (void)slaveId;
+        (void)boardId;
+        (void)persist;
+        return {psb::svc::ServiceCommandStatus::Failed, false, false, "not supported"};
+    }
+    virtual psb::svc::ServiceCommandResult removeBoard(const std::string& boardId,
+                                                       bool persist = true) {
+        (void)boardId;
+        (void)persist;
+        return {psb::svc::ServiceCommandStatus::Failed, false, false, "not supported"};
+    }
+    virtual psb::svc::ServiceCommandResult renameBoard(const std::string& previousBoardId,
+                                                       const std::string& nextBoardId,
+                                                       bool persist = true) {
+        (void)previousBoardId;
+        (void)nextBoardId;
+        (void)persist;
+        return {psb::svc::ServiceCommandStatus::Failed, false, false, "not supported"};
+    }
+    virtual psb::svc::ServiceCommandResult setBoardChannelAliases(
+        const std::string& boardId,
+        const std::vector<std::string>& aliases,
+        bool persist = true) {
+        (void)boardId;
+        (void)aliases;
+        (void)persist;
+        return {psb::svc::ServiceCommandStatus::Failed, false, false, "not supported"};
+    }
+    virtual psb::svc::ServiceCommandResult addGroup(const std::string& groupId,
+                                                    bool persist = true) {
+        (void)groupId;
+        (void)persist;
+        return {psb::svc::ServiceCommandStatus::Failed, false, false, "not supported"};
+    }
+    virtual psb::svc::ServiceCommandResult removeGroup(const std::string& groupId,
+                                                       bool persist = true) {
+        (void)groupId;
+        (void)persist;
+        return {psb::svc::ServiceCommandStatus::Failed, false, false, "not supported"};
+    }
+    virtual psb::svc::ServiceCommandResult renameGroup(const std::string& previousGroupId,
+                                                       const std::string& nextGroupId,
+                                                       bool persist = true) {
+        (void)previousGroupId;
+        (void)nextGroupId;
+        (void)persist;
+        return {psb::svc::ServiceCommandStatus::Failed, false, false, "not supported"};
+    }
+    virtual psb::svc::ServiceCommandResult addGroupChannel(const std::string& groupId,
+                                                           const std::string& boardId,
+                                                           int channelIndex,
+                                                           const std::string& alias,
+                                                           bool persist = true) {
+        (void)groupId;
+        (void)boardId;
+        (void)channelIndex;
+        (void)alias;
+        (void)persist;
+        return {psb::svc::ServiceCommandStatus::Failed, false, false, "not supported"};
+    }
+    virtual psb::svc::ServiceCommandResult removeGroupChannel(const std::string& groupId,
+                                                              const std::string& alias,
+                                                              bool persist = true) {
+        (void)groupId;
+        (void)alias;
+        (void)persist;
+        return {psb::svc::ServiceCommandStatus::Failed, false, false, "not supported"};
+    }
+    virtual psb::svc::ServiceCommandResult renameGroupChannel(const std::string& groupId,
+                                                              const std::string& previousAlias,
+                                                              const std::string& nextAlias,
+                                                              bool persist = true) {
+        (void)groupId;
+        (void)previousAlias;
+        (void)nextAlias;
+        (void)persist;
+        return {psb::svc::ServiceCommandStatus::Failed, false, false, "not supported"};
+    }
 };
 
 class InProcessServiceBackend final : public IMonitorBackend {
@@ -89,14 +260,84 @@ public:
     psb::svc::ServiceCommandResult sendParamAction(const std::string& boardId,
                                                    std::optional<int> channelIndex,
                                                    psb::ParamAction action) override;
+    psb::svc::ServiceCommandResult setStartupChannelPolicy(const std::string& boardId,
+                                                           uint16_t startupPolicy) override;
+    psb::svc::ServiceCommandResult setChannelRampConfig(const std::string& boardId,
+                                                        int channelIndex,
+                                                        uint16_t upStepRaw,
+                                                        uint16_t upInterval,
+                                                        uint16_t downStepRaw,
+                                                        uint16_t downInterval) override;
+    psb::svc::ServiceCommandResult setChannelCurrentProtection(const std::string& boardId,
+                                                               int channelIndex,
+                                                               psb::ProtectionMode mode,
+                                                               psb::OutputAction action,
+                                                               int16_t thresholdRaw,
+                                                               uint16_t safeBandPct,
+                                                               uint16_t derateStepRaw) override;
+    psb::svc::ServiceCommandResult setChannelRecovery(const std::string& boardId,
+                                                      int channelIndex,
+                                                      psb::RecoveryPolicy recPolicy,
+                                                      uint16_t delay,
+                                                      uint16_t maxCount,
+                                                      uint16_t window) override;
     std::vector<AllOffItemResult> allHvOff(bool immediate) override;
+    std::vector<AllOffItemResult> allHvOffScoped(bool immediate,
+                                                 const std::string& boardId,
+                                                 const std::string& groupId) override;
+
+    psb::TopologyConfig topologyConfig() const override;
+    std::string topologyPath() const override;
+    std::vector<psb::svc::ServiceRuntime::SerialPortEntry> listSerialPorts() const override;
+    std::vector<int> availableBaudRates() const override;
+    psb::svc::ServiceRuntime::SerialScanResult scanSerialPort(const std::string& port,
+                                                              int baudRate,
+                                                              int startSlaveId,
+                                                              int endSlaveId) override;
+    psb::svc::ServiceCommandResult replaceTopology(psb::TopologyConfig topology,
+                                                   bool persist = true) override;
+    psb::svc::ServiceCommandResult saveTopology() override;
+    psb::svc::ServiceCommandResult addBoard(const std::string& busName,
+                                            const std::string& port,
+                                            int baudRate,
+                                            int slaveId,
+                                            const std::string& boardId,
+                                            bool persist = true) override;
+    psb::svc::ServiceCommandResult removeBoard(const std::string& boardId,
+                                               bool persist = true) override;
+    psb::svc::ServiceCommandResult renameBoard(const std::string& previousBoardId,
+                                               const std::string& nextBoardId,
+                                               bool persist = true) override;
+    psb::svc::ServiceCommandResult setBoardChannelAliases(
+        const std::string& boardId,
+        const std::vector<std::string>& aliases,
+        bool persist = true) override;
+    psb::svc::ServiceCommandResult addGroup(const std::string& groupId,
+                                            bool persist = true) override;
+    psb::svc::ServiceCommandResult removeGroup(const std::string& groupId,
+                                               bool persist = true) override;
+    psb::svc::ServiceCommandResult renameGroup(const std::string& previousGroupId,
+                                               const std::string& nextGroupId,
+                                               bool persist = true) override;
+    psb::svc::ServiceCommandResult addGroupChannel(const std::string& groupId,
+                                                   const std::string& boardId,
+                                                   int channelIndex,
+                                                   const std::string& alias,
+                                                   bool persist = true) override;
+    psb::svc::ServiceCommandResult removeGroupChannel(const std::string& groupId,
+                                                      const std::string& alias,
+                                                      bool persist = true) override;
+    psb::svc::ServiceCommandResult renameGroupChannel(const std::string& groupId,
+                                                      const std::string& previousAlias,
+                                                      const std::string& nextAlias,
+                                                      bool persist = true) override;
 
 private:
     static psb::svc::ServiceAccessPolicy localPolicy();
     static psb::svc::ServiceRequestContext localMutatingContext();
 
     MonitorConfig m_config;
-    std::string m_tempTopologyPath;
+    std::string m_resolvedTopologyPath;
     std::unique_ptr<psb::svc::ServiceRuntime> m_runtime;
 };
 

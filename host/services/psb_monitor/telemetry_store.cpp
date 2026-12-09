@@ -201,6 +201,8 @@ bool TelemetryStore::open(const std::string& dbPath, std::string& errorOut) {
         m_writer = nullptr;
     }
     m_boardPkCache.clear();
+    m_retention = RetentionConfig{};
+    m_lastPruneResult = PruneResult{};
     m_dbPath = dbPath;
 
     // Ensure parent directory exists if specified.
@@ -229,6 +231,7 @@ bool TelemetryStore::open(const std::string& dbPath, std::string& errorOut) {
         PRAGMA temp_store=MEMORY;
         PRAGMA cache_size=-16000;
         PRAGMA wal_autocheckpoint=1000;
+        PRAGMA auto_vacuum=INCREMENTAL;
     )sql";
     if (!execWriter(kPragmas, errorOut)) {
         close();
@@ -317,6 +320,11 @@ bool TelemetryStore::open(const std::string& dbPath, std::string& errorOut) {
             last_board_sample_id INTEGER NOT NULL,
             updated_ms INTEGER NOT NULL
         );
+
+        CREATE TABLE IF NOT EXISTS monitor_settings (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL
+        );
     )sql";
 
     if (!execWriter(kSchema, errorOut)) {
@@ -399,6 +407,7 @@ void TelemetryStore::close() {
         m_writer = nullptr;
     }
     m_boardPkCache.clear();
+    m_lastPruneResult = PruneResult{};
 }
 
 bool TelemetryStore::isOpen() const {
@@ -573,6 +582,116 @@ bool TelemetryStore::recordEvent(const psb::svc::ServiceEvent& ev, int64_t tsMs)
     sqlite3_bind_text(m_stmtInsertEvent, 5, ev.text.c_str(),
                       static_cast<int>(ev.text.size()), SQLITE_TRANSIENT);
     return sqlite3_step(m_stmtInsertEvent) == SQLITE_DONE;
+}
+
+bool TelemetryStore::canRenameBoard(const std::string& previousBoardId,
+                                    const std::string& nextBoardId,
+                                    std::string& errorOut) const {
+    if (nextBoardId.empty()) {
+        errorOut = "target board name cannot be empty";
+        return false;
+    }
+    if (previousBoardId == nextBoardId) {
+        return true;
+    }
+    std::lock_guard<std::mutex> lock(m_writeMutex);
+    if (!m_writer) {
+        errorOut = "database not open";
+        return false;
+    }
+
+    auto queryPk = [&](const std::string& bid) -> std::optional<int64_t> {
+        StmtGuard g;
+        if (sqlite3_prepare_v2(m_writer,
+                               "SELECT board_pk FROM boards WHERE board_id = ?;",
+                               -1,
+                               &g.stmt,
+                               nullptr) != SQLITE_OK) {
+            return std::nullopt;
+        }
+        sqlite3_bind_text(g.stmt, 1, bid.c_str(), static_cast<int>(bid.size()), SQLITE_TRANSIENT);
+        if (sqlite3_step(g.stmt) == SQLITE_ROW) {
+            return sqlite3_column_int64(g.stmt, 0);
+        }
+        return std::nullopt;
+    };
+
+    const auto prevPk = queryPk(previousBoardId);
+    if (!prevPk.has_value()) {
+        return true;
+    }
+    const auto nextPk = queryPk(nextBoardId);
+    if (nextPk.has_value() && *nextPk != *prevPk) {
+        errorOut = "target board name already exists in telemetry database";
+        return false;
+    }
+    return true;
+}
+
+bool TelemetryStore::renameBoard(const std::string& previousBoardId,
+                                 const std::string& nextBoardId,
+                                 std::string& errorOut) {
+    if (nextBoardId.empty()) {
+        errorOut = "target board name cannot be empty";
+        return false;
+    }
+    if (previousBoardId == nextBoardId) {
+        return true;
+    }
+    std::lock_guard<std::mutex> lock(m_writeMutex);
+    if (!m_writer) {
+        errorOut = "database not open";
+        return false;
+    }
+
+    auto queryPk = [&](const std::string& bid) -> std::optional<int64_t> {
+        StmtGuard g;
+        if (sqlite3_prepare_v2(m_writer,
+                               "SELECT board_pk FROM boards WHERE board_id = ?;",
+                               -1,
+                               &g.stmt,
+                               nullptr) != SQLITE_OK) {
+            return std::nullopt;
+        }
+        sqlite3_bind_text(g.stmt, 1, bid.c_str(), static_cast<int>(bid.size()), SQLITE_TRANSIENT);
+        if (sqlite3_step(g.stmt) == SQLITE_ROW) {
+            return sqlite3_column_int64(g.stmt, 0);
+        }
+        return std::nullopt;
+    };
+
+    const auto prevPk = queryPk(previousBoardId);
+    if (!prevPk.has_value()) {
+        m_boardPkCache.erase(previousBoardId);
+        return true;
+    }
+    const auto nextPk = queryPk(nextBoardId);
+    if (nextPk.has_value() && *nextPk != *prevPk) {
+        errorOut = "target board name already exists in telemetry database";
+        return false;
+    }
+
+    StmtGuard upd;
+    if (sqlite3_prepare_v2(m_writer,
+                           "UPDATE boards SET board_id = ? WHERE board_id = ?;",
+                           -1,
+                           &upd.stmt,
+                           nullptr) != SQLITE_OK) {
+        errorOut = sqlite3_errmsg(m_writer);
+        return false;
+    }
+    sqlite3_bind_text(upd.stmt, 1, nextBoardId.c_str(),
+                      static_cast<int>(nextBoardId.size()), SQLITE_TRANSIENT);
+    sqlite3_bind_text(upd.stmt, 2, previousBoardId.c_str(),
+                      static_cast<int>(previousBoardId.size()), SQLITE_TRANSIENT);
+    if (sqlite3_step(upd.stmt) != SQLITE_DONE) {
+        errorOut = sqlite3_errmsg(m_writer);
+        return false;
+    }
+
+    m_boardPkCache.erase(previousBoardId);
+    m_boardPkCache[nextBoardId] = *prevPk;
+    return true;
 }
 
 std::optional<TelemetryStore::BoardMeta> TelemetryStore::lookupBoardMeta(
@@ -940,6 +1059,7 @@ std::vector<SearchEpisode> TelemetryStore::searchEpisodes(const std::string& boa
     }
 
     const bool wantAll = kind.empty() || kind == "all";
+    const bool wantAnomalies = kind == "anomalies";
     const auto meta = boardId.empty() ? std::nullopt : lookupBoardMeta(db.db, boardId);
 
     auto runChannelEpisodeQuery = [&](const std::string& epKind, const char* whereExtra, int bindExtraVal) {
@@ -1013,8 +1133,8 @@ std::vector<SearchEpisode> TelemetryStore::searchEpisodes(const std::string& boa
         }
     };
 
-    const bool needSpike = wantAll || kind == "spike";
-    const bool needTracking = wantAll || kind == "tracking";
+    const bool needSpike = wantAll || wantAnomalies || kind == "spike";
+    const bool needTracking = wantAll || wantAnomalies || kind == "tracking";
 
     if ((needSpike || needTracking) && meta.has_value()) {
         struct RawRow {
@@ -1032,7 +1152,7 @@ std::vector<SearchEpisode> TelemetryStore::searchEpisodes(const std::string& boa
         constexpr int64_t kPreRampGuardMs = 2000LL;
         constexpr int64_t kPostRampGuardMs = 5000LL;
         constexpr int kHalfMedWin = 15;
-        constexpr int kRampStepVRaw = 5; // >= 0.5 V step between adjacent samples
+        constexpr int kRampStepVRaw = 5; // >= 0.5 V step
         constexpr int kChOutEnableBit = 0x0002;
         constexpr int kChRampingBit = 0x0004;
 
@@ -1070,49 +1190,71 @@ std::vector<SearchEpisode> TelemetryStore::searchEpisodes(const std::string& boa
         if (n > 0) {
             const double iScale = currentScale(meta->currentUnitExp);
 
-            // Step 1: Identify raw ramping / output-transition samples.
-            std::vector<uint8_t> rawTrans(n, 0);
-            for (size_t i = 0; i < n; ++i) {
-                const auto& r = rows[i];
-                const bool rampingBit = (r.statusFlags & kChRampingBit) != 0;
-                const bool outEn = (r.statusFlags & kChOutEnableBit) != 0;
-                bool trans = rampingBit || (outEn && r.targetVRaw != r.opTargetVRaw);
-                if (i > 0) {
-                    const auto& prev = rows[i - 1];
-                    const bool prevOutEn = (prev.statusFlags & kChOutEnableBit) != 0;
-                    if (outEn != prevOutEn ||
-                        r.opTargetVRaw != prev.opTargetVRaw ||
-                        (!outEn && std::abs(r.vRaw - prev.vRaw) >= kRampStepVRaw)) {
-                        trans = true;
-                    }
-                }
-                if (trans) {
-                    rawTrans[i] = 1;
-                }
-            }
-
-            // Step 2: Expand transition mask by [-2s, +5s] to exempt ramp edges & RC discharge tails.
-            std::vector<uint8_t> inTransition(n, 0);
-            {
+            auto expandGuard = [&](const std::vector<uint8_t>& rawMask) {
+                std::vector<uint8_t> out(n, 0);
                 int64_t guardUntilMs = std::numeric_limits<int64_t>::min();
                 for (size_t i = 0; i < n; ++i) {
-                    if (rawTrans[i]) {
+                    if (rawMask[i]) {
                         guardUntilMs = rows[i].tsMs + kPostRampGuardMs;
-                        inTransition[i] = 1;
+                        out[i] = 1;
                     } else if (rows[i].tsMs <= guardUntilMs) {
-                        inTransition[i] = 1;
+                        out[i] = 1;
                     }
                 }
                 int64_t guardFromMs = std::numeric_limits<int64_t>::max();
                 for (size_t i = n; i-- > 0;) {
-                    if (rawTrans[i]) {
+                    if (rawMask[i]) {
                         guardFromMs = rows[i].tsMs - kPreRampGuardMs;
-                        inTransition[i] = 1;
+                        out[i] = 1;
                     } else if (rows[i].tsMs >= guardFromMs) {
-                        inTransition[i] = 1;
+                        out[i] = 1;
                     }
                 }
+                return out;
+            };
+
+            // Step 1: Identify raw ramping / output-transition samples.
+            // - trackRawTrans: firmware ramp/target/enable transitions (never masks real HV sag/collapse).
+            // - spikeRawTrans: adds physical analog HV slew (|dV/dt| >= 0.5V over 1..3s, ON or OFF)
+            //   so capacitive charging/discharging current I = C*dV/dt is never misclassified as a spike.
+            std::vector<uint8_t> trackRawTrans(n, 0);
+            std::vector<uint8_t> spikeRawTrans(n, 0);
+            for (size_t i = 0; i < n; ++i) {
+                const auto& r = rows[i];
+                const bool rampingBit = (r.statusFlags & kChRampingBit) != 0;
+                const bool outEn = (r.statusFlags & kChOutEnableBit) != 0;
+                bool trackTrans = rampingBit || (outEn && r.targetVRaw != r.opTargetVRaw);
+                bool spikeTrans = trackTrans;
+                if (i > 0) {
+                    const auto& prev = rows[i - 1];
+                    const bool prevOutEn = (prev.statusFlags & kChOutEnableBit) != 0;
+                    if (outEn != prevOutEn || r.opTargetVRaw != prev.opTargetVRaw) {
+                        trackTrans = true;
+                        spikeTrans = true;
+                    }
+                    if (!outEn && std::abs(r.vRaw - prev.vRaw) >= kRampStepVRaw) {
+                        trackTrans = true;
+                        spikeTrans = true;
+                    }
+                    if (std::abs(r.vRaw - prev.vRaw) >= kRampStepVRaw) {
+                        spikeTrans = true;
+                    }
+                }
+                if (i >= 3 && (r.tsMs - rows[i - 3].tsMs) <= 4500LL &&
+                    std::abs(r.vRaw - rows[i - 3].vRaw) >= kRampStepVRaw) {
+                    spikeTrans = true;
+                }
+                if (trackTrans) {
+                    trackRawTrans[i] = 1;
+                }
+                if (spikeTrans) {
+                    spikeRawTrans[i] = 1;
+                }
             }
+
+            // Step 2: Expand transition masks by [-2s, +5s] to exempt ramp edges & RC discharge tails.
+            const std::vector<uint8_t> inTrackTransition = expandGuard(trackRawTrans);
+            const std::vector<uint8_t> inSpikeTransition = expandGuard(spikeRawTrans);
 
             auto emitGrouped = [&](const std::string& epKind,
                                    const std::vector<size_t>& hitIdx,
@@ -1194,14 +1336,14 @@ std::vector<SearchEpisode> TelemetryStore::searchEpisodes(const std::string& boa
 
                 for (size_t i = 0; i < n; ++i) {
                     const auto& r = rows[i];
-                    if (r.tsMs < fromMs || r.tsMs > toMs || r.online == 0 || inTransition[i]) {
+                    if (r.tsMs < fromMs || r.tsMs > toMs || r.online == 0 || inSpikeTransition[i]) {
                         continue;
                     }
                     winVals.clear();
                     const size_t lo = (i > static_cast<size_t>(kHalfMedWin)) ? (i - kHalfMedWin) : 0;
                     const size_t hi = std::min(n - 1, i + static_cast<size_t>(kHalfMedWin));
                     for (size_t j = lo; j <= hi; ++j) {
-                        if (rows[j].online != 0 && !inTransition[j]) {
+                        if (rows[j].online != 0 && !inSpikeTransition[j]) {
                             winVals.push_back(rows[j].iRaw);
                         }
                     }
@@ -1235,7 +1377,7 @@ std::vector<SearchEpisode> TelemetryStore::searchEpisodes(const std::string& boa
                 std::vector<int> emptyDelta;
                 for (size_t i = 0; i < n; ++i) {
                     const auto& r = rows[i];
-                    if (r.tsMs < fromMs || r.tsMs > toMs || r.online == 0 || inTransition[i]) {
+                    if (r.tsMs < fromMs || r.tsMs > toMs || r.online == 0 || inTrackTransition[i]) {
                         continue;
                     }
                     if ((r.statusFlags & kChOutEnableBit) != 0 &&
@@ -1247,7 +1389,7 @@ std::vector<SearchEpisode> TelemetryStore::searchEpisodes(const std::string& boa
             }
         }
     }
-    if (wantAll || kind == "fault") {
+    if (wantAll || wantAnomalies || kind == "fault") {
         runChannelEpisodeQuery("fault", "active_fault != 0 OR (status_flags & 0x0068) != 0", -1);
     }
     if (wantAll || kind == "event") {
@@ -1286,7 +1428,7 @@ std::vector<SearchEpisode> TelemetryStore::searchEpisodes(const std::string& boa
         }
     }
 
-    if (wantAll) {
+    if (wantAll || wantAnomalies) {
         std::sort(results.begin(), results.end(), [](const SearchEpisode& a, const SearchEpisode& b) {
             return a.startMs > b.startMs;
         });
@@ -1620,6 +1762,248 @@ int64_t TelemetryStore::dbFileSizeBytes() const {
     addIfExists(m_dbPath);
     addIfExists(m_dbPath + "-wal");
     return size;
+}
+
+void TelemetryStore::initRetentionDefaults(const RetentionConfig& defaults) {
+    std::lock_guard<std::mutex> lock(m_writeMutex);
+    m_retention.rawRetentionDays = std::max(0, std::min(defaults.rawRetentionDays, 3650));
+    m_retention.rollupRetentionDays = std::max(0, std::min(defaults.rollupRetentionDays, 3650));
+    if (!m_writer) {
+        return;
+    }
+
+    StmtGuard g;
+    if (sqlite3_prepare_v2(
+            m_writer,
+            "SELECT key, value FROM monitor_settings "
+            "WHERE key IN ('raw_retention_days', 'rollup_retention_days');",
+            -1, &g.stmt, nullptr) != SQLITE_OK) {
+        return;
+    }
+    while (sqlite3_step(g.stmt) == SQLITE_ROW) {
+        const std::string key = colText(g.stmt, 0);
+        const std::string val = colText(g.stmt, 1);
+        try {
+            const int parsed = std::stoi(val);
+            if (parsed >= 0 && parsed <= 3650) {
+                if (key == "raw_retention_days") {
+                    m_retention.rawRetentionDays = parsed;
+                } else if (key == "rollup_retention_days") {
+                    m_retention.rollupRetentionDays = parsed;
+                }
+            }
+        } catch (const std::exception&) {
+            // Ignore malformed persisted setting and keep default.
+        }
+    }
+}
+
+RetentionConfig TelemetryStore::getRetentionConfig() const {
+    std::lock_guard<std::mutex> lock(m_writeMutex);
+    return m_retention;
+}
+
+bool TelemetryStore::setRetentionConfig(const RetentionConfig& cfg, std::string& errorOut) {
+    if (cfg.rawRetentionDays < 0 || cfg.rawRetentionDays > 3650) {
+        errorOut = "rawRetentionDays must be between 0 and 3650";
+        return false;
+    }
+    if (cfg.rollupRetentionDays < 0 || cfg.rollupRetentionDays > 3650) {
+        errorOut = "rollupRetentionDays must be between 0 and 3650";
+        return false;
+    }
+
+    std::lock_guard<std::mutex> lock(m_writeMutex);
+    if (!m_writer) {
+        errorOut = "database not open";
+        return false;
+    }
+
+    sqlite3_reset(m_stmtBegin);
+    if (sqlite3_step(m_stmtBegin) != SQLITE_DONE) {
+        errorOut = sqlite3_errmsg(m_writer);
+        sqlite3_reset(m_stmtBegin);
+        return false;
+    }
+
+    auto upsertSetting = [&](const char* key, int value) -> bool {
+        StmtGuard g;
+        if (sqlite3_prepare_v2(
+                m_writer,
+                "INSERT INTO monitor_settings(key, value) VALUES(?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value;",
+                -1, &g.stmt, nullptr) != SQLITE_OK) {
+            errorOut = sqlite3_errmsg(m_writer);
+            return false;
+        }
+        const std::string valStr = std::to_string(value);
+        sqlite3_bind_text(g.stmt, 1, key, -1, SQLITE_STATIC);
+        sqlite3_bind_text(g.stmt, 2, valStr.c_str(), static_cast<int>(valStr.size()), SQLITE_TRANSIENT);
+        if (sqlite3_step(g.stmt) != SQLITE_DONE) {
+            errorOut = sqlite3_errmsg(m_writer);
+            return false;
+        }
+        return true;
+    };
+
+    const bool ok = upsertSetting("raw_retention_days", cfg.rawRetentionDays) &&
+                    upsertSetting("rollup_retention_days", cfg.rollupRetentionDays);
+
+    if (ok) {
+        sqlite3_reset(m_stmtCommit);
+        const bool committed = (sqlite3_step(m_stmtCommit) == SQLITE_DONE);
+        sqlite3_reset(m_stmtCommit);
+        sqlite3_reset(m_stmtBegin);
+        if (!committed) {
+            errorOut = sqlite3_errmsg(m_writer);
+            return false;
+        }
+        m_retention = cfg;
+        return true;
+    }
+
+    sqlite3_reset(m_stmtRollback);
+    sqlite3_step(m_stmtRollback);
+    sqlite3_reset(m_stmtRollback);
+    sqlite3_reset(m_stmtBegin);
+    return false;
+}
+
+PruneResult TelemetryStore::pruneOldData(int64_t nowMs,
+                                         std::optional<int64_t> maxSafeChannelSampleId,
+                                         std::optional<int64_t> maxSafeBoardSampleId,
+                                         bool compact) {
+    std::lock_guard<std::mutex> lock(m_writeMutex);
+    PruneResult res;
+    res.prunedAtMs = nowMs;
+    if (!m_writer) {
+        return res;
+    }
+
+    const RetentionConfig cfg = m_retention;
+    constexpr int64_t kDayMs = 86400000LL;
+
+    sqlite3_reset(m_stmtBegin);
+    if (sqlite3_step(m_stmtBegin) != SQLITE_DONE) {
+        sqlite3_reset(m_stmtBegin);
+        return res;
+    }
+
+    bool ok = true;
+
+    if (cfg.rawRetentionDays > 0) {
+        const int64_t rawCutoffMs = nowMs - static_cast<int64_t>(cfg.rawRetentionDays) * kDayMs;
+
+        {
+            StmtGuard g;
+            const char* sql = maxSafeChannelSampleId.has_value()
+                ? "DELETE FROM channel_samples WHERE ts_ms < ? AND sample_id <= ?;"
+                : "DELETE FROM channel_samples WHERE ts_ms < ?;";
+            if (sqlite3_prepare_v2(m_writer, sql, -1, &g.stmt, nullptr) == SQLITE_OK) {
+                sqlite3_bind_int64(g.stmt, 1, rawCutoffMs);
+                if (maxSafeChannelSampleId.has_value()) {
+                    sqlite3_bind_int64(g.stmt, 2, *maxSafeChannelSampleId);
+                }
+                if (sqlite3_step(g.stmt) == SQLITE_DONE) {
+                    res.deletedChannelSamples = static_cast<int64_t>(sqlite3_changes(m_writer));
+                } else {
+                    ok = false;
+                }
+            } else {
+                ok = false;
+            }
+        }
+
+        if (ok) {
+            StmtGuard g;
+            const char* sql = maxSafeBoardSampleId.has_value()
+                ? "DELETE FROM board_samples WHERE ts_ms < ? AND sample_id <= ?;"
+                : "DELETE FROM board_samples WHERE ts_ms < ?;";
+            if (sqlite3_prepare_v2(m_writer, sql, -1, &g.stmt, nullptr) == SQLITE_OK) {
+                sqlite3_bind_int64(g.stmt, 1, rawCutoffMs);
+                if (maxSafeBoardSampleId.has_value()) {
+                    sqlite3_bind_int64(g.stmt, 2, *maxSafeBoardSampleId);
+                }
+                if (sqlite3_step(g.stmt) == SQLITE_DONE) {
+                    res.deletedBoardSamples = static_cast<int64_t>(sqlite3_changes(m_writer));
+                } else {
+                    ok = false;
+                }
+            } else {
+                ok = false;
+            }
+        }
+    }
+
+    if (ok && cfg.rollupRetentionDays > 0) {
+        const int64_t rollupCutoffMs = nowMs - static_cast<int64_t>(cfg.rollupRetentionDays) * kDayMs;
+
+        {
+            StmtGuard g;
+            if (sqlite3_prepare_v2(m_writer,
+                                   "DELETE FROM channel_rollup_1m WHERE bucket_ms < ?;",
+                                   -1, &g.stmt, nullptr) == SQLITE_OK) {
+                sqlite3_bind_int64(g.stmt, 1, rollupCutoffMs);
+                if (sqlite3_step(g.stmt) == SQLITE_DONE) {
+                    res.deletedRollups = static_cast<int64_t>(sqlite3_changes(m_writer));
+                } else {
+                    ok = false;
+                }
+            } else {
+                ok = false;
+            }
+        }
+
+        if (ok) {
+            StmtGuard g;
+            if (sqlite3_prepare_v2(m_writer,
+                                   "DELETE FROM service_events WHERE ts_ms < ?;",
+                                   -1, &g.stmt, nullptr) == SQLITE_OK) {
+                sqlite3_bind_int64(g.stmt, 1, rollupCutoffMs);
+                if (sqlite3_step(g.stmt) == SQLITE_DONE) {
+                    res.deletedEvents = static_cast<int64_t>(sqlite3_changes(m_writer));
+                } else {
+                    ok = false;
+                }
+            } else {
+                ok = false;
+            }
+        }
+    }
+
+    if (ok) {
+        sqlite3_reset(m_stmtCommit);
+        ok = (sqlite3_step(m_stmtCommit) == SQLITE_DONE);
+        sqlite3_reset(m_stmtCommit);
+    } else {
+        sqlite3_reset(m_stmtRollback);
+        sqlite3_step(m_stmtRollback);
+        sqlite3_reset(m_stmtRollback);
+    }
+    sqlite3_reset(m_stmtBegin);
+
+    if (!ok) {
+        res = PruneResult{};
+        res.prunedAtMs = nowMs;
+        return res;
+    }
+
+    const int64_t totalDeleted = res.deletedChannelSamples +
+                                 res.deletedBoardSamples +
+                                 res.deletedRollups +
+                                 res.deletedEvents;
+    if (compact && totalDeleted > 0) {
+        sqlite3_exec(m_writer, "PRAGMA incremental_vacuum(256);", nullptr, nullptr, nullptr);
+        sqlite3_exec(m_writer, "PRAGMA wal_checkpoint(PASSIVE);", nullptr, nullptr, nullptr);
+    }
+
+    m_lastPruneResult = res;
+    return res;
+}
+
+PruneResult TelemetryStore::lastPruneResult() const {
+    std::lock_guard<std::mutex> lock(m_writeMutex);
+    return m_lastPruneResult;
 }
 
 } // namespace psb::monitor

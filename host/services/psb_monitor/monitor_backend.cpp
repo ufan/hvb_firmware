@@ -3,38 +3,15 @@
 
 #include "monitor_backend.h"
 
-#include <atomic>
-#include <chrono>
 #include <filesystem>
-#include <unistd.h>
 
 namespace psb::monitor {
-
-namespace {
-
-std::atomic<uint64_t> g_tempTopoCounter{0};
-
-std::string makeTempTopologyPath() {
-    const auto seq = ++g_tempTopoCounter;
-    const auto pid = static_cast<long>(::getpid());
-    const auto ts = std::chrono::steady_clock::now().time_since_epoch().count();
-    auto dir = std::filesystem::temp_directory_path();
-    return (dir / ("psb_monitor_topo_" + std::to_string(pid) + "_" +
-                   std::to_string(seq) + "_" + std::to_string(ts) + ".toml"))
-        .string();
-}
-
-} // namespace
 
 InProcessServiceBackend::InProcessServiceBackend(MonitorConfig config)
     : m_config(std::move(config)) {}
 
 InProcessServiceBackend::~InProcessServiceBackend() {
     stop();
-    if (!m_tempTopologyPath.empty()) {
-        std::error_code ec;
-        std::filesystem::remove(m_tempTopologyPath, ec);
-    }
 }
 
 psb::svc::ServiceAccessPolicy InProcessServiceBackend::localPolicy() {
@@ -62,20 +39,32 @@ bool InProcessServiceBackend::init(std::string& errorOut) {
     svcCfg.allowLocalMutatingOperations = true;
     svcCfg.allowRemoteMutatingOperations = false;
 
-    if (!m_config.topologyPath.empty()) {
-        svcCfg.topologyPath = m_config.topologyPath;
-    } else if (!m_config.port.empty()) {
-        auto topo = MonitorConfig::synthesizeSingleBoardTopology(m_config);
-        m_tempTopologyPath = makeTempTopologyPath();
-        if (!topo.save(m_tempTopologyPath)) {
-            errorOut = "failed to write synthesized single-board topology to " + m_tempTopologyPath;
+    m_resolvedTopologyPath = MonitorConfig::resolveTopologyPath(m_config);
+    {
+        std::error_code ec;
+        const auto parent = std::filesystem::path(m_resolvedTopologyPath).parent_path();
+        if (!parent.empty()) {
+            std::filesystem::create_directories(parent, ec);
+        }
+    }
+
+    if (m_config.topologyPath.empty() && !m_config.port.empty()) {
+        if (!std::filesystem::exists(m_resolvedTopologyPath)) {
+            const auto topo = MonitorConfig::synthesizeSingleBoardTopology(m_config);
+            if (!topo.save(m_resolvedTopologyPath)) {
+                errorOut = "failed to write synthesized single-board topology to " + m_resolvedTopologyPath;
+                return false;
+            }
+        }
+    } else if (!std::filesystem::exists(m_resolvedTopologyPath)) {
+        const psb::TopologyConfig emptyTopo;
+        if (!emptyTopo.save(m_resolvedTopologyPath)) {
+            errorOut = "failed to write default topology to " + m_resolvedTopologyPath;
             return false;
         }
-        svcCfg.topologyPath = m_tempTopologyPath;
-    } else {
-        errorOut = "either --port <dev> or --topology <toml> must be specified";
-        return false;
     }
+
+    svcCfg.topologyPath = m_resolvedTopologyPath;
 
     auto created = psb::svc::ServiceRuntime::create(svcCfg);
     if (!created.has_value() || !(*created)) {
@@ -198,7 +187,79 @@ psb::svc::ServiceCommandResult InProcessServiceBackend::sendParamAction(
         localPolicy(), localMutatingContext(), boardId, channelIndex, action);
 }
 
+psb::svc::ServiceCommandResult InProcessServiceBackend::setStartupChannelPolicy(
+    const std::string& boardId, uint16_t startupPolicy) {
+    if (!m_runtime) {
+        return {psb::svc::ServiceCommandStatus::Failed, false, false, "backend not initialized"};
+    }
+    return m_runtime->setStartupChannelPolicy(
+        localPolicy(), localMutatingContext(), boardId, startupPolicy);
+}
+
+psb::svc::ServiceCommandResult InProcessServiceBackend::setChannelRampConfig(
+    const std::string& boardId,
+    int channelIndex,
+    uint16_t upStepRaw,
+    uint16_t upInterval,
+    uint16_t downStepRaw,
+    uint16_t downInterval) {
+    if (!m_runtime) {
+        return {psb::svc::ServiceCommandStatus::Failed, false, false, "backend not initialized"};
+    }
+    return m_runtime->setChannelRampConfig(localPolicy(),
+                                           localMutatingContext(),
+                                           boardId,
+                                           channelIndex,
+                                           upStepRaw,
+                                           upInterval,
+                                           downStepRaw,
+                                           downInterval);
+}
+
+psb::svc::ServiceCommandResult InProcessServiceBackend::setChannelCurrentProtection(
+    const std::string& boardId,
+    int channelIndex,
+    psb::ProtectionMode mode,
+    psb::OutputAction action,
+    int16_t thresholdRaw,
+    uint16_t safeBandPct,
+    uint16_t derateStepRaw) {
+    if (!m_runtime) {
+        return {psb::svc::ServiceCommandStatus::Failed, false, false, "backend not initialized"};
+    }
+    return m_runtime->setChannelCurrentProtection(localPolicy(),
+                                                  localMutatingContext(),
+                                                  boardId,
+                                                  channelIndex,
+                                                  mode,
+                                                  action,
+                                                  thresholdRaw,
+                                                  safeBandPct,
+                                                  derateStepRaw);
+}
+
+psb::svc::ServiceCommandResult InProcessServiceBackend::setChannelRecovery(
+    const std::string& boardId,
+    int channelIndex,
+    psb::RecoveryPolicy recPolicy,
+    uint16_t delay,
+    uint16_t maxCount,
+    uint16_t window) {
+    if (!m_runtime) {
+        return {psb::svc::ServiceCommandStatus::Failed, false, false, "backend not initialized"};
+    }
+    return m_runtime->setChannelRecovery(
+        localPolicy(), localMutatingContext(), boardId, channelIndex, recPolicy, delay, maxCount, window);
+}
+
 std::vector<AllOffItemResult> InProcessServiceBackend::allHvOff(bool immediate) {
+    return allHvOffScoped(immediate, {}, {});
+}
+
+std::vector<AllOffItemResult> InProcessServiceBackend::allHvOffScoped(
+    bool immediate,
+    const std::string& boardId,
+    const std::string& groupId) {
     std::vector<AllOffItemResult> results;
     if (!m_runtime) {
         return results;
@@ -206,7 +267,36 @@ std::vector<AllOffItemResult> InProcessServiceBackend::allHvOff(bool immediate) 
     const auto action = immediate ? psb::OutputAction::DisableImmediate
                                   : psb::OutputAction::DisableGraceful;
     const auto snap = m_runtime->snapshot();
+
+    if (!groupId.empty()) {
+        for (const auto& grp : snap.topology.groups) {
+            if (grp.groupId != groupId) {
+                continue;
+            }
+            for (const auto& gc : grp.channels) {
+                bool boardOnline = false;
+                for (const auto& board : snap.boards) {
+                    if (board.boardId == gc.boardId &&
+                        board.state == psb::svc::BoardConnectionState::Online) {
+                        boardOnline = true;
+                        break;
+                    }
+                }
+                if (!boardOnline) {
+                    continue;
+                }
+                auto res = sendOutputAction(gc.boardId, gc.channelIndex, action);
+                results.push_back({gc.boardId, gc.channelIndex, std::move(res)});
+            }
+            break;
+        }
+        return results;
+    }
+
     for (const auto& board : snap.boards) {
+        if (!boardId.empty() && board.boardId != boardId) {
+            continue;
+        }
         if (board.state != psb::svc::BoardConnectionState::Online) {
             continue;
         }
@@ -216,6 +306,167 @@ std::vector<AllOffItemResult> InProcessServiceBackend::allHvOff(bool immediate) 
         }
     }
     return results;
+}
+
+psb::TopologyConfig InProcessServiceBackend::topologyConfig() const {
+    if (!m_runtime) {
+        return {};
+    }
+    return m_runtime->topologyConfig();
+}
+
+std::string InProcessServiceBackend::topologyPath() const {
+    return m_resolvedTopologyPath;
+}
+
+std::vector<psb::svc::ServiceRuntime::SerialPortEntry> InProcessServiceBackend::listSerialPorts() const {
+    if (!m_runtime) {
+        return {};
+    }
+    return m_runtime->listSerialPorts();
+}
+
+std::vector<int> InProcessServiceBackend::availableBaudRates() const {
+    return psb::svc::ServiceRuntime::availableBaudRates();
+}
+
+psb::svc::ServiceRuntime::SerialScanResult InProcessServiceBackend::scanSerialPort(
+    const std::string& port,
+    int baudRate,
+    int startSlaveId,
+    int endSlaveId) {
+    if (!m_runtime) {
+        return {false, "backend not initialized", {}};
+    }
+    return m_runtime->scanSerialPort(
+        localPolicy(), localMutatingContext(), port, baudRate, startSlaveId, endSlaveId);
+}
+
+psb::svc::ServiceCommandResult InProcessServiceBackend::replaceTopology(
+    psb::TopologyConfig topology,
+    bool persist) {
+    if (!m_runtime) {
+        return {psb::svc::ServiceCommandStatus::Failed, false, false, "backend not initialized"};
+    }
+    return m_runtime->replaceTopology(
+        localPolicy(), localMutatingContext(), std::move(topology), persist);
+}
+
+psb::svc::ServiceCommandResult InProcessServiceBackend::saveTopology() {
+    if (!m_runtime) {
+        return {psb::svc::ServiceCommandStatus::Failed, false, false, "backend not initialized"};
+    }
+    return m_runtime->saveTopology(localPolicy(), localMutatingContext());
+}
+
+psb::svc::ServiceCommandResult InProcessServiceBackend::addBoard(
+    const std::string& busName,
+    const std::string& port,
+    int baudRate,
+    int slaveId,
+    const std::string& boardId,
+    bool persist) {
+    if (!m_runtime) {
+        return {psb::svc::ServiceCommandStatus::Failed, false, false, "backend not initialized"};
+    }
+    return m_runtime->addBoard(
+        localPolicy(), localMutatingContext(), busName, port, baudRate, slaveId, boardId, persist);
+}
+
+psb::svc::ServiceCommandResult InProcessServiceBackend::removeBoard(
+    const std::string& boardId,
+    bool persist) {
+    if (!m_runtime) {
+        return {psb::svc::ServiceCommandStatus::Failed, false, false, "backend not initialized"};
+    }
+    return m_runtime->removeBoard(localPolicy(), localMutatingContext(), boardId, persist);
+}
+
+psb::svc::ServiceCommandResult InProcessServiceBackend::renameBoard(
+    const std::string& previousBoardId,
+    const std::string& nextBoardId,
+    bool persist) {
+    if (!m_runtime) {
+        return {psb::svc::ServiceCommandStatus::Failed, false, false, "backend not initialized"};
+    }
+    return m_runtime->renameBoard(
+        localPolicy(), localMutatingContext(), previousBoardId, nextBoardId, persist);
+}
+
+psb::svc::ServiceCommandResult InProcessServiceBackend::setBoardChannelAliases(
+    const std::string& boardId,
+    const std::vector<std::string>& aliases,
+    bool persist) {
+    if (!m_runtime) {
+        return {psb::svc::ServiceCommandStatus::Failed, false, false, "backend not initialized"};
+    }
+    return m_runtime->setBoardChannelAliases(
+        localPolicy(), localMutatingContext(), boardId, aliases, persist);
+}
+
+psb::svc::ServiceCommandResult InProcessServiceBackend::addGroup(
+    const std::string& groupId,
+    bool persist) {
+    if (!m_runtime) {
+        return {psb::svc::ServiceCommandStatus::Failed, false, false, "backend not initialized"};
+    }
+    return m_runtime->addGroup(localPolicy(), localMutatingContext(), groupId, persist);
+}
+
+psb::svc::ServiceCommandResult InProcessServiceBackend::removeGroup(
+    const std::string& groupId,
+    bool persist) {
+    if (!m_runtime) {
+        return {psb::svc::ServiceCommandStatus::Failed, false, false, "backend not initialized"};
+    }
+    return m_runtime->removeGroup(localPolicy(), localMutatingContext(), groupId, persist);
+}
+
+psb::svc::ServiceCommandResult InProcessServiceBackend::renameGroup(
+    const std::string& previousGroupId,
+    const std::string& nextGroupId,
+    bool persist) {
+    if (!m_runtime) {
+        return {psb::svc::ServiceCommandStatus::Failed, false, false, "backend not initialized"};
+    }
+    return m_runtime->renameGroup(
+        localPolicy(), localMutatingContext(), previousGroupId, nextGroupId, persist);
+}
+
+psb::svc::ServiceCommandResult InProcessServiceBackend::addGroupChannel(
+    const std::string& groupId,
+    const std::string& boardId,
+    int channelIndex,
+    const std::string& alias,
+    bool persist) {
+    if (!m_runtime) {
+        return {psb::svc::ServiceCommandStatus::Failed, false, false, "backend not initialized"};
+    }
+    return m_runtime->addGroupChannel(
+        localPolicy(), localMutatingContext(), groupId, boardId, channelIndex, alias, persist);
+}
+
+psb::svc::ServiceCommandResult InProcessServiceBackend::removeGroupChannel(
+    const std::string& groupId,
+    const std::string& alias,
+    bool persist) {
+    if (!m_runtime) {
+        return {psb::svc::ServiceCommandStatus::Failed, false, false, "backend not initialized"};
+    }
+    return m_runtime->removeGroupChannel(
+        localPolicy(), localMutatingContext(), groupId, alias, persist);
+}
+
+psb::svc::ServiceCommandResult InProcessServiceBackend::renameGroupChannel(
+    const std::string& groupId,
+    const std::string& previousAlias,
+    const std::string& nextAlias,
+    bool persist) {
+    if (!m_runtime) {
+        return {psb::svc::ServiceCommandStatus::Failed, false, false, "backend not initialized"};
+    }
+    return m_runtime->renameGroupChannel(
+        localPolicy(), localMutatingContext(), groupId, previousAlias, nextAlias, persist);
 }
 
 } // namespace psb::monitor

@@ -76,7 +76,23 @@
         "CMAKE_BUILD_TYPE": "Release",
         "BUILD_GUI": "OFF",
         "BUILD_SHARED_LIBS": "OFF",
-        "BUILD_FACTORY": "ON"
+        "BUILD_FACTORY": "ON",
+        "BUILD_MONITOR": "OFF"
+      }
+    },
+    {
+      "name": "mingw-monitor",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/mingw-monitor",
+      "toolchainFile": "${sourceDir}/cmake/toolchain-mingw64.cmake",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "BUILD_GUI": "OFF",
+        "BUILD_APPS": "OFF",
+        "BUILD_FACTORY": "OFF",
+        "BUILD_SERVICE": "OFF",
+        "BUILD_MONITOR": "ON",
+        "BUILD_SHARED_LIBS": "OFF"
       }
     }
   ]

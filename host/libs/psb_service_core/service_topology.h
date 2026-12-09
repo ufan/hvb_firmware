@@ -5,6 +5,7 @@
 #include "service_snapshot.h"
 #include "topology_config.h"
 
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -31,9 +32,16 @@ bool saveServiceTopology(const TopologyConfig& topology, const std::string& topo
 // to their default aliases. Returns an empty string on success or an error description.
 std::string validateTopologyForService(TopologyConfig& topology);
 
-// Constructs BoardRuntime instances sharing one PsbSerialBus + mutex per unique port@baudRate.
+std::string makeSerialBusKey(const std::string& port, int baudRate);
+
+// Constructs BoardRuntime instances sharing one SharedSerialBus per unique port@baudRate.
 std::vector<std::shared_ptr<BoardRuntime>> createBoardRuntimes(const TopologySnapshot& topology,
                                                                int pollFailureOfflineThreshold);
+
+std::vector<std::shared_ptr<BoardRuntime>> createBoardRuntimes(
+    const TopologySnapshot& topology,
+    int pollFailureOfflineThreshold,
+    std::map<std::string, std::shared_ptr<SharedSerialBus>>& buses);
 
 std::string groupChannelCommandTarget(const std::string& groupId,
                                       int channelIndex,
@@ -42,6 +50,10 @@ std::string groupChannelCommandTarget(const std::string& groupId,
 TopologyMutationOutcome mutateRenameBoard(TopologyConfig& topology,
                                           const std::string& previousBoardId,
                                           const std::string& nextBoardId);
+
+TopologyMutationOutcome mutateSetBoardChannelAliases(TopologyConfig& topology,
+                                                     const std::string& boardId,
+                                                     const std::vector<std::string>& channelAliases);
 
 TopologyMutationOutcome mutateRenameGroup(TopologyConfig& topology,
                                           const std::string& previousGroupId,

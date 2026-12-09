@@ -25,4 +25,6 @@ target_link_libraries(psb_service_core
 target_compile_features(psb_service_core PUBLIC cxx_std_17)
 target_compile_options(psb_service_core PRIVATE -Wall -Wextra)
 
-add_subdirectory(tests)
+if(NOT CMAKE_CROSSCOMPILING)
+    add_subdirectory(tests)
+endif()

@@ -1,6 +1,10 @@
+#include "bus_scanner.h"
 #include "psb_serial_bus.h"
+#include "register_map.h"
 
 #include <catch2/catch_test_macros.hpp>
+
+#include <mutex>
 
 #if !defined(_WIN32)
 #include <cstdlib>
@@ -95,4 +99,62 @@ TEST_CASE("PsbSerialBus — out-of-range test address fails clearly", "[serial_b
     uint16_t out[1] = {};
     REQUIRE_FALSE(bus.readInputRegs(1, 100, 1, out));
     CHECK(bus.lastError().find("out of range") != std::string::npos);
+}
+
+TEST_CASE("psb::scanBus — discovers responder slave IDs #1 and #4 across 1..6 with metadata and per-probe mutex",
+          "[serial_bus][bus_scanner]") {
+    auto bus = std::make_shared<psb::PsbSerialBus>();
+
+    uint16_t input1[280] = {}, holding1[280] = {};
+    input1[SYS_PROTOCOL_MAJOR] = VC_PROTOCOL_MAJOR;
+    input1[SYS_PROTOCOL_MINOR] = VC_PROTOCOL_MINOR;
+    input1[SYS_VARIANT_ID] = 1; // jw_hvb
+    input1[SYS_SUPPORTED_CHANNELS] = 2;
+    input1[SYS_FW_VERSION_HI] = 0x0102;
+    input1[SYS_FW_VERSION_LO] = 0x0003;
+    input1[SYS_BOARD_HW_REVISION] = 1; // rev B
+    bus->attachTestArrays(1, input1, holding1, 280);
+
+    uint16_t input4[280] = {}, holding4[280] = {};
+    input4[SYS_PROTOCOL_MAJOR] = VC_PROTOCOL_MAJOR;
+    input4[SYS_PROTOCOL_MINOR] = VC_PROTOCOL_MINOR;
+    input4[SYS_VARIANT_ID] = 2; // jw_lvb
+    input4[SYS_SUPPORTED_CHANNELS] = 4;
+    input4[SYS_FW_VERSION_HI] = 0x0200;
+    input4[SYS_FW_VERSION_LO] = 0x0001;
+    input4[SYS_BOARD_HW_REVISION] = 0; // rev A
+    bus->attachTestArrays(4, input4, holding4, 280);
+
+    std::mutex busMutex;
+    std::vector<int> progressIds;
+    const auto found = psb::scanBus(
+        bus,
+        1,
+        6,
+        [&](int candidateId) {
+            // Verify busMutex is NOT held during the progress callback (try_lock succeeds).
+            CHECK(busMutex.try_lock());
+            busMutex.unlock();
+            progressIds.push_back(candidateId);
+        },
+        &busMutex);
+
+    CHECK(progressIds == std::vector<int>{1, 2, 3, 4, 5, 6});
+    REQUIRE(found.size() == 2);
+
+    CHECK(found[0].slaveId == 1);
+    CHECK(found[0].variantId == 1);
+    CHECK(found[0].variantName == "jw_hvb");
+    CHECK(found[0].hwRevision == 1);
+    CHECK(found[0].hwRevisionLabel == "rev B");
+    CHECK(found[0].fwVersion == 0x01020003u);
+    CHECK(found[0].supportedChannels == 2);
+
+    CHECK(found[1].slaveId == 4);
+    CHECK(found[1].variantId == 2);
+    CHECK(found[1].variantName == "jw_lvb");
+    CHECK(found[1].hwRevision == 0);
+    CHECK(found[1].hwRevisionLabel == "rev A");
+    CHECK(found[1].fwVersion == 0x02000001u);
+    CHECK(found[1].supportedChannels == 4);
 }

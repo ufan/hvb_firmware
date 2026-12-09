@@ -2,11 +2,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useEffect } from 'preact/hooks';
-import { bottomPanel, startMonitorStore, toast } from './store';
+import { bottomPanel, startMonitorStore, toast, uiMode } from './store';
 import { TopBar } from './components/TopBar';
+import { GroupRackSidebar } from './components/GroupRackSidebar';
 import { ChannelRail } from './components/ChannelRail';
 import { TelemetryCharts } from './components/TelemetryCharts';
+import { ExpertPortal } from './components/ExpertPortal';
+import { ConnectionsPortal } from './components/ConnectionsPortal';
 import { HistogramRail } from './components/HistogramRail';
+import { AnomaliesDrawer } from './components/AnomaliesDrawer';
 import { SearchPopover } from './components/SearchPopover';
 import { SafetyDialog } from './components/SafetyDialog';
 import { DebugDrawer } from './components/DebugDrawer';
@@ -19,6 +23,7 @@ export function App() {
 
   const currentToast = toast.value;
   const activeBottom = bottomPanel.value;
+  const mode = uiMode.value;
 
   return (
     <div class="instrument-shell">
@@ -30,9 +35,17 @@ export function App() {
       <SearchPopover />
 
       <div class="workspace-stack">
-        <ChannelRail />
-        <TelemetryCharts />
+        <div class={`operation-workspace${mode !== 'operation' ? ' is-hidden' : ''}`}>
+          <GroupRackSidebar />
+          <div class="operation-main-col">
+            <TelemetryCharts />
+          </div>
+          <ChannelRail />
+        </div>
+        {mode === 'expert' && <ExpertPortal />}
+        {mode === 'connections' && <ConnectionsPortal />}
         {activeBottom === 'histograms' && <HistogramRail />}
+        {activeBottom === 'anomalies' && <AnomaliesDrawer />}
         {activeBottom === 'debug' && <DebugDrawer />}
         <StatusBar />
       </div>

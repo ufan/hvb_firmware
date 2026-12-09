@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(psb_host LANGUAGES CXX)
+project(psb_host LANGUAGES C CXX)
 
 option(BUILD_GUI "Build Qt Quick GUIs (requires Qt 6.x)" OFF)
 option(BUILD_APPS "Build interactive operator apps (psb_demo_cli, psb_demo_tui, psb_demo_gui)" ON)
@@ -124,8 +124,11 @@ if(BUILD_GUI)
     find_package(Qt6 REQUIRED COMPONENTS Core SerialPort Quick QuickControls2 Charts PrintSupport)
 endif()
 
-if(BUILD_SERVICE)
+if(BUILD_SERVICE OR BUILD_MONITOR)
     find_package(Threads REQUIRED)
+endif()
+
+if(BUILD_SERVICE)
     find_package(Protobuf REQUIRED)
     find_package(gRPC QUIET)
     if(NOT gRPC_FOUND)
@@ -141,9 +144,11 @@ if(BUILD_SERVICE)
             IMPORTED_LOCATION "${GRPC_CPP_PLUGIN}"
         )
     endif()
+endif()
 
+if(BUILD_SERVICE OR BUILD_MONITOR)
     # Jsoncpp — required by Drogon. Provide the dependency explicitly so
-    # edge-appliance/headless builds do not depend on a host package being installed.
+    # edge-appliance/headless/MinGW builds do not depend on a host package.
     FetchContent_Declare(jsoncpp
         GIT_REPOSITORY https://github.com/open-source-parsers/jsoncpp.git
         GIT_TAG 1.9.6
@@ -155,15 +160,62 @@ if(BUILD_SERVICE)
     set(JSONCPP_INCLUDE_DIRS "${jsoncpp_SOURCE_DIR}/include" CACHE PATH "" FORCE)
     set(JSONCPP_LIBRARIES jsoncpp_static CACHE STRING "" FORCE)
 
-    if(BUILD_MONITOR)
-        find_package(SQLite3 REQUIRED)
-        if(NOT TARGET SQLite3::SQLite3)
-            add_library(SQLite3::SQLite3 ALIAS SQLite::SQLite3)
+    # ZLIB — required by Drogon and psb-monitor. Use system package on native
+    # builds when available; fall back to FetchContent (e.g. MinGW cross-compile).
+    if(NOT MINGW)
+        find_package(ZLIB QUIET)
+    endif()
+    if(NOT ZLIB_FOUND)
+        FetchContent_Declare(zlib
+            GIT_REPOSITORY https://github.com/madler/zlib.git
+            GIT_TAG v1.3.1
+        )
+        set(ZLIB_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+        set(SKIP_INSTALL_ALL ON CACHE BOOL "" FORCE)
+        FetchContent_MakeAvailable(zlib)
+        target_include_directories(zlibstatic PUBLIC
+            "$<BUILD_INTERFACE:${zlib_SOURCE_DIR}>"
+            "$<BUILD_INTERFACE:${zlib_BINARY_DIR}>"
+        )
+        set(ZLIB_INCLUDE_DIR "${zlib_SOURCE_DIR}" CACHE PATH "" FORCE)
+        set(ZLIB_LIBRARY zlibstatic CACHE STRING "" FORCE)
+        if(NOT TARGET ZLIB::ZLIB)
+            add_library(ZLIB::ZLIB INTERFACE IMPORTED)
+            set_target_properties(ZLIB::ZLIB PROPERTIES
+                INTERFACE_INCLUDE_DIRECTORIES "${zlib_SOURCE_DIR};${zlib_BINARY_DIR}"
+                INTERFACE_LINK_LIBRARIES "$<BUILD_INTERFACE:zlibstatic>"
+            )
         endif()
-        find_package(ZLIB REQUIRED)
     endif()
 
-    # Drogon — production HTTP gateway framework for psb-gateway.
+    if(BUILD_MONITOR)
+        if(NOT MINGW)
+            find_package(SQLite3 QUIET)
+        endif()
+        if(SQLite3_FOUND)
+            if(NOT TARGET SQLite3::SQLite3 AND TARGET SQLite::SQLite3)
+                add_library(SQLite3::SQLite3 ALIAS SQLite::SQLite3)
+            endif()
+        else()
+            FetchContent_Declare(sqlite3_amalgamation
+                URL https://www.sqlite.org/2024/sqlite-amalgamation-3470200.zip
+                DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+            )
+            FetchContent_MakeAvailable(sqlite3_amalgamation)
+            add_library(sqlite3_static STATIC "${sqlite3_amalgamation_SOURCE_DIR}/sqlite3.c")
+            target_include_directories(sqlite3_static PUBLIC "${sqlite3_amalgamation_SOURCE_DIR}")
+            target_compile_definitions(sqlite3_static PRIVATE
+                SQLITE_THREADSAFE=1
+                SQLITE_ENABLE_FTS5
+            )
+            if(UNIX AND NOT APPLE)
+                target_link_libraries(sqlite3_static PRIVATE dl)
+            endif()
+            add_library(SQLite3::SQLite3 ALIAS sqlite3_static)
+        endif()
+    endif()
+
+    # Drogon — production HTTP framework for psb-gateway and psb-monitor.
     FetchContent_Declare(drogon
         GIT_REPOSITORY https://github.com/drogonframework/drogon.git
         GIT_TAG v1.9.11
@@ -174,6 +226,17 @@ if(BUILD_SERVICE)
     set(BUILD_ORM OFF CACHE BOOL "" FORCE)
     set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
     set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
+    if(MINGW)
+        # Prevent Drogon/Trantor from picking up host Linux optional libraries.
+        set(BUILD_BROTLI OFF CACHE BOOL "" FORCE)
+        set(BUILD_YAML_CONFIG OFF CACHE BOOL "" FORCE)
+        set(TRANTOR_USE_TLS "none" CACHE STRING "" FORCE)
+        set(CMAKE_DISABLE_FIND_PACKAGE_OpenSSL ON CACHE BOOL "" FORCE)
+        set(CMAKE_DISABLE_FIND_PACKAGE_Botan ON CACHE BOOL "" FORCE)
+        set(CMAKE_DISABLE_FIND_PACKAGE_Hiredis ON CACHE BOOL "" FORCE)
+        set(CMAKE_DISABLE_FIND_PACKAGE_Brotli ON CACHE BOOL "" FORCE)
+        set(CMAKE_DISABLE_FIND_PACKAGE_yaml-cpp ON CACHE BOOL "" FORCE)
+    endif()
     FetchContent_MakeAvailable(drogon)
     if(TARGET drogon AND NOT TARGET Drogon::Drogon)
         add_library(Drogon::Drogon ALIAS drogon)
@@ -235,15 +298,17 @@ include(${CMAKE_SOURCE_DIR}/cmake/tool_version.cmake)
 enable_testing()
 
 add_subdirectory(libs/psb_modbus_core)
-if(BUILD_SERVICE)
+if(BUILD_SERVICE OR BUILD_MONITOR)
     add_subdirectory(libs/psb_service_core)
+endif()
+if(BUILD_SERVICE)
     add_subdirectory(libs/psb_service_grpc)
     add_subdirectory(services/psb_gateway)
     add_subdirectory(services/psb_svc)
     add_subdirectory(services/psbctl)
-    if(BUILD_MONITOR)
-        add_subdirectory(services/psb_monitor)
-    endif()
+endif()
+if(BUILD_MONITOR)
+    add_subdirectory(services/psb_monitor)
 endif()
 if(BUILD_APPS)
     add_subdirectory(apps/psb_demo_app)

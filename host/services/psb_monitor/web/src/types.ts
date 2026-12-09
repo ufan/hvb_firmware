@@ -10,6 +10,13 @@ export interface InfluxStatus {
   lastError: string;
 }
 
+export interface RetentionStatus {
+  rawRetentionDays: number;
+  rollupRetentionDays: number;
+  lastPruneMs: number;
+  lastDeletedRows: number;
+}
+
 export interface HealthResponse {
   ok: boolean;
   status: string;
@@ -19,6 +26,7 @@ export interface HealthResponse {
   sampleCount: number;
   dbSizeBytes: number;
   influx: InfluxStatus;
+  retention?: RetentionStatus;
 }
 
 export interface BoardSystemInfo {
@@ -125,6 +133,8 @@ export interface ChannelSnapshot {
 
 export interface BoardSnapshot {
   boardId: string;
+  busName?: string;
+  channelAliases?: string[];
   port: string;
   baudRate: number;
   slaveId: number;
@@ -136,8 +146,22 @@ export interface BoardSnapshot {
   channels: ChannelSnapshot[];
 }
 
+export interface TopologyBoardConfig {
+  boardId: string;
+  slaveId: number;
+  channelAliases: string[];
+}
+
+export interface TopologyBus {
+  name: string;
+  port: string;
+  baudRate: number;
+  boardIds?: string[];
+  boards?: TopologyBoardConfig[];
+}
+
 export interface TopologyGroupChannel {
-  groupChannelId: string;
+  groupChannelId?: string;
   alias: string;
   boardId: string;
   ch: number;
@@ -152,10 +176,48 @@ export interface SnapshotResponse {
   ok: boolean;
   tsMs: number;
   serviceInstanceId: string;
+  topologyPath?: string;
   topologyRevision: number;
   eventSequence: number;
   influx: InfluxStatus;
   boards: BoardSnapshot[];
+  buses?: TopologyBus[];
+  groups: TopologyGroup[];
+}
+
+export interface SerialPortInfo {
+  port: string;
+  inUse: boolean;
+  busName: string;
+  baudRate: number;
+}
+
+export interface SerialPortsResponse {
+  ok: boolean;
+  ports: SerialPortInfo[];
+  baudRates: number[];
+}
+
+export interface DiscoveredBoard {
+  slaveId: number;
+  variantId: number;
+  variantName: string;
+  hwRevision: number;
+  hwRevisionLabel: string;
+  fwVersion: number;
+  supportedChannels: number;
+}
+
+export interface SerialScanResponse {
+  ok: boolean;
+  discovered: DiscoveredBoard[];
+}
+
+export interface TopologyResponse {
+  ok: boolean;
+  topologyPath: string;
+  revision: number;
+  buses: TopologyBus[];
   groups: TopologyGroup[];
 }
 
@@ -263,11 +325,31 @@ export interface CommandResponse {
 }
 
 export type TimePreset = '5m' | '1h' | '6h' | '24h' | '7d' | 'custom';
-export type UiMode = 'normal' | 'debug';
+export type UiMode = 'operation' | 'expert' | 'connections';
+export type BottomPanel = 'none' | 'histograms' | 'anomalies' | 'debug';
 export type ThemeMode = 'dark' | 'light';
+export type PlotDeckMode = 'single' | 'compare';
+export type CompareLayout = 'by-channel' | 'by-metric';
+
+export interface CompareMetricsConfig {
+  v: boolean;
+  i: boolean;
+  temp: boolean;
+  rh: boolean;
+  press: boolean;
+}
+
+export interface ChannelRef {
+  boardId: string;
+  ch: number;
+}
+
+export type ActiveScope =
+  | { kind: 'board'; boardId: string }
+  | { kind: 'group'; groupId: string };
 
 export interface SafetyConfirmationRequest {
-  action: 'enable' | 'set_target';
+  action: 'enable' | 'set_target' | 'enable_all';
   boardId: string;
   boardLabel: string;
   ch: number;
@@ -276,5 +358,14 @@ export interface SafetyConfirmationRequest {
   targetV: number;
   ocpLimitText: string;
   ocpMode: string;
+  scopeLabel?: string;
+  targets?: Array<{
+    boardId: string;
+    ch: number;
+    alias?: string;
+    currentV: number;
+    targetV: number;
+    limitText: string;
+  }>;
   onConfirm: () => Promise<void>;
 }

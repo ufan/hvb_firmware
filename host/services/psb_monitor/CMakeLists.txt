@@ -28,13 +28,19 @@ target_link_libraries(psb_monitor_core
 target_compile_features(psb_monitor_core PUBLIC cxx_std_17)
 target_compile_options(psb_monitor_core PRIVATE -Wall -Wextra)
 
-add_subdirectory(tests)
+if(NOT CMAKE_CROSSCOMPILING)
+    add_subdirectory(tests)
+endif()
 
 add_executable(psb-monitor main.cpp)
 tool_version(psb-monitor)
 target_link_libraries(psb-monitor PRIVATE psb_monitor_core CLI11::CLI11)
 target_compile_features(psb-monitor PRIVATE cxx_std_17)
 target_compile_options(psb-monitor PRIVATE -Wall -Wextra)
+if(MINGW)
+    target_link_options(psb-monitor PRIVATE -static -static-libgcc -static-libstdc++)
+    target_link_libraries(psb-monitor PRIVATE ws2_32 crypt32 rpcrt4 iphlpapi bcrypt)
+endif()
 set_target_properties(psb-monitor PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_SOURCE_DIR}/bin"
 )

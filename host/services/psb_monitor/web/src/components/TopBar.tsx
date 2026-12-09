@@ -3,58 +3,124 @@
 
 import {
   activeBoard,
+  activeGroup,
+  activeScope,
   dispatchAllHvOff,
+  dispatchAllHvOn,
   liveFollow,
   resumeLive,
+  safetyRequest,
   searchOpen,
-  selectBoardAndChannel,
   selectTimePreset,
   setUiMode,
   snapshot,
   sseConnected,
-  theme,
   timePreset,
-  toggleTheme,
   uiMode,
 } from '../store';
+import { formatCurrentValue } from '../format';
 import {
+  IconArrowRight,
+  IconBolt,
   IconChevronDown,
-  IconMoon,
+  IconPlug,
   IconPower,
   IconSearch,
-  IconSun,
   IconWarning,
 } from '../icons';
-import type { TimePreset } from '../types';
+import type { BoardSnapshot, ChannelSnapshot, TimePreset } from '../types';
 
 const PRESETS: Exclude<TimePreset, 'custom'>[] = ['5m', '1h', '6h', '24h', '7d'];
+
+interface ScopedHvTarget {
+  boardId: string;
+  ch: number;
+  alias?: string;
+  currentV: number;
+  targetV: number;
+  limitText: string;
+}
+
+function buildTargetEntry(b: BoardSnapshot, c: ChannelSnapshot, aliasOverride?: string): ScopedHvTarget {
+  const lim =
+    c.config.iProtMode !== 'Disabled'
+      ? `I-Limit ${formatCurrentValue(c.config.iLimitThresholdA, b.system.currentUnitExp)}`
+      : 'I-Limit Off';
+  const rawAlias = (aliasOverride ?? c.name ?? '').trim();
+  const cleanAlias =
+    rawAlias !== '' && rawAlias.toUpperCase() !== `CH${c.ch}` ? rawAlias : undefined;
+  return {
+    boardId: b.boardId,
+    ch: c.ch,
+    alias: cleanAlias,
+    currentV: c.voltageV,
+    targetV: c.targetVoltageV,
+    limitText: lim,
+  };
+}
 
 export function TopBar() {
   const snap = snapshot.value;
   const boards = snap?.boards ?? [];
   const board = activeBoard.value;
+  const group = activeGroup.value;
+  const scope = activeScope.value;
   const connected = sseConnected.value;
   const preset = timePreset.value;
   const isLive = liveFollow.value;
   const mode = uiMode.value;
-  const currentTheme = theme.value;
+
+  const onlineBoardsCount = boards.filter((b) => b.state === 'online').length;
+  const connectingBoardsCount = boards.filter((b) => b.state === 'connecting').length;
 
   const boardOnline = board?.state === 'online';
-  const hwRev = board?.system.hwRevisionLabel ? ` rev ${board.system.hwRevisionLabel.replace(/^rev\s*/i, '')}` : '';
+  const hwRev = board?.system.hwRevisionLabel
+    ? ` rev ${board.system.hwRevisionLabel.replace(/^rev\s*/i, '')}`
+    : '';
   const portPart = board?.port ? ` · ${board.port}` : '';
-  const statusText = board
-    ? `${board.boardId}${hwRev}${portPart}`
-    : connected
-      ? 'No board configured'
-      : 'Connecting…';
+  const singleBoardText = board ? `${board.boardId}${hwRev}${portPart}` : '';
 
-  const statusTone = !connected
+  const singleStatusTone = !connected && snap === null
     ? 'stale'
     : boardOnline
       ? 'ok'
       : board?.state === 'connecting'
         ? 'ramp'
         : 'fault';
+
+  const multiStatusTone = !connected && snap === null
+    ? 'stale'
+    : onlineBoardsCount === boards.length && boards.length > 0
+      ? 'ok'
+      : onlineBoardsCount > 0 || connectingBoardsCount > 0
+        ? 'ramp'
+        : 'fault';
+
+  // Collect idle/off channels strictly within the active Scope (Board or Group)
+  const scopedHvTargets: ScopedHvTarget[] = [];
+  let scopeLabel = '';
+  if (scope.kind === 'group') {
+    scopeLabel = `group "${scope.groupId}"`;
+    for (const ref of group?.channels ?? []) {
+      const mb = boards.find((x) => x.boardId === ref.boardId);
+      if (!mb || mb.state !== 'online') continue;
+      const mc = mb.channels.find((c) => c.ch === ref.ch);
+      if (!mc || mc.isOn) continue;
+      scopedHvTargets.push(buildTargetEntry(mb, mc, ref.alias));
+    }
+  } else {
+    const sb = boards.find((x) => x.boardId === scope.boardId) ?? board;
+    scopeLabel = sb ? `board "${sb.boardId}"` : 'active board';
+    if (sb && sb.state === 'online') {
+      for (const c of sb.channels) {
+        if (!c.isOn) {
+          scopedHvTargets.push(buildTargetEntry(sb, c));
+        }
+      }
+    }
+  }
+
+  const showMultiSummary = boards.length > 1;
 
   return (
     <header class="topbar" role="banner">
@@ -64,37 +130,85 @@ export function TopBar() {
           <h1 class="brand-title">PSB Monitor</h1>
         </div>
 
-        <div
-          class={`conn-pill conn-pill--${statusTone}`}
-          title={board?.lastError ? `Last error: ${board.lastError}` : statusText}
-        >
-          <span class="conn-dot" aria-hidden="true" />
-          <span class="conn-label">{statusText}</span>
-          {board && !boardOnline && (
-            <span class="conn-state-tag">{board.state.toUpperCase()}</span>
-          )}
+        <div class="seg-group" role="group" aria-label="Interface mode">
+          <button
+            type="button"
+            class={`seg-btn${mode === 'operation' ? ' is-active' : ''}`}
+            aria-pressed={mode === 'operation'}
+            onClick={() => {
+              setUiMode('operation');
+            }}
+          >
+            Operation
+          </button>
+          <button
+            type="button"
+            class={`seg-btn${mode === 'expert' ? ' is-active' : ''}`}
+            aria-pressed={mode === 'expert'}
+            onClick={() => {
+              setUiMode('expert');
+            }}
+          >
+            Expert
+          </button>
+          <button
+            type="button"
+            class={`seg-btn${mode === 'connections' ? ' is-active' : ''}`}
+            aria-pressed={mode === 'connections'}
+            title="Manage RS-485 serial ports, boards, and logical channel groups"
+            onClick={() => {
+              setUiMode('connections');
+            }}
+          >
+            Topology
+          </button>
         </div>
 
-        {boards.length > 1 && (
-          <div class="topbar-board-picker">
-            <label class="sr-only" for="topbar-board-select">Active Board</label>
-            <select
-              id="topbar-board-select"
-              name="active_board"
-              class="board-select"
-              value={board?.boardId ?? ''}
-              onChange={(e) => {
-                const nextId = (e.currentTarget as HTMLSelectElement).value;
-                selectBoardAndChannel(nextId, 0);
-              }}
+        {boards.length === 0 ? (
+          snap === null && !connected ? (
+            <div class="conn-pill conn-pill--stale">
+              <span class="conn-dot" aria-hidden="true" />
+              <span class="conn-label">Connecting…</span>
+            </div>
+          ) : (
+            <button
+              type="button"
+              class="conn-pill conn-pill--setup"
+              title="Open Topology to scan RS-485 ports and add boards"
+              onClick={() => setUiMode('connections')}
             >
-              {boards.map((b) => (
-                <option key={b.boardId} value={b.boardId}>
-                  {b.boardId} ({b.state})
-                </option>
-              ))}
-            </select>
-          </div>
+              <IconPlug size={12} />
+              <span class="conn-label">No boards configured — Setup</span>
+              <IconArrowRight size={11} />
+            </button>
+          )
+        ) : !showMultiSummary && board ? (
+          <button
+            type="button"
+            class={`conn-pill conn-pill--btn conn-pill--${singleStatusTone}`}
+            title={
+              board.lastError
+                ? `Last error: ${board.lastError} (click to open Topology)`
+                : `${singleBoardText} — click to configure RS-485 topology`
+            }
+            onClick={() => setUiMode('connections')}
+          >
+            <span class="conn-dot" aria-hidden="true" />
+            <span class="conn-label">{singleBoardText}</span>
+            {!boardOnline && <span class="conn-state-tag">{board.state.toUpperCase()}</span>}
+          </button>
+        ) : (
+          <button
+            type="button"
+            class={`conn-pill conn-pill--btn conn-pill--summary conn-pill--${multiStatusTone} telemetry-num`}
+            title="Click to manage RS-485 serial ports, boards, and logical channel groups"
+            onClick={() => setUiMode('connections')}
+          >
+            <span class="conn-dot" aria-hidden="true" />
+            <span>
+              {onlineBoardsCount}/{boards.length} Boards Online
+            </span>
+          </button>
         )}
       </div>
 
@@ -146,37 +260,34 @@ export function TopBar() {
       </div>
 
       <div class="topbar-right">
-        <div class="seg-group" role="group" aria-label="Interface mode">
-          <button
-            type="button"
-            class={`seg-btn${mode === 'normal' ? ' is-active' : ''}`}
-            aria-pressed={mode === 'normal'}
-            onClick={() => {
-              setUiMode('normal');
-            }}
-          >
-            Operation
-          </button>
-          <button
-            type="button"
-            class={`seg-btn${mode === 'debug' ? ' is-active' : ''}`}
-            aria-pressed={mode === 'debug'}
-            onClick={() => {
-              setUiMode('debug');
-            }}
-          >
-            Debug &amp; Export
-          </button>
-        </div>
-
         <button
           type="button"
-          class="icon-btn"
-          aria-label={currentTheme === 'dark' ? 'Switch to Daylight Light theme' : 'Switch to Oscilloscope Dark theme'}
-          title={currentTheme === 'dark' ? 'Switch to Light theme' : 'Switch to Dark theme'}
-          onClick={toggleTheme}
+          class="btn-hv-allon"
+          disabled={scopedHvTargets.length === 0}
+          title={`Enable all idle/off channels in ${scopeLabel} (requires confirmation)`}
+          onClick={() => {
+            if (scopedHvTargets.length === 0) return;
+            const targets = scopedHvTargets.slice();
+            safetyRequest.value = {
+              action: 'enable_all',
+              boardId: targets[0].boardId,
+              boardLabel: targets[0].boardId,
+              ch: targets[0].ch,
+              chName: targets[0].alias || `CH${targets[0].ch}`,
+              currentV: targets[0].currentV,
+              targetV: targets[0].targetV,
+              ocpLimitText: targets[0].limitText,
+              ocpMode: '',
+              scopeLabel,
+              targets,
+              onConfirm: async () => {
+                await dispatchAllHvOn(targets.map((t) => ({ boardId: t.boardId, ch: t.ch })));
+              },
+            };
+          }}
         >
-          {currentTheme === 'dark' ? <IconSun size={15} /> : <IconMoon size={15} />}
+          <IconBolt size={13} />
+          <span>GLOBAL HV ALL-ON</span>
         </button>
 
         <div class="hv-alloff-group">

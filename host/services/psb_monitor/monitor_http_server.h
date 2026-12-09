@@ -34,7 +34,8 @@ public:
     // Pure helpers exposed for unit testing.
     static std::string snapshotToJson(const psb::svc::ServiceSnapshot& snap,
                                       int64_t tsMs,
-                                      const InfluxSinkStatus& influx);
+                                      const InfluxSinkStatus& influx,
+                                      const psb::TopologyConfig* topoCfg = nullptr);
     static std::string formatOpenMetrics(const psb::svc::ServiceSnapshot& snap,
                                          const InfluxSinkStatus& influx,
                                          int64_t totalSamples,
@@ -45,6 +46,8 @@ private:
     void installRoutes();
     void samplerLoop();
     void broadcastSse(const std::string& payload);
+    std::string currentSnapshotJson(int64_t tsMs) const;
+    void pushSnapshotSse();
 
     MonitorConfig m_config;
     IMonitorBackend& m_backend;

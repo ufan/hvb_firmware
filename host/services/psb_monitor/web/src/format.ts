@@ -24,6 +24,39 @@ export const FAULT_CAUSE = {
   STALE: 0x0080,
 } as const;
 
+// Synced with include/reg_store/reg_map.h
+export const SYS_CAP = {
+  AUTOMATIC_MODE: 0x0001,
+  ENV_SENSOR: 0x0002,
+  EXT_ENV_SENSOR: 0x0008,
+} as const;
+
+export interface BoardEnvCapabilities {
+  hasBoardEnv: boolean;
+  hasExtEnv: boolean;
+  hasAnyEnv: boolean;
+}
+
+export function getBoardEnvCapabilities(
+  board: BoardSnapshot | null | undefined,
+): BoardEnvCapabilities {
+  const hasBoardEnv = Boolean(board && (board.system.sysCapFlags & SYS_CAP.ENV_SENSOR) !== 0);
+  const extPresent = Boolean(
+    board &&
+      (board.extEnv.valid ||
+        (board.extEnv.status & 0x0001) !== 0 ||
+        (board.extEnv as { present?: boolean }).present === true),
+  );
+  const hasExtEnv = Boolean(
+    board && (board.system.sysCapFlags & SYS_CAP.EXT_ENV_SENSOR) !== 0 && extPresent,
+  );
+  return {
+    hasBoardEnv,
+    hasExtEnv,
+    hasAnyEnv: hasBoardEnv || hasExtEnv,
+  };
+}
+
 export type ChannelDisplayState = 'fault' | 'stale' | 'offline' | 'ramping' | 'hv_on' | 'off';
 
 export function getChannelDisplayState(board: BoardSnapshot | null, ch: ChannelSnapshot): ChannelDisplayState {

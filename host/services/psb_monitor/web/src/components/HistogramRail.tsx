@@ -1,25 +1,70 @@
 // Copyright (c) 2026 Jianwei
 // SPDX-License-Identifier: Apache-2.0
 
+import { useEffect, useState } from 'preact/hooks';
 import {
   activeBoard,
   anomalies,
   bottomPanel,
-  events,
   histogramData,
-  jumpToRange,
-  searchOpen,
   selectedChannel,
+  seriesData,
 } from '../store';
 import { IconClose } from '../icons';
 import {
+  formatCount,
   formatCurrentValue,
-  formatDurationMs,
-  formatTimeHms,
+  getBoardEnvCapabilities,
   pickCurrentUnit,
   type CurrentUnitSpec,
 } from '../format';
-import type { AxisHistogram, SearchEpisode } from '../types';
+import type { AxisHistogram } from '../types';
+
+type DistTab = 'vi' | 'board_env' | 'ext_env';
+
+function computeClientHistogram(values: number[], binCount = 36): AxisHistogram {
+  const n = values.length;
+  if (n === 0) {
+    return { sampleCount: 0, mean: 0, stddev: 0, min: 0, max: 0, p99: 0, bins: [] };
+  }
+
+  let mean = 0;
+  let m2 = 0;
+  let min = values[0];
+  let max = values[0];
+  for (let i = 0; i < n; i++) {
+    const x = values[i];
+    if (x < min) min = x;
+    if (x > max) max = x;
+    const d1 = x - mean;
+    mean += d1 / (i + 1);
+    m2 += d1 * (x - mean);
+  }
+  const stddev = n > 1 ? Math.sqrt(m2 / (n - 1)) : 0;
+
+  const sorted = values.slice().sort((a, b) => a - b);
+  const p99Idx = Math.min(n - 1, Math.floor(0.99 * (n - 1)));
+  const p99 = sorted[p99Idx];
+
+  const span = max - min;
+  const bins = Array.from({ length: binCount }, (_, idx) => {
+    const lo = span > 0 ? min + (span * idx) / binCount : min - 0.5 + idx / binCount;
+    const hi = span > 0 ? min + (span * (idx + 1)) / binCount : min - 0.5 + (idx + 1) / binCount;
+    return { lo, hi, count: 0 };
+  });
+
+  if (span <= 1e-15) {
+    bins[Math.floor(binCount / 2)].count = n;
+  } else {
+    for (let i = 0; i < n; i++) {
+      const frac = (values[i] - min) / span;
+      const idx = Math.min(binCount - 1, Math.max(0, Math.floor(frac * binCount)));
+      bins[idx].count += 1;
+    }
+  }
+
+  return { sampleCount: n, mean, stddev, min, max, p99, bins };
+}
 
 function WideHistogramSvg({
   hist,
@@ -36,8 +81,8 @@ function WideHistogramSvg({
 }) {
   const bins = hist?.bins ?? [];
   const width = 560;
-  const height = 114;
-  const padTop = 8;
+  const height = 98;
+  const padTop = 6;
   const padBot = 3;
   const plotH = height - padTop - padBot;
 
@@ -93,7 +138,7 @@ function WideHistogramSvg({
               width={w.toFixed(1)}
               height={h.toFixed(1)}
               fill={barColor}
-              fill-opacity="0.88"
+              fill-opacity="0.86"
               rx="1"
             >
               <title>
@@ -122,26 +167,82 @@ function WideHistogramSvg({
   );
 }
 
-function episodeLineSummary(ep: SearchEpisode, unitExp: number): string {
-  const chPrefix = ep.ch >= 0 ? `CH${ep.ch} ` : ep.boardId ? `${ep.boardId} ` : '';
-  if (ep.kind === 'spike') {
-    return `${chPrefix}Spike ${formatCurrentValue(ep.peakIA, unitExp)}`;
-  }
-  if (ep.kind === 'fault') {
-    return `${chPrefix}${ep.summary || 'Fault Trip'}`;
-  }
-  if (ep.kind === 'tracking') {
-    return `${chPrefix}${ep.summary || `Tracking ΔV ${ep.maxVErrV.toFixed(1)} V`}`;
-  }
-  return `${chPrefix}${ep.summary || `Event (${formatDurationMs(ep.durationMs)})`}`;
+function MetricDistPane({
+  title,
+  hist,
+  barColor,
+  scale,
+  decimals,
+  unit,
+  extraStatLabel,
+  extraStatValue,
+  extraStatWarn,
+}: {
+  title: string;
+  hist: AxisHistogram | undefined;
+  barColor: string;
+  scale: number;
+  decimals: number;
+  unit: string;
+  extraStatLabel?: string;
+  extraStatValue?: string;
+  extraStatWarn?: boolean;
+}) {
+  const has = Boolean(hist && hist.sampleCount > 0);
+  const fmt = (v: number) => `${(v * scale).toFixed(decimals)}\u00A0${unit}`;
+  const pkPk = has && hist ? hist.max - hist.min : 0;
+
+  return (
+    <section class="dist-pane" aria-label={title}>
+      <div class="dist-hd">
+        <h2 class="dist-title">{title}</h2>
+        <div class="inline-stats telemetry-num">
+          <span>
+            μ <strong>{has && hist ? fmt(hist.mean) : '—'}</strong>
+          </span>
+          <span>
+            σ <strong>{has && hist ? fmt(hist.stddev) : '—'}</strong>
+          </span>
+          <span>
+            P99 <strong>{has && hist ? fmt(hist.p99) : '—'}</strong>
+          </span>
+          <span>
+            {extraStatLabel ?? 'Pk-Pk'}{' '}
+            <strong class={extraStatWarn ? 'stat-v--warn' : ''}>
+              {extraStatValue ?? (has ? fmt(pkPk) : '—')}
+            </strong>
+          </span>
+        </div>
+      </div>
+
+      <WideHistogramSvg
+        hist={hist}
+        barColor={barColor}
+        scale={scale}
+        decimals={decimals}
+        unit={unit}
+      />
+    </section>
+  );
 }
 
 export function HistogramRail() {
   const board = activeBoard.value;
   const ch = selectedChannel.value;
   const hist = histogramData.value;
+  const sData = seriesData.value;
   const eps = anomalies.value;
-  const evs = events.value;
+
+  const { hasBoardEnv, hasExtEnv } = getBoardEnvCapabilities(board);
+  const [tab, setTab] = useState<DistTab>('vi');
+
+  useEffect(() => {
+    if (tab === 'board_env' && !hasBoardEnv) {
+      setTab('vi');
+    } else if (tab === 'ext_env' && !hasExtEnv) {
+      setTab('vi');
+    }
+  }, [tab, hasBoardEnv, hasExtEnv, board?.boardId]);
 
   const unitExp = hist?.currentUnitExp ?? board?.system.currentUnitExp ?? -10;
   const iMaxAbs = hist?.current ? Math.max(Math.abs(hist.current.min), Math.abs(hist.current.max)) : 0;
@@ -149,164 +250,194 @@ export function HistogramRail() {
 
   const vHist = hist?.voltage;
   const iHist = hist?.current;
-  const vPkPk = vHist && vHist.sampleCount > 0 ? vHist.max - vHist.min : 0;
-  const spikeCount = eps.filter((e) => e.kind === 'spike').length;
+  const spikeCount = eps.filter((e) => e.kind === 'spike' && (e.ch < 0 || e.ch === ch)).length;
 
-  const epEventKeys = new Set(
-    eps.filter((e) => e.kind === 'event').map((e) => `${e.startMs}:${e.summary}`),
-  );
-  const recentEvents = evs
-    .filter((ev) => !epEventKeys.has(`${ev.tsMs}:${ev.text}`))
-    .slice(0, 6);
+  const envPoints = sData?.env ?? [];
+  const boardTempHist =
+    tab === 'board_env'
+      ? computeClientHistogram(
+          envPoints.map((e) => e.boardTempC).filter((v) => Number.isFinite(v)),
+        )
+      : undefined;
+  const boardRhHist =
+    tab === 'board_env'
+      ? computeClientHistogram(
+          envPoints.map((e) => e.boardRhPct).filter((v) => Number.isFinite(v)),
+        )
+      : undefined;
+
+  const extTempHist =
+    tab === 'ext_env'
+      ? computeClientHistogram(
+          envPoints
+            .map((e) => e.extTempC)
+            .filter((v): v is number => v !== null && Number.isFinite(v)),
+        )
+      : undefined;
+  const extRhHist =
+    tab === 'ext_env'
+      ? computeClientHistogram(
+          envPoints
+            .map((e) => e.extRhPct)
+            .filter((v): v is number => v !== null && Number.isFinite(v)),
+        )
+      : undefined;
+  const extPressHist =
+    tab === 'ext_env'
+      ? computeClientHistogram(
+          envPoints
+            .map((e) => e.extPressHpa)
+            .filter((v): v is number => v !== null && Number.isFinite(v)),
+        )
+      : undefined;
+
+  const activeSampleCount =
+    tab === 'vi'
+      ? (vHist?.sampleCount ?? iHist?.sampleCount ?? 0)
+      : tab === 'board_env'
+        ? (boardTempHist?.sampleCount ?? 0)
+        : (extTempHist?.sampleCount ?? extPressHist?.sampleCount ?? 0);
 
   return (
-    <section class="bottom-analysis-row" aria-label="Active window distributions and anomaly locator">
-      {/* Pane 1: Wide Voltage Distribution */}
-      <section class="dist-pane" aria-label="Voltage distribution in active window">
-        <div class="dist-hd">
-          <h2 class="dist-title">CH{ch} Voltage Distribution</h2>
-          <div class="inline-stats telemetry-num">
-            <span>
-              μ{' '}
-              <strong>
-                {vHist && vHist.sampleCount > 0 ? `${vHist.mean.toFixed(2)}\u00A0V` : '—'}
-              </strong>
-            </span>
-            <span>
-              σ{' '}
-              <strong>
-                {vHist && vHist.sampleCount > 0 ? `${vHist.stddev.toFixed(2)}\u00A0V` : '—'}
-              </strong>
-            </span>
-            <span>
-              P99{' '}
-              <strong>
-                {vHist && vHist.sampleCount > 0 ? `${vHist.p99.toFixed(2)}\u00A0V` : '—'}
-              </strong>
-            </span>
-            <span>
-              Pk-Pk{' '}
-              <strong>
-                {vHist && vHist.sampleCount > 0 ? `${vPkPk.toFixed(2)}\u00A0V` : '—'}
-              </strong>
-            </span>
+    <section class="dist-drawer" aria-label="Active window distributions">
+      <div class="dist-drawer-head">
+        <div class="dist-drawer-left">
+          <span class="dist-drawer-context telemetry-num">
+            {board ? `${board.boardId}:CH${ch}` : `CH${ch}`}
+          </span>
+
+          <div class="dist-tab-bar" role="tablist" aria-label="Distribution categories">
+            <button
+              type="button"
+              role="tab"
+              class={`dist-tab-btn${tab === 'vi' ? ' is-active' : ''}`}
+              aria-selected={tab === 'vi'}
+              onClick={() => setTab('vi')}
+            >
+              Voltage &amp; Current
+            </button>
+
+            {hasBoardEnv && (
+              <button
+                type="button"
+                role="tab"
+                class={`dist-tab-btn${tab === 'board_env' ? ' is-active' : ''}`}
+                aria-selected={tab === 'board_env'}
+                onClick={() => setTab('board_env')}
+              >
+                On-Board SHT31
+              </button>
+            )}
+
+            {hasExtEnv && (
+              <button
+                type="button"
+                role="tab"
+                class={`dist-tab-btn${tab === 'ext_env' ? ' is-active' : ''}`}
+                aria-selected={tab === 'ext_env'}
+                onClick={() => setTab('ext_env')}
+              >
+                External BME280
+              </button>
+            )}
           </div>
         </div>
 
-        <WideHistogramSvg
-          hist={vHist}
-          barColor="var(--trace-v-meas)"
-          scale={1}
-          decimals={2}
-          unit="V"
-        />
-      </section>
-
-      {/* Pane 2: Wide Current Distribution */}
-      <section class="dist-pane" aria-label="Current distribution in active window">
-        <div class="dist-hd">
-          <h2 class="dist-title">CH{ch} Current Distribution</h2>
-          <div class="inline-stats telemetry-num">
-            <span>
-              μ{' '}
-              <strong>
-                {iHist && iHist.sampleCount > 0 ? formatCurrentValue(iHist.mean, unitExp, iSpec) : '—'}
-              </strong>
-            </span>
-            <span>
-              σ{' '}
-              <strong>
-                {iHist && iHist.sampleCount > 0 ? formatCurrentValue(iHist.stddev, unitExp, iSpec) : '—'}
-              </strong>
-            </span>
-            <span>
-              Max{' '}
-              <strong class="stat-v--warn">
-                {iHist && iHist.sampleCount > 0 ? formatCurrentValue(iHist.max, unitExp, iSpec) : '—'}
-              </strong>
-            </span>
-            <span>
-              Spikes{' '}
-              <strong class={spikeCount > 0 ? 'stat-v--warn' : ''}>{spikeCount}</strong>
-            </span>
-          </div>
+        <div class="dist-drawer-right">
+          <span class="dist-sample-meta telemetry-num">
+            N = {formatCount(activeSampleCount)}
+          </span>
+          <button
+            type="button"
+            class="icon-btn icon-btn--xs"
+            aria-label="Hide distributions panel"
+            title="Hide distributions panel"
+            onClick={() => {
+              bottomPanel.value = 'none';
+            }}
+          >
+            <IconClose size={12} />
+          </button>
         </div>
+      </div>
 
-        <WideHistogramSvg
-          hist={iHist}
-          barColor="var(--trace-i-meas)"
-          scale={iSpec.scale}
-          decimals={iSpec.decimals}
-          unit={iSpec.unit}
-        />
-      </section>
-
-      {/* Pane 3: Compact Anomaly & Event Locator */}
-      <section class="dist-pane dist-pane--locator" aria-label="Anomaly and event locator">
-        <div class="dist-hd">
-          <h2 class="dist-title">Anomaly &amp; Event Locator</h2>
-          <div class="dist-hd-actions">
-            <button
-              type="button"
-              class="btn-locate-link"
-              onClick={() => {
-                searchOpen.value = true;
-              }}
-            >
-              Locate →
-            </button>
-            <button
-              type="button"
-              class="icon-btn icon-btn--xs"
-              aria-label="Hide distributions panel"
-              title="Hide distributions panel"
-              onClick={() => {
-                bottomPanel.value = 'none';
-              }}
-            >
-              <IconClose size={12} />
-            </button>
-          </div>
+      {tab === 'vi' && (
+        <div class="dist-drawer-grid dist-drawer-grid--2">
+          <MetricDistPane
+            title={`CH${ch} Voltage`}
+            hist={vHist}
+            barColor="var(--trace-v-meas)"
+            scale={1}
+            decimals={2}
+            unit="V"
+          />
+          <MetricDistPane
+            title={`CH${ch} Current`}
+            hist={iHist}
+            barColor="var(--trace-i-meas)"
+            scale={iSpec.scale}
+            decimals={iSpec.decimals}
+            unit={iSpec.unit}
+            extraStatLabel="Max"
+            extraStatValue={
+              iHist && iHist.sampleCount > 0
+                ? `${formatCurrentValue(iHist.max, unitExp, iSpec)}${spikeCount > 0 ? ` · ${spikeCount} spk` : ''}`
+                : '—'
+            }
+            extraStatWarn={spikeCount > 0}
+          />
         </div>
+      )}
 
-        <div class="evt-mini-list">
-          {eps.length === 0 && recentEvents.length === 0 && (
-            <div class="anomaly-empty">No anomalies or events in active window.</div>
-          )}
-
-          {eps.slice(0, 12).map((ep, idx) => (
-            <button
-              key={`ep-${ep.startMs}-${idx}`}
-              type="button"
-              class={`evt-line evt-line--${ep.kind}`}
-              title={ep.summary || `${ep.kind} (${formatDurationMs(ep.durationMs)})`}
-              onClick={() => {
-                jumpToRange(ep.boardId || board?.boardId || '', ep.ch >= 0 ? ep.ch : ch, ep.startMs, ep.endMs);
-              }}
-            >
-              <span class="evt-line-label">{episodeLineSummary(ep, unitExp)}</span>
-              <span class="evt-line-time telemetry-num">{formatTimeHms(ep.startMs)}</span>
-            </button>
-          ))}
-
-          {recentEvents.map((ev) => (
-            <button
-              key={`ev-${ev.sequence}-${ev.tsMs}`}
-              type="button"
-              class="evt-line evt-line--event"
-              title={`${ev.source || 'monitor'}: ${ev.text}`}
-              onClick={() => {
-                if (board) {
-                  jumpToRange(board.boardId, ch, ev.tsMs - 30_000, ev.tsMs + 30_000);
-                }
-              }}
-            >
-              <span class="evt-line-label">{ev.text}</span>
-              <span class="evt-line-time telemetry-num">{formatTimeHms(ev.tsMs)}</span>
-            </button>
-          ))}
+      {tab === 'board_env' && hasBoardEnv && (
+        <div class="dist-drawer-grid dist-drawer-grid--2">
+          <MetricDistPane
+            title="SHT31 Temperature"
+            hist={boardTempHist}
+            barColor="#fb923c"
+            scale={1}
+            decimals={2}
+            unit="°C"
+          />
+          <MetricDistPane
+            title="SHT31 Humidity"
+            hist={boardRhHist}
+            barColor="#2dd4bf"
+            scale={1}
+            decimals={1}
+            unit="%RH"
+          />
         </div>
-      </section>
+      )}
+
+      {tab === 'ext_env' && hasExtEnv && (
+        <div class="dist-drawer-grid dist-drawer-grid--3">
+          <MetricDistPane
+            title="BME280 Temperature"
+            hist={extTempHist}
+            barColor="#fb923c"
+            scale={1}
+            decimals={2}
+            unit="°C"
+          />
+          <MetricDistPane
+            title="BME280 Humidity"
+            hist={extRhHist}
+            barColor="#2dd4bf"
+            scale={1}
+            decimals={1}
+            unit="%RH"
+          />
+          <MetricDistPane
+            title="BME280 Pressure"
+            hist={extPressHist}
+            barColor="#a78bfa"
+            scale={1}
+            decimals={1}
+            unit="hPa"
+          />
+        </div>
+      )}
     </section>
   );
 }

@@ -37,6 +37,8 @@ int main(int argc, char** argv) {
     std::string topologyPath;
     std::string listenSpec = "0.0.0.0:8080";
     std::string dbPath = "./psb_monitor.sqlite";
+    int rawRetentionDays = 7;
+    int rollupRetentionDays = 90;
     int pollMs = 1000;
     std::string staticDir;
     std::string influxUrl;
@@ -54,6 +56,8 @@ int main(int argc, char** argv) {
     auto* optTopology = app.add_option("--topology", topologyPath, "Multi-board topology TOML path");
     auto* optListen = app.add_option("--listen", listenSpec, "HTTP listen address host:port")->default_val("0.0.0.0:8080");
     auto* optDb = app.add_option("--db", dbPath, "SQLite WAL database file path")->default_val("./psb_monitor.sqlite");
+    auto* optRawRetention = app.add_option("--raw-retention-days", rawRetentionDays, "Raw 1 Hz sample retention in days (0 = unlimited)")->default_val(7);
+    auto* optRollupRetention = app.add_option("--rollup-retention-days", rollupRetentionDays, "1-minute rollup & event retention in days (0 = unlimited)")->default_val(90);
     auto* optPoll = app.add_option("--poll-ms", pollMs, "Polling interval in ms")->default_val(1000);
     auto* optStatic = app.add_option("--static-dir", staticDir, "Override embedded web UI with files from directory");
     auto* optInfluxUrl = app.add_option("--influx-url", influxUrl, "InfluxDB v2 base URL (e.g. http://192.168.101.200:8086)");
@@ -82,6 +86,8 @@ int main(int argc, char** argv) {
     if (optBoard->count() > 0) cfg.boardName = boardName;
     if (optTopology->count() > 0) cfg.topologyPath = topologyPath;
     if (optDb->count() > 0) cfg.dbPath = dbPath;
+    if (optRawRetention->count() > 0) cfg.rawRetentionDays = rawRetentionDays;
+    if (optRollupRetention->count() > 0) cfg.rollupRetentionDays = rollupRetentionDays;
     if (optPoll->count() > 0) cfg.pollIntervalMs = pollMs;
     if (optStatic->count() > 0) cfg.staticDir = staticDir;
     if (optInfluxUrl->count() > 0) cfg.influxUrl = influxUrl;
@@ -104,6 +110,7 @@ int main(int argc, char** argv) {
         std::cerr << "Error: failed to open SQLite store '" << cfg.dbPath << "': " << err << "\n";
         return 1;
     }
+    store.initRetentionDefaults({cfg.rawRetentionDays, cfg.rollupRetentionDays});
 
     psb::monitor::InProcessServiceBackend backend(cfg);
     if (!backend.init(err)) {
@@ -140,7 +147,26 @@ int main(int argc, char** argv) {
               << " listening on http://" << cfg.listenHost << ":" << cfg.listenPort
               << " (db=" << cfg.dbPath << ")\n";
 
+    auto runPeriodicPrune = [&]() {
+        const int64_t nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                  std::chrono::system_clock::now().time_since_epoch())
+                                  .count();
+        std::optional<int64_t> maxChId;
+        std::optional<int64_t> maxBdId;
+        if (!cfg.influxUrl.empty()) {
+            const auto cur = store.getSinkCursor(influxCfg.sinkName);
+            maxChId = cur.lastSampleId;
+            maxBdId = cur.lastBoardSampleId;
+        }
+        store.pruneOldData(nowMs, maxChId, maxBdId, true);
+    };
+
+    auto nextPruneAt = std::chrono::steady_clock::now() + std::chrono::seconds(10);
     while (!g_stopRequested) {
+        if (std::chrono::steady_clock::now() >= nextPruneAt) {
+            runPeriodicPrune();
+            nextPruneAt = std::chrono::steady_clock::now() + std::chrono::seconds(3600);
+        }
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
 

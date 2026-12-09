@@ -1,4 +1,5 @@
 #include "board_runtime.h"
+#include "register_map.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -7,6 +8,12 @@
 #include <memory>
 #include <string>
 #include <thread>
+
+#if !defined(_WIN32)
+#include <cstdlib>
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 
 namespace {
 
@@ -600,3 +607,114 @@ TEST_CASE("BoardRuntime - setExtEnvPollInterval validates capability, range, and
     CHECK_FALSE(legacyBoard.setExtEnvPollInterval(10, error));
     CHECK(error.find("not supported") != std::string::npos);
 }
+
+#if !defined(_WIN32)
+TEST_CASE("BoardRuntime - SharedSerialBus refcounts active sessions across 2 multi-drop boards and poll-offline cleanup",
+          "[board_runtime][shared_bus]") {
+    const int masterFd = ::posix_openpt(O_RDWR | O_NOCTTY);
+    REQUIRE(masterFd >= 0);
+    REQUIRE(::grantpt(masterFd) == 0);
+    REQUIRE(::unlockpt(masterFd) == 0);
+    const char* slaveName = ::ptsname(masterFd);
+    REQUIRE(slaveName != nullptr);
+    const std::string port = slaveName;
+
+    auto isPortLocked = [&]() {
+        psb::PsbSerialBus probe;
+        if (probe.connect(port, 115200, 20)) {
+            probe.disconnect();
+            return false;
+        }
+        return true;
+    };
+
+    auto shared = std::make_shared<psb::svc::SharedSerialBus>();
+    shared->port = port;
+    shared->baudRate = 115200;
+
+    // 1. Opening port when verifyProtocol fails and activeSessions == 0 closes the OS port immediately.
+    psb::svc::TopologyBoardSnapshot deadTopo;
+    deadTopo.boardId = "dead";
+    deadTopo.port = port;
+    deadTopo.baudRate = 115200;
+    deadTopo.slaveId = 9;
+    psb::svc::BoardRuntime deadRuntime(deadTopo, shared, 2);
+    CHECK_FALSE(deadRuntime.connect(30));
+    CHECK(shared->activeSessions == 0);
+    CHECK_FALSE(isPortLocked());
+
+    // 2. Open the physical pty port on shared->bus and attach two responder test arrays (slave #1 and #2).
+    uint16_t input1[280] = {}, holding1[280] = {};
+    input1[SYS_PROTOCOL_MAJOR] = VC_PROTOCOL_MAJOR;
+    input1[SYS_PROTOCOL_MINOR] = VC_PROTOCOL_MINOR;
+    input1[SYS_VARIANT_ID] = 1;
+    input1[SYS_SUPPORTED_CHANNELS] = 2;
+
+    uint16_t input2[280] = {}, holding2[280] = {};
+    input2[SYS_PROTOCOL_MAJOR] = VC_PROTOCOL_MAJOR;
+    input2[SYS_PROTOCOL_MINOR] = VC_PROTOCOL_MINOR;
+    input2[SYS_VARIANT_ID] = 2;
+    input2[SYS_SUPPORTED_CHANNELS] = 1;
+
+    REQUIRE(shared->bus->connect(port, 115200, 50));
+    shared->bus->attachTestArrays(1, input1, holding1, 280);
+    shared->bus->attachTestArrays(2, input2, holding2, 280);
+    REQUIRE(isPortLocked());
+
+    psb::svc::TopologyBoardSnapshot topo1;
+    topo1.boardId = "hvb-1";
+    topo1.port = port;
+    topo1.baudRate = 115200;
+    topo1.slaveId = 1;
+
+    psb::svc::TopologyBoardSnapshot topo2;
+    topo2.boardId = "lvb-2";
+    topo2.port = port;
+    topo2.baudRate = 115200;
+    topo2.slaveId = 2;
+
+    psb::svc::BoardRuntime board1(topo1, shared, 2);
+    psb::svc::BoardRuntime board2(topo2, shared, 2);
+
+    REQUIRE(board1.connect(50));
+    CHECK(shared->activeSessions == 1);
+    REQUIRE(board2.connect(50));
+    CHECK(shared->activeSessions == 2);
+
+    // Disconnecting board 1 keeps the shared OS serial port open for board 2.
+    board1.stop();
+    CHECK(shared->activeSessions == 1);
+    CHECK(isPortLocked());
+    board2.pollOnce();
+    CHECK(board2.snapshot().state == psb::svc::BoardConnectionState::Online);
+
+    // Disconnecting board 2 drops activeSessions to 0 and releases the OS serial port.
+    board2.stop();
+    CHECK(shared->activeSessions == 0);
+    CHECK_FALSE(isPortLocked());
+
+    // 3. Verify pollOnce() transitioning both boards Offline also releases the OS serial port.
+    REQUIRE(shared->bus->connect(port, 115200, 50));
+    REQUIRE(board1.connect(50));
+    REQUIRE(board2.connect(50));
+    CHECK(shared->activeSessions == 2);
+    CHECK(isPortLocked());
+
+    shared->bus->detachTestArrays(1);
+    board1.pollOnce();
+    CHECK(board1.snapshot().state == psb::svc::BoardConnectionState::Online);
+    board1.pollOnce(); // hits threshold = 2 -> transitions Offline & disconnects session 1
+    CHECK(board1.snapshot().state == psb::svc::BoardConnectionState::Offline);
+    CHECK(shared->activeSessions == 1);
+    CHECK(isPortLocked());
+
+    shared->bus->detachTestArrays(2);
+    board2.pollOnce();
+    board2.pollOnce(); // hits threshold = 2 -> transitions Offline & releases last session -> closes fd!
+    CHECK(board2.snapshot().state == psb::svc::BoardConnectionState::Offline);
+    CHECK(shared->activeSessions == 0);
+    CHECK_FALSE(isPortLocked());
+
+    ::close(masterFd);
+}
+#endif

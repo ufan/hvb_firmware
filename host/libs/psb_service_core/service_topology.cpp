@@ -14,11 +14,6 @@ namespace psb::svc {
 
 namespace {
 
-struct SharedBus {
-    std::shared_ptr<psb::PsbSerialBus> bus;
-    std::shared_ptr<std::mutex> mutex;
-};
-
 int findGroupIndex(const TopologyConfig& topology, const std::string& groupId) {
     for (int i = 0; i < static_cast<int>(topology.groups.size()); ++i) {
         if (topology.groups[i].name == groupId) {
@@ -140,25 +135,36 @@ std::string validateTopologyForService(TopologyConfig& topology) {
     return "";
 }
 
-std::vector<std::shared_ptr<BoardRuntime>> createBoardRuntimes(const TopologySnapshot& topology,
-                                                               int pollFailureOfflineThreshold) {
-    std::map<std::string, SharedBus> buses;
+std::string makeSerialBusKey(const std::string& port, int baudRate) {
+    return port + "@" + std::to_string(baudRate);
+}
+
+std::vector<std::shared_ptr<BoardRuntime>> createBoardRuntimes(
+    const TopologySnapshot& topology,
+    int pollFailureOfflineThreshold,
+    std::map<std::string, std::shared_ptr<SharedSerialBus>>& buses) {
     std::vector<std::shared_ptr<BoardRuntime>> boards;
 
     for (const auto& board : topology.boards) {
-        const auto key = board.port + "@" + std::to_string(board.baudRate);
+        const auto key = makeSerialBusKey(board.port, board.baudRate);
         auto& shared = buses[key];
-        if (!shared.bus) {
-            shared.bus = std::make_shared<psb::PsbSerialBus>();
-            shared.mutex = std::make_shared<std::mutex>();
+        if (!shared) {
+            shared = std::make_shared<SharedSerialBus>();
+            shared->port = board.port;
+            shared->baudRate = board.baudRate;
         }
         boards.push_back(std::make_shared<BoardRuntime>(board,
-                                                        shared.bus,
-                                                        shared.mutex,
+                                                        shared,
                                                         pollFailureOfflineThreshold));
     }
 
     return boards;
+}
+
+std::vector<std::shared_ptr<BoardRuntime>> createBoardRuntimes(const TopologySnapshot& topology,
+                                                               int pollFailureOfflineThreshold) {
+    std::map<std::string, std::shared_ptr<SharedSerialBus>> buses;
+    return createBoardRuntimes(topology, pollFailureOfflineThreshold, buses);
 }
 
 std::string groupChannelCommandTarget(const std::string& groupId,
@@ -178,6 +184,22 @@ TopologyMutationOutcome mutateRenameBoard(TopologyConfig& topology,
             nextBoardId,
             ServiceEventKind::BoardRenamed,
             previousBoardId + " -> " + nextBoardId};
+}
+
+TopologyMutationOutcome mutateSetBoardChannelAliases(TopologyConfig& topology,
+                                                     const std::string& boardId,
+                                                     const std::vector<std::string>& channelAliases) {
+    const auto [busIdx, boardIdx] = findBoardIndices(topology, boardId);
+    if (busIdx < 0 || boardIdx < 0) {
+        return {"board \"" + boardId + "\" not found", boardId, std::nullopt, ""};
+    }
+
+    std::vector<std::string> trimmed = channelAliases;
+    while (!trimmed.empty() && trimmed.back().empty()) {
+        trimmed.pop_back();
+    }
+    topology.buses[busIdx].boards[boardIdx].channelAliases = std::move(trimmed);
+    return {"", boardId, std::nullopt, ""};
 }
 
 TopologyMutationOutcome mutateRenameGroup(TopologyConfig& topology,
@@ -243,6 +265,11 @@ TopologyMutationOutcome mutateRemoveBoard(TopologyConfig& topology,
     const auto error = psb::removeBoard(topology, busIdx, boardIdx);
     if (!error.empty()) {
         return {error, boardId, std::nullopt, ""};
+    }
+    if (busIdx >= 0 &&
+        busIdx < static_cast<int>(topology.buses.size()) &&
+        topology.buses[busIdx].boards.empty()) {
+        (void)psb::removeBus(topology, busIdx);
     }
 
     for (auto& group : topology.groups) {

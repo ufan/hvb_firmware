@@ -1,8 +1,11 @@
 #include "service_runtime.h"
 
+#include "psb_serial_bus.h"
 #include "service_commands.h"
 #include "service_topology.h"
 
+#include <algorithm>
+#include <set>
 #include <string>
 #include <utility>
 
@@ -29,9 +32,13 @@ std::optional<std::unique_ptr<ServiceRuntime>> ServiceRuntime::create(const Serv
 
     auto runtime = std::unique_ptr<ServiceRuntime>(new ServiceRuntime(config));
     runtime->m_topologyConfig = std::move(*loaded);
+    for (const auto& bus : runtime->m_topologyConfig.buses) {
+        runtime->ensureSharedBusLocked(bus.port, bus.baudRate);
+    }
     runtime->m_topology = makeTopologySnapshot(runtime->m_topologyConfig, runtime->m_topologyRevision);
     runtime->m_boards = createBoardRuntimes(runtime->m_topology,
-                                            runtime->m_config.pollFailureOfflineThreshold);
+                                            runtime->m_config.pollFailureOfflineThreshold,
+                                            runtime->m_buses);
 
     runtime->m_events.append(ServiceEventKind::ServiceStarted, "psb-svc", "service started");
     runtime->m_events.append(ServiceEventKind::TopologyLoaded,
@@ -135,6 +142,44 @@ std::shared_ptr<BoardRuntime> ServiceRuntime::findBoardLocked(const std::string&
         }
     }
     return nullptr;
+}
+
+/* requires m_mutex */
+std::shared_ptr<SharedSerialBus> ServiceRuntime::ensureSharedBusLocked(const std::string& port,
+                                                                       int baudRate) {
+    const auto key = makeSerialBusKey(port, baudRate);
+    auto& entry = m_buses[key];
+    if (!entry) {
+        entry = std::make_shared<SharedSerialBus>();
+        entry->port = port;
+        entry->baudRate = baudRate;
+    }
+    return entry;
+}
+
+/* requires m_mutex */
+void ServiceRuntime::pruneUnusedBusesLocked() {
+    std::set<std::string> configuredKeys;
+    for (const auto& bus : m_topologyConfig.buses) {
+        configuredKeys.insert(makeSerialBusKey(bus.port, bus.baudRate));
+    }
+
+    for (auto it = m_buses.begin(); it != m_buses.end(); ) {
+        if (configuredKeys.find(it->first) != configuredKeys.end()) {
+            ++it;
+            continue;
+        }
+        bool hasActive = false;
+        if (it->second) {
+            std::lock_guard<std::mutex> busLock(it->second->mutex);
+            hasActive = (it->second->activeSessions > 0);
+        }
+        if (!hasActive) {
+            it = m_buses.erase(it);
+        } else {
+            ++it;
+        }
+    }
 }
 
 /* requires m_mutex */
@@ -343,6 +388,106 @@ ServiceCommandResult ServiceRuntime::sendParamAction(const ServiceAccessPolicy& 
                            });
 }
 
+ServiceCommandResult ServiceRuntime::setStartupChannelPolicy(const ServiceAccessPolicy& policy,
+                                                             ServiceRequestContext request,
+                                                             const std::string& boardId,
+                                                             uint16_t startupPolicy) {
+    return runBoardCommand("set-startup-channel-policy", policy, request, boardId,
+                           "set startup channel policy accepted",
+                           [&](BoardRuntime& board, const ServiceCommandResult& auth, bool) {
+                               std::string error;
+                               if (!board.setStartupChannelPolicy(startupPolicy, error)) {
+                                   m_events.append(ServiceEventKind::CommandFinished, boardId, error);
+                                   return withOverrideMetadata(
+                                       {ServiceCommandStatus::Failed, true, false, error}, auth);
+                               }
+                               const std::string msg = "startup channel policy updated";
+                               m_events.append(ServiceEventKind::CommandFinished, boardId, msg);
+                               return withOverrideMetadata(
+                                   {ServiceCommandStatus::Completed, true, true, msg}, auth);
+                           });
+}
+
+ServiceCommandResult ServiceRuntime::setChannelRampConfig(const ServiceAccessPolicy& policy,
+                                                          ServiceRequestContext request,
+                                                          const std::string& boardId,
+                                                          int channelIndex,
+                                                          uint16_t upStepRaw,
+                                                          uint16_t upInterval,
+                                                          uint16_t downStepRaw,
+                                                          uint16_t downInterval) {
+    return runBoardCommand("set-channel-ramp", policy, request, boardId,
+                           "set channel ramp accepted",
+                           [&](BoardRuntime& board, const ServiceCommandResult& auth, bool) {
+                               std::string error;
+                               if (!board.setChannelRampConfig(channelIndex, upStepRaw, upInterval,
+                                                               downStepRaw, downInterval, error)) {
+                                   m_events.append(ServiceEventKind::CommandFinished, boardId, error);
+                                   return withOverrideMetadata(
+                                       {ServiceCommandStatus::Failed, true, false, error}, auth);
+                               }
+                               const std::string msg =
+                                   "CH" + std::to_string(channelIndex) + " ramp config updated";
+                               m_events.append(ServiceEventKind::CommandFinished, boardId, msg);
+                               return withOverrideMetadata(
+                                   {ServiceCommandStatus::Completed, true, true, msg}, auth);
+                           });
+}
+
+ServiceCommandResult ServiceRuntime::setChannelCurrentProtection(const ServiceAccessPolicy& policy,
+                                                                 ServiceRequestContext request,
+                                                                 const std::string& boardId,
+                                                                 int channelIndex,
+                                                                 psb::ProtectionMode mode,
+                                                                 psb::OutputAction action,
+                                                                 int16_t thresholdRaw,
+                                                                 uint16_t safeBandPct,
+                                                                 uint16_t derateStepRaw) {
+    return runBoardCommand("set-channel-protection", policy, request, boardId,
+                           "set channel protection accepted",
+                           [&](BoardRuntime& board, const ServiceCommandResult& auth, bool) {
+                               std::string error;
+                               if (!board.setChannelCurrentProtection(channelIndex, mode, action,
+                                                                      thresholdRaw, safeBandPct,
+                                                                      derateStepRaw, error)) {
+                                   m_events.append(ServiceEventKind::CommandFinished, boardId, error);
+                                   return withOverrideMetadata(
+                                       {ServiceCommandStatus::Failed, true, false, error}, auth);
+                               }
+                               const std::string msg =
+                                   "CH" + std::to_string(channelIndex) + " current protection updated";
+                               m_events.append(ServiceEventKind::CommandFinished, boardId, msg);
+                               return withOverrideMetadata(
+                                   {ServiceCommandStatus::Completed, true, true, msg}, auth);
+                           });
+}
+
+ServiceCommandResult ServiceRuntime::setChannelRecovery(const ServiceAccessPolicy& policy,
+                                                        ServiceRequestContext request,
+                                                        const std::string& boardId,
+                                                        int channelIndex,
+                                                        psb::RecoveryPolicy recPolicy,
+                                                        uint16_t delay,
+                                                        uint16_t maxCount,
+                                                        uint16_t window) {
+    return runBoardCommand("set-channel-recovery", policy, request, boardId,
+                           "set channel recovery accepted",
+                           [&](BoardRuntime& board, const ServiceCommandResult& auth, bool) {
+                               std::string error;
+                               if (!board.setChannelRecovery(channelIndex, recPolicy, delay,
+                                                             maxCount, window, error)) {
+                                   m_events.append(ServiceEventKind::CommandFinished, boardId, error);
+                                   return withOverrideMetadata(
+                                       {ServiceCommandStatus::Failed, true, false, error}, auth);
+                               }
+                               const std::string msg =
+                                   "CH" + std::to_string(channelIndex) + " recovery config updated";
+                               m_events.append(ServiceEventKind::CommandFinished, boardId, msg);
+                               return withOverrideMetadata(
+                                   {ServiceCommandStatus::Completed, true, true, msg}, auth);
+                           });
+}
+
 ServiceCommandResult ServiceRuntime::replaceTopology(const ServiceAccessPolicy& policy,
                                                      ServiceRequestContext request,
                                                      TopologyConfig topology,
@@ -395,6 +540,18 @@ ServiceCommandResult ServiceRuntime::renameBoard(const ServiceAccessPolicy& poli
     return mutateTopology("rename-board", previousBoardId, policy, request, persist,
                           [&](TopologyConfig& t) {
                               return mutateRenameBoard(t, previousBoardId, nextBoardId);
+                          });
+}
+
+ServiceCommandResult ServiceRuntime::setBoardChannelAliases(
+    const ServiceAccessPolicy& policy,
+    ServiceRequestContext request,
+    const std::string& boardId,
+    const std::vector<std::string>& channelAliases,
+    bool persist) {
+    return mutateTopology("set-board-channel-aliases", boardId, policy, request, persist,
+                          [&](TopologyConfig& t) {
+                              return mutateSetBoardChannelAliases(t, boardId, channelAliases);
                           });
 }
 
@@ -519,8 +676,8 @@ ServiceCommandResult ServiceRuntime::applyTopologyChange(std::string command,
                                                          std::string eventText) {
     const std::string completedMessage =
         command == "replace-topology" ? "topology replaced" : "topology updated";
-    std::vector<std::shared_ptr<BoardRuntime>> previousBoards;
-    std::vector<std::shared_ptr<BoardRuntime>> replacementBoards;
+    std::vector<std::shared_ptr<BoardRuntime>> boardsToStop;
+    std::vector<std::shared_ptr<BoardRuntime>> boardsToConnect;
     ServiceCommandResult result;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
@@ -542,20 +699,88 @@ ServiceCommandResult ServiceRuntime::applyTopologyChange(std::string command,
                 } else {
                     const auto nextRevision = m_topologyRevision + 1;
                     auto nextSnapshot = makeTopologySnapshot(topology, nextRevision);
-                    auto nextBoards = createBoardRuntimes(nextSnapshot,
-                                                          m_config.pollFailureOfflineThreshold);
 
-                    previousBoards = std::move(m_boards);
+                    for (const auto& bus : topology.buses) {
+                        ensureSharedBusLocked(bus.port, bus.baudRate);
+                    }
+
+                    std::vector<bool> oldUsed(m_boards.size(), false);
+                    std::vector<TopologyBoardSnapshot> oldTopos;
+                    oldTopos.reserve(m_boards.size());
+                    for (const auto& b : m_boards) {
+                        oldTopos.push_back(b->topology());
+                    }
+
+                    std::vector<std::shared_ptr<BoardRuntime>> nextBoards(nextSnapshot.boards.size());
+
+                    // Pass 1: exact (boardId, port, baudRate, slaveId) match — keep live BoardRuntime uninterrupted.
+                    for (size_t i = 0; i < nextSnapshot.boards.size(); ++i) {
+                        const auto& targetTopo = nextSnapshot.boards[i];
+                        for (size_t j = 0; j < m_boards.size(); ++j) {
+                            if (oldUsed[j]) {
+                                continue;
+                            }
+                            if (oldTopos[j].boardId == targetTopo.boardId &&
+                                oldTopos[j].port == targetTopo.port &&
+                                oldTopos[j].baudRate == targetTopo.baudRate &&
+                                oldTopos[j].slaveId == targetTopo.slaveId) {
+                                oldUsed[j] = true;
+                                m_boards[j]->updateChannelAliases(targetTopo.channelNames, targetTopo.busName);
+                                nextBoards[i] = m_boards[j];
+                                break;
+                            }
+                        }
+                    }
+
+                    // Pass 2: same (port, baudRate, slaveId) endpoint with boardId rename — rename in-place.
+                    for (size_t i = 0; i < nextSnapshot.boards.size(); ++i) {
+                        if (nextBoards[i]) {
+                            continue;
+                        }
+                        const auto& targetTopo = nextSnapshot.boards[i];
+                        for (size_t j = 0; j < m_boards.size(); ++j) {
+                            if (oldUsed[j]) {
+                                continue;
+                            }
+                            if (oldTopos[j].port == targetTopo.port &&
+                                oldTopos[j].baudRate == targetTopo.baudRate &&
+                                oldTopos[j].slaveId == targetTopo.slaveId) {
+                                oldUsed[j] = true;
+                                m_boards[j]->rename(targetTopo.boardId, targetTopo.channelNames, targetTopo.busName);
+                                nextBoards[i] = m_boards[j];
+                                break;
+                            }
+                        }
+                    }
+
+                    // Pass 3: stop removed or endpoint-changed boards BEFORE opening newly added boards.
+                    for (size_t j = 0; j < m_boards.size(); ++j) {
+                        if (!oldUsed[j]) {
+                            boardsToStop.push_back(m_boards[j]);
+                        }
+                    }
+
+                    // Pass 4: construct BoardRuntime only for newly added or endpoint-changed boards.
+                    for (size_t i = 0; i < nextSnapshot.boards.size(); ++i) {
+                        if (nextBoards[i]) {
+                            continue;
+                        }
+                        const auto& targetTopo = nextSnapshot.boards[i];
+                        auto sharedBus = ensureSharedBusLocked(targetTopo.port, targetTopo.baudRate);
+                        auto board = std::make_shared<BoardRuntime>(targetTopo,
+                                                                    std::move(sharedBus),
+                                                                    m_config.pollFailureOfflineThreshold);
+                        if (m_started) {
+                            attachBoardEventSink(*board);
+                            boardsToConnect.push_back(board);
+                        }
+                        nextBoards[i] = std::move(board);
+                    }
+
                     m_topologyConfig = std::move(topology);
                     m_topologyRevision = nextRevision;
                     m_topology = std::move(nextSnapshot);
                     m_boards = std::move(nextBoards);
-                    if (m_started) {
-                        for (auto& board : m_boards) {
-                            attachBoardEventSink(*board);
-                            replacementBoards.push_back(board);
-                        }
-                    }
                     m_events.append(ServiceEventKind::TopologyLoaded,
                                     m_config.topologyPath,
                                     std::to_string(m_topology.boards.size()) + " board(s)");
@@ -571,16 +796,232 @@ ServiceCommandResult ServiceRuntime::applyTopologyChange(std::string command,
         }
     }
 
-    for (auto& board : previousBoards) {
+    for (auto& board : boardsToStop) {
         board->stop();
     }
-    for (const auto& board : replacementBoards) {
+    if (result.completed) {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        pruneUnusedBusesLocked();
+    }
+    for (const auto& board : boardsToConnect) {
         if (connectBoardForOrchestration(*board)) {
             board->startPolling(m_config.pollIntervalMs);
         }
     }
 
     return m_auditor.record(std::move(command), target, result, request, m_events);
+}
+
+TopologyConfig ServiceRuntime::topologyConfig() const {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return m_topologyConfig;
+}
+
+std::vector<SerialPortEntry> ServiceRuntime::listSerialPorts() const {
+    const auto osPorts = psb::PsbSerialBus::scanPorts();
+
+    std::vector<BusConfig> configuredBuses;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        configuredBuses = m_topologyConfig.buses;
+    }
+
+    std::vector<SerialPortEntry> out;
+    std::set<std::string> seen;
+
+    for (const auto& port : osPorts) {
+        SerialPortEntry entry;
+        entry.port = port;
+        for (const auto& bus : configuredBuses) {
+            if (bus.port == port) {
+                entry.inUse = true;
+                entry.busName = bus.name;
+                entry.baudRate = bus.baudRate;
+                break;
+            }
+        }
+        seen.insert(port);
+        out.push_back(std::move(entry));
+    }
+
+    for (const auto& bus : configuredBuses) {
+        if (bus.port.empty() || seen.find(bus.port) != seen.end()) {
+            continue;
+        }
+        SerialPortEntry entry;
+        entry.port = bus.port;
+        entry.inUse = true;
+        entry.busName = bus.name;
+        entry.baudRate = bus.baudRate;
+        seen.insert(bus.port);
+        out.push_back(std::move(entry));
+    }
+
+    return out;
+}
+
+std::vector<int> ServiceRuntime::availableBaudRates() {
+    return psb::PsbSerialBus::availableBaudRates();
+}
+
+SerialScanResult ServiceRuntime::scanSerialPort(const ServiceAccessPolicy& policy,
+                                                ServiceRequestContext request,
+                                                const std::string& port,
+                                                int baudRate,
+                                                int startSlaveId,
+                                                int endSlaveId) {
+    ServiceCommandResult auth;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        auth = m_writeGate.authorizeMutatingCommand(policy, request);
+    }
+    if (!auth.accepted) {
+        (void)m_auditor.record("scan-serial-port", port, auth, request, m_events);
+        return {false, auth.message, {}};
+    }
+
+    if (port.empty()) {
+        (void)m_auditor.record("scan-serial-port",
+                               port,
+                               {ServiceCommandStatus::Failed, false, false, "port required"},
+                               request,
+                               m_events);
+        return {false, "port required", {}};
+    }
+    if (baudRate <= 0) {
+        baudRate = 115200;
+    }
+    if (startSlaveId > endSlaveId) {
+        (void)m_auditor.record("scan-serial-port",
+                               port,
+                               {ServiceCommandStatus::Failed,
+                                false,
+                                false,
+                                "startSlaveId must be <= endSlaveId"},
+                               request,
+                               m_events);
+        return {false, "startSlaveId must be <= endSlaveId", {}};
+    }
+    startSlaveId = std::clamp(startSlaveId, 1, 247);
+    endSlaveId = std::clamp(endSlaveId, 1, 247);
+    if (startSlaveId > endSlaveId) {
+        return {false, "startSlaveId must be <= endSlaveId", {}};
+    }
+    if (endSlaveId - startSlaveId + 1 > 64) {
+        endSlaveId = startSlaveId + 63;
+    }
+
+    std::shared_ptr<SharedSerialBus> matchingSharedBus;
+    bool conflictingActiveBaud = false;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        for (const auto& [key, shared] : m_buses) {
+            (void)key;
+            if (!shared || shared->port != port) {
+                continue;
+            }
+            if (shared->baudRate == baudRate) {
+                matchingSharedBus = shared;
+            } else {
+                std::lock_guard<std::mutex> busLock(shared->mutex);
+                if (shared->activeSessions > 0) {
+                    conflictingActiveBaud = true;
+                    break;
+                }
+            }
+        }
+    }
+
+    if (conflictingActiveBaud) {
+        const std::string msg = "port is active at a different baud rate";
+        (void)m_auditor.record("scan-serial-port",
+                               port,
+                               withOverrideMetadata({ServiceCommandStatus::Failed, true, false, msg}, auth),
+                               request,
+                               m_events);
+        return {false, msg, {}};
+    }
+
+    std::vector<psb::DiscoveredBoard> discovered;
+    if (matchingSharedBus) {
+        {
+            std::lock_guard<std::mutex> busLock(matchingSharedBus->mutex);
+            if (!matchingSharedBus->bus->isConnected() &&
+                !matchingSharedBus->bus->connect(port, baudRate, 500)) {
+                const auto err = matchingSharedBus->bus->lastError().empty()
+                                     ? "connect failed"
+                                     : matchingSharedBus->bus->lastError();
+                (void)m_auditor.record(
+                    "scan-serial-port",
+                    port,
+                    withOverrideMetadata({ServiceCommandStatus::Failed, true, false, err}, auth),
+                    request,
+                    m_events);
+                return {false, err, {}};
+            }
+            ++matchingSharedBus->activeSessions;
+        }
+
+        struct ActiveScanGuard {
+            std::shared_ptr<SharedSerialBus> shared;
+            ~ActiveScanGuard() {
+                if (!shared) {
+                    return;
+                }
+                std::lock_guard<std::mutex> busLock(shared->mutex);
+                if (shared->activeSessions > 0) {
+                    --shared->activeSessions;
+                }
+                if (shared->activeSessions == 0 && shared->bus) {
+                    shared->bus->disconnect();
+                }
+            }
+        } guard{matchingSharedBus};
+
+        discovered = psb::scanBus(matchingSharedBus->bus,
+                                  startSlaveId,
+                                  endSlaveId,
+                                  {},
+                                  &matchingSharedBus->mutex);
+    } else {
+        auto tempBus = std::make_shared<psb::PsbSerialBus>();
+        if (!tempBus->connect(port, baudRate, 500)) {
+            const auto err =
+                tempBus->lastError().empty() ? "connect failed" : tempBus->lastError();
+            (void)m_auditor.record(
+                "scan-serial-port",
+                port,
+                withOverrideMetadata({ServiceCommandStatus::Failed, true, false, err}, auth),
+                request,
+                m_events);
+            return {false, err, {}};
+        }
+        discovered = psb::scanBus(tempBus, startSlaveId, endSlaveId);
+        tempBus->disconnect();
+    }
+
+    (void)m_auditor.record(
+        "scan-serial-port",
+        port,
+        withOverrideMetadata(
+            {ServiceCommandStatus::Completed,
+             true,
+             true,
+             std::to_string(discovered.size()) + " board(s) discovered"},
+            auth),
+        request,
+        m_events);
+    return {true, "", std::move(discovered)};
+}
+
+std::shared_ptr<SharedSerialBus> ServiceRuntime::sharedBusForEndpoint(const std::string& port,
+                                                                      int baudRate) const {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    const auto it = m_buses.find(makeSerialBusKey(port, baudRate));
+    if (it == m_buses.end()) {
+        return nullptr;
+    }
+    return it->second;
 }
 
 ServiceSnapshot ServiceRuntime::snapshot() const {

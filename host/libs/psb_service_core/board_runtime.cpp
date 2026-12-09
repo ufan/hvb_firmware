@@ -21,24 +21,46 @@ bool isNormalParamAction(psb::ParamAction action) {
 
 class ModbusBoardRuntimeIo final : public BoardRuntimeIo {
 public:
-    ModbusBoardRuntimeIo(std::shared_ptr<psb::PsbSerialBus> bus, std::shared_ptr<std::mutex> busMutex)
-        : m_bus(std::move(bus)), m_busMutex(std::move(busMutex)) {}
+    explicit ModbusBoardRuntimeIo(std::shared_ptr<SharedSerialBus> sharedBus,
+                                  std::shared_ptr<std::mutex> externalMutex = nullptr)
+        : m_sharedBus(sharedBus ? std::move(sharedBus) : std::make_shared<SharedSerialBus>()),
+          m_externalMutex(std::move(externalMutex)) {
+        if (!m_sharedBus->bus) {
+            m_sharedBus->bus = std::make_shared<psb::PsbSerialBus>();
+        }
+    }
+
+    ~ModbusBoardRuntimeIo() override {
+        disconnect();
+    }
 
     bool connect(const TopologyBoardSnapshot& topology,
                  int timeoutMs,
                  BoardSnapshot& snapshot,
                  std::string& error) override {
-        auto session = std::make_unique<psb::PsbBoardSession>(m_bus, topology.slaveId);
+        std::lock_guard<std::mutex> busLock(busMutex());
+        if (m_session) {
+            m_session->disconnect();
+            m_session.reset();
+        }
+        if (m_countedActive) {
+            if (m_sharedBus->activeSessions > 0) {
+                --m_sharedBus->activeSessions;
+            }
+            m_countedActive = false;
+        }
 
-        std::lock_guard<std::mutex> busLock(*m_busMutex);
-        if (!m_bus->isConnected() && !m_bus->connect(topology.port, topology.baudRate, timeoutMs)) {
-            error = m_bus->lastError().empty() ? "connect failed" : m_bus->lastError();
+        auto& bus = m_sharedBus->bus;
+        if (!bus->isConnected() && !bus->connect(topology.port, topology.baudRate, timeoutMs)) {
+            error = bus->lastError().empty() ? "connect failed" : bus->lastError();
             return false;
         }
+
+        auto session = std::make_unique<psb::PsbBoardSession>(bus, topology.slaveId);
         if (!session->verifyProtocol(timeoutMs)) {
             error = session->lastError().empty() ? "verify protocol failed" : session->lastError();
-            if (m_bus && m_bus.use_count() == 1) {
-                m_bus->disconnect();
+            if (m_sharedBus->activeSessions == 0) {
+                bus->disconnect();
             }
             return false;
         }
@@ -48,7 +70,7 @@ public:
         snapshot.channels.clear();
         for (int ch = 0; ch < snapshot.systemInfo.supportedChannels; ++ch) {
             ChannelSnapshot channel;
-            channel.boardId = snapshot.boardId;
+            channel.boardId = topology.boardId;
             channel.channelIndex = ch;
             channel.name = topology.channelName(ch);
             channel.live = session->readChannelInfo(ch);
@@ -60,11 +82,13 @@ public:
             snapshot.channels.push_back(channel);
         }
         m_session = std::move(session);
+        ++m_sharedBus->activeSessions;
+        m_countedActive = true;
         return true;
     }
 
     bool poll(BoardSnapshot& snapshot, std::string& error, int timeoutMs) override {
-        std::lock_guard<std::mutex> busLock(*m_busMutex);
+        std::lock_guard<std::mutex> busLock(busMutex());
         if (!m_session) {
             error = "not connected";
             return false;
@@ -87,7 +111,7 @@ public:
     }
 
     bool writeOperatingMode(psb::OpMode mode, std::string& error) override {
-        std::lock_guard<std::mutex> busLock(*m_busMutex);
+        std::lock_guard<std::mutex> busLock(busMutex());
         if (!m_session) {
             error = "not connected";
             return false;
@@ -100,7 +124,7 @@ public:
     }
 
     bool setExtEnvPollInterval(uint16_t seconds, std::string& error) override {
-        std::lock_guard<std::mutex> busLock(*m_busMutex);
+        std::lock_guard<std::mutex> busLock(busMutex());
         if (!m_session) {
             error = "not connected";
             return false;
@@ -113,7 +137,7 @@ public:
     }
 
     bool writeConfiguredTargetVoltage(int channelIndex, int16_t raw, std::string& error) override {
-        std::lock_guard<std::mutex> busLock(*m_busMutex);
+        std::lock_guard<std::mutex> busLock(busMutex());
         if (!m_session) {
             error = "not connected";
             return false;
@@ -126,7 +150,7 @@ public:
     }
 
     bool sendOutputAction(int channelIndex, psb::OutputAction action, std::string& error) override {
-        std::lock_guard<std::mutex> busLock(*m_busMutex);
+        std::lock_guard<std::mutex> busLock(busMutex());
         if (!m_session) {
             error = "not connected";
             return false;
@@ -141,7 +165,7 @@ public:
     bool sendChannelFaultCommand(int channelIndex,
                                  psb::ChannelFaultCommand command,
                                  std::string& error) override {
-        std::lock_guard<std::mutex> busLock(*m_busMutex);
+        std::lock_guard<std::mutex> busLock(busMutex());
         if (!m_session) {
             error = "not connected";
             return false;
@@ -154,7 +178,7 @@ public:
     }
 
     bool sendParamAction(int channelScope, psb::ParamAction action, std::string& error) override {
-        std::lock_guard<std::mutex> busLock(*m_busMutex);
+        std::lock_guard<std::mutex> busLock(busMutex());
         if (!m_session) {
             error = "not connected";
             return false;
@@ -166,31 +190,144 @@ public:
         return true;
     }
 
+    bool writeStartupChannelPolicy(uint16_t policy, std::string& error) override {
+        std::lock_guard<std::mutex> busLock(busMutex());
+        if (!m_session) {
+            error = "not connected";
+            return false;
+        }
+        if (!m_session->writeStartupChannelPolicy(policy)) {
+            error = m_session->lastError().empty() ? "write startup channel policy failed" : m_session->lastError();
+            return false;
+        }
+        return true;
+    }
+
+    bool writeRampConfig(int channelIndex,
+                         uint16_t upStepRaw,
+                         uint16_t upInterval,
+                         uint16_t downStepRaw,
+                         uint16_t downInterval,
+                         std::string& error) override {
+        std::lock_guard<std::mutex> busLock(busMutex());
+        if (!m_session) {
+            error = "not connected";
+            return false;
+        }
+        if (!m_session->writeRampUp(channelIndex, upStepRaw, upInterval)) {
+            error = m_session->lastError().empty() ? "write ramp-up config failed" : m_session->lastError();
+            return false;
+        }
+        if (!m_session->writeRampDown(channelIndex, downStepRaw, downInterval)) {
+            error = m_session->lastError().empty() ? "write ramp-down config failed" : m_session->lastError();
+            return false;
+        }
+        return true;
+    }
+
+    bool writeCurrentProtection(int channelIndex,
+                                psb::ProtectionMode mode,
+                                psb::OutputAction action,
+                                int16_t thresholdRaw,
+                                uint16_t safeBandPct,
+                                uint16_t derateStepRaw,
+                                std::string& error) override {
+        std::lock_guard<std::mutex> busLock(busMutex());
+        if (!m_session) {
+            error = "not connected";
+            return false;
+        }
+        if (!m_session->writeCurrentProtection(channelIndex, mode, action, thresholdRaw)) {
+            error = m_session->lastError().empty() ? "write current protection failed" : m_session->lastError();
+            return false;
+        }
+        if (!m_session->writeChannelSafeBand(channelIndex, safeBandPct)) {
+            error = m_session->lastError().empty() ? "write safe band failed" : m_session->lastError();
+            return false;
+        }
+        if (!m_session->writeDerateStep(channelIndex, derateStepRaw)) {
+            error = m_session->lastError().empty() ? "write derate step failed" : m_session->lastError();
+            return false;
+        }
+        return true;
+    }
+
+    bool writeChannelRecovery(int channelIndex,
+                              psb::RecoveryPolicy policy,
+                              uint16_t delay,
+                              uint16_t maxCount,
+                              uint16_t window,
+                              std::string& error) override {
+        std::lock_guard<std::mutex> busLock(busMutex());
+        if (!m_session) {
+            error = "not connected";
+            return false;
+        }
+        if (!m_session->writeChannelRecovery(channelIndex, policy, delay, maxCount, window)) {
+            error = m_session->lastError().empty() ? "write channel recovery failed" : m_session->lastError();
+            return false;
+        }
+        return true;
+    }
+
     void disconnect() override {
-        std::lock_guard<std::mutex> busLock(*m_busMutex);
+        std::lock_guard<std::mutex> busLock(busMutex());
         if (m_session) {
             m_session->disconnect();
             m_session.reset();
         }
-        if (m_bus && m_bus.use_count() == 1) {
-            m_bus->disconnect();
+        if (m_countedActive) {
+            if (m_sharedBus->activeSessions > 0) {
+                --m_sharedBus->activeSessions;
+            }
+            m_countedActive = false;
+            if (m_sharedBus->activeSessions == 0 && m_sharedBus->bus) {
+                m_sharedBus->bus->disconnect();
+            }
         }
     }
 
 private:
-    std::shared_ptr<psb::PsbSerialBus> m_bus;
-    std::shared_ptr<std::mutex> m_busMutex;
+    std::mutex& busMutex() const {
+        return m_externalMutex ? *m_externalMutex : m_sharedBus->mutex;
+    }
+
+    std::shared_ptr<SharedSerialBus> m_sharedBus;
+    std::shared_ptr<std::mutex> m_externalMutex;
     std::unique_ptr<psb::PsbBoardSession> m_session;
+    bool m_countedActive = false;
 };
 
 } // namespace
+
+BoardRuntime::BoardRuntime(TopologyBoardSnapshot topology,
+                           std::shared_ptr<SharedSerialBus> sharedBus,
+                           int pollFailureOfflineThreshold)
+    : m_topology(std::move(topology)),
+      m_io(std::make_unique<ModbusBoardRuntimeIo>(std::move(sharedBus))),
+      m_pollFailureOfflineThreshold(pollFailureOfflineThreshold < 1 ? 1 : pollFailureOfflineThreshold) {
+    m_snapshot.boardId = m_topology.boardId;
+    m_snapshot.port = m_topology.port;
+    m_snapshot.baudRate = m_topology.baudRate;
+    m_snapshot.slaveId = m_topology.slaveId;
+    m_snapshot.state = BoardConnectionState::Offline;
+    m_snapshot.updatedAt = std::chrono::system_clock::now();
+}
 
 BoardRuntime::BoardRuntime(TopologyBoardSnapshot topology,
                            std::shared_ptr<psb::PsbSerialBus> bus,
                            std::shared_ptr<std::mutex> busMutex,
                            int pollFailureOfflineThreshold)
     : m_topology(std::move(topology)),
-      m_io(std::make_unique<ModbusBoardRuntimeIo>(std::move(bus), std::move(busMutex))),
+      m_io([&] {
+          auto shared = std::make_shared<SharedSerialBus>();
+          shared->port = m_topology.port;
+          shared->baudRate = m_topology.baudRate;
+          if (bus) {
+              shared->bus = std::move(bus);
+          }
+          return std::make_unique<ModbusBoardRuntimeIo>(std::move(shared), std::move(busMutex));
+      }()),
       m_pollFailureOfflineThreshold(pollFailureOfflineThreshold < 1 ? 1 : pollFailureOfflineThreshold) {
     m_snapshot.boardId = m_topology.boardId;
     m_snapshot.port = m_topology.port;
@@ -223,9 +360,44 @@ std::string BoardRuntime::boardId() const {
     return m_snapshot.boardId;
 }
 
+TopologyBoardSnapshot BoardRuntime::topology() const {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return m_topology;
+}
+
 BoardSnapshot BoardRuntime::snapshot() const {
     std::lock_guard<std::mutex> lock(m_mutex);
     return m_snapshot;
+}
+
+void BoardRuntime::updateChannelAliases(const std::vector<std::string>& channelNames,
+                                        const std::string& busName) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_topology.channelNames = channelNames;
+    if (!busName.empty()) {
+        m_topology.busName = busName;
+    }
+    for (auto& ch : m_snapshot.channels) {
+        ch.name = m_topology.channelName(ch.channelIndex);
+    }
+    m_snapshot.updatedAt = std::chrono::system_clock::now();
+}
+
+void BoardRuntime::rename(const std::string& nextBoardId,
+                          const std::vector<std::string>& channelNames,
+                          const std::string& busName) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_topology.boardId = nextBoardId;
+    m_topology.channelNames = channelNames;
+    if (!busName.empty()) {
+        m_topology.busName = busName;
+    }
+    m_snapshot.boardId = nextBoardId;
+    for (auto& ch : m_snapshot.channels) {
+        ch.boardId = nextBoardId;
+        ch.name = m_topology.channelName(ch.channelIndex);
+    }
+    m_snapshot.updatedAt = std::chrono::system_clock::now();
 }
 
 void BoardRuntime::markConnecting() {
@@ -252,19 +424,26 @@ bool BoardRuntime::connect(int timeoutMs) {
     markConnecting();
 
     BoardSnapshot next;
+    TopologyBoardSnapshot topology;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         next = m_snapshot;
+        topology = m_topology;
     }
 
     std::string error;
-    if (!m_io->connect(m_topology, timeoutMs, next, error)) {
+    if (!m_io->connect(topology, timeoutMs, next, error)) {
         markOffline(error.empty() ? "connect failed" : error);
         return false;
     }
 
     {
         std::lock_guard<std::mutex> lock(m_mutex);
+        next.boardId = m_topology.boardId;
+        for (auto& ch : next.channels) {
+            ch.boardId = m_topology.boardId;
+            ch.name = m_topology.channelName(ch.channelIndex);
+        }
         next.state = BoardConnectionState::Online;
         next.lastError.clear();
         next.updatedAt = std::chrono::system_clock::now();
@@ -313,6 +492,7 @@ void BoardRuntime::pollOnce() {
                 for (auto& channel : m_snapshot.channels) {
                     channel.online = false;
                 }
+                m_io->disconnect();
                 wentOffline = true;
             }
             error = m_snapshot.lastError;
@@ -518,6 +698,142 @@ bool BoardRuntime::sendParamAction(std::optional<int> channelIndex,
     if (channelIndex.has_value()) {
         m_snapshot.channels[static_cast<size_t>(*channelIndex)].updatedAt = std::chrono::system_clock::now();
     }
+    m_snapshot.updatedAt = std::chrono::system_clock::now();
+    return true;
+}
+
+bool BoardRuntime::setStartupChannelPolicy(uint16_t policy, std::string& error) {
+    std::lock_guard<std::mutex> commandLock(m_commandMutex);
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (m_snapshot.state != BoardConnectionState::Online) {
+            error = "board offline";
+            return false;
+        }
+    }
+    if (policy > 1) {
+        error = "startup channel policy must be 0 or 1";
+        return false;
+    }
+    if (!m_io->writeStartupChannelPolicy(policy, error)) {
+        if (error.empty()) {
+            error = "write startup channel policy failed";
+        }
+        return false;
+    }
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_snapshot.systemConfig.startupChannelPolicy = policy;
+    m_snapshot.updatedAt = std::chrono::system_clock::now();
+    return true;
+}
+
+bool BoardRuntime::setChannelRampConfig(int channelIndex,
+                                        uint16_t upStepRaw,
+                                        uint16_t upInterval,
+                                        uint16_t downStepRaw,
+                                        uint16_t downInterval,
+                                        std::string& error) {
+    std::lock_guard<std::mutex> commandLock(m_commandMutex);
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (m_snapshot.state != BoardConnectionState::Online) {
+            error = "board offline";
+            return false;
+        }
+        if (channelIndex < 0 || channelIndex >= static_cast<int>(m_snapshot.channels.size())) {
+            error = "channel not found";
+            return false;
+        }
+    }
+    if (!m_io->writeRampConfig(channelIndex, upStepRaw, upInterval, downStepRaw, downInterval, error)) {
+        if (error.empty()) {
+            error = "write ramp config failed";
+        }
+        return false;
+    }
+    std::lock_guard<std::mutex> lock(m_mutex);
+    auto& cfg = m_snapshot.channels[static_cast<size_t>(channelIndex)].config;
+    cfg.rampUpStepRaw = upStepRaw;
+    cfg.rampUpInterval = upInterval;
+    cfg.rampDownStepRaw = downStepRaw;
+    cfg.rampDownInterval = downInterval;
+    m_snapshot.channels[static_cast<size_t>(channelIndex)].updatedAt = std::chrono::system_clock::now();
+    m_snapshot.updatedAt = std::chrono::system_clock::now();
+    return true;
+}
+
+bool BoardRuntime::setChannelCurrentProtection(int channelIndex,
+                                               psb::ProtectionMode mode,
+                                               psb::OutputAction action,
+                                               int16_t thresholdRaw,
+                                               uint16_t safeBandPct,
+                                               uint16_t derateStepRaw,
+                                               std::string& error) {
+    std::lock_guard<std::mutex> commandLock(m_commandMutex);
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (m_snapshot.state != BoardConnectionState::Online) {
+            error = "board offline";
+            return false;
+        }
+        if (channelIndex < 0 || channelIndex >= static_cast<int>(m_snapshot.channels.size())) {
+            error = "channel not found";
+            return false;
+        }
+    }
+    if (safeBandPct > 100) {
+        error = "current safe band must be 0..100%";
+        return false;
+    }
+    if (!m_io->writeCurrentProtection(channelIndex, mode, action, thresholdRaw, safeBandPct, derateStepRaw, error)) {
+        if (error.empty()) {
+            error = "write current protection failed";
+        }
+        return false;
+    }
+    std::lock_guard<std::mutex> lock(m_mutex);
+    auto& cfg = m_snapshot.channels[static_cast<size_t>(channelIndex)].config;
+    cfg.iProtMode = mode;
+    cfg.iProtOutputAction = action;
+    cfg.iLimitThresholdRaw = thresholdRaw;
+    cfg.currentSafeBandPct = safeBandPct;
+    cfg.derateStepRaw = derateStepRaw;
+    m_snapshot.channels[static_cast<size_t>(channelIndex)].updatedAt = std::chrono::system_clock::now();
+    m_snapshot.updatedAt = std::chrono::system_clock::now();
+    return true;
+}
+
+bool BoardRuntime::setChannelRecovery(int channelIndex,
+                                      psb::RecoveryPolicy policy,
+                                      uint16_t delay,
+                                      uint16_t maxCount,
+                                      uint16_t window,
+                                      std::string& error) {
+    std::lock_guard<std::mutex> commandLock(m_commandMutex);
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (m_snapshot.state != BoardConnectionState::Online) {
+            error = "board offline";
+            return false;
+        }
+        if (channelIndex < 0 || channelIndex >= static_cast<int>(m_snapshot.channels.size())) {
+            error = "channel not found";
+            return false;
+        }
+    }
+    if (!m_io->writeChannelRecovery(channelIndex, policy, delay, maxCount, window, error)) {
+        if (error.empty()) {
+            error = "write channel recovery failed";
+        }
+        return false;
+    }
+    std::lock_guard<std::mutex> lock(m_mutex);
+    auto& cfg = m_snapshot.channels[static_cast<size_t>(channelIndex)].config;
+    cfg.recoveryPolicyMode = policy;
+    cfg.autoRetryDelay = delay;
+    cfg.autoRetryMaxCount = maxCount;
+    cfg.autoRetryWindow = window;
+    m_snapshot.channels[static_cast<size_t>(channelIndex)].updatedAt = std::chrono::system_clock::now();
     m_snapshot.updatedAt = std::chrono::system_clock::now();
     return true;
 }

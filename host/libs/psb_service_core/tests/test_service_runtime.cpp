@@ -1,3 +1,4 @@
+#include "register_map.h"
 #include "service_runtime.h"
 #include "test_temp_dir.h"
 
@@ -428,4 +429,165 @@ TEST_CASE("ServiceRuntime - setExtEnvPollInterval enforces write gate, audits, a
     CHECK(audited[0].command == "set-ext-env-poll-interval");
     CHECK(audited[0].status == psb::svc::ServiceCommandStatus::Rejected);
     CHECK(audited[2].status == psb::svc::ServiceCommandStatus::Failed);
+}
+
+TEST_CASE("ServiceRuntime - differential topology updates, channel aliases, board rename, and live-bus scan keep online boards uninterrupted",
+          "[service_runtime][differential_topology]") {
+    psb::svc::ServiceConfig cfg = psb::svc::ServiceConfig::defaults();
+    cfg.topologyPath = tempPath("psb_svc_diff_topo.toml");
+    cfg.pollIntervalMs = 200;
+    const std::string port = "/dev/test-rs485-0";
+
+    auto topo = psb::TopologyConfig::singleBoard(port, 115200, 1, "board-a");
+    REQUIRE(topo.save(cfg.topologyPath));
+
+    auto runtimeOpt = psb::svc::ServiceRuntime::create(cfg);
+    REQUIRE(runtimeOpt.has_value());
+    auto& runtime = **runtimeOpt;
+
+    auto shared = runtime.sharedBusForEndpoint(port, 115200);
+    REQUIRE(shared != nullptr);
+
+    uint16_t input1[280] = {}, holding1[280] = {};
+    input1[SYS_PROTOCOL_MAJOR] = VC_PROTOCOL_MAJOR;
+    input1[SYS_PROTOCOL_MINOR] = VC_PROTOCOL_MINOR;
+    input1[SYS_VARIANT_ID] = 1; // jw_hvb
+    input1[SYS_SUPPORTED_CHANNELS] = 2;
+    input1[SYS_BOARD_HW_REVISION] = 1; // rev B
+
+    uint16_t input4[280] = {}, holding4[280] = {};
+    input4[SYS_PROTOCOL_MAJOR] = VC_PROTOCOL_MAJOR;
+    input4[SYS_PROTOCOL_MINOR] = VC_PROTOCOL_MINOR;
+    input4[SYS_VARIANT_ID] = 2; // jw_lvb
+    input4[SYS_SUPPORTED_CHANNELS] = 4;
+    input4[SYS_BOARD_HW_REVISION] = 0; // rev A
+
+    shared->bus->attachTestArrays(1, input1, holding1, 280);
+    shared->bus->attachTestArrays(4, input4, holding4, 280);
+
+    runtime.start();
+
+    auto snap = runtime.snapshot();
+    REQUIRE(snap.boards.size() == 1);
+    CHECK(snap.boards[0].boardId == "board-a");
+    CHECK(snap.boards[0].state == psb::svc::BoardConnectionState::Online);
+    REQUIRE(snap.boards[0].channels.size() == 2);
+    CHECK(snap.boards[0].channels[0].name == "CH0");
+    CHECK(snap.boards[0].channels[1].name == "CH1");
+    {
+        std::lock_guard<std::mutex> lk(shared->mutex);
+        CHECK(shared->activeSessions == 1);
+    }
+
+    // Verify listSerialPorts() and availableBaudRates()
+    const auto ports = runtime.listSerialPorts();
+    bool foundConfiguredPort = false;
+    for (const auto& entry : ports) {
+        if (entry.port == port) {
+            foundConfiguredPort = true;
+            CHECK(entry.inUse);
+            CHECK(entry.busName == "bus1");
+            CHECK(entry.baudRate == 115200);
+        }
+    }
+    CHECK(foundConfiguredPort);
+    const auto bauds = psb::svc::ServiceRuntime::availableBaudRates();
+    CHECK_FALSE(bauds.empty());
+
+    // Live-bus scanSerialPort: policy check, baud mismatch check, and discovery of #1 and #4
+    const psb::svc::ServiceAccessPolicy deniedPolicy;
+    const auto deniedScan = runtime.scanSerialPort(deniedPolicy, localRequest(), port, 115200, 1, 6);
+    CHECK_FALSE(deniedScan.ok);
+
+    const auto wrongBaudScan = runtime.scanSerialPort(allowLocalWrites(), localRequest(), port, 9600, 1, 6);
+    CHECK_FALSE(wrongBaudScan.ok);
+    CHECK(wrongBaudScan.error == "port is active at a different baud rate");
+
+    const auto liveScan = runtime.scanSerialPort(allowLocalWrites(), localRequest(), port, 115200, 1, 6);
+    REQUIRE(liveScan.ok);
+    REQUIRE(liveScan.discovered.size() == 2);
+    CHECK(liveScan.discovered[0].slaveId == 1);
+    CHECK(liveScan.discovered[0].variantName == "jw_hvb");
+    CHECK(liveScan.discovered[1].slaveId == 4);
+    CHECK(liveScan.discovered[1].variantName == "jw_lvb");
+
+    // Record event watermark before differential topology edits
+    const uint64_t watermark = runtime.snapshot().eventSequence;
+
+    // 1. Add board-b (slave #4) onto the same bus — board-a MUST stay Online without reconnecting!
+    const auto addRes = runtime.addBoard(allowLocalWrites(),
+                                         localRequest(),
+                                         "bus1",
+                                         port,
+                                         115200,
+                                         4,
+                                         "board-b",
+                                         true);
+    REQUIRE(addRes.status == psb::svc::ServiceCommandStatus::Completed);
+    {
+        std::lock_guard<std::mutex> lk(shared->mutex);
+        CHECK(shared->activeSessions == 2);
+    }
+
+    // 2. Update channel aliases on board-a in-place — board-a stays Online!
+    const auto aliasRes = runtime.setBoardChannelAliases(allowLocalWrites(),
+                                                         localRequest(),
+                                                         "board-a",
+                                                         {"drift", "mesh", ""},
+                                                         true);
+    REQUIRE(aliasRes.status == psb::svc::ServiceCommandStatus::Completed);
+    snap = runtime.snapshot();
+    REQUIRE(snap.boards.size() == 2);
+    CHECK(snap.boards[0].state == psb::svc::BoardConnectionState::Online);
+    CHECK(snap.boards[1].state == psb::svc::BoardConnectionState::Online);
+    REQUIRE(snap.boards[0].channels.size() == 2);
+    CHECK(snap.boards[0].channels[0].name == "drift");
+    CHECK(snap.boards[0].channels[1].name == "mesh");
+    const auto topoCfg = runtime.topologyConfig();
+    REQUIRE(topoCfg.buses.size() == 1);
+    REQUIRE(topoCfg.buses[0].boards.size() == 2);
+    CHECK(topoCfg.buses[0].boards[0].channelAliases == std::vector<std::string>{"drift", "mesh"});
+
+    // 3. Rename board-a -> hvb-top in-place — stays Online without dropping connection!
+    const auto renameRes = runtime.renameBoard(allowLocalWrites(),
+                                               localRequest(),
+                                               "board-a",
+                                               "hvb-top",
+                                               true);
+    REQUIRE(renameRes.status == psb::svc::ServiceCommandStatus::Completed);
+    snap = runtime.snapshot();
+    REQUIRE(snap.boards.size() == 2);
+    CHECK(snap.boards[0].boardId == "hvb-top");
+    CHECK(snap.boards[0].state == psb::svc::BoardConnectionState::Online);
+    CHECK(snap.boards[0].channels[0].boardId == "hvb-top");
+    CHECK(snap.boards[0].channels[0].name == "drift");
+
+    // Verify zero BoardConnecting / BoardOffline events were emitted for board-a or hvb-top!
+    const auto replay = runtime.events().replayAfter(watermark);
+    for (const auto& ev : replay.events) {
+        if (ev.source == "board-a" || ev.source == "hvb-top") {
+            CHECK(ev.kind != psb::svc::ServiceEventKind::BoardConnecting);
+            CHECK(ev.kind != psb::svc::ServiceEventKind::BoardOffline);
+        }
+    }
+
+    // 4. Disconnecting hvb-top keeps board-b Online with activeSessions == 1
+    REQUIRE(runtime.disconnectBoard(allowLocalWrites(), localRequest(), "hvb-top").completed);
+    {
+        std::lock_guard<std::mutex> lk(shared->mutex);
+        CHECK(shared->activeSessions == 1);
+    }
+    CHECK(runtime.snapshot().boards[1].state == psb::svc::BoardConnectionState::Online);
+
+    // 5. Removing both boards drops activeSessions to 0 and prunes the empty bus
+    REQUIRE(runtime.removeBoard(allowLocalWrites(), localRequest(), "hvb-top", false).completed);
+    REQUIRE(runtime.removeBoard(allowLocalWrites(), localRequest(), "board-b", false).completed);
+    {
+        std::lock_guard<std::mutex> lk(shared->mutex);
+        CHECK(shared->activeSessions == 0);
+    }
+    CHECK(runtime.topologyConfig().buses.empty());
+    CHECK(runtime.sharedBusForEndpoint(port, 115200) == nullptr);
+
+    runtime.stop();
 }
