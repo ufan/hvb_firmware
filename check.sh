@@ -65,11 +65,20 @@ if [[ -z "$HOST_BUILD_DIR" ]]; then
     cmake --preset linux-service -S "${REPO_ROOT}/host"
 fi
 cmake --build "$HOST_BUILD_DIR" \
-    --target psb_tests psb_demo_tui_tests \
+    --target psb_core_tests psb_store_tests psb_calibration_tests psb_ui_api_tests \
     -j"$(nproc)" >/dev/null
+if grep -q '^BUILD_FACTORY:BOOL=ON' "${HOST_BUILD_DIR}/CMakeCache.txt" 2>/dev/null; then
+    cmake --build "$HOST_BUILD_DIR" --target psb-factory psb_factory_tests -j"$(nproc)" >/dev/null
+fi
+if grep -q '^BUILD_DESKTOP_TUI:BOOL=ON' "${HOST_BUILD_DIR}/CMakeCache.txt" 2>/dev/null; then
+    cmake --build "$HOST_BUILD_DIR" --target psb-tui psb_tui_tests -j"$(nproc)" >/dev/null
+fi
+if grep -q '^BUILD_DESKTOP_GUI:BOOL=ON' "${HOST_BUILD_DIR}/CMakeCache.txt" 2>/dev/null; then
+    cmake --build "$HOST_BUILD_DIR" --target psb-desktop -j"$(nproc)" >/dev/null
+fi
 if grep -q '^BUILD_SERVICE:BOOL=ON' "${HOST_BUILD_DIR}/CMakeCache.txt" 2>/dev/null; then
     cmake --build "$HOST_BUILD_DIR" \
-        --target psb-svc psb-gateway psb-monitor psb_service_core_tests psb_service_grpc_tests psbctl_tests psb_gateway_tests psb_daemon_lifecycle_tests psb_monitor_tests \
+        --target psb-svc psb-gateway psbctl psb_service_grpc_tests psbctl_tests psb_gateway_tests psb_daemon_lifecycle_tests \
         -j"$(nproc)" >/dev/null
 fi
 ctest --test-dir "$HOST_BUILD_DIR" --output-on-failure

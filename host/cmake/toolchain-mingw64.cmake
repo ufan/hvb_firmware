@@ -1,14 +1,36 @@
 set(CMAKE_SYSTEM_NAME Windows)
 set(CMAKE_SYSTEM_PROCESSOR x86_64)
 
-set(CMAKE_C_COMPILER x86_64-w64-mingw32-gcc)
-set(CMAKE_CXX_COMPILER x86_64-w64-mingw32-g++)
-set(CMAKE_RC_COMPILER x86_64-w64-mingw32-windres)
+find_program(_mingw_c_compiler NAMES x86_64-w64-mingw32-gcc-posix x86_64-w64-mingw32-gcc)
+find_program(_mingw_cxx_compiler NAMES x86_64-w64-mingw32-g++-posix x86_64-w64-mingw32-g++)
+find_program(_mingw_rc_compiler NAMES x86_64-w64-mingw32-windres)
+
+if(_mingw_c_compiler)
+    set(CMAKE_C_COMPILER "${_mingw_c_compiler}")
+else()
+    set(CMAKE_C_COMPILER x86_64-w64-mingw32-gcc)
+endif()
+
+if(_mingw_cxx_compiler)
+    set(CMAKE_CXX_COMPILER "${_mingw_cxx_compiler}")
+else()
+    set(CMAKE_CXX_COMPILER x86_64-w64-mingw32-g++)
+endif()
+
+if(_mingw_rc_compiler)
+    set(CMAKE_RC_COMPILER "${_mingw_rc_compiler}")
+else()
+    set(CMAKE_RC_COMPILER x86_64-w64-mingw32-windres)
+endif()
 
 # Derive the MinGW sysroot dynamically from the cross-compiler so the
 # toolchain works across distros (Debian/Ubuntu/Arch /usr/x86_64-w64-mingw32,
 # Fedora /usr/x86_64-w64-mingw32/sys-root/mingw, Alpine, or custom installs).
-find_program(_mingw_cxx_exe NAMES ${CMAKE_CXX_COMPILER})
+if(IS_ABSOLUTE "${CMAKE_CXX_COMPILER}" AND EXISTS "${CMAKE_CXX_COMPILER}")
+    set(_mingw_cxx_exe "${CMAKE_CXX_COMPILER}")
+else()
+    find_program(_mingw_cxx_exe NAMES ${CMAKE_CXX_COMPILER})
+endif()
 if(_mingw_cxx_exe)
     execute_process(
         COMMAND "${_mingw_cxx_exe}" -print-file-name=libws2_32.a

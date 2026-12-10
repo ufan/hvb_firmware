@@ -1,7 +1,22 @@
+# psb-gateway HTTP/REST/SSE gateway configuration
+
 listen_host = "127.0.0.1"
 listen_port = 8080
-service_socket_path = "/run/psb/psb-svc.sock"
-static_root = "/usr/local/share/psb/gateway/static"
 require_api_key = true
-api_key = "change-me"
 allow_writes = false
+allow_shared_write_lease = false
+# Optional disk override for web UI assets; omit to serve the built-in bundle.
+# static_dir = "/usr/local/share/psb/gateway/static"
+
+[upstream]
+target = "unix:///run/psb/psb-svc.sock"
+# api_key = "change-me-if-upstream-requires-auth"
+# use_tls = false
+# tls_root_certs = "/etc/psb/tls/ca.crt"
+
+# [[operator]]
+# id = "bench-op"
+# display_name = "Bench Operator"
+# api_key_hash = "sha256:..."
+# credential_type = "individual"
+# roles = ["operator", "admin"]

@@ -1,4 +1,6 @@
 #pragma once
+// Copyright (c) 2026 Jianwei
+// SPDX-License-Identifier: Apache-2.0
 
 #include "grpc_client.h"
 
@@ -16,7 +18,14 @@
 
 namespace psb::gateway {
 
+enum class SseStreamMode {
+    LegacyEvents,
+    LiveBundle,
+};
+
 std::string formatSseEvents(const std::vector<psb::service::v1::ServiceEvent>& events);
+std::string formatLiveServiceEvent(const psb::service::v1::ServiceEvent& event);
+std::string formatLiveSnapshotFrame(psb::svc::GrpcClient& client);
 
 class GatewayEventRelay {
 public:
@@ -28,17 +37,21 @@ public:
 
     void addSubscriber(drogon::ResponseStreamPtr stream,
                        uint64_t lastSequence,
-                       const std::string& initialPayload);
+                       const std::string& initialPayload,
+                       SseStreamMode mode = SseStreamMode::LegacyEvents);
 
 private:
     struct Subscriber {
         std::shared_ptr<drogon::ResponseStream> stream;
         uint64_t lastSequence = 0;
+        SseStreamMode mode = SseStreamMode::LegacyEvents;
     };
 
     void runSubscriptionLoop();
     void runKeepaliveLoop();
+    void runSnapshotLoop();
     void broadcastEvent(const psb::service::v1::ServiceEvent& event);
+    void broadcastSnapshotFrame(const std::string& frame);
     void broadcastKeepalive();
 
     std::shared_ptr<psb::svc::GrpcClient> m_client;
@@ -51,9 +64,15 @@ private:
 
     std::mutex m_subMutex;
     std::vector<Subscriber> m_subscribers;
+    std::atomic<bool> m_hasLiveSubscribers{false};
+
+    std::mutex m_snapMutex;
+    std::condition_variable m_snapCv;
+    bool m_snapshotDirty = false;
 
     std::thread m_subThread;
     std::thread m_keepaliveThread;
+    std::thread m_snapshotThread;
 };
 
 } // namespace psb::gateway

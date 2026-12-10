@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Jianwei
+# SPDX-License-Identifier: Apache-2.0
+
 add_executable(psbctl_tests
     test_json_output.cpp
 )

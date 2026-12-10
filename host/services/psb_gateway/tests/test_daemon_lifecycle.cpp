@@ -308,6 +308,27 @@ TEST_CASE("psb-svc + psb-gateway subprocesses - concurrent SSE streams do not st
     // Unauthenticated requests must be rejected with 401
     CHECK(sendHttpRequest(port, "GET", "/api/health").status == 401);
 
+    // Embedded web UI is served on / without authentication; calibration routes return 501.
+    const auto spaReply = sendHttpRequest(port, "GET", "/");
+    CHECK(spaReply.status == 200);
+    CHECK(spaReply.raw.find("<html") != std::string::npos);
+    CHECK(sendHttpRequest(port, "POST", "/api/calibration/unlock", apiKey, "{}").status == 501);
+
+    // Open /api/live/stream with ?api_key=... and verify immediate snapshot frame.
+    {
+        const int liveFd = connectLoopback(port);
+        REQUIRE(liveFd >= 0);
+        std::ostringstream liveReq;
+        liveReq << "GET /api/live/stream?api_key=" << apiKey << " HTTP/1.1\r\n"
+                << "Host: 127.0.0.1:" << port << "\r\n"
+                << "Accept: text/event-stream\r\n\r\n";
+        const std::string wire = liveReq.str();
+        REQUIRE(::send(liveFd, wire.data(), wire.size(), MSG_NOSIGNAL) ==
+                static_cast<ssize_t>(wire.size()));
+        CHECK(waitForSubstringOnSocket(liveFd, "event: snapshot", 1500));
+        ::close(liveFd);
+    }
+
     // Open 6 concurrent persistent SSE connections (exceeding the 4-thread Drogon I/O pool!)
     std::vector<int> sseFds;
     for (int i = 0; i < 6; ++i) {

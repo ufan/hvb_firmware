@@ -1,8 +1,13 @@
+// Copyright (c) 2026 Jianwei
+// SPDX-License-Identifier: Apache-2.0
+
 #include "json_output.h"
 
 #include "types.h"
 
-#include <cstdio>
+#include <json/json.h>
+
+#include <cmath>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -10,60 +15,18 @@
 namespace psb::ctl {
 namespace {
 
-std::string escapeJson(const std::string& text) {
-    std::ostringstream out;
-    for (const unsigned char ch : text) {
-        switch (ch) {
-        case '"':
-            out << "\\\"";
-            break;
-        case '\\':
-            out << "\\\\";
-            break;
-        case '\b':
-            out << "\\b";
-            break;
-        case '\f':
-            out << "\\f";
-            break;
-        case '\n':
-            out << "\\n";
-            break;
-        case '\r':
-            out << "\\r";
-            break;
-        case '\t':
-            out << "\\t";
-            break;
-        default:
-            if (ch < 0x20) {
-                constexpr char hex[] = "0123456789abcdef";
-                out << "\\u00" << hex[(ch >> 4) & 0x0f] << hex[ch & 0x0f];
-            } else {
-                out << ch;
-            }
-        }
+std::string writeCompactJson(const Json::Value& value) {
+    Json::StreamWriterBuilder builder;
+    builder["indentation"] = "";
+    return Json::writeString(builder, value);
+}
+
+Json::Value stringArray(const std::vector<std::string>& values) {
+    Json::Value arr(Json::arrayValue);
+    for (const auto& v : values) {
+        arr.append(v);
     }
-    return out.str();
-}
-
-std::string quoted(const std::string& text) {
-    return "\"" + escapeJson(text) + "\"";
-}
-
-const char* boolText(bool value) {
-    return value ? "true" : "false";
-}
-
-void appendStringArray(std::ostringstream& out, const std::vector<std::string>& values) {
-    out << "[";
-    for (size_t i = 0; i < values.size(); ++i) {
-        if (i > 0) {
-            out << ",";
-        }
-        out << quoted(values[i]);
-    }
-    out << "]";
+    return arr;
 }
 
 std::vector<std::string> statusNames(uint32_t flags) {
@@ -149,53 +112,7 @@ std::vector<std::string> extEnvStatusNames(uint32_t status) {
     return names;
 }
 
-void appendScaledOrNull(std::ostringstream& out, bool valid, double value) {
-    if (!valid) {
-        out << "null";
-        return;
-    }
-    char buf[32];
-    std::snprintf(buf, sizeof(buf), "%.1f", value);
-    out << buf;
-}
-
-void appendExtEnv(std::ostringstream& out, const psb::service::v1::BoardSnapshot& board) {
-    const bool supported = board.ext_env_supported();
-    const uint16_t status = supported ? static_cast<uint16_t>(board.ext_env_status()) : 0;
-    const int16_t tempRaw = static_cast<int16_t>(board.ext_env_temperature_raw());
-    const uint16_t humidityRaw = static_cast<uint16_t>(board.ext_env_humidity_raw());
-    const uint16_t pressureRaw = static_cast<uint16_t>(board.ext_env_pressure_raw());
-    const bool tempValid = supported && psb::isExtEnvTempValid(tempRaw);
-    const bool humidityValid = supported && psb::isExtEnvHumidityValid(humidityRaw);
-    const bool pressureValid = supported && psb::isExtEnvPressureValid(pressureRaw);
-
-    out << "{"
-        << "\"supported\":" << boolText(supported) << ","
-        << "\"present\":" << boolText(supported && ((status & psb::ExtEnvStatus::PRESENT) != 0)) << ","
-        << "\"valid\":" << boolText(supported && ((status & psb::ExtEnvStatus::VALID) != 0)) << ","
-        << "\"stale\":" << boolText(supported && ((status & psb::ExtEnvStatus::STALE) != 0)) << ","
-        << "\"fault\":" << boolText(supported && ((status & psb::ExtEnvStatus::FAULT) != 0)) << ","
-        << "\"paused\":" << boolText(supported && ((status & psb::ExtEnvStatus::PAUSED) != 0)) << ","
-        << "\"statusFlags\":" << status << ","
-        << "\"statusNames\":";
-    appendStringArray(out, extEnvStatusNames(status));
-    out << ",\"temperatureRaw\":";
-    if (supported) { out << tempRaw; } else { out << "null"; }
-    out << ",\"humidityRaw\":";
-    if (supported) { out << humidityRaw; } else { out << "null"; }
-    out << ",\"pressureRaw\":";
-    if (supported) { out << pressureRaw; } else { out << "null"; }
-    out << ",\"temperatureC\":";
-    appendScaledOrNull(out, tempValid, static_cast<double>(tempRaw) * 0.1);
-    out << ",\"humidityPct\":";
-    appendScaledOrNull(out, humidityValid, static_cast<double>(humidityRaw) * 0.1);
-    out << ",\"pressureHpa\":";
-    appendScaledOrNull(out, pressureValid, static_cast<double>(pressureRaw) * 0.1);
-    out << ",\"pollIntervalSec\":" << (supported ? board.ext_env_poll_interval_sec() : 0u)
-        << "}";
-}
-
-std::string boardStateName(psb::service::v1::BoardConnectionState state) {
+const char* boardStateName(psb::service::v1::BoardConnectionState state) {
     switch (state) {
     case psb::service::v1::BOARD_CONNECTION_STATE_OFFLINE:
         return "offline";
@@ -203,16 +120,12 @@ std::string boardStateName(psb::service::v1::BoardConnectionState state) {
         return "connecting";
     case psb::service::v1::BOARD_CONNECTION_STATE_ONLINE:
         return "online";
-    case psb::service::v1::BOARD_CONNECTION_STATE_UNSPECIFIED:
+    default:
         return "unspecified";
-    case psb::service::v1::BoardConnectionState_INT_MIN_SENTINEL_DO_NOT_USE_:
-    case psb::service::v1::BoardConnectionState_INT_MAX_SENTINEL_DO_NOT_USE_:
-        break;
     }
-    return "unspecified";
 }
 
-std::string operatingModeName(psb::service::v1::OperatingMode mode) {
+const char* operatingModeName(psb::service::v1::OperatingMode mode) {
     switch (mode) {
     case psb::service::v1::OPERATING_MODE_NORMAL:
         return "normal";
@@ -220,138 +133,12 @@ std::string operatingModeName(psb::service::v1::OperatingMode mode) {
         return "automatic";
     case psb::service::v1::OPERATING_MODE_CALIBRATION:
         return "calibration";
-    case psb::service::v1::OPERATING_MODE_UNSPECIFIED:
+    default:
         return "unspecified";
-    case psb::service::v1::OperatingMode_INT_MIN_SENTINEL_DO_NOT_USE_:
-    case psb::service::v1::OperatingMode_INT_MAX_SENTINEL_DO_NOT_USE_:
-        break;
     }
-    return "unspecified";
 }
 
-void appendChannel(std::ostringstream& out,
-                   const psb::service::v1::ChannelSnapshot& channel) {
-    out << "{"
-        << "\"boardId\":" << quoted(channel.board_id()) << ","
-        << "\"channelIndex\":" << channel.channel_index() << ","
-        << "\"name\":" << quoted(channel.name()) << ","
-        << "\"capabilityFlags\":" << channel.capability_flags() << ","
-        << "\"online\":" << boolText(channel.online()) << ","
-        << "\"measuredVoltageRaw\":" << channel.measured_voltage_raw() << ","
-        << "\"measuredCurrentRaw\":" << channel.measured_current_raw() << ","
-        << "\"targetVoltageRaw\":" << channel.target_voltage_raw() << ","
-        << "\"statusFlags\":" << channel.status_flags() << ","
-        << "\"statusNames\":";
-    appendStringArray(out, statusNames(channel.status_flags()));
-    out << ",\"capabilityNames\":";
-    appendStringArray(out, capabilityNames(channel.capability_flags()));
-    out
-        << "}";
-}
-
-void appendTopologyBoard(std::ostringstream& out,
-                         const psb::service::v1::TopologyBoard& board) {
-    out << "{"
-        << "\"busName\":" << quoted(board.bus_name()) << ","
-        << "\"boardId\":" << quoted(board.board_id()) << ","
-        << "\"port\":" << quoted(board.port()) << ","
-        << "\"baudRate\":" << board.baud_rate() << ","
-        << "\"slaveId\":" << board.slave_id() << ","
-        << "\"channelNames\":[";
-    for (int i = 0; i < board.channel_names_size(); ++i) {
-        if (i > 0) {
-            out << ",";
-        }
-        out << quoted(board.channel_names(i));
-    }
-    out << "]}";
-}
-
-void appendTopologyGroup(std::ostringstream& out,
-                         const psb::service::v1::TopologyGroup& group) {
-    out << "{"
-        << "\"groupId\":" << quoted(group.group_id()) << ","
-        << "\"channels\":[";
-    for (int i = 0; i < group.channels_size(); ++i) {
-        if (i > 0) {
-            out << ",";
-        }
-        const auto& channel = group.channels(i);
-        out << "{"
-            << "\"groupChannelId\":" << quoted(channel.group_channel_id()) << ","
-            << "\"alias\":" << quoted(channel.alias()) << ","
-            << "\"boardId\":" << quoted(channel.board_id()) << ","
-            << "\"channelIndex\":" << channel.channel_index()
-            << "}";
-    }
-    out << "]}";
-}
-
-void appendBoard(std::ostringstream& out,
-                 const psb::service::v1::BoardSnapshot& board) {
-    out << "{"
-        << "\"boardId\":" << quoted(board.board_id()) << ","
-        << "\"port\":" << quoted(board.port()) << ","
-        << "\"baudRate\":" << board.baud_rate() << ","
-        << "\"slaveId\":" << board.slave_id() << ","
-        << "\"state\":" << quoted(boardStateName(board.state())) << ","
-        << "\"stateCode\":" << static_cast<int>(board.state()) << ","
-        << "\"lastError\":" << quoted(board.last_error()) << ","
-        << "\"protocol\":{\"major\":" << board.protocol_major()
-        << ",\"minor\":" << board.protocol_minor() << "},"
-        << "\"variantId\":" << board.variant_id() << ","
-        << "\"hwRevision\":" << board.hw_revision() << ","
-        << "\"firmwareVersion\":" << board.firmware_version() << ","
-        << "\"systemCapabilityFlags\":" << board.system_capability_flags() << ","
-        << "\"systemCapabilityNames\":";
-    appendStringArray(out, systemCapabilityNames(board.system_capability_flags()));
-    out
-        << ",\"supportedChannels\":" << board.supported_channels()
-        << ",\"activeChannelMask\":" << board.active_channel_mask()
-        << ",\"boardTemperatureRaw\":" << board.board_temperature_raw()
-        << ",\"boardHumidityRaw\":" << board.board_humidity_raw()
-        << ",\"uptimeSeconds\":" << board.uptime_seconds()
-        << ",\"activeOperatingMode\":" << quoted(operatingModeName(board.active_operating_mode()))
-        << ",\"systemStatusFlags\":" << board.system_status_flags()
-        << ",\"faultCauseFlags\":" << board.fault_cause_flags()
-        << ",\"currentUnitExponent\":" << board.current_unit_exponent()
-        << ",\"extEnv\":";
-    appendExtEnv(out, board);
-    out << ","
-        << "\"channels\":[";
-    for (int i = 0; i < board.channels_size(); ++i) {
-        if (i > 0) {
-            out << ",";
-        }
-        appendChannel(out, board.channels(i));
-    }
-    out << "]}";
-}
-
-void appendGroup(std::ostringstream& out,
-                 const psb::service::v1::GroupSnapshot& group) {
-    out << "{"
-        << "\"groupId\":" << quoted(group.group_id()) << ","
-        << "\"channels\":[";
-    for (int i = 0; i < group.channels_size(); ++i) {
-        if (i > 0) {
-            out << ",";
-        }
-        const auto& channel = group.channels(i);
-        out << "{"
-            << "\"groupChannelId\":" << quoted(channel.group_channel_id()) << ","
-            << "\"alias\":" << quoted(channel.alias()) << ","
-            << "\"boardId\":" << quoted(channel.board_id()) << ","
-            << "\"channelIndex\":" << channel.channel_index() << ","
-            << "\"backingOnline\":" << boolText(channel.backing_online()) << ","
-            << "\"projectedChannel\":";
-        appendChannel(out, channel.projected_channel());
-        out << "}";
-    }
-    out << "]}";
-}
-
-std::string eventKindName(psb::service::v1::ServiceEventKind kind) {
+const char* eventKindName(psb::service::v1::ServiceEventKind kind) {
     switch (kind) {
     case psb::service::v1::SERVICE_EVENT_KIND_SERVICE_STARTED:
         return "service_started";
@@ -381,102 +168,353 @@ std::string eventKindName(psb::service::v1::ServiceEventKind kind) {
         return "group_renamed";
     case psb::service::v1::SERVICE_EVENT_KIND_GROUP_CHANNEL_RENAMED:
         return "group_channel_renamed";
-    case psb::service::v1::SERVICE_EVENT_KIND_UNSPECIFIED:
+    default:
         return "unspecified";
-    case psb::service::v1::ServiceEventKind_INT_MIN_SENTINEL_DO_NOT_USE_:
-    case psb::service::v1::ServiceEventKind_INT_MAX_SENTINEL_DO_NOT_USE_:
-        break;
     }
-    return "unspecified";
+}
+
+const char* commandStatusName(psb::service::v1::ServiceCommandStatus status) {
+    switch (status) {
+    case psb::service::v1::SERVICE_COMMAND_STATUS_COMPLETED:
+        return "completed";
+    case psb::service::v1::SERVICE_COMMAND_STATUS_REJECTED:
+        return "rejected";
+    case psb::service::v1::SERVICE_COMMAND_STATUS_NOT_FOUND:
+        return "not_found";
+    case psb::service::v1::SERVICE_COMMAND_STATUS_FAILED:
+        return "failed";
+    default:
+        return "unspecified";
+    }
+}
+
+Json::Value extEnvJson(const psb::service::v1::BoardSnapshot& board) {
+    const bool supported = board.ext_env_supported();
+    const uint16_t status = supported ? static_cast<uint16_t>(board.ext_env_status()) : 0;
+    const int16_t tempRaw = static_cast<int16_t>(board.ext_env_temperature_raw());
+    const uint16_t humidityRaw = static_cast<uint16_t>(board.ext_env_humidity_raw());
+    const uint16_t pressureRaw = static_cast<uint16_t>(board.ext_env_pressure_raw());
+    const bool tempValid = supported && psb::isExtEnvTempValid(tempRaw);
+    const bool humidityValid = supported && psb::isExtEnvHumidityValid(humidityRaw);
+    const bool pressureValid = supported && psb::isExtEnvPressureValid(pressureRaw);
+
+    Json::Value v(Json::objectValue);
+    v["supported"] = supported;
+    v["present"] = supported && ((status & psb::ExtEnvStatus::PRESENT) != 0);
+    v["valid"] = supported && ((status & psb::ExtEnvStatus::VALID) != 0);
+    v["stale"] = supported && ((status & psb::ExtEnvStatus::STALE) != 0);
+    v["fault"] = supported && ((status & psb::ExtEnvStatus::FAULT) != 0);
+    v["paused"] = supported && ((status & psb::ExtEnvStatus::PAUSED) != 0);
+    v["statusFlags"] = status;
+    v["statusNames"] = stringArray(extEnvStatusNames(status));
+    v["temperatureRaw"] = supported ? Json::Value(tempRaw) : Json::Value(Json::nullValue);
+    v["humidityRaw"] = supported ? Json::Value(humidityRaw) : Json::Value(Json::nullValue);
+    v["pressureRaw"] = supported ? Json::Value(pressureRaw) : Json::Value(Json::nullValue);
+    v["temperatureC"] = tempValid ? Json::Value(std::round(static_cast<double>(tempRaw)) / 10.0)
+                                   : Json::Value(Json::nullValue);
+    v["humidityPct"] = humidityValid
+                           ? Json::Value(std::round(static_cast<double>(humidityRaw)) / 10.0)
+                           : Json::Value(Json::nullValue);
+    v["pressureHpa"] = pressureValid
+                           ? Json::Value(std::round(static_cast<double>(pressureRaw)) / 10.0)
+                           : Json::Value(Json::nullValue);
+    v["pollIntervalSec"] = board.ext_env_poll_interval_sec();
+    return v;
+}
+
+Json::Value topologyJson(const psb::service::v1::TopologySnapshot& topology) {
+    Json::Value v(Json::objectValue);
+    v["revision"] = static_cast<Json::UInt64>(topology.revision());
+    Json::Value boards(Json::arrayValue);
+    for (const auto& board : topology.boards()) {
+        Json::Value b(Json::objectValue);
+        b["busName"] = board.bus_name();
+        b["boardId"] = board.board_id();
+        b["port"] = board.port();
+        b["baudRate"] = board.baud_rate();
+        b["slaveId"] = board.slave_id();
+        Json::Value chNames(Json::arrayValue);
+        for (const auto& name : board.channel_names()) {
+            chNames.append(name);
+        }
+        b["channelNames"] = std::move(chNames);
+        boards.append(std::move(b));
+    }
+    v["boards"] = std::move(boards);
+
+    Json::Value groups(Json::arrayValue);
+    for (const auto& group : topology.groups()) {
+        Json::Value g(Json::objectValue);
+        g["groupId"] = group.group_id();
+        Json::Value chs(Json::arrayValue);
+        for (const auto& c : group.channels()) {
+            Json::Value ch(Json::objectValue);
+            ch["groupChannelId"] = c.group_channel_id();
+            ch["alias"] = c.alias();
+            ch["boardId"] = c.board_id();
+            ch["channelIndex"] = c.channel_index();
+            chs.append(std::move(ch));
+        }
+        g["channels"] = std::move(chs);
+        groups.append(std::move(g));
+    }
+    v["groups"] = std::move(groups);
+    return v;
+}
+
+Json::Value channelJson(const psb::service::v1::ChannelSnapshot& ch) {
+    Json::Value c(Json::objectValue);
+    c["boardId"] = ch.board_id();
+    c["channelIndex"] = ch.channel_index();
+    c["name"] = ch.name();
+    c["capabilityFlags"] = ch.capability_flags();
+    c["capabilityNames"] = stringArray(capabilityNames(ch.capability_flags()));
+    c["online"] = ch.online();
+    c["measuredVoltageRaw"] = ch.measured_voltage_raw();
+    c["measuredCurrentRaw"] = ch.measured_current_raw();
+    c["targetVoltageRaw"] = ch.target_voltage_raw();
+    c["configuredTargetVRaw"] = ch.configured_target_v_raw();
+    c["operationalTargetVoltageRaw"] = ch.operational_target_voltage_raw();
+    c["statusFlags"] = ch.status_flags();
+    c["statusNames"] = stringArray(statusNames(ch.status_flags()));
+    c["activeFault"] = ch.active_fault();
+    c["faultHistory"] = ch.fault_history();
+    return c;
+}
+
+Json::Value commandJson(const psb::service::v1::ServiceCommandResponse& resp) {
+    Json::Value v(Json::objectValue);
+    v["status"] = commandStatusName(resp.status());
+    v["accepted"] = resp.accepted();
+    v["completed"] = resp.completed();
+    v["message"] = resp.message();
+    return v;
+}
+
+Json::Value retentionJson(const psb::service::v1::RetentionPolicy& policy) {
+    Json::Value v(Json::objectValue);
+    v["rawRetentionDays"] = policy.raw_retention_days();
+    v["rollupRetentionDays"] = policy.rollup_retention_days();
+    return v;
+}
+
+Json::Value pruneJson(const psb::service::v1::PruneStorageResponse& prune) {
+    Json::Value v(Json::objectValue);
+    v["ok"] = prune.ok();
+    v["error"] = prune.error();
+    v["deletedChannelSamples"] = static_cast<Json::Int64>(prune.deleted_channel_samples());
+    v["deletedBoardSamples"] = static_cast<Json::Int64>(prune.deleted_board_samples());
+    v["deletedRollups"] = static_cast<Json::Int64>(prune.deleted_rollups());
+    v["deletedEvents"] = static_cast<Json::Int64>(prune.deleted_events());
+    v["prunedAtMs"] = static_cast<Json::Int64>(prune.pruned_at_ms());
+    return v;
 }
 
 } // namespace
 
 std::string healthToJson(const psb::service::v1::HealthResponse& health) {
-    std::ostringstream out;
-    out << "{"
-        << "\"status\":" << quoted(health.status()) << ","
-        << "\"eventSequence\":" << health.event_sequence() << ","
-        << "\"topologyRevision\":" << health.topology_revision() << ","
-        << "\"boardCount\":" << health.board_count() << ","
-        << "\"onlineBoardCount\":" << health.online_board_count() << ","
-        << "\"daemonVersion\":" << quoted(health.daemon_version()) << ","
-        << "\"serviceApiVersion\":" << quoted(health.service_api_version()) << ","
-        << "\"serviceApi\":{\"major\":" << health.service_api_major()
-        << ",\"minor\":" << health.service_api_minor()
-        << ",\"patch\":" << health.service_api_patch()
-        << ",\"experimental\":" << boolText(health.service_api_experimental()) << "}"
-        << "}";
-    return out.str();
+    Json::Value v(Json::objectValue);
+    v["status"] = health.status();
+    v["instanceId"] = health.instance_id();
+    v["boardCount"] = health.board_count();
+    v["onlineBoardCount"] = health.online_board_count();
+    v["topologyRevision"] = static_cast<Json::UInt64>(health.topology_revision());
+    v["eventSequence"] = static_cast<Json::UInt64>(health.event_sequence());
+    v["serviceApiVersion"] = health.service_api_version();
+    Json::Value api(Json::objectValue);
+    api["major"] = health.service_api_major();
+    api["minor"] = health.service_api_minor();
+    api["patch"] = health.service_api_patch();
+    api["experimental"] = health.service_api_experimental();
+    v["serviceApi"] = std::move(api);
+    v["daemonVersion"] = health.daemon_version();
+    return writeCompactJson(v);
 }
 
 std::string topologyToJson(const psb::service::v1::TopologySnapshot& topology) {
-    std::ostringstream out;
-    out << "{"
-        << "\"revision\":" << topology.revision() << ","
-        << "\"boards\":[";
-    for (int i = 0; i < topology.boards_size(); ++i) {
-        if (i > 0) {
-            out << ",";
-        }
-        appendTopologyBoard(out, topology.boards(i));
-    }
-    out << "],\"groups\":[";
-    for (int i = 0; i < topology.groups_size(); ++i) {
-        if (i > 0) {
-            out << ",";
-        }
-        appendTopologyGroup(out, topology.groups(i));
-    }
-    out << "]}";
-    return out.str();
+    return writeCompactJson(topologyJson(topology));
 }
 
 std::string snapshotToJson(const psb::service::v1::ServiceSnapshot& snapshot) {
-    std::ostringstream out;
-    out << "{"
-        << "\"configPath\":" << quoted(snapshot.config_path()) << ","
-        << "\"topologyPath\":" << quoted(snapshot.topology_path()) << ","
-        << "\"topologyRevision\":" << snapshot.topology_revision() << ","
-        << "\"eventSequence\":" << snapshot.event_sequence() << ","
-        << "\"oldestEventSequence\":" << snapshot.oldest_event_sequence() << ","
-        << "\"eventRingCapacity\":" << snapshot.event_ring_capacity() << ","
-        << "\"topology\":" << topologyToJson(snapshot.topology()) << ","
-        << "\"boards\":[";
-    for (int i = 0; i < snapshot.boards_size(); ++i) {
-        if (i > 0) {
-            out << ",";
+    Json::Value v(Json::objectValue);
+    v["instanceId"] = snapshot.instance_id();
+    v["configPath"] = snapshot.config_path();
+    v["topologyPath"] = snapshot.topology_path();
+    v["topologyRevision"] = static_cast<Json::UInt64>(snapshot.topology_revision());
+    v["eventSequence"] = static_cast<Json::UInt64>(snapshot.event_sequence());
+    v["oldestEventSequence"] = static_cast<Json::UInt64>(snapshot.oldest_event_sequence());
+    v["eventRingCapacity"] = static_cast<Json::UInt64>(snapshot.event_ring_capacity());
+    v["topology"] = topologyJson(snapshot.topology());
+
+    Json::Value boards(Json::arrayValue);
+    for (const auto& board : snapshot.boards()) {
+        Json::Value b(Json::objectValue);
+        b["boardId"] = board.board_id();
+        b["busName"] = board.bus_name();
+        b["port"] = board.port();
+        b["baudRate"] = board.baud_rate();
+        b["slaveId"] = board.slave_id();
+        b["state"] = boardStateName(board.state());
+        b["lastError"] = board.last_error();
+        Json::Value proto(Json::objectValue);
+        proto["major"] = board.protocol_major();
+        proto["minor"] = board.protocol_minor();
+        b["protocol"] = std::move(proto);
+        b["variantId"] = board.variant_id();
+        b["hwRevision"] = board.hw_revision();
+        b["firmwareVersion"] = board.firmware_version();
+        b["systemCapabilityFlags"] = board.system_capability_flags();
+        b["systemCapabilityNames"] =
+            stringArray(systemCapabilityNames(board.system_capability_flags()));
+        b["supportedChannels"] = board.supported_channels();
+        b["activeChannelMask"] = board.active_channel_mask();
+        b["boardTemperatureRaw"] = board.board_temperature_raw();
+        b["boardHumidityRaw"] = board.board_humidity_raw();
+        b["uptimeSeconds"] = board.uptime_seconds();
+        b["activeOperatingMode"] = operatingModeName(board.active_operating_mode());
+        b["systemStatusFlags"] = board.system_status_flags();
+        b["faultCauseFlags"] = board.fault_cause_flags();
+        b["currentUnitExponent"] = board.current_unit_exponent();
+        b["extEnv"] = extEnvJson(board);
+
+        Json::Value chs(Json::arrayValue);
+        for (const auto& ch : board.channels()) {
+            chs.append(channelJson(ch));
         }
-        appendBoard(out, snapshot.boards(i));
+        b["channels"] = std::move(chs);
+        boards.append(std::move(b));
     }
-    out << "],\"groups\":[";
-    for (int i = 0; i < snapshot.groups_size(); ++i) {
-        if (i > 0) {
-            out << ",";
+    v["boards"] = std::move(boards);
+
+    Json::Value groups(Json::arrayValue);
+    for (const auto& group : snapshot.groups()) {
+        Json::Value g(Json::objectValue);
+        g["groupId"] = group.group_id();
+        Json::Value chs(Json::arrayValue);
+        for (const auto& c : group.channels()) {
+            Json::Value ch(Json::objectValue);
+            ch["groupChannelId"] = c.group_channel_id();
+            ch["alias"] = c.alias();
+            ch["boardId"] = c.board_id();
+            ch["channelIndex"] = c.channel_index();
+            ch["backingOnline"] = c.backing_online();
+            ch["projectedChannel"] = channelJson(c.projected_channel());
+            chs.append(std::move(ch));
         }
-        appendGroup(out, snapshot.groups(i));
+        g["channels"] = std::move(chs);
+        groups.append(std::move(g));
     }
-    out << "]}";
-    return out.str();
+    v["groups"] = std::move(groups);
+
+    return writeCompactJson(v);
 }
 
 std::string eventsToJson(const std::vector<psb::service::v1::ServiceEvent>& events) {
-    std::ostringstream out;
-    out << "{\"events\":[";
-    for (size_t i = 0; i < events.size(); ++i) {
-        if (i > 0) {
-            out << ",";
-        }
-        const auto& event = events[i];
-        out << "{"
-            << "\"sequence\":" << event.sequence() << ","
-            << "\"kind\":" << quoted(eventKindName(event.kind())) << ","
-            << "\"source\":" << quoted(event.source()) << ","
-            << "\"text\":" << quoted(event.text())
-            << "}";
+    Json::Value v(Json::objectValue);
+    Json::Value arr(Json::arrayValue);
+    for (const auto& ev : events) {
+        Json::Value item(Json::objectValue);
+        item["sequence"] = static_cast<Json::UInt64>(ev.sequence());
+        item["kind"] = eventKindName(ev.kind());
+        item["source"] = ev.source();
+        item["text"] = ev.text();
+        item["timestampUnixMs"] = static_cast<Json::Int64>(ev.timestamp_unix_ms());
+        arr.append(std::move(item));
     }
-    out << "]}";
-    return out.str();
+    v["events"] = std::move(arr);
+    return writeCompactJson(v);
+}
+
+std::string commandToJson(const psb::service::v1::ServiceCommandResponse& resp) {
+    return writeCompactJson(commandJson(resp));
+}
+
+std::string allOffToJson(const psb::service::v1::AllOutputsOffResponse& resp) {
+    Json::Value v(Json::objectValue);
+    v["allOk"] = resp.all_ok();
+    Json::Value items(Json::arrayValue);
+    for (const auto& item : resp.items()) {
+        Json::Value entry(Json::objectValue);
+        entry["boardId"] = item.board_id();
+        entry["channelIndex"] = item.channel_index();
+        entry["result"] = commandJson(item.result());
+        items.append(std::move(entry));
+    }
+    v["items"] = std::move(items);
+    return writeCompactJson(v);
+}
+
+std::string serialPortsToJson(const psb::service::v1::ListSerialPortsResponse& resp) {
+    Json::Value v(Json::objectValue);
+    Json::Value ports(Json::arrayValue);
+    for (const auto& p : resp.ports()) {
+        Json::Value entry(Json::objectValue);
+        entry["port"] = p.port();
+        entry["inUse"] = p.in_use();
+        entry["busName"] = p.bus_name();
+        entry["baudRate"] = p.baud_rate();
+        ports.append(std::move(entry));
+    }
+    v["ports"] = std::move(ports);
+    Json::Value bauds(Json::arrayValue);
+    for (int baud : resp.available_baud_rates()) {
+        bauds.append(baud);
+    }
+    v["availableBaudRates"] = std::move(bauds);
+    return writeCompactJson(v);
+}
+
+std::string serialScanToJson(const psb::service::v1::ScanSerialPortResponse& resp) {
+    Json::Value v(Json::objectValue);
+    v["ok"] = resp.ok();
+    v["error"] = resp.error();
+    Json::Value discovered(Json::arrayValue);
+    for (const auto& d : resp.discovered()) {
+        Json::Value item(Json::objectValue);
+        item["slaveId"] = d.slave_id();
+        item["variantId"] = d.variant_id();
+        item["variantName"] = d.variant_name();
+        item["hwRevision"] = d.hw_revision();
+        item["hwRevisionLabel"] = d.hw_revision_label();
+        item["fwVersion"] = d.fw_version();
+        item["supportedChannels"] = d.supported_channels();
+        discovered.append(std::move(item));
+    }
+    v["discovered"] = std::move(discovered);
+    return writeCompactJson(v);
+}
+
+std::string storageHealthToJson(const psb::service::v1::GetStorageHealthResponse& resp) {
+    Json::Value v(Json::objectValue);
+    v["storeEnabled"] = resp.store_enabled();
+    v["sampleCount"] = static_cast<Json::Int64>(resp.sample_count());
+    v["dbSizeBytes"] = static_cast<Json::Int64>(resp.db_size_bytes());
+    Json::Value influx(Json::objectValue);
+    influx["enabled"] = resp.influx().enabled();
+    influx["connected"] = resp.influx().connected();
+    influx["pushedRows"] = static_cast<Json::Int64>(resp.influx().pushed_rows());
+    influx["lagRows"] = static_cast<Json::Int64>(resp.influx().lag_rows());
+    influx["lastPushMs"] = static_cast<Json::Int64>(resp.influx().last_push_ms());
+    influx["lastError"] = resp.influx().last_error();
+    v["influx"] = std::move(influx);
+    v["retention"] = retentionJson(resp.retention());
+    v["lastPrune"] = pruneJson(resp.last_prune());
+    return writeCompactJson(v);
+}
+
+std::string retentionToJson(const psb::service::v1::RetentionPolicy& policy,
+                            bool ok,
+                            const std::string& error) {
+    Json::Value v = retentionJson(policy);
+    v["ok"] = ok;
+    if (!error.empty()) {
+        v["error"] = error;
+    }
+    return writeCompactJson(v);
+}
+
+std::string pruneToJson(const psb::service::v1::PruneStorageResponse& prune) {
+    return writeCompactJson(pruneJson(prune));
 }
 
 } // namespace psb::ctl

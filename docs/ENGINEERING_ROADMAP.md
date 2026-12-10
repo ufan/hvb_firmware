@@ -1,7 +1,7 @@
 # Jianwei Power Supply System — Living Engineering Roadmap
 
-**Last Updated:** 2026-12-08  
-**Baseline:** `hvb_firmware.git` `main` @ `fc5ef00` (Protocol **v3.4**, Zephyr v3.7.2 T2 west workspace)
+**Last Updated:** 2026-12-10  
+**Baseline:** `hvb_firmware.git` `main` @ `707f7fb` (Protocol **v3.4**, Zephyr v3.7.2 T2 west workspace)
 
 ## Role in Workflow
 
@@ -17,11 +17,11 @@
 
 | Dimension | Health | Core Strength | Remaining Gap / Next Focus |
 | --- | --- | --- | --- |
-| **Workspace & Repo Hygiene** | **A** | Anchored `.gitignore`, unified `ref/<board>/` schematics/datasheets, offline `.cache/psb-deps`, clean worktree support, residual local clutter removed | Keep build trees inside `build/` and `host/build/<preset>` |
-| **Codebase Organization** | **A** | Clean Zephyr board/driver/lib layout; `host/{libs,services,apps}` + `tools/` split with dynamic MinGW sysroot & `linux-service-only` preset; shared `reg_map.h` / `reg_ids.h` / `vc_regs.def`; `docs/adr/` + `docs/guide/` | Maintain clear `host/` vs `tools/` boundaries as new transports land |
+| **Workspace & Repo Hygiene** | **A** | Anchored `.gitignore`, unified `ref/<board>/` schematics/datasheets, offline `.cache/psb-deps`, clean worktree support, unified `host/package_release.sh` bundle packaging | Keep build trees inside `build/` and `host/build/<preset>` |
+| **Codebase Organization** | **A** | Clean Zephyr board/driver/lib layout; Four-Tier `host/{libs,factory,desktop,services,web}` + `tools/` split with `find_package(Psb)` SDK export, `linux-service-only` & `linux-desktop` presets, and `controller_split.sh` host boundary guards ([ADR 010](adr/010-four-tier-host-architecture-and-sdk.md)); shared `reg_map.h` / `reg_ids.h` / `vc_regs.def` | Maintain Four-Tier & `host/` vs `tools/` boundaries as new transports land |
 | **Firmware Architecture** | **A** | Static build-time composition, $O(\log N)$ ROM-sorted `reg_describe()`, single-source `CH_CAP_*`, decoupled `lib/env_monitor/` + sensor-agnostic `lib/sys_status/`, hardened UART IRQ preemption, timer staggering (`0` errors / 10k+ frames on `jw_lvb`), dedicated `ads1232_wq` + per-bit `irq_lock` (`0/60` glitches, `92 ms` cal sample) | Live `I2C3` BME280 hot-plug/spark commissioning on `jw_hvb@B`; COBS+nanopb adapter; NVS schema versioning |
-| **Host & Service Architecture** | **A** | `host/{libs,services,apps}` layout with `BUILD_APPS`/`linux-service-only`, decomposed `psb_service_core` (`service_topology`, `service_audit`, `service_commands`, `service_runtime`), non-blocking SSE relay + shared `GrpcClient`, strict `jsoncpp`, symmetric Protocol `v3.0–v3.4` compatibility, atomic `readChannelInfo()` | `psb_demo_gui` (Qt6) Protocol v3.4 `EXT_ENV_*` UI parity; COBS+nanopb host transport |
-| **Test & CI Infrastructure** | **A−** | Two-speed `./check.sh` (`< 2 s` quick / `~20 s` full): `controller_split.sh` + `7/7` CTest (`369` cases / `2,371` assertions, isolated `mkdtemp`) + `15/15` Twister `native_sim` (`301` tests) + `jw_hvb@A`/`@B`/`jw_lvb` builds + L0–L3 rig docs | Optional `.github/workflows/` CI pipeline if external collaborators join |
+| **Host & Service Architecture** | **A** | Four-Tier C++17 SDK (`Psb::Core`, `Psb::Store`, `Psb::Calibration`, `Psb::UiApi`), factory `psb-factory` (+ `psb_demo_cli`/`psb_factory_tui` aliases), zero-port `psb-desktop` (`WebKit2GTK-4.1` / `WebView2`) + `psb-tui`, HTTP-free `psb-svc` + stateless `psb-gateway` (gRPC subchannel pool, RBAC, Write Lease) + `psbctl`, shared `host/web/` React UI; retired `psb-monitor`, `psb_web_demo`, and Qt6 GUIs | COBS+nanopb host transport inside `Psb::Core` |
+| **Test & CI Infrastructure** | **A** | Two-speed `./check.sh`: `controller_split.sh` (firmware + Four-Tier host boundaries) + `12/12` CTests (including `psb_sdk_consumer_test` & `psb_desktop_self_test`, isolated `mkdtemp`) + `15/15` Twister `native_sim` (`301` tests, `0` skipped) + `jw_hvb@A`/`@B`/`jw_lvb` builds + L0–L3 rig docs | Optional `.github/workflows/` CI pipeline if external collaborators join |
 | **Agent & Spec Workflow** | **A** | `codebase-memory-mcp` full C/C++ indexing, `AGENTS.md` + `host/AGENTS.md`, `PreToolUse` NVS/west/port hooks, `hw-bench-verify` & `diagnose` skills, parallel `Workspace: "share"` worktrees | Keep living guides & roadmap synced as Phase 3 tracks land |
 
 ```mermaid
@@ -33,19 +33,20 @@ flowchart LR
         RCAT <--> MBAD["Modbus RTU / Shell Adapters"]
     end
 
-    subgraph HOST["Host & Service Stack (host/{libs,services,apps} + tools/)"]
-        MBCORE["host/libs/psb_modbus_core<br/>(Shared reg_map.h + reg_schema.h, v3.0-v3.4)"]
-        SVCCORE["host/libs/psb_service_core<br/>(runtime, topology, audit, commands)"]
-        GRPC["host/services/psb_svc + psb_service_grpc<br/>(Unix Socket, GetEvents + EventRing CV)"]
-        GW["host/services/psb_gateway<br/>(Shared GrpcClient, Async SSE Relay, jsoncpp)"]
-        CLI["host/apps/psb_demo_app & psb_factory_tool"]
+    subgraph HOST["Four-Tier Host Stack (host/{libs,factory,desktop,services,web} + tools/)"]
+        T0["Tier 0 SDK (host/libs/)<br/>Psb::Core, Psb::Store, Psb::Calibration, Psb::UiApi"]
+        T1["Tier 1 Factory (host/factory/)<br/>psb-factory (+ psb_demo_cli / psb_factory_tui)"]
+        T2["Tier 2 Desktop (host/desktop/)<br/>psb-desktop (WebView) + psb-tui"]
+        T3["Tier 3 Services (host/services/)<br/>psb-svc (gRPC) <-> psb-gateway (HTTP/SSE) + psbctl"]
+        WEB["host/web/ (Shared React 19 UI)"]
     end
 
-    MBAD <==>|"RS-485 RTU"| MBCORE
-    MBCORE --> CLI
-    MBCORE --> SVCCORE
-    SVCCORE --> GRPC
-    GRPC <-->|"Shared persistent gRPC"| GW
+    MBAD <==>|"RS-485 RTU"| T0
+    T0 --> T1
+    T0 --> T2
+    T0 --> T3
+    WEB --> T2
+    WEB --> T3
 ```
 
 ---
@@ -63,13 +64,12 @@ flowchart LR
 - [x] **Bring up `jw_hvb@B` (`1v1_rev_b`), fix `ads1232` `k_sys_work_q` deadlock/`t_UP` glitch, & complete factory self-calibration**: flashed `jw_hvb@B` (`Slave ID 1`, Protocol `3.4`, `BOARD_HW_REVISION=1`), verified `board_test.sh` (`29/29 PASS`) & CI stress (`0/8,512`), moved `ads1232` onto dedicated `ads1232_wq` + per-bit `irq_lock` (`CH_CAL_SAMPLE_CMD` latency `1,030 ms → 92.2 ms`, `0/60` glitches, `e5947bc`), hardened HV factory tools with stepped ramp-down & reporting (`fc5ef00`), completed 13-point DAC sweep (`R² = 1.000000`) + 5-point self-cal (`CH0` `0.08 V` / `CH1` `0.05 V` max residual, NVS reboot & Normal-mode verified), and deployed `psb_demo_tui` release package to `jw-muon-testbench` (`/dev/ttyUSB2`).
 - [ ] **Official `jw_hvb` instrumental calibration (`HDM3065-2000V-50A` + HV `1 GΩ`)** *(deferred — tracked in [`docs/plans/2026-12-08-jw-hvb-instrumental-calibration.md`](plans/2026-12-08-jw-hvb-instrumental-calibration.md))*: build `tools/factory/07_instrumental_cal/jw_hvb_cal.py` implementing the exact 2-step voltage calibration (`HI → TP4, LO → GND1` for `meas-v` → disconnect `10 MΩ` DMM → unloaded `out` fit) + low-side `1 GΩ` / `100 µA` DCI current verification pass, and calibrate `jw_hvb@B` & `jw_hvb@A` to traceable absolute accuracy.
 - [ ] **Live `jw_hvb@B` + BME280 `I2C3` commissioning**: unplugged `I2C3` boot & `EXT_ENV_POLL_INTERVAL` controls verified; once `jw_bme280_breakout_v2` is plugged into `J7`, complete the remaining Section 5 checklist in [`docs/guide/bme280-micromegas-integration-guide.md`](guide/bme280-micromegas-integration-guide.md) (hot-plug `zephyr,deferred-init`, forced-mode readings, and `900 V` spark resilience).
-- [ ] **Cut Protocol v3.4 release & sync remote**: update [`CHANGELOG.md`](../CHANGELOG.md), tag `firmware-v0.93.0` + updated host/service tags (`psb_demo_tui`, `psb_demo_cli`, `psb-svc`, etc. per [ADR 005](adr/005-version-management-and-board-identity.md)), push `main`, and redeploy v3.4 `psb-svc` + `psb-gateway` to the edge SBC.
+- [x] **Cut Protocol v3.4 & Four-Tier host v1.0.0 release**: updated [`CHANGELOG.md`](../CHANGELOG.md), tagged `firmware-v0.93.0` and Four-Tier host/service tags (`psb-desktop-v1.0.0`, `psb-tui-v1.0.0`, `psb-factory-v1.0.0`, `psb-svc-v1.0.0`, `psb-gateway-v1.0.0`, `psbctl-v1.0.0` per [ADR 005](adr/005-version-management-and-board-identity.md)), verified live on local `jw_lvb` (`/dev/ttyACM0`) and migrated `jw-muon-testbench` (`jw_hvb`) from `psb-monitor` to `psb-svc` + `psb-gateway`, and pushed `main` + tags. *(Edge SBC `aarch64` redeploy remains optional when back on SBC bench.)*
 
 ### Phase 3C — Next-Gen Architecture & Deferred Features
 - [ ] **COBS + nanopb next-gen transport** *(unblocked by `reg_ids.h` + $O(\log N)$ `reg_describe()`; active plans tracked in `docs/plans/`)*:
   - Firmware adapter: [`docs/plans/2026-07-26-cobs-nanopb-firmware-adapter-plan.md`](plans/2026-07-26-cobs-nanopb-firmware-adapter-plan.md)
   - Host tooling: [`docs/plans/2026-07-26-cobs-nanopb-host-tooling-plan.md`](plans/2026-07-26-cobs-nanopb-host-tooling-plan.md)
-- [ ] **Qt6 GUI (`psb_demo_gui`) Protocol v3.4 parity**: surface `EXT_ENV_*` telemetry/status and `EXT_ENV_POLL_INTERVAL` controls in `host/apps/psb_demo_app/gui/` matching CLI/TUI/gateway.
 - [ ] **On-device NVS config/calibration schema versioning**: implement persisted NVS schema migration & provisioning lifecycle states (deferred in [ADR 005 §8](adr/005-version-management-and-board-identity.md#L232-L240)).
 - [ ] *(Optional — when collaborators join)* **Automated cloud CI (`.github/workflows/`)**: mirror `./check.sh` on GitHub Actions alongside the fast local gate.
 
@@ -91,3 +91,7 @@ flowchart LR
 - [x] **Offline CMake deps cache** (`host/cmake/deps_cache.cmake` + `.cache/psb-deps`), worktree-safe `check.sh`, per-process `mkdtemp` CTest isolation, serial-port occupancy guard hook, and **`native_posix` → `native_sim`** Twister migration.
 - [x] **Protocol v3.4 external env monitor & `sys_status` refactor**: standalone `lib/env_monitor/` (`REG_MODULE_ENV_MONITOR = 4`, `zephyr,deferred-init`, `i2c_recover_bus()`, NVS `VC_SYS_PARAM_HOOK_DEFINE`), build-time-configurable & sensor-agnostic `lib/sys_status/`, `jw_hvb@A`/`@B` revisions, symmetric `v3.0–v3.4` host compatibility, and full host/service/gateway/CLI/TUI vertical slice (`369` Catch2 cases + `300` Twister tests).
 - [x] **Bench reliability fixes**: implemented capability-aware `MEASUREMENT_STALE` (`0x0040`), `ads1232` async timeout + `~PWDN` recovery, eliminated `jw_lvb` 30 ms `SysTick` `USART1` `ORE` drops (`1.75% → 0.00%` over 10k+ live frames via timer phase staggering + NVIC/workqueue priorities), hardened `jw_hvb` `USART6` IRQ/workqueue priorities symmetrically, and made `readChannelInfo()` atomic.
+
+### Phase 3D — Four-Tier Host Architecture & SDK Unification *(Completed 2026-12-10)*
+- [x] **Four-Tier C++17 Host Architecture ([ADR 010](adr/010-four-tier-host-architecture-and-sdk.md))**: consolidated `psb_modbus_core` + `psb_service_core` into **Tier 0** (`Psb::Core`, `Psb::Store`, `Psb::Calibration`, `Psb::UiApi`) with `find_package(Psb)` SDK install/export (`BUILD_SDK_INSTALL`, `psb_sdk_consumer_test`), **Tier 1** (`psb-factory` + `psb_demo_cli`/`psb_factory_tui` compat aliases), **Tier 2** (`psb-desktop` zero-port `WebKit2GTK-4.1`/`WebView2` `IPsbWebViewShell` + dual-stage HV close guard, plus SQLite-free `psb-tui`), and **Tier 3** (HTTP-free `psb-svc` + stateless `psb-gateway` with gRPC subchannel pool + `psbctl`), sharing `host/web/` React 19 UI (including Protocol v3.4 `SHT31`/`BME280` env & `EXT_ENV` controls).
+- [x] **Retire legacy host prototypes & enforce architectural guardrails**: removed `psb-monitor`, `tools/psb_web_demo`, and Qt6 GUIs (`host/apps/`), added Four-Tier boundary assertions to `tests/architecture/controller_split.sh`, unified Linux/Windows archive creation in `host/package_release.sh`, and updated living specs (`host/AGENTS.md`, `docs/guide/psb-monitor-guide.md`, `tools/factory/`).

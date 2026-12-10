@@ -7,7 +7,11 @@
       "binaryDir": "${sourceDir}/build/linux-debug",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
-        "BUILD_GUI": "OFF",
+        "BUILD_FACTORY": "ON",
+        "BUILD_DESKTOP_GUI": "ON",
+        "BUILD_DESKTOP_TUI": "ON",
+        "BUILD_SERVICE": "OFF",
+        "BUILD_SDK_INSTALL": "ON",
         "BUILD_SHARED_LIBS": "OFF"
       }
     },
@@ -17,7 +21,11 @@
       "binaryDir": "${sourceDir}/build/linux-release",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
-        "BUILD_GUI": "OFF",
+        "BUILD_FACTORY": "ON",
+        "BUILD_DESKTOP_GUI": "ON",
+        "BUILD_DESKTOP_TUI": "ON",
+        "BUILD_SERVICE": "OFF",
+        "BUILD_SDK_INSTALL": "ON",
         "BUILD_SHARED_LIBS": "OFF"
       }
     },
@@ -27,10 +35,11 @@
       "binaryDir": "${sourceDir}/build/linux-service",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
-        "BUILD_GUI": "OFF",
-        "BUILD_APPS": "ON",
-        "BUILD_FACTORY": "ON",
         "BUILD_SERVICE": "ON",
+        "BUILD_DESKTOP_GUI": "ON",
+        "BUILD_DESKTOP_TUI": "ON",
+        "BUILD_FACTORY": "ON",
+        "BUILD_SDK_INSTALL": "ON",
         "BUILD_SHARED_LIBS": "OFF"
       }
     },
@@ -40,30 +49,25 @@
       "binaryDir": "${sourceDir}/build/linux-service-only",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
-        "BUILD_GUI": "OFF",
-        "BUILD_APPS": "OFF",
-        "BUILD_FACTORY": "OFF",
         "BUILD_SERVICE": "ON",
+        "BUILD_FACTORY": "ON",
+        "BUILD_DESKTOP_GUI": "OFF",
+        "BUILD_DESKTOP_TUI": "OFF",
+        "BUILD_SDK_INSTALL": "ON",
         "BUILD_SHARED_LIBS": "OFF"
       }
     },
     {
-      "name": "linux-gui",
+      "name": "linux-desktop",
       "generator": "Ninja",
-      "binaryDir": "${sourceDir}/build/linux-gui",
+      "binaryDir": "${sourceDir}/build/linux-desktop",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
-        "BUILD_GUI": "ON",
-        "BUILD_SHARED_LIBS": "OFF"
-      }
-    },
-    {
-      "name": "win-release",
-      "generator": "Visual Studio 17 2022",
-      "binaryDir": "${sourceDir}/build/windows-release",
-      "cacheVariables": {
-        "CMAKE_BUILD_TYPE": "Release",
-        "BUILD_GUI": "OFF",
+        "BUILD_SERVICE": "OFF",
+        "BUILD_DESKTOP_GUI": "ON",
+        "BUILD_DESKTOP_TUI": "ON",
+        "BUILD_FACTORY": "ON",
+        "BUILD_SDK_INSTALL": "ON",
         "BUILD_SHARED_LIBS": "OFF"
       }
     },
@@ -74,24 +78,25 @@
       "toolchainFile": "${sourceDir}/cmake/toolchain-mingw64.cmake",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
-        "BUILD_GUI": "OFF",
-        "BUILD_SHARED_LIBS": "OFF",
+        "BUILD_SERVICE": "OFF",
+        "BUILD_DESKTOP_GUI": "ON",
+        "BUILD_DESKTOP_TUI": "ON",
         "BUILD_FACTORY": "ON",
-        "BUILD_MONITOR": "OFF"
+        "BUILD_SDK_INSTALL": "OFF",
+        "BUILD_SHARED_LIBS": "OFF"
       }
     },
     {
-      "name": "mingw-monitor",
-      "generator": "Ninja",
-      "binaryDir": "${sourceDir}/build/mingw-monitor",
-      "toolchainFile": "${sourceDir}/cmake/toolchain-mingw64.cmake",
+      "name": "win-release",
+      "generator": "Visual Studio 17 2022",
+      "binaryDir": "${sourceDir}/build/windows-release",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
-        "BUILD_GUI": "OFF",
-        "BUILD_APPS": "OFF",
-        "BUILD_FACTORY": "OFF",
         "BUILD_SERVICE": "OFF",
-        "BUILD_MONITOR": "ON",
+        "BUILD_DESKTOP_GUI": "ON",
+        "BUILD_DESKTOP_TUI": "ON",
+        "BUILD_FACTORY": "ON",
+        "BUILD_SDK_INSTALL": "OFF",
         "BUILD_SHARED_LIBS": "OFF"
       }
     }

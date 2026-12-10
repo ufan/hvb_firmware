@@ -1,175 +1,357 @@
-#include "gateway_server.h"
+// Copyright (c) 2026 Jianwei
+// SPDX-License-Identifier: Apache-2.0
+
+#include "gateway_config.h"
+#include "grpc_client.h"
+#include "grpc_server.h"
+#include "grpc_ui_backend.h"
+#include "influx_push_sink.h"
+#include "service_core.h"
+#include "store_runtime_attachment.h"
+#include "telemetry_store.h"
+#include "test_temp_dir.h"
+#include "ui_dispatcher.h"
+#include "ui_json.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <json/json.h>
 
-TEST_CASE("GatewayServer - topology writes are deferred and calibration is permanently rejected", "[gateway_server]") {
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <memory>
+#include <string>
+
+namespace {
+
+Json::Value parseJson(const std::string& raw) {
+    Json::Value val;
+    REQUIRE(psb::ui::parseJsonObject(raw, val));
+    return val;
+}
+
+psb::gateway::GatewayConfig makeGatewayAuthConfig(const std::string& upstreamTarget,
+                                                  const std::string& upstreamApiKey = {}) {
     psb::gateway::GatewayConfig cfg = psb::gateway::GatewayConfig::defaults();
-    cfg.requireApiKey = false;
-    cfg.allowWrites = false;
+    cfg.serviceSocketPath = upstreamTarget;
+    cfg.upstreamTarget = upstreamTarget;
+    cfg.upstreamApiKey = upstreamApiKey;
+    cfg.requireApiKey = true;
+    cfg.allowWrites = true;
+    cfg.allowSharedWriteLease = false;
 
-    CHECK(psb::gateway::classifyUnsupportedPath("POST", "/api/calibration/unlock").status == 501);
-    CHECK(psb::gateway::classifyUnsupportedPath("POST", "/api/calibration/unlock")
-              .body.find("permanently unsupported") != std::string::npos);
-    CHECK(psb::gateway::classifyUnsupportedPath("PUT", "/api/topology").status == 501);
-    CHECK(psb::gateway::classifyUnsupportedPath("PUT", "/api/topology").body.find("deferred") !=
-          std::string::npos);
+    psb::gateway::OperatorConfig viewer;
+    viewer.id = "viewer-1";
+    viewer.displayName = "Viewer One";
+    viewer.apiKey = "viewer-key";
+    viewer.credentialType = "shared";
+    viewer.roles = {"viewer"};
+
+    psb::gateway::OperatorConfig op1;
+    op1.id = "alice";
+    op1.displayName = "Alice";
+    op1.apiKey = "alice-key";
+    op1.credentialType = "individual";
+    op1.roles = {"operator"};
+
+    psb::gateway::OperatorConfig op2;
+    op2.id = "bob";
+    op2.displayName = "Bob";
+    op2.apiKey = "bob-key";
+    op2.credentialType = "individual";
+    op2.roles = {"operator"};
+
+    psb::gateway::OperatorConfig admin;
+    admin.id = "admin";
+    admin.displayName = "Admin";
+    admin.apiKey = "admin-key";
+    admin.credentialType = "individual";
+    admin.roles = {"operator", "admin"};
+
+    cfg.operators = {viewer, op1, op2, admin};
+    return cfg;
 }
 
-TEST_CASE("GatewayServer - parses allowed board and output write routes", "[gateway_server]") {
-    const auto connect = psb::gateway::parseWriteRoute("POST", "/api/boards/hv1/connect");
-    REQUIRE(connect.has_value());
-    CHECK(connect->kind == psb::gateway::GatewayWriteKind::ConnectBoard);
-    CHECK(connect->boardId == "hv1");
-
-    const auto output =
-        psb::gateway::parseWriteRoute("POST", "/api/boards/hv1/channels/2/output/kill");
-    REQUIRE(output.has_value());
-    CHECK(output->kind == psb::gateway::GatewayWriteKind::OutputAction);
-    CHECK(output->boardId == "hv1");
-    CHECK(output->channelIndex == 2);
-    CHECK(output->outputAction == psb::OutputAction::DisableImmediate);
-
-    const auto mode = psb::gateway::parseWriteRoute("POST", "/api/boards/hv1/mode/automatic");
-    REQUIRE(mode.has_value());
-    CHECK(mode->kind == psb::gateway::GatewayWriteKind::SetOperatingMode);
-    CHECK(mode->boardId == "hv1");
-    CHECK(mode->operatingMode == psb::OpMode::Automatic);
-
-    const auto extEnvInterval =
-        psb::gateway::parseWriteRoute("POST", "/api/boards/hv1/ext-env/poll-interval");
-    REQUIRE(extEnvInterval.has_value());
-    CHECK(extEnvInterval->kind == psb::gateway::GatewayWriteKind::SetExtEnvPollInterval);
-    CHECK(extEnvInterval->boardId == "hv1");
-
-    const auto target =
-        psb::gateway::parseWriteRoute("POST", "/api/boards/hv1/channels/2/target-voltage");
-    REQUIRE(target.has_value());
-    CHECK(target->kind == psb::gateway::GatewayWriteKind::SetConfiguredTargetVoltage);
-    CHECK(target->boardId == "hv1");
-    CHECK(target->channelIndex == 2);
-
-    const auto fault =
-        psb::gateway::parseWriteRoute("POST", "/api/boards/hv1/channels/2/fault/clear-history");
-    REQUIRE(fault.has_value());
-    CHECK(fault->kind == psb::gateway::GatewayWriteKind::ChannelFaultCommand);
-    CHECK(fault->faultCommand == psb::ChannelFaultCommand::ClearFaultHistory);
-
-    const auto channelParam =
-        psb::gateway::parseWriteRoute("POST", "/api/boards/hv1/channels/2/params/save");
-    REQUIRE(channelParam.has_value());
-    CHECK(channelParam->kind == psb::gateway::GatewayWriteKind::ParamAction);
-    CHECK(channelParam->paramAction == psb::ParamAction::Save);
-    CHECK(channelParam->paramChannelIndex.has_value());
-    CHECK(*channelParam->paramChannelIndex == 2);
-
-    const auto systemParam =
-        psb::gateway::parseWriteRoute("POST", "/api/boards/hv1/params/load");
-    REQUIRE(systemParam.has_value());
-    CHECK(systemParam->kind == psb::gateway::GatewayWriteKind::ParamAction);
-    CHECK(systemParam->paramAction == psb::ParamAction::Load);
-    CHECK_FALSE(systemParam->paramChannelIndex.has_value());
+psb::ui::UiRequest makeReq(const std::string& method,
+                           const std::string& path,
+                           const std::string& apiKey = {},
+                           const std::string& body = {},
+                           const std::string& contentType = "application/json") {
+    psb::ui::UiRequest req;
+    req.method = method;
+    req.path = path;
+    req.body = body;
+    if (!apiKey.empty()) {
+        req.headers["x-psb-api-key"] = apiKey;
+    }
+    if (!contentType.empty() && !body.empty()) {
+        req.headers["content-type"] = contentType;
+    }
+    return req;
 }
 
-TEST_CASE("GatewayServer - rejects unsupported write routes before service call", "[gateway_server]") {
-    CHECK_FALSE(psb::gateway::parseWriteRoute("GET", "/api/boards/hv1/connect").has_value());
-    CHECK_FALSE(psb::gateway::parseWriteRoute("POST", "/api/boards/hv1/mode").has_value());
-    CHECK_FALSE(psb::gateway::parseWriteRoute("POST", "/api/boards/hv1/mode/calibration").has_value());
-    CHECK_FALSE(psb::gateway::parseWriteRoute("POST", "/api/boards/hv1/params/software-reset").has_value());
-    CHECK_FALSE(psb::gateway::parseWriteRoute("POST", "/api/calibration/unlock").has_value());
+} // namespace
 
-    CHECK(psb::gateway::classifyWriteGate(false).status == 403);
-    CHECK(psb::gateway::classifyWriteGate(false).body.find("disabled") != std::string::npos);
-    CHECK(psb::gateway::classifyWriteGate(true).status == 0);
-}
+TEST_CASE("psb-gateway GrpcUiBackend + PsbUiDispatcher - full REST, Store, Export, Lease-Exempt AllOutputsOff, and 501 Calibration",
+          "[gateway_server][e2e]") {
+    const std::string sockPath = psb::test::tempPath("gw_e2e.sock");
+    const std::string topoPath = psb::test::tempPath("gw_e2e_topo.toml");
+    const std::string dbPath = psb::test::tempPath("gw_e2e.sqlite");
+    std::filesystem::remove(dbPath);
 
-TEST_CASE("GatewayServer - maps command RPC failures separately from transport unavailability", "[gateway_server]") {
-    CHECK(psb::gateway::commandRpcErrorToResponse(grpc::StatusCode::INVALID_ARGUMENT, "bad arg").status == 400);
-    CHECK(psb::gateway::commandRpcErrorToResponse(grpc::StatusCode::PERMISSION_DENIED, "denied").status == 403);
-    CHECK(psb::gateway::commandRpcErrorToResponse(grpc::StatusCode::NOT_FOUND, "missing").status == 404);
-    CHECK(psb::gateway::commandRpcErrorToResponse(grpc::StatusCode::FAILED_PRECONDITION, "offline").status == 409);
-    CHECK(psb::gateway::commandRpcErrorToResponse(grpc::StatusCode::UNAVAILABLE, "down").status == 503);
-}
+    const std::string topoToml = R"(
+[[bus]]
+name = "bus-main"
+port = "/dev/does-not-exist"
+baud_rate = 115200
 
-TEST_CASE("GatewayServer - plans write preconditions from parsed request bodies",
-          "[gateway_server]") {
-    psb::service::v1::WriteLeaseResponse freeLease;
-    freeLease.set_ok(true);
-    freeLease.set_held(false);
+  [[bus.board]]
+  nickname = "hvb-1"
+  slave_id = 1
+  channel_aliases = ["Anode", "Grid"]
+)";
+    {
+        std::ofstream out(topoPath);
+        out << topoToml;
+    }
 
-    psb::service::v1::WriteLeaseResponse heldBySameOperator;
-    heldBySameOperator.set_ok(true);
-    heldBySameOperator.set_held(true);
-    heldBySameOperator.set_lease_id("lease-current");
-    heldBySameOperator.set_owner_id("alice");
+    psb::svc::ServiceConfig svcCfg = psb::svc::ServiceConfig::defaults();
+    svcCfg.instanceId = "gw-e2e";
+    svcCfg.topologyPath = topoPath;
+    svcCfg.socketPath = sockPath;
+    svcCfg.allowLocalMutatingOperations = true;
+    svcCfg.allowRemoteMutatingOperations = true;
+    auto runtimeOpt = psb::svc::ServiceRuntime::create(svcCfg);
+    REQUIRE(runtimeOpt.has_value());
+    auto& runtime = **runtimeOpt;
 
-    const auto malformed = psb::gateway::planWriteLeasePrecondition(
-        psb::gateway::expectedLeaseIdParseFromBody("not-json"),
-        freeLease);
-    CHECK(malformed.kind == psb::gateway::GatewayWriteLeasePlanKind::Reject);
-    CHECK(malformed.response.status == 409);
+    psb::store::TelemetryStore store;
+    std::string storeErr;
+    REQUIRE(store.open(dbPath, storeErr));
+    store.initRetentionDefaults({7, 90});
+    psb::store::InfluxPushSink sink(store, {});
 
-    const auto wrongType = psb::gateway::planWriteLeasePrecondition(
-        psb::gateway::expectedLeaseIdParseFromBody(R"({"expectedLeaseId":42})"),
-        freeLease);
-    CHECK(wrongType.kind == psb::gateway::GatewayWriteLeasePlanKind::Reject);
-    CHECK(wrongType.response.status == 409);
+    // Seed synthetic telemetry samples + event in TelemetryStore.
+    const int64_t nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                              std::chrono::system_clock::now().time_since_epoch())
+                              .count();
+    {
+        psb::svc::ServiceSnapshot sampleSnap = runtime.snapshot();
+        psb::svc::BoardSnapshot b;
+        b.boardId = "hvb-1";
+        b.state = psb::svc::BoardConnectionState::Online;
+        b.systemInfo.currentUnitExp = -10;
+        b.systemInfo.boardTempRaw = 295;
+        b.systemInfo.boardHumidityRaw = 420;
+        psb::svc::ChannelSnapshot ch;
+        ch.boardId = "hvb-1";
+        ch.channelIndex = 0;
+        ch.online = true;
+        ch.live.voltageRaw = 1250;
+        ch.live.currentRaw = 340;
+        ch.config.configuredTargetVRaw = 1250;
+        ch.live.operationalTargetVoltageRaw = 1250;
+        b.channels.push_back(ch);
+        sampleSnap.boards = {b};
+        REQUIRE(store.recordSnapshot(sampleSnap, nowMs - 2000));
+        REQUIRE(store.recordSnapshot(sampleSnap, nowMs - 1000));
+        REQUIRE(store.recordEvent(
+            {1, psb::svc::ServiceEventKind::TopologyLoaded, "hvb-1", "seed-event", {}},
+            nowMs - 1000));
+    }
 
-    const auto held = psb::gateway::planWriteLeasePrecondition(
-        psb::gateway::expectedLeaseIdParseFromBody(""),
-        heldBySameOperator);
-    CHECK(held.kind == psb::gateway::GatewayWriteLeasePlanKind::Reject);
-    CHECK(held.response.status == 409);
-    CHECK(held.response.body.find("\"leaseId\":\"lease-current\"") != std::string::npos);
+    psb::svc::GrpcServerConfig srvCfg;
+    srvCfg.unixSocketPath = sockPath;
+    srvCfg.tcpListenAddress = "127.0.0.1:0";
+    srvCfg.allowInsecureTcp = true;
+    srvCfg.requireLocalAuth = true;
+    srvCfg.accessPolicy.allowLocalMutatingOperations = true;
+    srvCfg.accessPolicy.allowRemoteMutatingOperations = true;
+    srvCfg.authPolicy.requireApiKey = true;
+    psb::svc::OperatorConfig upstreamOp;
+    upstreamOp.id = "gateway-svc";
+    upstreamOp.displayName = "Gateway Service";
+    upstreamOp.credentialType = "individual";
+    upstreamOp.apiKey = "upstream-secret";
+    upstreamOp.roles = {"operator", "admin"};
+    srvCfg.authPolicy.operators = {upstreamOp};
+    srvCfg.daemonVersion = "e2e-svc";
+    srvCfg.store = &store;
+    srvCfg.influxSink = &sink;
 
-    const auto free = psb::gateway::planWriteLeasePrecondition(
-        psb::gateway::expectedLeaseIdParseFromBody(R"({"participantId":"tab-a"})"),
-        freeLease);
-    CHECK(free.kind == psb::gateway::GatewayWriteLeasePlanKind::AutoAcquire);
+    psb::svc::GrpcServer grpcServer(runtime, srvCfg);
+    REQUIRE(grpcServer.start());
+    const std::string tcpTarget = "127.0.0.1:" + std::to_string(grpcServer.boundTcpPort());
 
-    const auto explicitLease = psb::gateway::planWriteLeasePrecondition(
-        psb::gateway::expectedLeaseIdParseFromBody(R"({"expectedLeaseId":"lease-stale"})"),
-        heldBySameOperator);
-    CHECK(explicitLease.kind == psb::gateway::GatewayWriteLeasePlanKind::UseExpectedLease);
-    CHECK(explicitLease.expectedLeaseId == "lease-stale");
-}
+    const auto gwCfg = makeGatewayAuthConfig(tcpTarget, "upstream-secret");
+    auto client = std::make_shared<psb::svc::GrpcClient>(gwCfg.upstreamClientOptions());
+    psb::gateway::GrpcUiBackend backend(gwCfg, client);
+    psb::ui::PsbUiDispatcher dispatcher(backend);
 
-TEST_CASE("GatewayServer - maps lease contention responses to conflict", "[gateway_server]") {
-    psb::service::v1::WriteLeaseResponse ok;
-    ok.set_ok(true);
+    // 1. Calibration routes return HTTP 501 permanently unsupported.
+    {
+        const auto cal = dispatcher.dispatch(makeReq("POST", "/api/calibration/unlock", "admin-key", "{}"));
+        CHECK(cal.status == 501);
+        CHECK(cal.body.find("permanently unsupported") != std::string::npos);
+    }
 
-    psb::service::v1::WriteLeaseResponse contended;
-    contended.set_ok(false);
-    contended.set_error("write lease is held by another operator");
+    // 2. Embedded web UI SPA assets served over / without auth.
+    {
+        const auto root = dispatcher.dispatch(makeReq("GET", "/"));
+        CHECK(root.status == 200);
+        CHECK(root.contentType.find("text/html") != std::string::npos);
+        CHECK(root.body.find("<html") != std::string::npos);
+    }
 
-    CHECK(psb::gateway::leaseResponseStatus(ok) == 200);
-    CHECK(psb::gateway::leaseResponseStatus(contended) == 409);
-}
+    // 3. Static dir override serves disk index.html when configured.
+    {
+        const std::string staticDir = psb::test::tempPath("gw_static_override");
+        std::filesystem::create_directories(staticDir);
+        std::ofstream(staticDir + "/index.html") << "<!doctype html><html><body>CUSTOM_GW</body></html>";
+        psb::ui::PsbUiDispatcher staticDisp(backend, {staticDir});
+        const auto custom = staticDisp.dispatch(makeReq("GET", "/"));
+        CHECK(custom.status == 200);
+        CHECK(custom.body.find("CUSTOM_GW") != std::string::npos);
+    }
 
-TEST_CASE("GatewayServer - rejects shared credentials for write lease acquire or renew when configured",
-          "[gateway_server]") {
-    psb::gateway::OperatorIdentity shared;
-    shared.credentialType = psb::gateway::CredentialType::Shared;
-    shared.roles = {psb::gateway::OperatorRole::Operator};
+    // 4. Auth discovery & RBAC
+    {
+        const auto status = dispatcher.dispatch(makeReq("GET", "/api/auth/status"));
+        REQUIRE(status.status == 200);
+        const auto j = parseJson(status.body);
+        CHECK(j["authRequired"] == true);
+        CHECK(j["authenticated"] == false);
 
-    psb::gateway::OperatorIdentity individual;
-    individual.credentialType = psb::gateway::CredentialType::Individual;
-    individual.roles = {psb::gateway::OperatorRole::Operator};
+        CHECK(dispatcher.dispatch(makeReq("GET", "/api/snapshot")).status == 401);
+        CHECK(dispatcher.dispatch(makeReq("GET", "/api/me", "viewer-key")).status == 200);
+        CHECK(dispatcher.dispatch(makeReq("POST", "/api/hv/all-off", "viewer-key", "{}")).status == 403);
+    }
 
-    CHECK(psb::gateway::classifyLeaseAcquireOrRenewAccess(shared, false).status == 403);
-    CHECK(psb::gateway::classifyLeaseAcquireOrRenewAccess(shared, true).status == 0);
-    CHECK(psb::gateway::classifyLeaseAcquireOrRenewAccess(individual, false).status == 0);
-}
+    // 5. Health, Bootstrap, Snapshot, Metrics & Serial Ports parity
+    {
+        const auto h = dispatcher.dispatch(makeReq("GET", "/api/health", "viewer-key"));
+        REQUIRE(h.status == 200);
+        const auto hj = parseJson(h.body);
+        CHECK(hj["ok"] == true);
+        CHECK(hj["instanceId"] == "gw-e2e");
+        CHECK(hj["sampleCount"].asInt64() == 2);
 
-TEST_CASE("GatewayServer - force lease access requires admin role", "[gateway_server]") {
-    auto identityWithRole = [](psb::gateway::OperatorRole role) {
-        psb::gateway::OperatorIdentity identity;
-        identity.credentialType = psb::gateway::CredentialType::Individual;
-        identity.roles = {role};
-        return identity;
-    };
+        const auto snap = dispatcher.dispatch(makeReq("GET", "/api/snapshot", "viewer-key"));
+        REQUIRE(snap.status == 200);
+        const auto sj = parseJson(snap.body);
+        REQUIRE(sj["boards"].size() == 1);
+        CHECK(sj["boards"][0]["boardId"] == "hvb-1");
+        CHECK(sj["boards"][0]["busName"] == "bus-main");
 
-    CHECK_FALSE(psb::gateway::canForceLease(identityWithRole(psb::gateway::OperatorRole::Viewer)));
-    CHECK_FALSE(psb::gateway::canForceLease(identityWithRole(psb::gateway::OperatorRole::Operator)));
-    CHECK_FALSE(psb::gateway::canForceLease(identityWithRole(psb::gateway::OperatorRole::Maintainer)));
-    CHECK(psb::gateway::canForceLease(identityWithRole(psb::gateway::OperatorRole::Admin)));
+        const auto boot = dispatcher.dispatch(makeReq("GET", "/api/bootstrap", "alice-key"));
+        REQUIRE(boot.status == 200);
+        const auto bj = parseJson(boot.body);
+        CHECK(bj["auth"]["operator"]["id"] == "alice");
+
+        const auto metrics = dispatcher.dispatch(makeReq("GET", "/metrics", "viewer-key"));
+        REQUIRE(metrics.status == 200);
+        CHECK(metrics.body.find("psb_monitor_store_samples_total 2") != std::string::npos);
+
+        const auto ports = dispatcher.dispatch(makeReq("GET", "/api/serial/ports", "viewer-key"));
+        REQUIRE(ports.status == 200);
+        const auto pj = parseJson(ports.body);
+        CHECK(pj["baudRates"].size() > 0);
+    }
+
+    // 6. Write lease + Lease-Exempt AllOutputsOff
+    std::string aliceLeaseId;
+    {
+        const auto acq = dispatcher.dispatch(
+            makeReq("POST", "/api/lease/acquire", "alice-key", R"({"participantId":"tab-a"})"));
+        REQUIRE(acq.status == 200);
+        const auto aj = parseJson(acq.body);
+        REQUIRE(aj["ok"] == true);
+        aliceLeaseId = aj["leaseId"].asString();
+        REQUIRE_FALSE(aliceLeaseId.empty());
+
+        // Bob cannot mutate while Alice holds lease (409 Conflict).
+        const auto conflict = dispatcher.dispatch(
+            makeReq("POST",
+                    "/api/boards/hvb-1/startup-policy",
+                    "bob-key",
+                    R"({"startupChannelPolicy":1})"));
+        CHECK(conflict.status == 409);
+
+        // Bob CAN invoke lease-exempt emergency safety all-off even while Alice holds lease!
+        const auto allOff = dispatcher.dispatch(
+            makeReq("POST", "/api/safety/all-off", "bob-key", R"({"immediate":true})"));
+        REQUIRE(allOff.status == 200);
+        CHECK(parseJson(allOff.body)["ok"] == true);
+
+        const auto hvAllOff = dispatcher.dispatch(
+            makeReq("POST", "/api/hv/all-off", "bob-key", R"({"immediate":false})"));
+        REQUIRE(hvAllOff.status == 200);
+
+        // With Alice's expectedLeaseId, topology mutation succeeds end-to-end.
+        const auto patch = dispatcher.dispatch(
+            makeReq("PATCH",
+                    "/api/topology/boards/hvb-1",
+                    "alice-key",
+                    R"({"expectedLeaseId":")" + aliceLeaseId +
+                        R"(","channelAliases":["Cathode","Screen"]})"));
+        REQUIRE(patch.status == 200);
+        CHECK(parseJson(patch.body)["completed"] == true);
+    }
+
+    // 7. History, Events, Retention, Prune & CSV/SQLite Export over gRPC
+    {
+        const std::string fromStr = std::to_string(nowMs - 60000);
+        const std::string toStr = std::to_string(nowMs + 5000);
+        const auto series = dispatcher.dispatch(makeReq("GET",
+                                                        "/api/history/series?board=hvb-1&ch=0&from=" +
+                                                            fromStr + "&to=" + toStr,
+                                                        "viewer-key"));
+        REQUIRE(series.status == 200);
+        CHECK(parseJson(series.body)["points"].size() == 2);
+
+        const auto hist = dispatcher.dispatch(makeReq("GET",
+                                                      "/api/history/histogram?board=hvb-1&ch=0&from=" +
+                                                          fromStr + "&to=" + toStr,
+                                                      "viewer-key"));
+        REQUIRE(hist.status == 200);
+        CHECK(parseJson(hist.body)["voltage"]["sampleCount"].asInt64() == 2);
+
+        const auto storedEvents =
+            dispatcher.dispatch(makeReq("GET", "/api/events?from=" + fromStr + "&to=" + toStr, "viewer-key"));
+        REQUIRE(storedEvents.status == 200);
+        CHECK(parseJson(storedEvents.body)["events"].size() == 1);
+
+        const auto ret = dispatcher.dispatch(
+            makeReq("POST",
+                    "/api/storage/retention",
+                    "alice-key",
+                    R"({"expectedLeaseId":")" + aliceLeaseId +
+                        R"(","rawRetentionDays":14,"rollupRetentionDays":180})"));
+        REQUIRE(ret.status == 200);
+        CHECK(parseJson(ret.body)["retention"]["rawRetentionDays"] == 14);
+
+        const auto prune = dispatcher.dispatch(
+            makeReq("POST",
+                    "/api/storage/prune",
+                    "alice-key",
+                    R"({"expectedLeaseId":")" + aliceLeaseId + R"("})"));
+        REQUIRE(prune.status == 200);
+        CHECK(parseJson(prune.body)["ok"] == true);
+
+        const auto csv = dispatcher.dispatch(makeReq("GET",
+                                                     "/api/export/csv?board=hvb-1&ch=0&from=" +
+                                                         fromStr + "&to=" + toStr,
+                                                     "viewer-key"));
+        REQUIRE(csv.status == 200);
+        CHECK(csv.contentType.find("text/csv") != std::string::npos);
+        CHECK(csv.body.find("hvb-1") != std::string::npos);
+
+        const auto sqlite = dispatcher.dispatch(makeReq("GET", "/api/export/sqlite", "viewer-key"));
+        REQUIRE(sqlite.status == 200);
+        CHECK(sqlite.contentType == "application/x-sqlite3");
+        REQUIRE(sqlite.body.size() >= 16);
+        CHECK(sqlite.body.rfind("SQLite format 3", 0) == 0);
+    }
+
+    grpcServer.stop();
 }

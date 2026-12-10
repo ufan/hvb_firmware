@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Jianwei Power Supply System repository: Zephyr RTOS firmware for the voltage-control board family (`jw_hvb`, `jw_lvb`), C++17 host libraries/services/apps under `host/` (see `host/AGENTS.md`), and factory/demo scripts under `tools/`.
+Jianwei Power Supply System repository: Zephyr RTOS firmware for the voltage-control board family (`jw_hvb`, `jw_lvb`), Four-Tier C++17 host libraries/factory/desktop/services under `host/` (see `host/AGENTS.md`), and 7-stage factory scripts under `tools/`.
 
 ## Firmware Architecture Rules
 - Target is a resource-constrained embedded MCU — choose static, bounded-memory Zephyr primitives.
@@ -21,7 +21,7 @@ Match process ceremony to task scope:
    - **Plan (`/plan` vs. `docs/plans/*.md`)**:
      - **Default to `/plan`** (ephemeral session artifact with UI Proceed gate, zero git clutter) for single-session work (`15 min – 2 hr`).
      - **Use `docs/plans/YYYY-MM-DD-<topic>.md`** only when work crosses sessions, days, or machines. To pause or defer a `/plan` mid-stream, export it to `docs/plans/` with `[x]`/`[ ]` checkboxes.
-   - **Implement & Test Public Seams**: Write tests against stable public boundaries (`reg_store`, protocol adapters, `psb_service_core`), reusing `tests/voltage_control/common/vc_channel_stub.c` rather than adding overlapping internal `vc_controller_*` suites. Delegate noisy builds/hardware suites via `invoke_subagent`.
+   - **Implement & Test Public Seams**: Write tests against stable public boundaries (`reg_store`, protocol adapters, `Psb::Core`, `Psb::UiApi`), reusing `tests/voltage_control/common/vc_channel_stub.c` rather than adding overlapping internal `vc_controller_*` suites. Delegate noisy builds/hardware suites via `invoke_subagent`.
    - **Close the Loop (Living Specs & Roadmap)**: Update the relevant living reference in `docs/guide/*.md` *in place* (never append duplicate `YYYY-MM-DD` spec files for existing modules), update `docs/ENGINEERING_ROADMAP.md` (check off completed items, record newly discovered structural debt, refresh Scorecard at milestones), move any finished `docs/plans/<topic>.md` to `docs/archive/plans/`, and run `./check.sh` before pushing `main`.
 
 ## Documentation & Design Sources
@@ -62,6 +62,6 @@ include/          Public firmware & shared wire headers (reg_store/reg_map.h)
 ref/              Board schematics, pin maps, BOMs, and datasheet indexes
 tests/            Zephyr unit/seam suites + architecture boundary checks
 docs/             guide/ (living specs), adr/ (contracts), architecture/, plans/ (active), archive/
-host/             C++17 host libraries (libs/), daemons/CLI (services/), and apps (apps/) (see host/AGENTS.md)
-tools/            7-stage factory scripts (factory/) and lightweight lab web demo (psb_web_demo/)
+host/             Four-Tier C++17 host stack: SDK libs (libs/), factory (factory/), desktop (desktop/), services (services/), and web UI (web/) (see host/AGENTS.md)
+tools/            7-stage factory bring-up, stress, sweep, and calibration pipeline (factory/)
 ```

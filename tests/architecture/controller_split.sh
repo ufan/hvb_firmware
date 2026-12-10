@@ -29,3 +29,56 @@ fi
 
 rg -n "depends on MODBUS && VC_RUNTIME && VC_CHANNEL_CONTROLLER" \
 	"$repo_root/lib/modbus_adapter/Kconfig" >/dev/null
+
+# Host Four-Tier architecture boundary guards (ADR 010)
+for obsolete_dir in \
+	host/libs/psb_modbus_core \
+	host/libs/psb_service_core \
+	host/services/psb_monitor \
+	tools/psb_web_demo \
+	host/apps; do
+	if [ -e "$repo_root/$obsolete_dir" ]; then
+		echo "obsolete retired path must not exist: $obsolete_dir" >&2
+		exit 1
+	fi
+done
+
+if rg -n '^[[:space:]]*#[[:space:]]*include[[:space:]]*([<"](grpcpp|drogon|trantor|sqlite3|webkit2|Q)|[<"][^>"]*WebView2)' \
+	"$repo_root/host/libs/psb_core" --glob '*.{h,cpp}'; then
+	echo "host/libs/psb_core must not include gRPC, Drogon/Trantor, SQLite3, WebView, or Qt headers" >&2
+	exit 1
+fi
+
+if rg -n '^[[:space:]]*#[[:space:]]*include[[:space:]]*[<"](drogon|trantor|grpcpp|json/)' \
+	"$repo_root/host/libs/psb_store" --glob '*.{h,cpp}'; then
+	echo "host/libs/psb_store must remain free of Drogon/Trantor, gRPC, and jsoncpp headers" >&2
+	exit 1
+fi
+
+if rg -n '^[[:space:]]*#[[:space:]]*include[[:space:]]*[<"](drogon|trantor|grpcpp|webkit2)' \
+	"$repo_root/host/libs/psb_ui_api" --glob '*.{h,cpp}'; then
+	echo "host/libs/psb_ui_api must remain free of Drogon/Trantor, gRPC, and WebKit2 headers" >&2
+	exit 1
+fi
+
+if rg -n 'Psb::Calibration|psb_calibration|calibration_math\.h|calibration_safety\.h' \
+	"$repo_root/host/desktop" \
+	"$repo_root/host/services" \
+	"$repo_root/host/libs/psb_core" \
+	"$repo_root/host/libs/psb_store" \
+	"$repo_root/host/libs/psb_ui_api"; then
+	echo "Psb::Calibration must only be referenced by Tier 1 host/factory" >&2
+	exit 1
+fi
+
+if rg -n 'Psb::ServiceGrpc|psb_service_grpc|grpcpp|Drogon|drogon' \
+	"$repo_root/host/desktop"; then
+	echo "host/desktop must not depend on gRPC or Drogon" >&2
+	exit 1
+fi
+
+if rg -n 'Psb::Store|telemetry_store\.h|sqlite3' \
+	"$repo_root/host/desktop/psb_tui"; then
+	echo "host/desktop/psb_tui must not depend on Psb::Store or sqlite3" >&2
+	exit 1
+fi

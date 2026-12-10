@@ -1,23 +1,47 @@
-# host/AGENTS.md — Host Libraries, Services & Interactive Apps
+# host/AGENTS.md — Four-Tier Host Architecture & SDK
 
-Scoped rules for C++17 host-side software under `host/` (inherits repo-wide workflow and terminology from root `../AGENTS.md`; factory scripts and `psb_web_demo/` live in `../tools/`).
+Scoped rules for C++17 host-side software under `host/` (inherits repo-wide workflow and terminology from root `../AGENTS.md`; 7-stage factory pipeline scripts live in `../tools/factory/`). See [ADR 010](../docs/adr/010-four-tier-host-architecture-and-sdk.md) for full architectural contracts.
 
-## Architecture Boundaries
-- **`libs/psb_modbus_core/`**: Shared Modbus RTU client, serial-bus session, register metadata (consumes firmware's `../include/reg_store/reg_map.h` and `modbus_view.def` directly — never duplicate register offsets), and shared TOML topology/group configuration rules.
-- **`libs/psb_service_core/`**: Transport-independent service runtime owning RS-485 serial buses, board polling, `ServiceWritePolicyGate`, `WriteOwnershipLease`, and command audit records. Must remain free of gRPC or HTTP framework dependencies.
-- **`libs/psb_service_grpc/` & `services/psb_svc/`**: Unix-domain gRPC transport adapter and headless systemd daemon (`psb-svc`).
-- **`services/psb_gateway/`**: Drogon-based HTTP/SSE gateway (`psb-gateway`). Connects to `psb-svc` only through the local gRPC client; never accesses serial ports or Modbus directly, and must call `app.disableSigtermHandling()` so `SIGINT`/`SIGTERM` shut down cleanly.
-- **`services/psbctl/`**: Local `psb-svc` operator CLI (`Service Runtime Mode`).
-- **`apps/psb_demo_app/`**: Direct-Modbus engineering CLI/TUI/Qt6-GUI (`Topology Authoring Mode`, gated by `BUILD_APPS`).
-- **`apps/psb_factory_tool/`**: Instrumental calibration REPL/GUI (`psb_factory_tui` / `psb_factory_gui`, gated by `BUILD_FACTORY`), paired with the 7-stage factory script pipeline in `../tools/factory/` (`01_flash` → `07_instrumental_cal`). Never add full-chip erase to post-calibration steps.
-- **`apps/shared_qml/`**: Shared QML assets for Qt6 GUIs (`PSB_SHARED_QML_DIR`).
+## Four-Tier Directory Layout & Architecture Boundaries
 
-## Build & Test Conventions
+- **Tier 0 — `libs/`** (reusable C++17 SDK & internal service adapters):
+  - **`libs/psb_core/` (`Psb::Core`)**: Unified hardware + service runtime core (Modbus RTU bus/session, `../include/reg_store/reg_map.h` wire consumer, `TopologyConfig`/`topology_rules`, `platform_paths`, `AppPreferences`, `BusScheduler` P0/P1/P2 queues, COW `BoardRuntime`, `ServiceRuntime`, `EventRing`, `ServiceWriteGate`, `WriteOwnershipLease`, `OperatorAuthPolicy`, `sha256`, `ServiceCommandAuditor`). Must remain free of gRPC, Drogon/Trantor, SQLite3, WebView, and Qt headers.
+  - **`libs/psb_store/` (`Psb::Store`, `Psb::StoreOpenMetrics`)**: SQLite WAL history (`TelemetryStore`), `StoreRuntimeAttachment`, Drogon-free HTTP `InfluxPushSink` (POSIX/Winsock sockets), and OpenMetrics formatting (`openmetrics_format.h` separated into `Psb::StoreOpenMetrics`). Must remain free of Drogon/Trantor, gRPC, and `jsoncpp` headers.
+  - **`libs/psb_calibration/` (`Psb::Calibration`)**: Calibration math (`calibration_math.h`) and HV-safe calibration sweep/ramp-down guards (`calibration_safety.h`). **Solely linked by Tier 1 (`factory/`)**; never referenced in `libs/psb_core/`, `libs/psb_store/`, `libs/psb_ui_api/`, `desktop/`, or `services/`.
+  - **`libs/psb_ui_api/` (`Psb::UiApi`, `Psb::UiInProcess`)**: Transport-agnostic `IPsbUiBackend`, `PsbUiDispatcher`, strict `jsoncpp` mapping (`ui_json.h`), gzip-packed frontend bundle (`embedded_assets.h`, built from `web/dist` via `web/pack_assets.py`), and `InProcessUiBackend` (combining `ServiceRuntime` + `TelemetryStore` + `InfluxPushSink`). Must remain free of Drogon/Trantor, gRPC, and WebKit2 headers.
+  - **`libs/psb_service_grpc/` (`Psb::ServiceGrpcClient`, `Psb::ServiceGrpc`)**: Protobuf/gRPC contract (`proto/psb_service.proto`). `Psb::ServiceGrpcClient` stays free of `Psb::Store`/`SQLite3` for stateless downstream clients; `Psb::ServiceGrpc` attaches `GrpcServer` + `TelemetryStore` for `psb-svc`.
+- **Tier 1 — `factory/`**:
+  - **`psb-factory`**: Unified direct-Modbus CLI & calibration REPL (`BUILD_FACTORY=ON`), dispatching via subcommands (`cli` / `repl`) or `argv[0]` compatibility symlinks/copies (`psb_demo_cli`, `psb_factory_tui`) used by `../tools/factory/`. Never add full-chip erase to post-calibration steps.
+- **Tier 2 — `desktop/`**:
+  - **`desktop/psb_desktop/` (`psb-desktop`)**: Standalone zero-port native WebView monitor (`BUILD_DESKTOP_GUI=ON`) built on `IPsbWebViewShell` (`WebKit2GTK-4.1` `psb://app` on Linux, `ICoreWebView2` `https://psb.local` on Windows/MinGW) over `Psb::UiInProcess` + `Psb::UiApi`.
+  - **`desktop/psb_tui/` (`psb-tui`, compat alias `psb_demo_tui`)**: Standalone FTXUI terminal dashboard & Topology/Group wizard (`BUILD_DESKTOP_TUI=ON`) linking `Psb::Core` + `FTXUI` + `CLI11` only (zero `Psb::Store`/`sqlite3`, zero gRPC/Drogon).
+- **Tier 3 — `services/`**:
+  - **`services/psb_svc/` (`psb-svc`)**: HTTP-free headless Linux daemon owning RS-485 serial ports, optional `TelemetryStore` + `InfluxPushSink`, `psb-svc-audit` / JSONL audit logging, and dual Unix-socket + optional TLS/mTLS TCP `GrpcServer` (`BUILD_SERVICE=ON`).
+  - **`services/psb_gateway/` (`psb-gateway`, `psb_gateway_core`)**: Stateless Drogon HTTP/SSE gateway (`GatewayServer`, `GrpcUiBackend`, `GatewayEventRelay`, `PsbUiDispatcher`). Links `Psb::Core` + `Psb::UiApi` + `Psb::ServiceGrpcClient` + `Drogon` only (zero SQLite or direct serial).
+  - **`services/psbctl/` (`psbctl`)**: Unix-socket and TLS/TCP gRPC operator CLI over `Psb::ServiceGrpcClient`.
+- **Shared Web Frontend & SDK Tests**:
+  - **`web/`**: React + TypeScript + Vite + uPlot SPA (`pack_assets.py --dist dist` regenerates `libs/psb_ui_api/embedded_assets.h`).
+  - **`tests/sdk_consumer/`**: Out-of-tree CMake consumer smoke test (`psb_sdk_consumer_test`) validating `find_package(Psb CONFIG REQUIRED)` and `Psb::Core` / `Psb::Store`.
+
+## Critical Implementation Guardrails
+
+- **gRPC Subchannel Pool & Recovery**: `GrpcClient` (`libs/psb_service_grpc/grpc_client.cpp`) must enable `GRPC_ARG_USE_LOCAL_SUBCHANNEL_POOL = 1` with `50–150 ms` reconnect backoff and `resetChannelIfSameStub()` on `UNAVAILABLE` so `SIGKILL` daemon restarts recover rapidly.
+- **Pre-Dispatch Auth Guards**: `GrpcServer` (`PsbServiceImpl::authorizeCall()`) must authorize every RPC before touching `ServiceRuntime` or `TelemetryStore`, and `PsbUiDispatcher::dispatch()` must enforce `authStatus()` (`401`/`403`) before dispatching `/api/*` or `/metrics` routes (keeping static shell + `/api/auth/status` accessible for login discovery).
+- **Drogon Signal Handling**: `GatewayServer::start()` must call `drogon::app().disableSigtermHandling()` so `SIGINT`/`SIGTERM` cleanly stops `GatewayEventRelay` and `drogon::app().quit()` exits `0` with open SSE streams.
+- **Drogon-Free `Psb::Store`**: Never introduce Drogon/Trantor/JsonCpp into `libs/psb_store/`; `InfluxPushSink` uses POSIX/Winsock sockets directly.
+- **WebView Zero-Port & HV Close Guard**: `psb-desktop` must never bind loopback HTTP/TCP listeners (serve embedded assets via `psb://app` / `https://psb.local` and verify with `--ephemeral --self-test`), and must keep the dual-stage `evaluateHvCloseGuard` + `forceAllOutputsOff` protection active on window close.
+- **Emergency `allOutputsOff`**: Safety shutoff (`AllOutputsOff` / `/api/safety/all-off` / `/api/hv/all-off` / `psbctl all-off`) clears `expectedLeaseId` and runs on `BusTaskPriority::Emergency` (`P0`) without disturbing active write leases.
+
+## Build, SDK Export, Testing & Packaging
+
 - **Standard C++17**, `-Wall -Wextra`, static linking (`BUILD_SHARED_LIBS=OFF`), Catch2 v3 for unit tests.
-- Keep all CMake build trees inside `host/build/<preset>` (defined in `host/CMakePresets.json`); output binaries land in `host/bin/` and release archives in `host/deploy/`.
-- **Commands** (from repo root):
-  - Configure: `cmake --preset linux-service -S host` (full suite) or `cmake --preset linux-service-only -S host` (lean headless edge SBC build: `BUILD_SERVICE=ON`, `BUILD_APPS=OFF`, `BUILD_FACTORY=OFF`, `BUILD_GUI=OFF` — skips `FTXUI`, `daniele77cli`, and Qt6). Other presets: `linux-release`, `linux-debug`, `linux-gui`, `win-release`, `mingw-release`.
-  - Build: `cmake --build host/build/linux-service -j`
-  - Test all 7 Catch2 suites (`~0.5s`): `ctest --test-dir host/build/linux-service --output-on-failure` (or `./check.sh --quick`)
-- When adding a new Catch2 test executable, register it with `add_test(NAME <target> COMMAND <target>)` (avoid `catch_discover_tests`, which breaks MinGW cross-builds) and use `psb::test::tempPath(...)` from `libs/psb_modbus_core/test_temp_dir.h` instead of fixed `/tmp/` paths so concurrent worktree `ctest` runs stay isolated.
-- `cmake/deps_cache.cmake` auto-discovers `<WKSPC_ROOT>/.cache/psb-deps` (via `PSB_DEPS_CACHE_DIR` or `git rev-parse --git-common-dir`) so new presets and git worktrees configure offline in ~1–2s without re-cloning GitHub dependencies.
+- Keep all CMake build trees inside `host/build/<preset>` (`host/CMakePresets.json`); binaries emit to `host/bin/` and release archives to `host/deploy/`.
+- **Presets** (from repo root):
+  - `linux-service`: `BUILD_SERVICE=ON`, `BUILD_DESKTOP_GUI=ON`, `BUILD_DESKTOP_TUI=ON`, `BUILD_FACTORY=ON`, `BUILD_SDK_INSTALL=ON` (full build + all Catch2, lifecycle, WebView self-test, and SDK consumer CTests).
+  - `linux-service-only`: `BUILD_SERVICE=ON`, `BUILD_FACTORY=ON`, `BUILD_DESKTOP_GUI=OFF`, `BUILD_DESKTOP_TUI=OFF`, `BUILD_SDK_INSTALL=ON` (lean headless edge SBC build skipping FTXUI and WebKit2GTK).
+  - `linux-desktop` (and `linux-release` / `linux-debug`): `BUILD_SERVICE=OFF`, `BUILD_DESKTOP_GUI=ON`, `BUILD_DESKTOP_TUI=ON`, `BUILD_FACTORY=ON`, `BUILD_SDK_INSTALL=ON`.
+  - `mingw-release` / `win-release`: `BUILD_SERVICE=OFF`, `BUILD_DESKTOP_GUI=ON`, `BUILD_DESKTOP_TUI=ON`, `BUILD_FACTORY=ON`, `BUILD_SDK_INSTALL=OFF` (MinGW produces standalone static `.exe` binaries embedding `WebView2LoaderStatic.cpp`).
+- **Tier 0 SDK (`find_package(Psb)`)**: `BUILD_SDK_INSTALL=ON` (non-cross-compile) installs `Psb::Core`, `Psb::Store`, and `Psb::StoreOpenMetrics` (`PsbConfig.cmake` + `PsbTargets.cmake` under `lib/cmake/Psb`), `include/psb/*.h`, and `include/psb/firmware/`. Verify via `ctest --test-dir host/build/linux-service -R psb_sdk_consumer_test`.
+- **Test registration & isolation**: Register every Catch2 executable with `add_test(NAME <target> COMMAND <target>)` (avoid `catch_discover_tests`, which breaks MinGW cross-builds) and use `psb::test::tempPath(...)` from `libs/psb_core/test_temp_dir.h` instead of fixed `/tmp/` paths so concurrent worktree `ctest` runs stay isolated.
+- **Unified release packaging**: `./host/package_release.sh [--platform linux|windows|all] [--version <tag>] [--no-build]` emits `psb-desktop-<ver>-linux-x86_64.tar.gz`, `psb-desktop-<ver>-windows-x86_64.zip`, and `psb-service-<ver>-linux-x86_64.tar.gz` under `host/deploy/`.
+- **Offline cache**: `cmake/deps_cache.cmake` auto-discovers `<WKSPC_ROOT>/.cache/psb-deps` (via `PSB_DEPS_CACHE_DIR` or `git rev-parse --git-common-dir`) plus cached `webkit2gtk-ubuntu2404` sysroot if system `webkit2gtk-4.1` is absent, enabling offline configures across presets and worktrees.

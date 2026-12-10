@@ -15,3 +15,4 @@ For current operational, wire-protocol, and behavioral specifications, see [`doc
 | [ADR 007](007-psb-svc-service-layer-architecture.md) | `psb-svc` Service Layer Architecture | `psb_service_core`, Unix-socket gRPC, snapshots, event replay, calibration exclusion |
 | [ADR 008](008-muon-domain-integration-and-gateway-boundary.md) | Muon Domain Integration and `psb-gateway` Boundary | Control-plane domain boundary, `psb-svc@hv`/`lv` instances, separate Drogon gateway |
 | [ADR 009](009-gateway-auth-and-write-ownership-lease.md) | `psb-gateway` Auth and Service-Owned Write Ownership Lease | Operator roles, `expectedLeaseId` preconditions, Lease Participants, Local Override audit |
+| [ADR 010](010-four-tier-host-architecture-and-sdk.md) | Four-Tier Host Architecture, Native WebView Shell, and Tier 0 SDK | `Psb::*` SDK (`find_package(Psb)`), `psb-factory`, `psb-desktop`/`psb-tui`, `psb-svc`/`psb-gateway`/`psbctl`, retired legacy tools |

@@ -146,3 +146,45 @@ TEST_CASE("GatewayConfig - rejects operator without credential type", "[gateway_
 
     CHECK_FALSE(psb::gateway::GatewayConfig::load(path).has_value());
 }
+
+TEST_CASE("GatewayConfig - loads [listen], [upstream], and [auth] sections", "[gateway_config]") {
+    const auto path = tempPath("psb_gateway_sections_config.toml");
+    {
+        std::ofstream file(path);
+        file << "[listen]\n";
+        file << "host = \"0.0.0.0\"\n";
+        file << "port = 9090\n";
+        file << "static_dir = \"/srv/psb/web\"\n\n";
+        file << "[upstream]\n";
+        file << "target = \"10.0.0.5:50051\"\n";
+        file << "api_key = \"svc-secret\"\n";
+        file << "use_tls = true\n";
+        file << "tls_root_certs = \"/etc/psb/ca.crt\"\n\n";
+        file << "[auth]\n";
+        file << "require_api_key = true\n";
+        file << "allow_writes = true\n";
+        file << "allow_shared_write_lease = true\n";
+        file << "[[auth.operators]]\n";
+        file << "id = \"op1\"\n";
+        file << "display_name = \"Op One\"\n";
+        file << "api_key = \"op1-secret\"\n";
+        file << "credential_type = \"individual\"\n";
+        file << "roles = [\"operator\", \"admin\"]\n";
+    }
+
+    const auto loaded = psb::gateway::GatewayConfig::load(path);
+    REQUIRE(loaded.has_value());
+    CHECK(loaded->listenHost == "0.0.0.0");
+    CHECK(loaded->listenPort == 9090);
+    CHECK(loaded->staticRoot == "/srv/psb/web");
+    CHECK(loaded->effectiveUpstreamTarget() == "10.0.0.5:50051");
+    CHECK(loaded->upstreamApiKey == "svc-secret");
+    CHECK(loaded->upstreamUseTls);
+    CHECK(loaded->upstreamTlsRootCerts == "/etc/psb/ca.crt");
+    CHECK(loaded->requireApiKey);
+    CHECK(loaded->allowWrites);
+    CHECK(loaded->allowSharedWriteLease);
+    REQUIRE(loaded->operators.size() == 1);
+    CHECK(loaded->operators[0].id == "op1");
+    CHECK(loaded->upstreamClientOptions().apiKey == "svc-secret");
+}

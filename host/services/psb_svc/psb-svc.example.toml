@@ -1,14 +1,45 @@
 # Uses the same topology TOML schema as psb_demo_tui/psb_demo_cli.
-# The systemd deployment normally installs a curated copy under /etc/psb
-# instead of reading directly from a user's ~/.psb_demo_app directory.
-# Stable service instance identity exposed to clients.
-# Examples: "default", "hv", "lv", "bench".
+# Stable service instance identity exposed to clients ("default", "hv", "lv", "bench").
 instance_id = "default"
 topology_path = "/etc/psb/topology.toml"
-socket_path = "/run/psb/psb-svc.sock"
 poll_interval_ms = 1000
 poll_failure_offline_threshold = 3
 connect_timeout_ms = 3000
 event_ring_capacity = 500
-allow_local_mutating_operations = false
+allow_local_mutating_operations = true
 allow_remote_mutating_operations = false
+
+[listen]
+unix_socket = "/run/psb/psb-svc.sock"
+socket_permissions = "0660"
+# tcp_listen = "0.0.0.0:50051"
+# tls_cert = "/etc/psb/tls/server.crt"
+# tls_key = "/etc/psb/tls/server.key"
+# allow_insecure_tcp = false
+require_local_auth = false
+
+[storage]
+sqlite_path = "/var/lib/psb/telemetry.sqlite"
+raw_retention_days = 7
+rollup_retention_days = 90
+prune_interval_sec = 3600
+
+[influx]
+enabled = false
+url = "http://127.0.0.1:8086"
+org = "jianwei"
+bucket = "psb_test"
+token = ""
+batch_size = 500
+interval_ms = 2000
+request_timeout_sec = 5
+
+[auth]
+require_api_key = true
+
+# [[operators]]
+# id = "bench-op"
+# display_name = "Bench Operator"
+# api_key_hash = "sha256:..."
+# credential_type = "individual"
+# roles = ["operator", "admin"]

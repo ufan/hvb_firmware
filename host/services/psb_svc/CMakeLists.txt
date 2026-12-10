@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Jianwei
+# SPDX-License-Identifier: Apache-2.0
+
 add_executable(psb-svc
     main.cpp
 )
@@ -5,8 +8,9 @@ add_executable(psb-svc
 tool_version(psb-svc)
 
 target_link_libraries(psb-svc PRIVATE
-    psb_service_core
-    psb_service_grpc
+    Psb::Core
+    Psb::Store
+    Psb::ServiceGrpc
     CLI11::CLI11
 )
 

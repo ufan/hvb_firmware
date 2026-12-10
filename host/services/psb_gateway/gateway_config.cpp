@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Jianwei
+// SPDX-License-Identifier: Apache-2.0
+
 #include "gateway_config.h"
 
 #include <filesystem>
@@ -7,14 +10,6 @@
 namespace psb::gateway {
 
 namespace {
-
-bool validCredentialType(const std::string& value) {
-    return value == "individual" || value == "shared";
-}
-
-bool validRole(const std::string& value) {
-    return value == "viewer" || value == "operator" || value == "maintainer" || value == "admin";
-}
 
 std::optional<std::vector<std::string>> parseRoles(toml::node_view<const toml::node> node) {
     const auto* rolesArray = node.as_array();
@@ -26,7 +21,7 @@ std::optional<std::vector<std::string>> parseRoles(toml::node_view<const toml::n
     roles.reserve(rolesArray->size());
     for (const auto& roleNode : *rolesArray) {
         const auto role = roleNode.value<std::string>();
-        if (!role.has_value() || role->empty() || !validRole(*role)) {
+        if (!role.has_value() || role->empty() || !psb::svc::parseOperatorRole(*role).has_value()) {
             return std::nullopt;
         }
         roles.push_back(*role);
@@ -55,7 +50,7 @@ std::optional<OperatorConfig> parseOperator(const toml::table& tbl) {
     if (op.id.empty() || op.displayName.empty() || op.credentialType.empty()) {
         return std::nullopt;
     }
-    if (!validCredentialType(op.credentialType)) {
+    if (!psb::svc::isValidCredentialType(op.credentialType)) {
         return std::nullopt;
     }
     if (!op.apiKey.empty() && !op.apiKeyHash.empty()) {
@@ -67,29 +62,26 @@ std::optional<OperatorConfig> parseOperator(const toml::table& tbl) {
     return op;
 }
 
-bool parseOperators(const toml::table& tbl, GatewayConfig& cfg) {
-    const auto& operatorNode = tbl["operator"];
-    if (!operatorNode) {
+bool parseOperatorsArray(const toml::node* operatorNode,
+                         GatewayConfig& cfg,
+                         std::set<std::string>& seenIds) {
+    if (operatorNode == nullptr) {
         return true;
     }
-
-    const auto* operatorArray = operatorNode.as_array();
+    const auto* operatorArray = operatorNode->as_array();
     if (operatorArray == nullptr) {
         return false;
     }
-
-    std::set<std::string> ids;
     for (const auto& item : *operatorArray) {
         const auto* operatorTable = item.as_table();
         if (operatorTable == nullptr) {
             return false;
         }
-
         auto op = parseOperator(*operatorTable);
         if (!op.has_value()) {
             return false;
         }
-        if (!ids.insert(op->id).second) {
+        if (!seenIds.insert(op->id).second) {
             return false;
         }
         cfg.operators.push_back(std::move(*op));
@@ -99,9 +91,7 @@ bool parseOperators(const toml::table& tbl, GatewayConfig& cfg) {
 
 } // namespace
 
-GatewayConfig GatewayConfig::defaults() {
-    return {};
-}
+GatewayConfig GatewayConfig::defaults() { return {}; }
 
 std::optional<GatewayConfig> GatewayConfig::load(const std::string& path) {
     GatewayConfig cfg = GatewayConfig::defaults();
@@ -116,18 +106,62 @@ std::optional<GatewayConfig> GatewayConfig::load(const std::string& path) {
         cfg.listenPort = tbl["listen_port"].value_or(cfg.listenPort);
         cfg.serviceSocketPath = tbl["service_socket_path"].value_or(cfg.serviceSocketPath);
         cfg.staticRoot = tbl["static_root"].value_or(cfg.staticRoot);
+        cfg.staticRoot = tbl["static_dir"].value_or(cfg.staticRoot);
         cfg.requireApiKey = tbl["require_api_key"].value_or(cfg.requireApiKey);
         cfg.apiKey = tbl["api_key"].value_or(cfg.apiKey);
         cfg.allowWrites = tbl["allow_writes"].value_or(cfg.allowWrites);
-        cfg.allowSharedWriteLease = tbl["allow_shared_write_lease"].value_or(cfg.allowSharedWriteLease);
+        cfg.allowSharedWriteLease =
+            tbl["allow_shared_write_lease"].value_or(cfg.allowSharedWriteLease);
 
-        if (cfg.listenHost.empty() || cfg.serviceSocketPath.empty()) {
+        if (tbl.contains("listen")) {
+            const auto* listenTbl = tbl["listen"].as_table();
+            if (listenTbl == nullptr) {
+                return std::nullopt;
+            }
+            cfg.listenHost = (*listenTbl)["host"].value_or(cfg.listenHost);
+            cfg.listenPort = (*listenTbl)["port"].value_or(cfg.listenPort);
+            cfg.staticRoot = (*listenTbl)["static_dir"].value_or(cfg.staticRoot);
+        }
+
+        if (tbl.contains("upstream")) {
+            const auto* upTbl = tbl["upstream"].as_table();
+            if (upTbl == nullptr) {
+                return std::nullopt;
+            }
+            cfg.upstreamTarget = (*upTbl)["target"].value_or(cfg.upstreamTarget);
+            cfg.upstreamApiKey = (*upTbl)["api_key"].value_or(cfg.upstreamApiKey);
+            cfg.upstreamUseTls = (*upTbl)["use_tls"].value_or(cfg.upstreamUseTls);
+            cfg.upstreamTlsRootCerts =
+                (*upTbl)["tls_root_certs"].value_or(cfg.upstreamTlsRootCerts);
+            cfg.upstreamTlsCert = (*upTbl)["tls_cert"].value_or(cfg.upstreamTlsCert);
+            cfg.upstreamTlsKey = (*upTbl)["tls_key"].value_or(cfg.upstreamTlsKey);
+        }
+
+        std::set<std::string> seenIds;
+        if (tbl.contains("auth")) {
+            const auto* authTbl = tbl["auth"].as_table();
+            if (authTbl == nullptr) {
+                return std::nullopt;
+            }
+            cfg.requireApiKey = (*authTbl)["require_api_key"].value_or(cfg.requireApiKey);
+            cfg.apiKey = (*authTbl)["api_key"].value_or(cfg.apiKey);
+            cfg.allowWrites = (*authTbl)["allow_writes"].value_or(cfg.allowWrites);
+            cfg.allowSharedWriteLease =
+                (*authTbl)["allow_shared_write_lease"].value_or(cfg.allowSharedWriteLease);
+            if (!parseOperatorsArray(authTbl->get("operators"), cfg, seenIds)) {
+                return std::nullopt;
+            }
+        }
+
+        if (!parseOperatorsArray(tbl.get("operator"), cfg, seenIds) ||
+            !parseOperatorsArray(tbl.get("operators"), cfg, seenIds)) {
+            return std::nullopt;
+        }
+
+        if (cfg.listenHost.empty() || cfg.effectiveUpstreamTarget().empty()) {
             return std::nullopt;
         }
         if (cfg.listenPort < 1 || cfg.listenPort > 65535) {
-            return std::nullopt;
-        }
-        if (!parseOperators(tbl, cfg)) {
             return std::nullopt;
         }
         return cfg;

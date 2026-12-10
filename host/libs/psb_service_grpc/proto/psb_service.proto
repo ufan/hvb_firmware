@@ -37,6 +37,33 @@ service PsbService {
   rpc RemoveGroup(RemoveGroupRequest) returns (ServiceCommandResponse);
   rpc RemoveGroupChannel(RemoveGroupChannelRequest) returns (ServiceCommandResponse);
   rpc SaveTopology(SaveTopologyRequest) returns (ServiceCommandResponse);
+
+  // Auth & discovery
+  rpc GetAuthStatus(GetAuthStatusRequest) returns (GetAuthStatusResponse);
+  rpc ListSerialPorts(ListSerialPortsRequest) returns (ListSerialPortsResponse);
+  rpc ScanSerialPort(ScanSerialPortRequest) returns (ScanSerialPortResponse);
+
+  // Extended configuration & safety
+  rpc SetBoardChannelAliases(SetBoardChannelAliasesRequest) returns (ServiceCommandResponse);
+  rpc SetStartupChannelPolicy(SetStartupChannelPolicyRequest) returns (ServiceCommandResponse);
+  rpc SetChannelRampConfig(SetChannelRampConfigRequest) returns (ServiceCommandResponse);
+  rpc SetChannelCurrentProtection(SetChannelCurrentProtectionRequest) returns (ServiceCommandResponse);
+  rpc SetChannelRecovery(SetChannelRecoveryRequest) returns (ServiceCommandResponse);
+  rpc AllOutputsOff(AllOutputsOffRequest) returns (AllOutputsOffResponse);
+  rpc ReplaceTopologyToml(ReplaceTopologyTomlRequest) returns (ServiceCommandResponse);
+  rpc ExportTopologyToml(ExportTopologyTomlRequest) returns (ExportTopologyTomlResponse);
+
+  // TelemetryStore & export RPCs
+  rpc GetStorageHealth(GetStorageHealthRequest) returns (GetStorageHealthResponse);
+  rpc QuerySeries(QuerySeriesRequest) returns (QuerySeriesResponse);
+  rpc QueryHistogram(QueryHistogramRequest) returns (QueryHistogramResponse);
+  rpc SearchEpisodes(SearchEpisodesRequest) returns (SearchEpisodesResponse);
+  rpc QueryStoredEvents(QueryStoredEventsRequest) returns (QueryStoredEventsResponse);
+  rpc GetRetentionPolicy(GetRetentionPolicyRequest) returns (RetentionPolicy);
+  rpc SetRetentionPolicy(SetRetentionPolicyRequest) returns (RetentionPolicyResponse);
+  rpc PruneStorage(PruneStorageRequest) returns (PruneStorageResponse);
+  rpc ExportCsv(ExportCsvRequest) returns (stream ExportChunk);
+  rpc ExportSqliteBackup(ExportSqliteBackupRequest) returns (stream ExportChunk);
 }
 
 message HealthRequest {}
@@ -276,6 +303,340 @@ message RemoveGroupChannelRequest {
 
 message SaveTopologyRequest {}
 
+enum ProtectionMode {
+  PROTECTION_MODE_DISABLED = 0;
+  PROTECTION_MODE_FLAG_ONLY = 1;
+  PROTECTION_MODE_APPLY_OUTPUT_ACTION = 2;
+}
+
+enum RecoveryPolicy {
+  RECOVERY_POLICY_MANUAL_LATCH = 0;
+  RECOVERY_POLICY_AUTO_RETRY = 1;
+  RECOVERY_POLICY_AUTO_DERATE_RETRY = 2;
+  RECOVERY_POLICY_NEVER_RETRY = 3;
+}
+
+message GetAuthStatusRequest {}
+
+message OperatorIdentity {
+  string id = 1;
+  string display_name = 2;
+  string credential_type = 3;
+  repeated string roles = 4;
+  bool can_read = 5;
+  bool can_write = 6;
+  bool can_force_lease = 7;
+}
+
+message GetAuthStatusResponse {
+  bool require_api_key = 1;
+  bool authenticated = 2;
+  bool peer_is_local = 3;
+  string reason = 4;
+  OperatorIdentity identity = 5;
+  bool allow_local_mutations = 6;
+  bool allow_remote_mutations = 7;
+}
+
+message ListSerialPortsRequest {}
+
+message SerialPortEntry {
+  string port = 1;
+  bool in_use = 2;
+  string bus_name = 3;
+  int32 baud_rate = 4;
+}
+
+message ListSerialPortsResponse {
+  repeated SerialPortEntry ports = 1;
+  repeated int32 available_baud_rates = 2;
+}
+
+message ScanSerialPortRequest {
+  string port = 1;
+  int32 baud_rate = 2;
+  int32 start_slave_id = 3;
+  int32 end_slave_id = 4;
+}
+
+message DiscoveredBoard {
+  int32 slave_id = 1;
+  int32 variant_id = 2;
+  string variant_name = 3;
+  int32 hw_revision = 4;
+  string hw_revision_label = 5;
+  uint32 fw_version = 6;
+  int32 supported_channels = 7;
+}
+
+message ScanSerialPortResponse {
+  bool ok = 1;
+  string error = 2;
+  repeated DiscoveredBoard discovered = 3;
+}
+
+message SetBoardChannelAliasesRequest {
+  string board_id = 1;
+  repeated string channel_aliases = 2;
+  bool persist = 3;
+}
+
+message SetStartupChannelPolicyRequest {
+  string board_id = 1;
+  uint32 startup_policy = 2;
+}
+
+message SetChannelRampConfigRequest {
+  string board_id = 1;
+  int32 channel_index = 2;
+  uint32 up_step_raw = 3;
+  uint32 up_interval = 4;
+  uint32 down_step_raw = 5;
+  uint32 down_interval = 6;
+}
+
+message SetChannelCurrentProtectionRequest {
+  string board_id = 1;
+  int32 channel_index = 2;
+  ProtectionMode mode = 3;
+  OutputAction output_action = 4;
+  int32 threshold_raw = 5;
+  uint32 safe_band_pct = 6;
+  uint32 derate_step_raw = 7;
+}
+
+message SetChannelRecoveryRequest {
+  string board_id = 1;
+  int32 channel_index = 2;
+  RecoveryPolicy policy = 3;
+  uint32 auto_retry_delay = 4;
+  uint32 auto_retry_max_count = 5;
+  uint32 auto_retry_window = 6;
+}
+
+message AllOutputsOffRequest {
+  bool immediate = 1;
+  string board_id_filter = 2;
+  string group_id_filter = 3;
+}
+
+message AllOffItem {
+  string board_id = 1;
+  int32 channel_index = 2;
+  ServiceCommandResponse result = 3;
+}
+
+message AllOutputsOffResponse {
+  bool all_ok = 1;
+  repeated AllOffItem items = 2;
+}
+
+message ReplaceTopologyTomlRequest {
+  string toml = 1;
+  bool persist = 2;
+}
+
+message ExportTopologyTomlRequest {}
+
+message ExportTopologyTomlResponse {
+  string toml = 1;
+  string topology_path = 2;
+  uint64 revision = 3;
+}
+
+message InfluxSinkStatus {
+  bool enabled = 1;
+  bool connected = 2;
+  int64 pushed_rows = 3;
+  int64 lag_rows = 4;
+  int64 last_push_ms = 5;
+  string last_error = 6;
+}
+
+message RetentionPolicy {
+  int32 raw_retention_days = 1;
+  int32 rollup_retention_days = 2;
+}
+
+message PruneStorageResponse {
+  bool ok = 1;
+  string error = 2;
+  int64 deleted_channel_samples = 3;
+  int64 deleted_board_samples = 4;
+  int64 deleted_rollups = 5;
+  int64 deleted_events = 6;
+  int64 pruned_at_ms = 7;
+}
+
+message GetStorageHealthRequest {}
+
+message GetStorageHealthResponse {
+  bool store_enabled = 1;
+  int64 sample_count = 2;
+  int64 db_size_bytes = 3;
+  InfluxSinkStatus influx = 4;
+  RetentionPolicy retention = 5;
+  PruneStorageResponse last_prune = 6;
+}
+
+message SeriesPoint {
+  int64 ts_ms = 1;
+  int64 sample_count = 2;
+  double v_min = 3;
+  double v_max = 4;
+  double v_avg = 5;
+  double target_v = 6;
+  double i_min_a = 7;
+  double i_max_a = 8;
+  double i_avg_a = 9;
+  int32 status_or = 10;
+  int32 fault_or = 11;
+}
+
+message EnvSeriesPoint {
+  int64 ts_ms = 1;
+  double board_temp_c = 2;
+  double board_rh_pct = 3;
+  bool has_ext_temp_c = 4;
+  double ext_temp_c = 5;
+  bool has_ext_rh_pct = 6;
+  double ext_rh_pct = 7;
+  bool has_ext_press_hpa = 8;
+  double ext_press_hpa = 9;
+  int32 ext_status = 10;
+}
+
+message QuerySeriesRequest {
+  string board_id = 1;
+  int32 ch = 2;
+  int64 from_ms = 3;
+  int64 to_ms = 4;
+  int32 max_buckets = 5;
+}
+
+message QuerySeriesResponse {
+  string board_id = 1;
+  int32 ch = 2;
+  string tier = 3;
+  int32 current_unit_exp = 4;
+  repeated SeriesPoint points = 5;
+  repeated EnvSeriesPoint env = 6;
+}
+
+message HistogramBin {
+  double lo = 1;
+  double hi = 2;
+  int64 count = 3;
+}
+
+message AxisHistogram {
+  int64 sample_count = 1;
+  double mean = 2;
+  double stddev = 3;
+  double min_val = 4;
+  double max_val = 5;
+  double p99 = 6;
+  repeated HistogramBin bins = 7;
+}
+
+message QueryHistogramRequest {
+  string board_id = 1;
+  int32 ch = 2;
+  int64 from_ms = 3;
+  int64 to_ms = 4;
+  int32 bin_count = 5;
+}
+
+message QueryHistogramResponse {
+  string board_id = 1;
+  int32 ch = 2;
+  int32 current_unit_exp = 3;
+  AxisHistogram voltage = 4;
+  AxisHistogram current = 5;
+}
+
+message SearchEpisode {
+  string kind = 1;
+  string board_id = 2;
+  int32 ch = 3;
+  int64 start_ms = 4;
+  int64 end_ms = 5;
+  int64 duration_ms = 6;
+  int64 sample_count = 7;
+  double peak_i_a = 8;
+  double peak_v = 9;
+  double max_v_err_v = 10;
+  int32 status_or = 11;
+  int32 fault_or = 12;
+  string summary = 13;
+}
+
+message SearchEpisodesRequest {
+  string board_id = 1;
+  int32 ch = 2;
+  string kind = 3;
+  int64 from_ms = 4;
+  int64 to_ms = 5;
+  int32 i_threshold_raw = 6;
+  int32 v_err_threshold_raw = 7;
+  string text_query = 8;
+  int32 limit = 9;
+}
+
+message SearchEpisodesResponse {
+  repeated SearchEpisode episodes = 1;
+}
+
+message StoredEvent {
+  int64 event_id = 1;
+  uint64 seq = 2;
+  int64 ts_ms = 3;
+  int32 kind = 4;
+  string source = 5;
+  string text = 6;
+}
+
+message QueryStoredEventsRequest {
+  int64 from_ms = 1;
+  int64 to_ms = 2;
+  int32 limit = 3;
+}
+
+message QueryStoredEventsResponse {
+  repeated StoredEvent events = 1;
+}
+
+message GetRetentionPolicyRequest {}
+
+message SetRetentionPolicyRequest {
+  RetentionPolicy policy = 1;
+}
+
+message RetentionPolicyResponse {
+  bool ok = 1;
+  string error = 2;
+  RetentionPolicy policy = 3;
+}
+
+message PruneStorageRequest {
+  bool compact = 1;
+}
+
+message ExportCsvRequest {
+  string board_id = 1;
+  int32 ch = 2;
+  int64 from_ms = 3;
+  int64 to_ms = 4;
+}
+
+message ExportSqliteBackupRequest {}
+
+message ExportChunk {
+  bytes data = 1;
+  uint64 offset = 2;
+  bool eof = 3;
+}
+
 enum ServiceCommandStatus {
   SERVICE_COMMAND_STATUS_UNSPECIFIED = 0;
   SERVICE_COMMAND_STATUS_COMPLETED = 1;
@@ -304,6 +665,7 @@ message HealthResponse {
   bool service_api_experimental = 10;
   string daemon_version = 11;
   string instance_id = 12;
+  int64 started_at_unix_ms = 13;
 }
 
 message TopologySnapshot {
@@ -369,6 +731,14 @@ message BoardSnapshot {
   uint32 ext_env_pressure_raw = 26;
   uint32 ext_env_status = 27;
   uint32 ext_env_poll_interval_sec = 28;
+  string bus_name = 29;
+  repeated string channel_aliases = 30;
+  OperatingMode operating_mode_cfg = 31;
+  uint32 startup_channel_policy = 32;
+  uint32 slave_addr_cfg = 33;
+  uint32 baud_rate_code_cfg = 34;
+  uint32 ext_env_poll_interval_cfg = 35;
+  int64 updated_at_unix_ms = 36;
 }
 
 message ChannelSnapshot {
@@ -381,6 +751,43 @@ message ChannelSnapshot {
   int32 measured_current_raw = 7;
   int32 target_voltage_raw = 8;
   uint32 status_flags = 9;
+  int32 configured_target_v_raw = 10;
+  bool output_enabled_cfg = 11;
+  OutputAction output_action_cfg = 12;
+  ChannelFaultCommand fault_command_cfg = 13;
+  uint32 ramp_up_step_raw = 14;
+  uint32 ramp_up_interval = 15;
+  uint32 ramp_down_step_raw = 16;
+  uint32 ramp_down_interval = 17;
+  RecoveryPolicy recovery_policy = 18;
+  uint32 auto_retry_delay = 19;
+  uint32 auto_retry_max_count = 20;
+  uint32 auto_retry_window = 21;
+  uint32 current_safe_band_pct = 22;
+  ProtectionMode i_prot_mode = 23;
+  OutputAction i_prot_output_action = 24;
+  int32 i_limit_threshold_raw = 25;
+  uint32 derate_step_raw = 26;
+  uint32 out_cal_k = 27;
+  int32 out_cal_k_exp = 28;
+  int32 out_cal_b = 29;
+  uint32 meas_v_cal_k = 30;
+  int32 meas_v_cal_k_exp = 31;
+  int32 meas_v_cal_b = 32;
+  uint32 meas_i_cal_k = 33;
+  int32 meas_i_cal_k_exp = 34;
+  int32 meas_i_cal_b = 35;
+  int32 operational_target_voltage_raw = 36;
+  uint32 active_fault = 37;
+  uint32 fault_history = 38;
+  uint32 last_prot_output_action = 39;
+  int32 retry_count = 40;
+  int32 cooldown_sec = 41;
+  uint32 last_fault_timestamp = 42;
+  int32 raw_adc_voltage = 43;
+  int32 raw_adc_current = 44;
+  uint32 live_ch_cap_flags = 45;
+  int64 updated_at_unix_ms = 46;
 }
 
 message GroupSnapshot {
@@ -408,6 +815,7 @@ message ServiceSnapshot {
   repeated BoardSnapshot boards = 8;
   repeated GroupSnapshot groups = 9;
   string instance_id = 10;
+  int64 started_at_unix_ms = 11;
 }
 
 enum ServiceEventKind {
@@ -433,4 +841,5 @@ message ServiceEvent {
   ServiceEventKind kind = 2;
   string source = 3;
   string text = 4;
+  int64 timestamp_unix_ms = 5;
 }

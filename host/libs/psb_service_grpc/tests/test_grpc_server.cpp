@@ -1,16 +1,25 @@
 #include "grpc_client.h"
 #include "grpc_mapping.h"
 #include "grpc_server.h"
+#include "influx_push_sink.h"
 #include "psb_service.grpc.pb.h"
 #include "service_core.h"
+#include "sha256.h"
+#include "store_runtime_attachment.h"
+#include "telemetry_store.h"
 #include "test_temp_dir.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <grpcpp/grpcpp.h>
 
+#include <csignal>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <string>
+#include <sys/wait.h>
+#include <thread>
+#include <unistd.h>
 #include <vector>
 
 namespace {
@@ -88,6 +97,16 @@ psb::svc::GatewayCommandContext aliceGatewayContext(std::string expectedLeaseId 
     ctx.displayName = "Alice";
     ctx.credentialType = "individual";
     ctx.roles = {"operator"};
+    ctx.expectedLeaseId = std::move(expectedLeaseId);
+    return ctx;
+}
+
+psb::svc::GatewayCommandContext adminGatewayContext(std::string expectedLeaseId = {}) {
+    psb::svc::GatewayCommandContext ctx;
+    ctx.operatorId = "admin-1";
+    ctx.displayName = "Admin One";
+    ctx.credentialType = "individual";
+    ctx.roles = {"operator", "admin"};
     ctx.expectedLeaseId = std::move(expectedLeaseId);
     return ctx;
 }
@@ -957,3 +976,430 @@ TEST_CASE("gRPC server - SetExtEnvPollInterval validates range, policy, lease, a
     CHECK(proto.ext_env_status() == (psb::ExtEnvStatus::PRESENT | psb::ExtEnvStatus::VALID));
     CHECK(proto.ext_env_poll_interval_sec() == 5);
 }
+
+TEST_CASE("gRPC mapping - full ServiceSnapshot config, calibration, and fault fields round-trip",
+          "[service_grpc][mapping]") {
+    psb::svc::ServiceSnapshot snap;
+    snap.startedAt = std::chrono::system_clock::time_point{std::chrono::milliseconds{1700000123456LL}};
+    snap.serviceInstanceId = "hv-rack";
+    snap.configPath = "/etc/psb/psb-svc.toml";
+    snap.topologyPath = "/etc/psb/topology.toml";
+    snap.topologyRevision = 7;
+    snap.eventSequence = 19;
+    snap.oldestEventSequence = 2;
+    snap.eventRingCapacity = 500;
+
+    psb::svc::TopologyBoardSnapshot tb;
+    tb.busName = "hv-bus";
+    tb.boardId = "hvb-1";
+    tb.port = "/dev/ttyUSB0";
+    tb.baudRate = 115200;
+    tb.slaveId = 4;
+    tb.channelNames = {"Anode", "Focus"};
+    snap.topology.revision = 7;
+    snap.topology.boards.push_back(tb);
+
+    psb::svc::BoardSnapshot b;
+    b.boardId = "hvb-1";
+    b.port = "/dev/ttyUSB0";
+    b.baudRate = 115200;
+    b.slaveId = 4;
+    b.state = psb::svc::BoardConnectionState::Online;
+    b.systemInfo.protoMajor = 3;
+    b.systemInfo.protoMinor = 4;
+    b.systemInfo.variantId = 1;
+    b.systemInfo.boardHwRevision = 2;
+    b.systemInfo.fwVersion = 0x01020304;
+    b.systemInfo.sysCapFlags = psb::SysCap::EXT_ENV_SENSOR;
+    b.systemInfo.supportedChannels = 2;
+    b.systemInfo.activeChMask = 0x03;
+    b.systemInfo.boardTempRaw = 312;
+    b.systemInfo.boardHumidityRaw = 405;
+    b.systemInfo.currentUnitExp = -9;
+    b.systemInfo.extEnvTempRaw = 245;
+    b.systemInfo.extEnvHumidityRaw = 510;
+    b.systemInfo.extEnvPressureRaw = 10125;
+    b.systemInfo.extEnvStatus = psb::ExtEnvStatus::PRESENT | psb::ExtEnvStatus::VALID;
+    b.systemInfo.extEnvPollIntervalSec = 15;
+    b.systemConfig.operatingMode = psb::OpMode::Automatic;
+    b.systemConfig.startupChannelPolicy = 1;
+    b.systemConfig.slaveAddr = 4;
+    b.systemConfig.baudRateCode = 3;
+    b.systemConfig.extEnvPollIntervalSec = 15;
+    b.updatedAt = snap.startedAt;
+
+    psb::svc::ChannelSnapshot ch;
+    ch.boardId = "hvb-1";
+    ch.channelIndex = 0;
+    ch.name = "Anode";
+    ch.capabilityFlags = 0x1F;
+    ch.online = true;
+    ch.live.voltageRaw = 1234;
+    ch.live.currentRaw = -56;
+    ch.live.operationalTargetVoltageRaw = 1200;
+    ch.live.status = 0x05;
+    ch.live.activeFault = 0x02;
+    ch.live.faultHistory = 0x0A;
+    ch.live.lastProtOutputAction = 3;
+    ch.live.retryCount = 2;
+    ch.live.cooldownSec = 9;
+    ch.live.lastFaultTimestamp = 9999;
+    ch.live.rawAdcVoltage = 123456;
+    ch.live.rawAdcCurrent = -7890;
+    ch.live.chCapFlags = 0x1F;
+    ch.config.configuredTargetVRaw = 1500;
+    ch.config.outputEnabledCfg = true;
+    ch.config.outputAction = psb::OutputAction::Enable;
+    ch.config.faultCommand = psb::ChannelFaultCommand::ClearActiveFaultBlock;
+    ch.config.rampUpStepRaw = 25;
+    ch.config.rampUpInterval = 2;
+    ch.config.rampDownStepRaw = 50;
+    ch.config.rampDownInterval = 3;
+    ch.config.recoveryPolicyMode = psb::RecoveryPolicy::AutoDerateRetry;
+    ch.config.autoRetryDelay = 12;
+    ch.config.autoRetryMaxCount = 4;
+    ch.config.autoRetryWindow = 60;
+    ch.config.currentSafeBandPct = 15;
+    ch.config.iProtMode = psb::ProtectionMode::ApplyOutputAction;
+    ch.config.iProtOutputAction = psb::OutputAction::ForceOutputZero;
+    ch.config.iLimitThresholdRaw = 420;
+    ch.config.derateStepRaw = 15;
+    ch.calibration.outCalK = 1005;
+    ch.calibration.outCalKExp = -3;
+    ch.calibration.outCalB = -4;
+    ch.calibration.measVCalK = 2001;
+    ch.calibration.measVCalKExp = -4;
+    ch.calibration.measVCalB = 7;
+    ch.calibration.measICalK = 3002;
+    ch.calibration.measICalKExp = -5;
+    ch.calibration.measICalB = -9;
+    ch.updatedAt = snap.startedAt;
+    b.channels.push_back(ch);
+    snap.boards.push_back(b);
+
+    const auto proto = psb::svc::grpcmap::toProto(snap);
+    REQUIRE(proto.boards_size() == 1);
+    CHECK(proto.boards(0).bus_name() == "hv-bus");
+    REQUIRE(proto.boards(0).channel_aliases_size() == 2);
+    CHECK(proto.boards(0).channel_aliases(0) == "Anode");
+
+    const auto roundTrip = psb::svc::grpcmap::fromProto(proto);
+    CHECK(roundTrip.serviceInstanceId == "hv-rack");
+    CHECK(roundTrip.startedAt == snap.startedAt);
+    REQUIRE(roundTrip.boards.size() == 1);
+    const auto& rb = roundTrip.boards[0];
+    CHECK(rb.systemConfig.operatingMode == psb::OpMode::Automatic);
+    CHECK(rb.systemConfig.startupChannelPolicy == 1);
+    CHECK(rb.systemConfig.baudRateCode == 3);
+    CHECK(rb.systemConfig.extEnvPollIntervalSec == 15);
+    CHECK(rb.extEnv().supported);
+    CHECK(rb.extEnv().temperatureRaw == 245);
+    REQUIRE(rb.channels.size() == 1);
+    const auto& rc = rb.channels[0];
+    CHECK(rc.config.configuredTargetVRaw == 1500);
+    CHECK(rc.config.outputEnabledCfg);
+    CHECK(rc.config.rampUpStepRaw == 25);
+    CHECK(rc.config.recoveryPolicyMode == psb::RecoveryPolicy::AutoDerateRetry);
+    CHECK(rc.config.iProtMode == psb::ProtectionMode::ApplyOutputAction);
+    CHECK(rc.config.iProtOutputAction == psb::OutputAction::ForceOutputZero);
+    CHECK(rc.config.iLimitThresholdRaw == 420);
+    CHECK(rc.config.derateStepRaw == 15);
+    CHECK(rc.calibration.outCalK == 1005);
+    CHECK(rc.calibration.outCalKExp == -3);
+    CHECK(rc.calibration.measICalB == -9);
+    CHECK(rc.live.operationalTargetVoltageRaw == 1200);
+    CHECK(rc.live.activeFault == 0x02);
+    CHECK(rc.live.rawAdcVoltage == 123456);
+    CHECK(rc.live.rawAdcCurrent == -7890);
+}
+
+TEST_CASE("gRPC server - TCP TLS/insecure auth, RBAC, and lease-exempt AllOutputsOff",
+          "[service_grpc][auth]") {
+    const std::string sockPath = tempPath("psb_svc_grpc_dual_auth.sock");
+    const std::string topoPath = tempPath("psb_svc_grpc_dual_auth_topo.toml");
+    auto topo = psb::TopologyConfig::singleBoard("/dev/does-not-exist", 115200, 1, "bench");
+    REQUIRE(topo.save(topoPath));
+
+    psb::svc::ServiceConfig svcCfg = psb::svc::ServiceConfig::defaults();
+    svcCfg.instanceId = "auth-test";
+    svcCfg.topologyPath = topoPath;
+    svcCfg.socketPath = sockPath;
+    svcCfg.allowLocalMutatingOperations = true;
+    svcCfg.allowRemoteMutatingOperations = true;
+    auto runtimeOpt = psb::svc::ServiceRuntime::create(svcCfg);
+    REQUIRE(runtimeOpt.has_value());
+    auto& runtime = **runtimeOpt;
+
+    psb::svc::GrpcServerConfig srvCfg;
+    srvCfg.unixSocketPath = sockPath;
+    srvCfg.tcpListenAddress = "127.0.0.1:0";
+    srvCfg.allowInsecureTcp = true;
+    srvCfg.accessPolicy.allowLocalMutatingOperations = true;
+    srvCfg.accessPolicy.allowRemoteMutatingOperations = true;
+    srvCfg.authPolicy.requireApiKey = true;
+
+    psb::svc::OperatorConfig viewer;
+    viewer.id = "viewer-1";
+    viewer.displayName = "Viewer";
+    viewer.credentialType = "shared";
+    viewer.apiKeyHash = psb::svc::formatSha256Prefixed("viewer-secret");
+    viewer.roles = {"viewer"};
+
+    psb::svc::OperatorConfig op;
+    op.id = "op-1";
+    op.displayName = "Operator One";
+    op.credentialType = "individual";
+    op.apiKeyHash = psb::svc::formatSha256Prefixed("op-secret");
+    op.roles = {"operator"};
+
+    psb::svc::OperatorConfig admin;
+    admin.id = "admin-1";
+    admin.displayName = "Admin One";
+    admin.credentialType = "individual";
+    admin.apiKeyHash = psb::svc::formatSha256Prefixed("admin-secret");
+    admin.roles = {"operator", "admin"};
+
+    srvCfg.authPolicy.operators = {viewer, op, admin};
+
+    psb::svc::GrpcServer server(runtime, srvCfg);
+    REQUIRE(server.start());
+    const int tcpPort = server.boundTcpPort();
+    REQUIRE(tcpPort > 0);
+    const std::string tcpTarget = "127.0.0.1:" + std::to_string(tcpPort);
+
+    // 1. UDS without API key works (requireLocalAuth == false)
+    psb::svc::GrpcClient udsClient(sockPath);
+    CHECK(udsClient.health().instance_id() == "auth-test");
+    CHECK(udsClient.getAuthStatus().authenticated());
+    CHECK(udsClient.listSerialPorts().available_baud_rates_size() > 0);
+
+    // 2. TCP without API key returns UNAUTHENTICATED on regular RPCs, while GetAuthStatus reports unauthenticated
+    psb::svc::GrpcClient anonTcp(tcpTarget);
+    const auto anonStatus = anonTcp.getAuthStatus();
+    CHECK(anonStatus.require_api_key());
+    CHECK_FALSE(anonStatus.authenticated());
+    try {
+        (void)anonTcp.snapshot();
+        FAIL("unauthenticated TCP snapshot must fail");
+    } catch (const psb::svc::GrpcCommandError& err) {
+        CHECK(err.code() == grpc::StatusCode::UNAUTHENTICATED);
+    }
+
+    // 3. Viewer key can read over TCP, but gets PERMISSION_DENIED on write
+    auto makeOpts = [&](const std::string& key) {
+        psb::svc::GrpcClientOptions opts;
+        opts.target = tcpTarget;
+        opts.apiKey = key;
+        return opts;
+    };
+    psb::svc::GrpcClient viewerTcp(makeOpts("viewer-secret"));
+    CHECK(viewerTcp.health().instance_id() == "auth-test");
+    try {
+        (void)viewerTcp.setStartupChannelPolicy("bench", 1);
+        FAIL("viewer write must fail with PERMISSION_DENIED");
+    } catch (const psb::svc::GrpcCommandError& err) {
+        CHECK(err.code() == grpc::StatusCode::PERMISSION_DENIED);
+    }
+
+    // 4. Operator can mutate and acquire lease over TCP, but cannot ForceAcquireWriteLease (admin only)
+    psb::svc::GrpcClient opTcp(makeOpts("op-secret"));
+    const auto leaseResp = opTcp.acquireWriteLease(aliceGatewayContext(), "op-tab");
+    REQUIRE(leaseResp.ok());
+    REQUIRE(leaseResp.held());
+
+    try {
+        (void)opTcp.forceAcquireWriteLease(aliceGatewayContext(), "not-admin");
+        FAIL("operator force-acquire must return PERMISSION_DENIED");
+    } catch (const psb::svc::GrpcCommandError& err) {
+        CHECK(err.code() == grpc::StatusCode::PERMISSION_DENIED);
+    }
+
+    // 5. Lease-exempt AllOutputsOff succeeds even while alice holds the write lease
+    psb::svc::GrpcClient adminTcp(makeOpts("admin-secret"));
+    const auto offResp = adminTcp.allOutputsOff(true);
+    CHECK(offResp.all_ok());
+
+    const auto forced = adminTcp.forceReleaseWriteLease(adminGatewayContext(), "cleanup");
+    // Ensure admin helper exists or verify forceRelease succeeded over TCP using admin API key
+    CHECK(forced.ok());
+    CHECK_FALSE(forced.held());
+
+    // 6. Export/Replace TOML & channel alias RPCs work over authenticated TCP
+    const auto exported = opTcp.exportTopologyToml();
+    CHECK(exported.toml().find("bench") != std::string::npos);
+    const auto aliasCmd = opTcp.setBoardChannelAliases("bench", {"HV-Ch0", "HV-Ch1"}, false);
+    CHECK(aliasCmd.status() == psb::service::v1::SERVICE_COMMAND_STATUS_COMPLETED);
+
+    server.stop();
+}
+
+TEST_CASE("gRPC server - TelemetryStore query, prune, and streaming CSV/SQLite export RPCs",
+          "[service_grpc][store]") {
+    const std::string sockPath = tempPath("psb_svc_grpc_store.sock");
+    const std::string topoPath = tempPath("psb_svc_grpc_store_topo.toml");
+    const std::string dbPath = tempPath("psb_svc_grpc_store.sqlite");
+    std::filesystem::remove(dbPath);
+
+    auto topo = psb::TopologyConfig::singleBoard("/dev/does-not-exist", 115200, 1, "hvb-a");
+    REQUIRE(topo.save(topoPath));
+
+    psb::svc::ServiceConfig cfg = psb::svc::ServiceConfig::defaults();
+    cfg.topologyPath = topoPath;
+    cfg.socketPath = sockPath;
+    auto runtimeOpt = psb::svc::ServiceRuntime::create(cfg);
+    REQUIRE(runtimeOpt.has_value());
+
+    psb::store::TelemetryStore store;
+    std::string err;
+    REQUIRE(store.open(dbPath, err));
+    store.initRetentionDefaults({7, 90});
+
+    psb::store::InfluxPushSink sink(store, {});
+
+    psb::svc::ServiceSnapshot sampleSnap = (*runtimeOpt)->snapshot();
+    psb::svc::BoardSnapshot b;
+    b.boardId = "hvb-a";
+    b.state = psb::svc::BoardConnectionState::Online;
+    b.systemInfo.currentUnitExp = -10;
+    b.systemInfo.boardTempRaw = 285;
+    b.systemInfo.boardHumidityRaw = 410;
+    psb::svc::ChannelSnapshot ch;
+    ch.boardId = "hvb-a";
+    ch.channelIndex = 0;
+    ch.online = true;
+    ch.live.voltageRaw = 1000;
+    ch.live.currentRaw = 500;
+    ch.config.configuredTargetVRaw = 1000;
+    ch.live.operationalTargetVoltageRaw = 1000;
+    b.channels.push_back(ch);
+    sampleSnap.boards = {b};
+    const int64_t nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                              std::chrono::system_clock::now().time_since_epoch())
+                              .count();
+    REQUIRE(store.recordSnapshot(sampleSnap, nowMs - 2000));
+    REQUIRE(store.recordSnapshot(sampleSnap, nowMs - 1000));
+    REQUIRE(store.recordEvent({1, psb::svc::ServiceEventKind::TopologyLoaded, "hvb-a", "loaded", {}},
+                              nowMs - 1000));
+
+    psb::svc::GrpcServerConfig srvCfg;
+    srvCfg.unixSocketPath = sockPath;
+    srvCfg.accessPolicy.allowLocalMutatingOperations = true;
+    srvCfg.store = &store;
+    srvCfg.influxSink = &sink;
+    psb::svc::GrpcServer server(**runtimeOpt, srvCfg);
+    REQUIRE(server.start());
+
+    psb::svc::GrpcClient client(sockPath);
+
+    const auto sh = client.getStorageHealth();
+    CHECK(sh.store_enabled());
+    CHECK(sh.sample_count() == 2);
+    CHECK(sh.db_size_bytes() > 0);
+    CHECK(sh.retention().raw_retention_days() == 7);
+
+    const auto series = client.querySeries("hvb-a", 0, nowMs - 60000, nowMs + 1000, 100);
+    CHECK(series.board_id() == "hvb-a");
+    CHECK(series.points_size() == 2);
+
+    const auto hist = client.queryHistogram("hvb-a", 0, nowMs - 60000, nowMs + 1000, 10);
+    CHECK(hist.voltage().sample_count() == 2);
+
+    const auto events = client.queryStoredEvents(nowMs - 60000, nowMs + 1000, 50);
+    CHECK(events.events_size() == 1);
+    CHECK(events.events(0).source() == "hvb-a");
+
+    psb::service::v1::RetentionPolicy nextRet;
+    nextRet.set_raw_retention_days(14);
+    nextRet.set_rollup_retention_days(180);
+    const auto setRet = client.setRetentionPolicy(nextRet);
+    CHECK(setRet.ok());
+    CHECK(client.getRetentionPolicy().raw_retention_days() == 14);
+
+    const auto pruned = client.pruneStorage(false);
+    CHECK(pruned.ok());
+
+    const std::string csv = client.exportCsv("hvb-a", 0, nowMs - 60000, nowMs + 1000);
+    CHECK(csv.find("hvb-a") != std::string::npos);
+
+    const std::string sqliteBytes = client.exportSqliteBackup();
+    REQUIRE(sqliteBytes.size() >= 16);
+    CHECK(sqliteBytes.rfind("SQLite format 3", 0) == 0);
+
+    server.stop();
+}
+
+#ifndef _WIN32
+TEST_CASE("gRPC client - recovers in under 250ms after out-of-process daemon SIGKILL and restart",
+          "[service_grpc][sigkill]") {
+    const std::string topoPath = tempPath("psb_grpc_sigkill_topo.toml");
+    const std::string sockPath = tempPath("psb_grpc_sigkill.sock");
+    auto topo = psb::TopologyConfig::singleBoard("/dev/does-not-exist", 115200, 1, "bench");
+    REQUIRE(topo.save(topoPath));
+
+    auto spawnDaemon = [&](const std::string& instanceId, int& pipeReadFd) -> pid_t {
+        int pipeFds[2];
+        REQUIRE(::pipe(pipeFds) == 0);
+        const pid_t pid = ::fork();
+        REQUIRE(pid >= 0);
+        if (pid == 0) {
+            ::close(pipeFds[0]);
+            ::dup2(pipeFds[1], STDOUT_FILENO);
+            ::close(pipeFds[1]);
+            ::execl(PSB_GRPC_TEST_DAEMON_PATH,
+                    PSB_GRPC_TEST_DAEMON_PATH,
+                    topoPath.c_str(),
+                    sockPath.c_str(),
+                    instanceId.c_str(),
+                    nullptr);
+            ::_exit(127);
+        }
+        ::close(pipeFds[1]);
+        pipeReadFd = pipeFds[0];
+
+        std::string ready;
+        char ch = 0;
+        while (::read(pipeReadFd, &ch, 1) == 1) {
+            ready.push_back(ch);
+            if (ready.find("READY\n") != std::string::npos) {
+                break;
+            }
+        }
+        return pid;
+    };
+
+    int pipe1 = -1;
+    const pid_t pid1 = spawnDaemon("daemon-gen1", pipe1);
+    REQUIRE(pid1 > 0);
+    ::close(pipe1);
+
+    psb::svc::GrpcClient client(sockPath);
+    CHECK(client.health().daemon_version() == "daemon-gen1");
+
+    // Kill first daemon abruptly with SIGKILL without clean server shutdown.
+    REQUIRE(::kill(pid1, SIGKILL) == 0);
+    int status1 = 0;
+    REQUIRE(::waitpid(pid1, &status1, 0) == pid1);
+
+    // Trigger UNAVAILABLE on stale channel so we test active reconnect recovery too.
+    CHECK_THROWS_AS(client.health(), psb::svc::GrpcCommandError);
+
+    // Respawn second daemon binding the exact same UDS path and measure recovery latency.
+    int pipe2 = -1;
+    const pid_t pid2 = spawnDaemon("daemon-gen2", pipe2);
+    REQUIRE(pid2 > 0);
+    ::close(pipe2);
+
+    const auto t0 = std::chrono::steady_clock::now();
+    const auto h2 = client.health();
+    const auto recoveryMs =
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0)
+            .count();
+
+    CHECK(h2.daemon_version() == "daemon-gen2");
+    CHECK(recoveryMs < 250);
+
+    REQUIRE(::kill(pid2, SIGKILL) == 0);
+    int status2 = 0;
+    (void)::waitpid(pid2, &status2, 0);
+}
+#endif

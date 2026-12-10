@@ -1,13 +1,15 @@
+# Copyright (c) 2026 Jianwei
+# SPDX-License-Identifier: Apache-2.0
+
 add_executable(psb_gateway_tests
     test_gateway_config.cpp
-    test_gateway_json.cpp
-    test_gateway_request_json.cpp
-    test_operator_auth.cpp
     test_gateway_server.cpp
 )
 
 target_link_libraries(psb_gateway_tests PRIVATE
     psb_gateway_core
+    Psb::ServiceGrpc
+    Psb::Store
     Catch2::Catch2WithMain
 )
 
@@ -20,7 +22,7 @@ if(UNIX)
         test_daemon_lifecycle.cpp
     )
     target_link_libraries(psb_daemon_lifecycle_tests PRIVATE
-        psb_modbus_core
+        Psb::Core
         Catch2::Catch2WithMain
     )
     target_compile_definitions(psb_daemon_lifecycle_tests PRIVATE

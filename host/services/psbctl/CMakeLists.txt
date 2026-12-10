@@ -1,13 +1,18 @@
+# Copyright (c) 2026 Jianwei
+# SPDX-License-Identifier: Apache-2.0
+
 add_library(psbctl_json STATIC
     json_output.cpp
 )
 
 target_link_libraries(psbctl_json PUBLIC
-    psb_service_grpc
+    Psb::ServiceGrpcClient
+    jsoncpp_static
 )
 
 target_include_directories(psbctl_json PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}
+    ${JSONCPP_INCLUDE_DIRS}
 )
 
 target_compile_features(psbctl_json PUBLIC cxx_std_17)
@@ -21,7 +26,8 @@ tool_version(psbctl)
 
 target_link_libraries(psbctl PRIVATE
     psbctl_json
-    psb_service_grpc
+    Psb::ServiceGrpcClient
+    jsoncpp_static
     CLI11::CLI11
 )
 
