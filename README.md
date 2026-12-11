@@ -6,10 +6,11 @@ systems built from the voltage-control board family.
 This repository started as the Zephyr west manifest/application repository for
 Jianwei voltage-control boards. It now covers the larger power supply system:
 embedded firmware, board definitions, host-side Modbus tools, factory tooling,
-and the `psb-svc` headless service layer used by higher-level software. Zephyr
+and the Four-Tier C++17 host stack (`Psb::*` SDK, `psb-factory`, `psb-desktop`,
+`psb-tui`, and the `psb-svc`/`psb-gateway`/`psbctl` service layer). Zephyr
 and imported firmware modules are managed by `west.yml`; C++17 host libraries,
-services, and interactive apps live under `host/`, while factory scripts and
-lab demos live under `tools/`.
+factory/desktop apps, services, and shared web UI live under `host/`, while the
+7-stage factory scripts live under `tools/`.
 
 ## Layout
 
@@ -21,8 +22,8 @@ dts/bindings/   Shared custom devicetree bindings
 drivers/        Shared Zephyr drivers
 include/        Public headers for shared firmware code
 lib/            Shared firmware libraries
-host/           C++17 host libraries (libs/), services (services/), and apps (apps/)
-tools/          7-stage factory scripts (factory/) and lightweight lab web demo (psb_web_demo/)
+host/           Four-Tier C++17 host stack: SDK libs (libs/), factory (factory/), desktop (desktop/), services (services/), and shared web UI (web/)
+tools/          7-stage factory bring-up, stress, sweep, and calibration scripts (factory/)
 scripts/        Development and flashing helpers
 docs/           Guides, specs, plans, and generated design documents
 ref/            Human-maintained design references and interface notes
@@ -93,23 +94,31 @@ See [`docs/guide/flashing-and-debug-guide.md`](docs/guide/flashing-and-debug-gui
 for `west flash`/`west debug` with either a J-Link (default) or a
 CMSIS-DAP probe such as the Raspberry Pi Debug Probe (`-r openocd`).
 
-### Host Tools and Service
+### Host Tools, Desktop, and Service
 
-Build host-side tools from the `host/` CMake project:
+Build desktop & factory deliverables from the `host/` CMake project (binaries emit to `host/bin/`):
 
 ```sh
-cmake --preset linux-release -S host
-cmake --build host/build/linux-release --target psb_demo_cli psb_demo_tui psb_tests -j
+cmake --preset linux-desktop -S host
+cmake --build host/build/linux-desktop -j
+ctest --test-dir host/build/linux-desktop --output-on-failure
 ```
 
-Build the headless Power Supply Service, gateway, and local client (or use
-`--preset linux-service-only` for a lean headless edge SBC build without FTXUI
-or factory REPL):
+Build the full stack including the central Power Supply Service (`psb-svc`),
+stateless HTTP/SSE gateway (`psb-gateway`), and gRPC CLI (`psbctl`) — or use
+`--preset linux-service-only` for a lean headless edge SBC build without
+WebKit2GTK or FTXUI:
 
 ```sh
 cmake --preset linux-service -S host
-cmake --build host/build/linux-service --target psb-svc psb-gateway psbctl -j
+cmake --build host/build/linux-service -j
 ctest --test-dir host/build/linux-service --output-on-failure
+```
+
+Package distributable Linux and Windows release archives under `host/deploy/`:
+
+```sh
+./host/package_release.sh --platform all
 ```
 
 See [`docs/guide/README.md`](docs/guide/README.md) for the complete documentation

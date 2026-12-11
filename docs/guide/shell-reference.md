@@ -2,13 +2,14 @@
 
 ## Overview
 
-The firmware exposes three shell command trees via the Zephyr shell — over the UART console (`USART3`, `115200 8N1`) on `jw_hvb`, or over **Segger RTT** (`CONFIG_SHELL_BACKEND_RTT=y`) on boards without an accessible debug UART such as `jw_lvb`:
+The firmware exposes up to four shell command trees via the Zephyr shell — over the UART console (`USART3`, `115200 8N1`) on `jw_hvb`, or over **Segger RTT** (`CONFIG_SHELL_BACKEND_RTT=y`) on boards without an accessible debug UART such as `jw_lvb`:
 
 | Tree | Purpose | Config | Source |
 |------|---------|--------|--------|
 | `vc` | Voltage control domain | `CONFIG_VC_SHELL` | `lib/voltage_control/vc_shell.c` |
 | `mb` | Modbus adapter config | `CONFIG_MODBUS_ADAPTER_SHELL` | `lib/modbus_adapter/modbus_adapter_shell.c` |
 | `ss` | System status | `CONFIG_SYS_STATUS_SHELL` | `lib/sys_status/sys_status_shell.c` |
+| `env` | External environment monitor (`jw_hvb@B` BME280) | `CONFIG_ENV_MONITOR_SHELL` | `lib/env_monitor/env_monitor_shell.c` |
 
 ---
 
@@ -63,9 +64,9 @@ Detailed system snapshot.
 
 ```
 uart:~$ vc sys status
-Protocol:    3.3
+Protocol:    3.4
 Variant:     1
-Caps:        0x0007
+Caps:        0x000f
 Channels:    2
 Active:      0x0003
 Mode:        NORMAL
@@ -439,7 +440,7 @@ uart:~$ ss
 uptime:  3600 s
 temp:    25.5 C
 humid:   45.0 %RH
-fw:      0.92.0
+fw:      0.93.0
 ```
 
 ### `ss reset`
@@ -448,6 +449,35 @@ Perform a delayed software reset of the system (requires `CONFIG_SYS_RESET=y`).
 
 ```
 ss reset
+```
+
+---
+
+## `env` — External Environment Monitor
+
+Available on boards with `CONFIG_ENV_MONITOR=y` and `CONFIG_ENV_MONITOR_SHELL=y` (e.g. `jw_hvb@B` external BME280 on `J7` / `I2C3`).
+
+### `env status`
+
+Display decoded `EXT_ENV_STATUS` flags (`PRESENT`, `VALID`, `STALE`, `FAULT`, `PAUSED`, or `ABSENT`), external temperature (`°C`), humidity (`%RH`), pressure (`hPa`), and current poll interval (`s`).
+
+```
+uart:~$ env status
+status:   0x0003 [PRESENT VALID ]
+temp:     23.4 C
+humid:    42.1 %RH
+pressure: 1013.2 hPa
+interval: 5 s
+```
+
+### `env interval [0..3600]`
+
+Read or update `EXT_ENV_POLL_INTERVAL` (`0` = paused, `1..3600` seconds active).
+
+```
+env interval       # show current poll interval
+env interval 10    # poll every 10 s
+env interval 0     # pause polling (sets PAUSED flag)
 ```
 
 ---

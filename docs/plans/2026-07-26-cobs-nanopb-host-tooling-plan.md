@@ -1,5 +1,7 @@
 # COBS + nanopb Host Tooling Implementation Plan
 
+> [!NOTE]
+> **Deferred Plan — Path Mapping Note ([ADR 010](../adr/010-four-tier-host-architecture-and-sdk.md)):** This plan was drafted prior to the Four-Tier C++17 host refactor, which consolidated `host/libs/psb_modbus_core/` and `host/libs/psb_service_core/` into `host/libs/psb_core/` (`Psb::Core`). When resuming this plan, place `CobsNanopbBoardRuntimeIo` (and its `BoardRuntimeIo` integration) in `host/libs/psb_core/` rather than `host/libs/psb_service_core/`.
 
 **Goal:** Add a Linux (x86 + arm64) host-side library that talks the new COBS+nanopb board protocol over a serial port, and plug it into the existing service orchestration layer as a new `BoardRuntimeIo` implementation — with zero changes required to `ServiceRuntime`/`BoardRuntime`/the gRPC layer above it.
 

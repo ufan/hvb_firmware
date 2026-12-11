@@ -2,7 +2,7 @@
 
 本文档是 Jianwei 电压控制板家族（`jw_hvb`、`jw_lvb`）的权威线协议参考：传输层、
 寄存器地图、编码方式与枚举定义。面向**自行实现主机端工具的第三方开发者**（不复用
-`host/libs/psb_modbus_core`）——不假设读者熟悉本仓库的 C++ 代码。如果你正在本仓库内开
+`host/libs/psb_core` / `Psb::Core`）——不假设读者熟悉本仓库的 C++ 代码。如果你正在本仓库内开
 发，下面的寄存器偏移量均直接由 `include/reg_store/reg_map.h` 与
 `include/reg_store/modbus_view.def` 生成，它们是唯一的真实来源；本文档与固件实现
 严格保持一致。
@@ -334,7 +334,7 @@ Calibration 模式后解锁状态同样清零。Calibration 模式本身不落�
 | 1 | `ENABLE` | 是 | **否**（`0x03`） | 使能通道输出（若缺少 `OUTPUT_ENABLE` 则为常开通道） |
 | 2 | `DISABLE_GRACEFUL` | 是 | 是 | DAC 通道平滑降压至 0 V 后关断 `HV_EN`；无 DAC 通道直接关断 |
 | 3 | `DISABLE_IMMEDIATE` | 是 | 是 | DAC 立即归零，在 DAC 通道上保持 `HV_EN`（进入 `DISABLED_HV_ON`）；无 DAC 通道直接关断 |
-| 4 | `DISABLE_FORCE`（主机库称 `ForceOutputZero`） | 固件接受（注：`psb_modbus_core` 客户端在主机侧主动拦截） | 是 | DAC 立即归零并同时切断 `HV_EN`（进入 `DISABLED_SAFE`） |
+| 4 | `DISABLE_FORCE`（主机库称 `ForceOutputZero`） | 固件接受（注：`Psb::Core` 客户端在主机侧主动拦截） | 是 | DAC 立即归零并同时切断 `HV_EN`（进入 `DISABLED_SAFE`） |
 
 注：对于缺少 `CH_CAP_OUTPUT_ENABLE` 的常开锁定通道（如 `jw_lvb` CH0），任何主机侧
 显式关断命令（`2`/`3`/`4`）均会被固件以 `0x03` 拒绝，但内部过流保护动作仍可正常切

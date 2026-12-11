@@ -3,7 +3,7 @@
 This is the authoritative wire-protocol reference for the Jianwei
 voltage-control board: transport, register map, encoding, and enumerations.
 It's written for **third-party developers implementing their own host
-tooling** (not reusing `host/libs/psb_modbus_core`) — no familiarity with this
+tooling** (not reusing `Psb::Core` in `host/libs/psb_core/`) — no familiarity with this
 repo's C++ code is assumed. If you *are* working in this repo, the register
 offsets below are generated from `include/reg_store/reg_map.h` and
 `include/reg_store/modbus_view.def`, which remain the single source of
@@ -428,7 +428,7 @@ channels (`!RAW_OUTPUT_DRIVE`), all three disable actions collapse to `Disable
 Force` (and are rejected on locked always-on channels lacking `OUTPUT_ENABLE`).
 
 At Protection action offset `14`, writing `1` (`Enable`) is rejected with
-exception `0x03`. *(Note: the in-repo `psb_modbus_core` C++ client library
+exception `0x03`. *(Note: the in-repo `Psb::Core` (`host/libs/psb_core/`) C++ client library
 additionally restricts its host `sendOutputAction()` helper to `0..3`
 client-side, even though firmware accepts `4` at offset `0`.)*
 

@@ -1,9 +1,11 @@
-# Factory Calibration Guide — psb_factory_tui
+# Factory Calibration Guide — `psb-factory` (`psb_factory_tui`)
 
 Quick-start reference for calibrating a Jianwei voltage-control board using
-the **factory TUI** (`psb_factory_tui`), the host-side tool intended for
-production/technician use. The Qt factory GUI exists in this repo but is not
-yet release-ready — use the TUI described here.
+the Tier 1 **factory tool** (`psb-factory`, also invoked via its
+`psb_factory_tui` compatibility symlink/copy), built on `Psb::Core` +
+`Psb::Calibration` for production/technician use. Calibration mode is
+deliberately excluded from `psb-desktop`, `psb-tui`, `psb-svc`, and
+`psb-gateway` (see [ADR 010](../adr/010-four-tier-host-architecture-and-sdk.md)).
 
 *(中文版本: [zh/calibration-guide.zh.md](zh/calibration-guide.zh.md))*
 
@@ -66,9 +68,9 @@ is to replace them with real per-unit numbers:
 ## 3. Build and launch
 
 ```bash
-cmake --preset linux-release -S host       # BUILD_FACTORY is ON by default
-cmake --build host/build/linux-release --target psb_factory_tui -j
-host/bin/psb_factory_tui -p /dev/ttyUSB0
+cmake --preset linux-desktop -S host       # BUILD_FACTORY is ON by default
+cmake --build host/build/linux-desktop --target psb-factory -j
+host/bin/psb-factory -p /dev/ttyUSB0       # or compatibility alias: host/bin/psb_factory_tui -p /dev/ttyUSB0
 ```
 
 ```

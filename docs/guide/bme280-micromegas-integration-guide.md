@@ -1,7 +1,7 @@
 # BME280 Stamp Module on Micromegas Detector (`jw_hvb` `1v1_rev_b`) — Mutual Evaluation, Design & Implementation Guide
 
 > [!IMPORTANT]
-> **Implementation Status:** **Implemented (Protocol v3.4).** **Sections 1–3** (and the hardware checks in **Section 5**) provide active hardware, grounding, creepage, and inline-protection engineering guidance for deploying `jw_bme280_breakout_v2` with `jw_hvb`. **Section 4** documents the **as-built** Zephyr firmware (`jw_hvb@A`/`jw_hvb@B`, `&i2c3` `bme280@76` with `zephyr,deferred-init` and `CONFIG_BME280_MODE_FORCED=y`, standalone `lib/env_monitor/` separate from `lib/sys_status/`), **Protocol v3.4** (`EXT_ENV_*` at FC04 offsets `17–20` + `EXT_ENV_POLL_INTERVAL` at FC03/06 offset `4`, `SYS_CAP_EXT_ENV_SENSOR = 0x0008`), and full C++17 host & service stack support (`psb_modbus_core`, `psb_demo_cli`/`psb_demo_tui`, `psb-svc`, `psb-gateway`, `psbctl`; see [`modbus-reference.md`](modbus-reference.md)).
+> **Implementation Status:** **Implemented (Protocol v3.4, `firmware-v0.93.0`).** **Sections 1–3** (and the hardware checks in **Section 5**) provide active hardware, grounding, creepage, and inline-protection engineering guidance for deploying `jw_bme280_breakout_v2` with `jw_hvb`. **Section 4** documents the **as-built** Zephyr firmware (`jw_hvb@A`/`jw_hvb@B`, `&i2c3` `bme280@76` with `zephyr,deferred-init` and `CONFIG_BME280_MODE_FORCED=y`, standalone `lib/env_monitor/` separate from `lib/sys_status/`), **Protocol v3.4** (`EXT_ENV_*` at FC04 offsets `17–20` + `EXT_ENV_POLL_INTERVAL` at FC03/06 offset `4`, `SYS_CAP_EXT_ENV_SENSOR = 0x0008`), and full Four-Tier C++17 host & service stack support (`Psb::Core`, `Psb::Store`, `psb-factory`/`psb_demo_cli`, `psb-tui`, `psb-desktop`, `psb-svc`, `psb-gateway`, `psbctl`; see [`modbus-reference.md`](modbus-reference.md)).
 
 ## 1. Scope & Physical Deployment Topology
 
@@ -172,10 +172,10 @@ Because `jw_hvb@B` populates **both** onboard `U30` (`SHT31A` on `I2C1 @ 0x44`, 
 
 All C++17 host tools and production services gate external environment features on `SYS_CAP_EXT_ENV_SENSOR` (`hasExtEnvSensor()`) so `jw_lvb` and `jw_hvb@A` operate without regression:
 
-- **`psb_modbus_core`**: Decodes `EXT_ENV_*` in `readSystemInfo()` and contiguous realtime `readSystemStatus()` (`offsets 6..20`), exposes `SystemInfo::extEnvTempC()` / `extEnvHumidityPct()` / `extEnvPressureHpa()` / `formatExtEnvStatus()`, and provides `setExtEnvPollInterval(uint16_t)`.
-- **`psb_demo_cli` & `psb_demo_tui`**: Displays external T/RH/P + status/interval in `info`/`status` and TUI dashboard bar (color-coded for `STALE`/`PAUSED`/`FAULT`/`ABSENT`), plus `psb_demo_cli system ext-env-interval [0..3600]`.
-- **`psb-svc` (`psb_service_core` + `psb_service_grpc`)**: Exposes `ext_env_*` fields on `BoardSnapshot` and the write-leased/audited `SetExtEnvPollInterval` RPC.
-- **`psb-gateway` & `psbctl`**: Exposes `ext_env` (raw + scaled values, JSON `null` on invalid sentinels) on `GET /api/snapshot` and `psbctl --json status`, `POST /api/boards/{board_id}/ext-env/poll-interval` (`{"interval_sec": 0..3600}`), and `psbctl ext-env-interval <board> <0..3600>`.
+- **`Psb::Core` (`host/libs/psb_core/`)**: Decodes `EXT_ENV_*` in `readSystemInfo()` and contiguous realtime `readSystemStatus()` (`offsets 6..20`), exposes `SystemInfo::extEnvTempC()` / `extEnvHumidityPct()` / `extEnvPressureHpa()` / `formatExtEnvStatus()`, and provides `setExtEnvPollInterval(uint16_t)`.
+- **`psb-factory` (`psb_demo_cli`) & `psb-tui`**: Displays external T/RH/P + status/interval in `info`/`status` and TUI dashboard bar (color-coded for `STALE`/`PAUSED`/`FAULT`/`ABSENT`), plus `psb_demo_cli system ext-env-interval [0..3600]`.
+- **`psb-desktop` & `psb-svc` (`Psb::Core` + `Psb::Store` + `Psb::ServiceGrpc`)**: Persists external environment telemetry in SQLite/InfluxDB v2, exposes `ext_env_*` fields on `BoardSnapshot`, and serves the write-leased/audited `SetExtEnvPollInterval` RPC.
+- **`psb-gateway` & `psbctl`**: Exposes `ext_env` (raw + scaled values, JSON `null` on invalid sentinels) on `GET /api/snapshot`, `/api/live/stream`, and `psbctl --json status`, `POST /api/boards/{board_id}/ext-env/poll-interval` (`{"interval_sec": 0..3600}`), and `psbctl ext-env-interval <board> <0..3600>`.
 
 ---
 

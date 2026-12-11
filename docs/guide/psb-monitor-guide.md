@@ -9,7 +9,7 @@
 | Feature | Tier 2: `psb-desktop` (Standalone) | Tier 3: `psb-svc` + `psb-gateway` (Central Service) |
 | --- | --- | --- |
 | **Target use case** | Single operator, bench/portable workstation (Linux & Windows) | Unattended rack/DAQ server, headless systemd, multi-client browser + CLI |
-| **Network exposure** | **Zero listening HTTP/TCP ports** (`psb://app` on Linux WebKit2GTK-4.1, `https://psb.local` on Windows WebView2) | `psb-svc` listens on Unix socket (and optional TLS/mTLS TCP gRPC); `psb-gateway` serves HTTP/REST/SSE + embedded React SPA |
+| **Network exposure** | **Zero listening HTTP/TCP ports** (`psb://app` on Linux WebKit2GTK-4.1, `https://psb.local` on Windows WebView2) | `psb-svc` listens on Unix socket (and optional TLS/mTLS TCP gRPC); `psb-gateway` serves HTTP/REST/SSE + embedded Preact SPA |
 | **Serial bus & runtime** | In-process `Psb::Core` + `Psb::UiApi` (`InProcessUiBackend`) | `psb-svc` owns hardware exclusively; `psb-gateway` is stateless via `GrpcUiBackend` |
 | **Persistence** | Local SQLite WAL + rollups (`Psb::Store`), `--portable` or `--ephemeral` modes | SQLite WAL + retention pruning + optional **InfluxDB v2** async push + `/metrics` (OpenMetrics) + JSONL audit log |
 | **Multi-user / RBAC / Lease** | Local single-user desktop window | Operator RBAC (`[[operator]]` `sha256:` API keys), role gates, single-writer Write Ownership Lease |
@@ -19,7 +19,7 @@
 
 ## 2. Web Monitor Interface (`host/web/`)
 
-Both `psb-desktop` (via embedded WebView bridge) and `psb-gateway` (via HTTP/REST + SSE) serve the same React 19 UI from `host/web/`:
+Both `psb-desktop` (via embedded WebView bridge) and `psb-gateway` (via HTTP/REST + SSE) serve the same `Preact` + `@preact/signals` + `uPlot` UI from `host/web/`:
 
 1. **Top Bar & Global Safety (`TopBar.tsx`)**:
    - Displays fleet connection state, active operator/write-lease controls (when connected to `psb-gateway`), and global emergency buttons: **`GLOBAL HV ALL-ON`**, **`GLOBAL HV ALL-OFF`**, and **`EMERGENCY KILL (IMMEDIATE)`** confirmation popover.
@@ -50,7 +50,7 @@ Build from source on Linux (requires WebKit2GTK-4.1 dev headers and Node/Vite to
 ```bash
 cmake --preset linux-desktop -S host
 cmake --build host/build/linux-desktop -j"$(nproc)"
-./host/build/linux-desktop/desktop/psb_desktop/psb-desktop --self-test
+host/bin/psb-desktop --self-test
 ```
 
 Or generate distributable archives (`psb-desktop-<ver>-linux-x86_64.tar.gz`, `psb-desktop-<ver>-windows-x86_64.zip`, `psb-service-<ver>-linux-x86_64.tar.gz`) under `host/deploy/`:
@@ -95,7 +95,7 @@ cmake --build host/build/linux-service -j"$(nproc)"
 ctest --test-dir host/build/linux-service --output-on-failure
 ```
 
-- For lightweight Linux hosts without Qt/WebKit/desktop dependencies, use `cmake --preset linux-service-only -S host` (`BUILD_SERVICE=ON`, `BUILD_DESKTOP_GUI=OFF`).
+- For lightweight Linux hosts without WebKit2GTK/FTXUI/desktop dependencies, use `cmake --preset linux-service-only -S host` (`BUILD_SERVICE=ON`, `BUILD_DESKTOP_GUI=OFF`, `BUILD_DESKTOP_TUI=OFF`).
 - On Ubuntu 24.04 hosts running the packaged `psb-service-<ver>-linux-x86_64.tar.gz` bundle, ensure the runtime gRPC library is installed:
   ```bash
   sudo apt-get install -y libgrpc++1.51t64
@@ -157,12 +157,12 @@ psbctl watch
 psbctl all-off --immediate
 
 # Topology & channel control examples
-psbctl serial scan
-psbctl topology add-board --id hv1 --port /dev/ttyACM0 --board jw_hvb
-psbctl target --board hv1 --channel 0 --voltage 1200.0
-psbctl output --board hv1 --channel 0 --enable
+psbctl serial scan /dev/ttyACM0
+psbctl topology add-board bus0 /dev/ttyACM0 1 hv1
+psbctl target hv1 0 12000
+psbctl output hv1 0 enable
 psbctl storage status
-psbctl export sqlite --out /tmp/backup.sqlite
+psbctl export sqlite /tmp/backup.sqlite
 ```
 
 Full `psbctl` subcommands: `health`, `topology` (`replace`, `save`, `add-board`, `remove-board`, `rename-board`, `add-group`, `remove-group`, `rename-group`, `add-channel`, `remove-channel`, `rename-channel`), `status`, `events`, `watch`, `connect`, `reconnect`, `disconnect`, `mode`, `startup-policy`, `aliases`, `ext-env-interval`, `target`, `output`, `all-off` (`--immediate`, `--board`, `--group`), `ramp`, `protection`, `recovery`, `fault`, `config`, `serial` (`ports`, `scan`), `storage` (`status`, `retention`, `prune`), and `export` (`csv`, `sqlite`, `topology`).
@@ -178,4 +178,4 @@ If you previously ran the standalone `psb-monitor` daemon:
 | Local single-user GUI + browser (`psb-monitor --port /dev/ttyACM0` without LAN sharing) | Run **`psb-desktop --port /dev/ttyACM0`** (opens native window, zero TCP ports, SQLite WAL preserved) |
 | Shared LAN/remote web dashboard, systemd service, or `--influx-*` push (`psb-monitor --listen ... --influx-url ...`) | Run **`psb-svc`** (`[influx]` + `[storage]` in `psb-svc.toml`) + **`psb-gateway`** (`listen_host`/`listen_port` + `[[operator]]` in `psb-gateway.toml`) |
 | Reusing existing SQLite telemetry & topology | Pass existing files to `--config <topology.toml> --db <telemetry.sqlite>` on `psb-desktop`, or set `topology_path` / `[storage].sqlite_path` in `psb-svc.toml` |
-| Automated shell scripts calling HTTP REST | Migrate scripts to **`psbctl --json`** (gRPC Unix socket/TLS) or keep HTTP calls pointed at **`psb-gateway`** with `X-Api-Key` + Write Lease headers ([ADR 009](../adr/009-gateway-auth-and-write-ownership-lease.md)) |
+| Automated shell scripts calling HTTP REST | Migrate scripts to **`psbctl --json`** (gRPC Unix socket/TLS) or keep HTTP calls pointed at **`psb-gateway`** with `x-psb-api-key` + Write Lease headers ([ADR 009](../adr/009-gateway-auth-and-write-ownership-lease.md)) |

@@ -1,7 +1,7 @@
 # ADR 005: Version Management and Board Identity Contract
 
 **Date:** 2026-07-19
-**Status:** Accepted (Implemented in `firmware-v0.92.0` / Protocol `v3.3`). See `docs/guide/version-management-guide.md` for operational release procedures.
+**Status:** Accepted (Implemented in `firmware-v0.92.0` / Protocol `v3.3`, extended to Protocol `v3.4` in `firmware-v0.93.0`; host tool tags and packaging unified by [ADR 010](010-four-tier-host-architecture-and-sdk.md)). See `docs/guide/version-management-guide.md` for operational release procedures.
 
 ## 1. Problem
 

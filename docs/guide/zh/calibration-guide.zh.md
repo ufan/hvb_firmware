@@ -1,8 +1,10 @@
-# 出厂校准指南 — psb_factory_tui
+# 出厂校准指南 — `psb-factory`（`psb_factory_tui`）
 
-本指南面向使用 **工厂 TUI**（`psb_factory_tui`）对 Jianwei 电压控制板（`jw_hvb` /
-`jw_lvb`）进行校准的生产/技术人员，是快速上手参考。仓库中的 Qt 工厂 GUI
-（`psb_factory_gui`）尚未达到发布就绪状态——请使用本文介绍的 TUI 工具。
+本指南面向使用 Tier 1 **工厂校准工具**（`psb-factory`，兼容别名 `psb_factory_tui`）
+对 Jianwei 电压控制板（`jw_hvb` / `jw_lvb`）进行校准的生产/技术人员。按
+[ADR 010](../../adr/010-four-tier-host-architecture-and-sdk.md) 架构边界，校准模式仅
+在 Tier 1 `psb-factory` 中提供（`psb-desktop`、`psb-tui`、`psb-svc`、`psb-gateway`
+均不暴露校准入口）。
 
 *(English version: [../calibration-guide.md](../calibration-guide.md))*
 
@@ -56,9 +58,9 @@
 ## 3. 编译与启动
 
 ```bash
-cmake --preset linux-release -S host       # BUILD_FACTORY 默认已开启
-cmake --build host/build/linux-release --target psb_factory_tui -j
-host/bin/psb_factory_tui -p /dev/ttyUSB0
+cmake --preset linux-desktop -S host       # BUILD_FACTORY 默认已开启
+cmake --build host/build/linux-desktop --target psb-factory -j
+host/bin/psb-factory -p /dev/ttyUSB0       # 或兼容别名：host/bin/psb_factory_tui -p /dev/ttyUSB0
 ```
 
 ```

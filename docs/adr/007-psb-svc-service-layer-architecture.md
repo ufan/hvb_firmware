@@ -1,7 +1,7 @@
 # ADR 007: `psb-svc` Service Layer Architecture
 
 Date: 2026-07-24
-Status: Accepted (Implemented; extended by ADR 008 & ADR 009)
+Status: Accepted (Implemented; extended by ADR 008 & ADR 009; `psb_service_core` consolidated into `Psb::Core` per [ADR 010](010-four-tier-host-architecture-and-sdk.md))
 
 ## Purpose
 

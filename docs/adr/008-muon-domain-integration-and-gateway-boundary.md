@@ -1,7 +1,7 @@
 # ADR 008: Muon Domain Integration and `psb-gateway` Boundary
 
 Date: 2026-07-27
-Status: Accepted (Implemented; Drogon migration and Auth/Write Lease completed per ADR 009)
+Status: Accepted (Implemented; Drogon migration and Auth/Write Lease completed per ADR 009; `psb_service_core` consolidated into `Psb::Core` SDK per [ADR 010](010-four-tier-host-architecture-and-sdk.md))
 
 ## Purpose
 

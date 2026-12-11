@@ -17,12 +17,12 @@ checks it next.
 | Board variant | `VARIANT_ID` | HW revision | Min. protocol | Min. firmware tag | Notes |
 |---|---|---|---|---|---|
 | `jw_hvb` | 1 | rev A (`0`, `-b jw_hvb@A`) | 3.0+ | `firmware-v0.92.0` (first tagged release; untagged commits back to protocol 3.0 also work) | Original variant. 2-channel by default; 1-channel BOM population via `jw_hvb_1ch.overlay` (`version-management-guide.md` §3, [ADR 005](../adr/005-version-management-and-board-identity.md) §5) |
-| `jw_hvb` | 1 | rev B (`1`, `-b jw_hvb@B`, default) | 3.4+ for external BME280 (`EXT_ENV_*`); HV channels remain 3.0+ compatible | next release (`main` post-`v0.92.0`) | Adds `J7` (`I2C3` `PA8`/`PC9`) optional external BME280 sensor (`lib/env_monitor/`, `SYS_CAP_EXT_ENV_SENSOR = 0x0008`, `EXT_ENV_*` at FC04 `17–20`, `EXT_ENV_POLL_INTERVAL` at FC03/06 `4`) |
+| `jw_hvb` | 1 | rev B (`1`, `-b jw_hvb@B`, default) | 3.4+ for external BME280 (`EXT_ENV_*`); HV channels remain 3.0+ compatible | `firmware-v0.93.0` | Adds `J7` (`I2C3` `PA8`/`PC9`) optional external BME280 sensor (`lib/env_monitor/`, `SYS_CAP_EXT_ENV_SENSOR = 0x0008`, `EXT_ENV_*` at FC04 `17–20`, `EXT_ENV_POLL_INTERVAL` at FC03/06 `4`) |
 | `jw_lvb` | 2 | rev A (`0`) | **3.2+** — a client that only knows protocol ≤3.1 has no way to read `CURRENT_UNIT_EXP` and will misinterpret `MEASURED_CURRENT`/`CURRENT_LIMIT_THRESHOLD` by ~9 orders of magnitude (jw_lvb's amp-scale load currents vs. the pre-3.2 universal 0.1 nA/LSB assumption) — see [`modbus-reference.md`](modbus-reference.md) §3, §6 | `firmware-v0.92.0` (first tagged release) | 10-channel, fixed-voltage (no DAC), no heartbeat LED or onboard env sensor |
 
 ## Additive Minor-Version Compatibility (`v3.0` → `v3.4`)
 
-Within Protocol `v3.x`, every minor bump is strictly additive (new registers only occupy previously-reserved offsets; existing offsets and semantics never change). Higher-minor host tools (`psb_modbus_core`) accept **any** `v3.x` firmware (`major == 3 && minor >= 0`) and degrade optional features cleanly via `protocolAtLeast()` + capability flags:
+Within Protocol `v3.x`, every minor bump is strictly additive (new registers only occupy previously-reserved offsets; existing offsets and semantics never change). Higher-minor host tools (`Psb::Core` in `host/libs/psb_core/`) accept **any** `v3.x` firmware (`major == 3 && minor >= 0`) and degrade optional features cleanly via `protocolAtLeast()` + capability flags:
 
 | Minor | Additive Wire Registers | Host Fallback on Older `v3.x` Firmware |
 |---|---|---|

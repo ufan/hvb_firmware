@@ -9,7 +9,7 @@ Quick-start and operational reference for the Jianwei Power Supply System host a
 | Tier | Deliverable | Purpose | Platforms |
 |---|---|---|---|
 | **Tier 1** | `psb-factory` (`psb_demo_cli`, `psb_factory_tui`) | Factory calibration REPL (`cal unlock`, `sweep`, `fit`, `verify`, `commit`) and scriptable one-shot CLI verbs | Linux, Windows |
-| **Tier 2** | `psb-desktop` | Standalone desktop webview dashboard with local SQLite WAL history, histograms, anomaly detection, and optional InfluxDB v2 sink | Linux (WebKit2GTK), Windows (WebView2) |
+| **Tier 2** | `psb-desktop` | Standalone desktop webview dashboard (zero listening ports) with local SQLite WAL history, histograms, and anomaly detection | Linux (WebKit2GTK), Windows (WebView2) |
 | **Tier 2** | `psb-tui` | Standalone interactive terminal dashboard (FTXUI) and topology/group configuration wizard | Linux, Windows |
 | **Tier 3** | `psb-svc`, `psb-gateway`, `psbctl` | Central headless daemon owning RS-485 serial buses, Drogon HTTP/SSE gateway, and local Unix-socket operator CLI | Linux |
 
@@ -31,11 +31,11 @@ Log out and back in for the new group membership to take effect.
 
 ### 3.1 Desktop GUI (`psb-desktop`)
 
-Launch zero-config (or specify `--topology` / `--port`):
+Launch zero-config (or specify `--config` / `--port`):
 
 ```sh
 ./bin/psb-desktop
-./bin/psb-desktop --topology config/topology.example.toml
+./bin/psb-desktop --config config/topology.example.toml
 ./bin/psb-desktop --port /dev/ttyUSB0 --slave 1
 ```
 
@@ -43,10 +43,11 @@ On Windows, extract the ZIP archive and launch `psb-desktop.exe` (or run from Po
 
 ### 3.2 Terminal Dashboard (`psb-tui`)
 
+`psb-tui` opens an interactive launch selector (**Single Board** quick-connect or **Multi-Board Topology** wizard, where you can load any `topology.toml` file):
+
 ```sh
 ./bin/psb-tui
-./bin/psb-tui -p /dev/ttyUSB0 -i 1
-./bin/psb-tui -T config/topology.example.toml
+./bin/psb-tui --version
 ```
 
 ### 3.3 Factory CLI & Calibration REPL (`psb-factory`)
@@ -117,6 +118,6 @@ psbctl status
 In the source repository under `docs/guide/`:
 - `calibration-guide.md` — Detailed calibration theory and step-by-step procedures
 - `demo-tui-guide.md` — Interactive TUI layout and wizards
-- `psb-monitor-guide.md` — Telemetry charts, SQLite retention, histograms, and InfluxDB push sink
+- `psb-monitor-guide.md` — `psb-desktop` & `psb-svc`/`psb-gateway` operational guide (telemetry charts, SQLite retention, histograms, and InfluxDB v2 push sink)
 - `operating-mode-guide.md` — Normal vs. Automatic modes, protection, and recovery policies
 - `modbus-reference.md` — Complete Modbus RTU register specification

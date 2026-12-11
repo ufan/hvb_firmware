@@ -1,7 +1,7 @@
 # ADR 009: `psb-gateway` Auth and Service-Owned Write Ownership Lease
 
 Date: 2026-07-28
-Status: Accepted (Implemented)
+Status: Accepted (Implemented; `psb_service_core` consolidated into `Psb::Core` and gateway UI unified in `host/web/` per [ADR 010](010-four-tier-host-architecture-and-sdk.md))
 
 ## Purpose
 

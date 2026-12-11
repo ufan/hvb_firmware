@@ -1,12 +1,13 @@
 @startuml
-!theme plain
+skinparam shadowing false
+skinparam BackgroundColor white
 title PSB Core Library and Demo TUI - Class Structure
 
 skinparam classAttributeIconSize 0
 skinparam packageStyle rectangle
 hide empty members
 
-package "psb_modbus_core" as Core {
+package "psb_core (Psb::Core)" as Core {
   class PsbSerialBus {
     +connect(port, baud, timeoutMs) : bool
     +disconnect()

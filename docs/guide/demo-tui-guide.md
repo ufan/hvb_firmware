@@ -1,10 +1,13 @@
-# PSB Demo TUI User Guide
+# PSB TUI User Guide (`psb-tui` / `psb_demo_tui`)
 
-A quick-start reference for `psb_demo_tui`, the interactive terminal dashboard for
+A quick-start reference for `psb-tui` (also compatible with the legacy
+`psb_demo_tui` name), the Tier 2 interactive terminal dashboard for
 live monitoring and control of one or more Jianwei voltage-control boards over
-Modbus RTU. This is an **engineering / bring-up / demo tool**, not the factory
-calibration tool — it has no calibration-mode UI. For calibrating a board,
-see [`calibration-guide.md`](calibration-guide.md).
+Modbus RTU. This is an **engineering / bring-up / SSH terminal tool**, not the
+factory calibration tool — it has no calibration-mode UI. For calibrating a
+board, see [`calibration-guide.md`](calibration-guide.md); for the full desktop
+graphical monitor with SQLite history and charts, see
+[`psb-monitor-guide.md`](psb-monitor-guide.md).
 
 *(中文版本: [zh/demo-tui-guide.zh.md](zh/demo-tui-guide.zh.md))*
 
@@ -13,23 +16,23 @@ see [`calibration-guide.md`](calibration-guide.md).
 ## 1. Build and launch
 
 ```bash
-cmake --preset linux-release -S host
-cmake --build host/build/linux-release --target psb_demo_tui -j
-host/bin/psb_demo_tui
+cmake --preset linux-desktop -S host
+cmake --build host/build/linux-desktop --target psb-tui -j
+host/bin/psb-tui
 ```
 
-`psb_demo_tui` accepts only `--version` and `--help` (no `-p`/`-b`/`-i`/`-t`/`-s`
+`psb-tui` accepts only `--version` and `--help` (no `-p`/`-b`/`-i`/`-t`/`-s`
 command-line connection flags). Every launch opens the interactive mode
 selector:
 
 | Mode | Use it for | Saved file |
 |---|---|---|
-| `Single Board` | Quick bring-up of one board on one serial port (opens the Quick Connect form immediately and auto-connects). | `~/.psb_demo_app/last_single.toml` |
-| `Multi-Board Topology` | A named topology of buses, boards, and optional channel groups. | `~/.psb_demo_app/topology.toml`, or a file selected in the topology wizard |
+| `Single Board` | Quick bring-up of one board on one serial port (opens the Quick Connect form immediately and auto-connects). | `~/.config/psb/last_single.toml` (with legacy `~/.psb_demo_app/` fallback) |
+| `Multi-Board Topology` | A named topology of buses, boards, and optional channel groups. | `~/.config/psb/topology.toml` (or legacy `~/.psb_demo_app/topology.toml`, or any file selected in the topology wizard) |
 
 App-level runtime preferences, such as connection timeout and poll interval,
-are saved separately in `~/.psb_demo_app/preferences.toml` from the
-`[Preferences]` button.
+are saved separately in `~/.config/psb/preferences.toml` (falling back to
+`~/.psb_demo_app/preferences.toml`) from the `[Preferences]` button.
 
 ---
 
@@ -439,10 +442,12 @@ membership checks before writing the file.
 
 ### Using a TUI topology with `psb-svc`
 
-`psb-svc`, `psb_demo_tui`, and `psb_demo_cli` share the same topology model and
-TOML parser from `psb_modbus_core`. The only intentional difference is the
-default path: the TUI writes user-owned files under `~/.psb_demo_app`, while
-the daemon defaults to `/etc/psb/topology.toml` for systemd-friendly ownership.
+`psb-svc`, `psb-desktop`, `psb-tui`, and `psb-factory` (`psb_demo_cli`) share
+the same topology model and TOML parser from `Psb::Core` (`host/libs/psb_core/`).
+The only intentional difference is the default path: interactive desktop/TUI apps
+write user-owned files under `~/.config/psb/` (with legacy `~/.psb_demo_app/`
+fallback on Linux, `%APPDATA%\Jianwei\PSB\` on Windows), while `psb-svc`
+defaults to `/etc/psb/topology.toml` for systemd-friendly ownership.
 
 Recommended daemon workflow:
 
@@ -495,11 +500,13 @@ Bring channel 0 up to 500 V on a `jw_hvb` board, watch it, then take it back dow
 
 | Tool | Binary | Purpose |
 |---|---|---|
-| Demo TUI (this guide) | `psb_demo_tui` | Interactive monitoring/control, engineering + demo use |
-| Demo CLI | `psb_demo_cli` | Scriptable one-shot commands; can use `--topology`, `--board`, or quick single-board `--port`/`--baud`/`--id`; `--save` writes the connection used to the topology path |
-| Factory TUI | `psb_factory_tui` | Production calibration — see [`calibration-guide.md`](calibration-guide.md) |
+| Terminal TUI (this guide) | `psb-tui` | Interactive terminal monitoring/control & topology authoring (FTXUI) |
+| Desktop Monitor GUI | `psb-desktop` | Zero-port standalone WebView monitor with SQLite history & charts — see [`psb-monitor-guide.md`](psb-monitor-guide.md) |
+| Factory CLI & REPL | `psb-factory` (`psb_demo_cli`, `psb_factory_tui`) | Scriptable one-shot CLI verbs & production calibration REPL — see [`calibration-guide.md`](calibration-guide.md) |
+| Central Service Stack | `psb-svc`, `psb-gateway`, `psbctl` | Headless RS-485 owner daemon, HTTP/SSE web gateway, and gRPC operator CLI |
 
-Building or maintaining a client (this TUI, the Qt/QML GUI, or your own)?
+Building or maintaining a client (this TUI, `psb-desktop`, or your own
+`find_package(Psb)` integration)?
 See [`client-architecture-and-pitfalls.md`](client-architecture-and-pitfalls.md)
 for the threading/polling architecture and every non-obvious bug found
 hardening it against real hardware.

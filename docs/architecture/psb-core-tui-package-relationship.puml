@@ -1,5 +1,6 @@
 @startuml
-!theme plain
+skinparam shadowing false
+skinparam BackgroundColor white
 title PSB Tools - Package Relationship
 
 skinparam componentStyle rectangle
@@ -12,7 +13,7 @@ package "External / Generated Inputs" as Inputs {
   component "User terminal input" as UserInput
 }
 
-package "host/libs/psb_modbus_core\nUI-free shared library" as Core {
+package "host/libs/psb_core (Psb::Core)\nUI-free shared library" as Core {
   component "Domain model\ntypes.h, register_map.h,\nboard_catalog.h" as Domain
   component "Transport\nPsbSerialBus" as Transport
   component "Board API\nPsbBoardSession" as BoardApi
@@ -23,7 +24,7 @@ package "host/libs/psb_modbus_core\nUI-free shared library" as Core {
   component "Monitor rendering helpers" as Monitor
 }
 
-package "host/apps/psb_demo_app/tui\nFTXUI application" as Tui {
+package "host/desktop/psb_tui (psb-tui)\nFTXUI application" as Tui {
   component "Launch and runtime orchestration\nmain.cpp" as TuiMain
   component "Runtime model\nRuntime, BusWorker,\nTUI BoardSession" as TuiRuntime
   component "Navigation shell\nBoardSwitcher" as Navigation
@@ -34,7 +35,7 @@ package "host/apps/psb_demo_app/tui\nFTXUI application" as Tui {
   component "FTXUI" as Ftxui
 }
 
-package "host/apps/psb_demo_app/cli\nCLI application" as Cli {
+package "host/factory (psb-factory / psb_demo_cli)\nFactory CLI & calibration REPL" as Cli {
   component "CLI main.cpp\ncommands and options" as CliMain
   component "CLI11" as Cli11
 }

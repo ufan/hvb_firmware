@@ -2,17 +2,17 @@
 
 An inventory of the verification scripts, test suites, and simulator apps across
 the repository whose job is validating firmware or host-tool behavior, rather
-than being an operator application itself (`psb_demo_cli`/`tui`/`gui`,
-`psb_factory_tui`/`gui`, `psb-svc`/`psb-gateway` — see
-[`build-tools.md`](build-tools.md) for those). For the full 4-tier test pyramid
+than being an operator application itself (`psb-desktop`, `psb-tui`,
+`psb-factory` / `psb_demo_cli` / `psb_factory_tui`, `psb-svc` / `psb-gateway` /
+`psbctl` — see [`build-tools.md`](build-tools.md) for those). For the full 4-tier test pyramid
 (`L0..L3`), hardware rig topologies, and local `tests/bench.local.md` inventory
 setup, see [`../../tests/README.md`](../../tests/README.md).
 
 | Tool | Location | Answers | Needs real hardware? |
 |---|---|---|---|
 | `./check.sh` | Repo root | Does the whole repository pass architecture guards, all host/service CTest suites, Zephyr Twister unit tests, and `jw_hvb`/`jw_lvb` compile checks? | No |
-| Host CTest (`psb_*_tests`) | `host/**/tests/` (`ctest --test-dir host/build/linux-service`) | Do `psb_modbus_core`, `psb_demo_tui`, `psb_service_core`, `psb_service_grpc`, `psbctl`, and `psb-gateway` behave correctly in isolation? | No (mock virtual boards / UDS sockets) |
-| `demos/modbus_sim` | `demos/modbus_sim/` | Can host tools, `psb-svc`, or `psb-gateway` exercise the full Modbus RTU v3.3 register catalog with noisy synthetic V/I telemetry without energizing real HV stages? | MCU dev board only (no HV stage) |
+| Host CTest (`psb_*_tests`) | `host/**/tests/` (`ctest --test-dir host/build/linux-service`) | Do `Psb::Core`, `Psb::Store`, `Psb::Calibration`, `Psb::UiApi`, `psb-factory`, `psb-tui`, `psb-desktop`, `Psb::ServiceGrpc`, `psbctl`, `psb-gateway`, and the `find_package(Psb)` SDK behave correctly in isolation? | No (mock virtual boards / UDS sockets / Xvfb) |
+| `demos/modbus_sim` | `demos/modbus_sim/` | Can host tools, `psb-desktop`, `psb-svc`, or `psb-gateway` exercise the full Modbus RTU v3.4 register catalog with noisy synthetic V/I telemetry without energizing real HV stages? | MCU dev board only (no HV stage) |
 | `board_test.sh` | `tools/factory/03_feature_test/` | Does `psb_demo_cli`'s whole command surface and capability-gating logic work against this board, right now? | Yes |
 | `factory_bringup.sh` | `tools/factory/02_bringup/` | Does this uncalibrated board come up at its true, clean factory-default state after a firmware change? | Yes (+ SWD: J-Link or CMSIS-DAP) |
 | `dac_sweep_test.sh` | `tools/factory/05_sweep_test/` | Is DAC output linear across its range, and what's the raw-ADC-vs-DAC-code fit per channel? | Yes (`jw_hvb`) |
@@ -21,7 +21,7 @@ setup, see [`../../tests/README.md`](../../tests/README.md).
 **Quick picks:**
 - Iterating on firmware/host code and want a `<2s` sanity gate → `./check.sh --quick`
 - Ready to push `main` and want the full offline gate (`~15–25s`) → `./check.sh`
-- Changed `host/` C++ code and want all 7 Catch2 suites directly → `ctest --test-dir host/build/linux-service --output-on-failure`
+- Changed `host/` C++ code and want all 12 CTest suites directly → `ctest --test-dir host/build/linux-service --output-on-failure`
 - Testing host dashboards/services against real UART/RS-485 framing without live high voltage → flash `demos/modbus_sim`
 - Just changed firmware or a host tool, want a fast live-board pass/fail sanity check → `board_test.sh`
 - Bringing up a brand-new board and need to verify clean Kconfig defaults (wipes NVS!) → `factory_bringup.sh`
@@ -126,21 +126,26 @@ exit-code driven, meant for a CI gate on every commit) and `--mode qa`
 throughput, not just correctness. Full details, register tables, and report
 format: [`stress-test.md`](stress-test.md).
 
-## Host CTest suites (`psb_tests` and service/UI suites)
+## Host CTest suites (`psb_*_tests` & SDK/desktop self-tests)
 
-Catch2 v3 unit and integration test executables covering the host libraries, TUI
-helpers, and service/gateway stack — no hardware or physical serial port needed:
+Catch2 v3 unit/integration test suites plus SDK consumer and headless WebView
+self-tests covering all four host tiers — no hardware or physical serial port needed:
 
-- `psb_tests` (`host/libs/psb_modbus_core/tests/`) — register map/scale constants, calibration parsing, `PsbSerialBus`/`PsbBoardSession` read/write batching, topology TOML rules
-- `psb_demo_tui_tests` (`host/apps/psb_demo_app/tui/tests/`) — TUI formatting, capability status policy, Modbus settings helpers, widget & wizard scan logic
-- `psb_service_core_tests` (`host/libs/psb_service_core/tests/`) — `ServiceRuntime`, board polling, `ServiceWritePolicyGate`, `WriteOwnershipLease`, event/snapshot state
-- `psb_service_grpc_tests` (`host/libs/psb_service_grpc/tests/`) — Unix-domain gRPC server/client round-trips
-- `psbctl_tests` (`host/services/psbctl/tests/`) — JSON output formatting
-- `psb_gateway_tests` (`host/services/psb_gateway/tests/`) — gateway config, JSON request/response mapping, operator auth, and HTTP/SSE server handlers
-- `psb_daemon_lifecycle_tests` (`host/services/psb_gateway/tests/`, Linux/Unix) — real `psb-svc` + `psb-gateway` subprocess startup and clean `SIGINT`/`SIGTERM` shutdown
+- `psb_sdk_consumer_test` (`host/tests/sdk_consumer/`) — installs `PsbSdk` to a staging prefix and compiles/links an external `find_package(Psb)` consumer
+- `psb_core_tests` (`host/libs/psb_core/tests/`) — register map/scale constants, calibration parsing, `PsbSerialBus`/`PsbBoardSession` read/write batching, `BusScheduler`, `ServiceRuntime`, `ServiceWritePolicyGate`, `WriteOwnershipLease`, RBAC, topology TOML rules
+- `psb_store_tests` (`host/libs/psb_store/tests/`) — SQLite WAL & `:memory:` ingestion/rollups/retention/pruning, async HTTP/1.1 `InfluxPushSink`, `StoreRuntimeAttachment`, OpenMetrics rendering
+- `psb_calibration_tests` (`host/libs/psb_calibration/tests/`) — OLS linear fit math, sweep runner, stepped HV ramp-down safety
+- `psb_ui_api_tests` (`host/libs/psb_ui_api/tests/`) — `PsbUiDispatcher`, `InProcessUiBackend`, embedded asset serving, lease-exempt `all-off`
+- `psb_factory_tests` (`host/factory/tests/`) — `psb-factory` dispatch (`argv[0]` / subcommand) and CLI/REPL verification
+- `psb_tui_tests` (`host/desktop/psb_tui/tests/`) — TUI formatting, capability status policy, Modbus settings helpers, widget & wizard scan logic
+- `psb_desktop_self_test` (`host/desktop/psb_desktop/`) — headless WebView bridge (`origin=psb://app`, `window.psbInvoke`, `/api/bootstrap`, `/api/health`) and zero-INET-socket audit
+- `psb_service_grpc_tests` (`host/libs/psb_service_grpc/tests/`) — UDS/TCP gRPC server/client round-trips, pre-dispatch auth guard, and `SIGKILL` subchannel recovery
+- `psbctl_tests` (`host/services/psbctl/tests/`) — `jsoncpp` JSON output formatting
+- `psb_gateway_tests` (`host/services/psb_gateway/tests/`) — gateway config, `GrpcUiBackend`, operator auth, HTTP/SSE handlers, and `/api/calibration/*` `HTTP 501` isolation
+- `psb_daemon_lifecycle_tests` (`host/services/psb_gateway/tests/`, Linux) — real `psb-svc` + `psb-gateway` subprocess startup and clean `SIGINT`/`SIGTERM` shutdown
 
 Build with the `linux-service` preset (see [`build-tools.md`](build-tools.md))
-and run all 7 suites in ~0.5 s via `ctest`:
+and run all 12 suites via `ctest`:
 
 ```bash
 cmake --preset linux-service -S host
@@ -148,8 +153,8 @@ cmake --build host/build/linux-service -j
 ctest --test-dir host/build/linux-service --output-on-failure
 ```
 
-(In non-service builds such as `linux-release` or `linux-debug`, `ctest` runs
-`psb_tests` and `psb_demo_tui_tests`.)
+(In non-service builds such as `linux-desktop` or `linux-debug`, `ctest` runs
+the 8 Tier 0–2 suites; in `linux-service-only`, `ctest` runs the 10 headless suites.)
 
 ## `demos/modbus_sim` — hardware-free HV Modbus RTU simulator
 

@@ -44,10 +44,10 @@ bar/status bar, and the factory REPL's `info` command each show the same
 facts with slightly different labels/layout):
 
 ```
-Tool:        psb_demo_cli v1.0.0
-Protocol:    3.3
-Variant:     jw_hvb (HVB family, rev A)
-FW Version:  v0.92.0
+Tool:        psb-factory v1.0.0
+Protocol:    3.4
+Variant:     jw_hvb (HVB family, rev B)
+FW Version:  v0.93.0
 ```
 
 The first line is the host tool's **own** version, not the board's —
@@ -56,7 +56,7 @@ tag (`host/cmake/tool_version.cmake`, the same mechanism as
 `cmake/fw_version.cmake` but per tool), so a running binary can always
 report what it is without needing a board connected. The remaining three
 come from four system input registers (`modbus-reference.md` §6, offsets
-0/1/2/10-11/16), decoded host-side by `host/libs/psb_modbus_core/board_catalog.h`
+0/1/2/10-11/16), decoded host-side by `host/libs/psb_core/board_catalog.h`
 (`variantName`, `variantFamily`, `hwRevisionLabel`) and `register_map.h`'s
 `formatFwVersion`. The wire protocol itself stays numeric-only — the
 human-readable names are a host-tool-side lookup, not something the
@@ -68,12 +68,10 @@ firmware sends as a string.
 # Firmware version this commit would build
 git describe --tags --match "firmware-v*" --always --dirty
 
-# A specific host tool's version this commit would build
-git describe --tags --match "psb_demo_tui-v*" --always --dirty
-git describe --tags --match "psb_demo_cli-v*" --always --dirty
-git describe --tags --match "psb_demo_gui-v*" --always --dirty
-git describe --tags --match "psb_factory_tui-v*" --always --dirty
-git describe --tags --match "psb_factory_gui-v*" --always --dirty
+# A specific host deliverable's version this commit would build
+git describe --tags --match "psb-desktop-v*" --always --dirty
+git describe --tags --match "psb-tui-v*" --always --dirty
+git describe --tags --match "psb-factory-v*" --always --dirty
 git describe --tags --match "psb-svc-v*" --always --dirty
 git describe --tags --match "psb-gateway-v*" --always --dirty
 git describe --tags --match "psbctl-v*" --always --dirty
@@ -103,7 +101,7 @@ hardware change lives in the design doc §3; the short version:
 | Variant | `jw_hvb` (`VARIANT_ID=1`), `jw_lvb` (`VARIANT_ID=2`) | Distinct Zephyr board name | Parallel — siblings, neither supersedes the other |
 | Hardware revision | `rev A` (`0`), `rev B` (`1`) | `board.yml` `revisions:` → `BOARD_HW_REVISION` register | Sequential — default is always the latest |
 
-**Adding a new board variant**: update `host/libs/psb_modbus_core/board_catalog.h`'s
+**Adding a new board variant**: update `host/libs/psb_core/board_catalog.h`'s
 `variantName()`/`variantFamily()` switch statements — that's the one place
 host tools need to learn the new name. The firmware-side `VC_VARIANT_ID`
 Kconfig (documented in `lib/voltage_control/Kconfig`) is the numeric source
@@ -130,8 +128,8 @@ independently-maintained reference table rather than inline here.
 ## 4. Host-tool compatibility behavior
 
 Every direct-Modbus host tool and service connects through the shared
-compatibility check in `host/libs/psb_modbus_core` — single-board tools via
-`PsbModbusClient::connect()`, and multi-board `psb_demo_tui` / `psb-svc`
+compatibility check in `host/libs/psb_core` (`Psb::Core`) — single-board tools via
+`PsbModbusClient::connect()`, and multi-board `psb-tui` / `psb-desktop` / `psb-svc`
 sessions via `PsbBoardSession::verifyProtocol()` (both delegating to
 `register_map.h::protocolCompatible()`), which enforces:
 
@@ -177,32 +175,32 @@ commit — there's no per-variant firmware version (design doc §6). Bump
 **MAJOR** for a breaking behavior/protocol change, **MINOR** for
 backward-compatible additions, **PATCH** for fixes.
 
-### A host tool
+### A host deliverable
 
 ```sh
-git tag -a psb_demo_tui-vX.Y.Z -m "psb_demo_tui-vX.Y.Z — <one-line summary>"
+git tag -a psb-desktop-vX.Y.Z -m "psb-desktop-vX.Y.Z — <one-line summary>"
 ```
 
-Repeat per tool (`psb_demo_cli`, `psb_demo_tui`, `psb_demo_gui`,
-`psb_factory_tui`, `psb_factory_gui`, `psb-svc`, `psb-gateway`, `psbctl`) — each
-is tagged independently, on its own release cadence. Internal static libraries
-(`psb_modbus_core`, `psb_service_core`, `psb_service_grpc`, `psb_gateway_core`)
-are **not** tagged separately — they are never distributed standalone, only
-linked into the executables above.
+Repeat per executable deliverable (`psb-desktop`, `psb-tui`, `psb-factory`,
+`psb-svc`, `psb-gateway`, `psbctl`) — each is tagged independently, on its own
+release cadence. Internal libraries (`psb_calibration`, `psb_ui_api`,
+`psb_service_grpc`, `psb_gateway_core`) are **not** tagged separately; the Tier
+0 SDK package (`find_package(Psb)`) versions its CMake package config
+(`PsbConfigVersion.cmake`) alongside major host releases.
 
 ### After tagging
 
 Tags are local until pushed:
 
 ```sh
-git push origin firmware-vX.Y.Z psb_demo_tui-vX.Y.Z ...
+git push origin firmware-vX.Y.Z psb-desktop-vX.Y.Z psb-tui-vX.Y.Z psb-factory-vX.Y.Z psb-svc-vX.Y.Z psb-gateway-vX.Y.Z psbctl-vX.Y.Z
 ```
 
-`host/deploy_linux.sh`, `host/deploy_windows.sh`, and
-`host/deploy_psb_svc_linux.sh` automatically pick up the matching tag the next
-time they're run (`git describe --tags --match "<tool>-v*"` per tool for
-CLI/TUI archives, and `psb-svc-v*` for the service bundle) — no script changes
-needed after tagging.
+`host/package_release.sh` accepts `--version <tag>` (or resolves `git describe`
+automatically) when building `psb-desktop-*-{linux,windows}-x86_64.*` and
+`psb-service-*-linux-x86_64.tar.gz`, while each binary embeds its own
+`<tool>-v*` tag via `host/cmake/tool_version.cmake` — no script changes needed
+after tagging.
 
 **Record it**: add a row to [`../../CHANGELOG.md`](../../CHANGELOG.md) in
 the same commit/PR as the tag.
@@ -218,10 +216,10 @@ the same commit/PR as the tag.
 | Board HW revision register | `lib/voltage_control/Kconfig` (`CONFIG_VC_BOARD_HW_REVISION`), `include/reg_store/vc_global_regs.def`, `include/reg_store/modbus_view.def`, `lib/voltage_control/vc_runtime.c` |
 | Protocol version constants | `include/reg_store/reg_map.h` (`VC_PROTOCOL_MAJOR/MINOR`) |
 | Channel-count build overlays | `boards/jianwei/jw_hvb/jw_hvb_1ch.overlay`, documented in `README.md` |
-| Host-tool version resolution (packaging) | `host/deploy_linux.sh`, `host/deploy_windows.sh`, `host/deploy_psb_svc_linux.sh` (`resolve_version()`) |
+| Host-tool release packaging | `host/package_release.sh` (`--platform linux\|windows\|all`, `--version <tag>`) |
 | Host-tool version resolution (embedded in binary) | `host/cmake/tool_version.cmake`, `host/cmake/tool_version.h.in` — call `tool_version(<target>)` in a tool's `CMakeLists.txt`; use `TOOL_VERSION_STRING` in its C++ |
-| Host-tool compat-check | `host/libs/psb_modbus_core/psb_board_session.cpp` (`verifyProtocol()`), `host/libs/psb_modbus_core/psb_modbus_client.cpp` (`connect()`), `register_map.h` (`protocolCompatible()`) |
-| Board/variant/revision lookup table | `host/libs/psb_modbus_core/board_catalog.h` |
-| Firmware version formatting | `host/libs/psb_modbus_core/register_map.h` (`formatFwVersion()`) |
+| Host-tool compat-check | `host/libs/psb_core/psb_board_session.cpp` (`verifyProtocol()`), `host/libs/psb_core/psb_modbus_client.cpp` (`connect()`), `register_map.h` (`protocolCompatible()`) |
+| Board/variant/revision lookup table | `host/libs/psb_core/board_catalog.h` |
+| Firmware version formatting | `host/libs/psb_core/register_map.h` (`formatFwVersion()`) |
 | Release history | [`../../CHANGELOG.md`](../../CHANGELOG.md) |
 | Board/hardware compatibility | [`compatibility-matrix.md`](compatibility-matrix.md) |

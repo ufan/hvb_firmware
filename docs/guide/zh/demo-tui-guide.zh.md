@@ -1,9 +1,10 @@
-# PSB Demo TUI 用户指南
+# PSB TUI 用户指南（`psb-tui`）
 
-`psb_demo_tui` 是面向工程调试、上电联调与系统演示的交互式终端面板，支持通过 Modbus
-RTU 同时监控和控制一块或多块 Jianwei 电压控制板（`jw_hvb` / `jw_lvb`）。它**不是**
-出厂校准工具，不包含校准模式界面；校准流程请参阅
-[`calibration-guide.zh.md`](calibration-guide.zh.md)。
+`psb-tui`（兼容原名称 `psb_demo_tui`）是面向工程调试、上电联调与 SSH 终端控制的
+Tier 2 交互式终端面板，支持通过 Modbus RTU 同时监控和控制一块或多块 Jianwei 电压
+控制板（`jw_hvb` / `jw_lvb`）。它**不是**出厂校准工具，不包含校准模式界面；校准
+流程请参阅 [`calibration-guide.zh.md`](calibration-guide.zh.md)；需要本地图表与
+SQLite 历史记录的图形界面请使用 `psb-desktop`（参见 [`../psb-monitor-guide.md`](../psb-monitor-guide.md)）。
 
 *(English version: [../demo-tui-guide.md](../demo-tui-guide.md))*
 
@@ -12,21 +13,22 @@ RTU 同时监控和控制一块或多块 Jianwei 电压控制板（`jw_hvb` / `j
 ## 1. 编译与启动
 
 ```bash
-cmake --preset linux-release -S host
-cmake --build host/build/linux-release --target psb_demo_tui -j
-host/bin/psb_demo_tui
+cmake --preset linux-desktop -S host
+cmake --build host/build/linux-desktop --target psb-tui -j
+host/bin/psb-tui
 ```
 
-`psb_demo_tui` 仅接受 `--version` 与 `--help`（不再支持 `-p`/`-b`/`-i`/`-t`/`-s` 等
+`psb-tui` 仅接受 `--version` 与 `--help`（不再支持 `-p`/`-b`/`-i`/`-t`/`-s` 等
 命令行连接参数）。每次启动都会打开模式选择弹窗：
 
 | 模式 | 适用场景 | 持久化文件 |
 |---|---|---|
-| `Single Board` | 单串口单板快速联调（立即弹出 Quick Connect 表单并在确认后自动连接）。 | `~/.psb_demo_app/last_single.toml` |
-| `Multi-Board Topology` | 由多条串口总线、多块板卡及可选操作员通道分组组成的命名拓扑。 | `~/.psb_demo_app/topology.toml`（或在拓扑向导中指定的任意文件） |
+| `Single Board` | 单串口单板快速联调（立即弹出 Quick Connect 表单并在确认后自动连接）。 | `~/.config/psb/last_single.toml`（兼容回退 `~/.psb_demo_app/`） |
+| `Multi-Board Topology` | 由多条串口总线、多块板卡及可选操作员通道分组组成的命名拓扑。 | `~/.config/psb/topology.toml`（或在拓扑向导中指定的任意文件） |
 
 连接超时（Timeout）和空闲轮询间隔（Poll Interval）等应用级运行偏好通过顶部菜单栏的
-`[Preferences]` 按钮编辑，独立保存在 `~/.psb_demo_app/preferences.toml` 中。
+`[Preferences]` 按钮编辑，独立保存在 `~/.config/psb/preferences.toml`（兼容回退
+`~/.psb_demo_app/preferences.toml`）中。
 
 ---
 
@@ -355,7 +357,7 @@ name = "detector"
 
 ### 将 TUI 编排好的拓扑交付给 `psb-svc`
 
-`psb-svc`、`psb_demo_tui` 与 `psb_demo_cli` 共用 `psb_modbus_core` 中的同一套 TOML 解析与校验规则：
+`psb-svc`、`psb-desktop`、`psb-tui` 与 `psb-factory`（`psb_demo_cli`）共用 `Psb::Core`（`host/libs/psb_core/`）中的同一套 TOML 解析与校验规则：
 
 ```sh
 sudo install -m 0644 ~/.psb_demo_app/topology.toml /etc/psb/topology.toml

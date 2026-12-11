@@ -2,21 +2,21 @@
 name: psb-instrument-ui
 description: >-
   Scientific-instrument UI/UX design system, HV safety ergonomics, and frontend
-  stack rules for Jianwei Power Supply System web interfaces (psb-monitor,
+  stack rules for Jianwei Power Supply System web interfaces (psb-desktop,
   psb-gateway). Activate before designing, building, or reviewing any web UI,
   telemetry chart, histogram, or control surface in this repository.
 ---
 
 # PSB Scientific Instrument UI Skill
 
-Governs all browser-based monitoring, control, and burn-in analysis interfaces in this repository (primarily `host/services/psb_monitor/web/` and `host/services/psb_gateway/static/`).
+Governs the shared web-based monitoring, control, and burn-in analysis interface in `host/web/`, embedded into both `psb-desktop` (Tier 2 standalone WebView) and `psb-gateway` (Tier 3 service Web UI).
 
 ## 1. How UI Skills Compose in This Workspace
 
 Execute in this order when building or modifying web UI:
 1. **`psb-instrument-ui` (this skill)**: Domain safety invariants, `Normal` vs `Debug & Export` mode split, telemetry typography, and [references/tokens.md](references/tokens.md) color/trace palette.
 2. **`modern-web-guidance`**: Query Baseline HTML/CSS/JS APIs (`<dialog>`, Popover API, CSS Grid/`subgrid`, Container Queries, `light-dark()`) before inventing custom widgets.
-3. **`impeccable`** (`~/.gemini/config/skills/impeccable/SKILL.md`): Treat `psb-monitor` strictly as an **`Operate` / `Read` surface** — ambition shows as **precision, clarity, and restraint**, never marketing/landing-page theatrics. Read its `reference/craft-floor.md` before UI edits and run `detect` / `audit` / `polish` before shipping.
+3. **`impeccable`** (`~/.gemini/config/skills/impeccable/SKILL.md`): Treat `host/web/` (`psb-desktop` / `psb-gateway`) strictly as an **`Operate` / `Read` surface** — ambition shows as **precision, clarity, and restraint**, never marketing/landing-page theatrics. Read its `reference/craft-floor.md` before UI edits and run `detect` / `audit` / `polish` before shipping.
 4. **`web-design-guidelines`** (`~/.gemini/config/skills/web-design-guidelines/SKILL.md`): Final `file:line` compliance pass (`tabular-nums`, `:focus-visible`, semantic landmarks, accessible labels).
 
 ## 2. Mode Hierarchy: Normal Operation vs. Debug & Export
@@ -56,4 +56,4 @@ Keep the default operator surface calm, uncluttered, and legible across a lab be
 
 - **Frontend stack**: `Preact` + `@preact/signals` + TypeScript/JSX + `uPlot` + native modular CSS custom properties (no Tailwind, no runtime CSS-in-JS, no heavy widget libraries).
 - **100% air-gapped**: Zero external CDN URLs (no Google Fonts CDN, unpkg, or remote icons — use crisp inline SVG icons and system UI/monospace font stacks with optional local WOFF2).
-- **Deterministic C++ embedding**: Pack `dist/` via `pack_assets.py` (`gzip -9`, `mtime=0`, SHA-256 `ETag`) into `embedded_assets.h` so `psb-monitor` deploys to lab hosts as one standalone binary while supporting `--static-dir` during UI iteration.
+- **Deterministic C++ embedding**: Pack `host/web/dist/` via `host/web/pack_assets.py` (`gzip -9`, `mtime=0`, SHA-256 `ETag`) into `host/libs/psb_ui_api/embedded_assets.h` so `psb-desktop` and `psb-gateway` deploy as self-contained binaries while supporting `--static-dir` on `psb-gateway` during UI iteration.

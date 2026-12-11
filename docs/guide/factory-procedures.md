@@ -9,7 +9,7 @@ diverge.
 *Prerequisite: firmware built for the target board (`../.venv/bin/west build
 -b jw_hvb -d build/jw_hvb applications/psb_controller` or `-b jw_lvb -d
 build/jw_lvb`) and, for the host-tool steps, host tools built (`cmake --preset
-linux-release -S host && cmake --build host/build/linux-release -j`) — see
+linux-desktop -S host && cmake --build host/build/linux-desktop --target psb-factory -j`) — see
 [`build-tools.md`](build-tools.md).*
 
 ---
@@ -122,12 +122,11 @@ jw_lvb has no instrumental-calibration step — step 6 above is its complete
 official procedure.
 
 ```bash
-host/bin/psb_factory_tui -p <port>
+host/bin/psb-factory -p <port>    # or compatibility symlink: host/bin/psb_factory_tui -p <port>
 ```
 
-(built from `host/apps/psb_factory_tool`, REPL
-target `psb_factory_tui` — the Qt GUI variant in the same directory exists
-but is not yet release-ready, per [`calibration-guide.md`](calibration-guide.md))
+(built from `host/factory/` as target `psb-factory`, which emits `psb-factory`
+plus `psb_factory_tui` and `psb_demo_cli` compatibility aliases in `host/bin/`)
 
 The official jw_hvb procedure: a two-point linear fit of raw DAC/ADC codes
 against a real DMM (voltage axis) and a reference current source or

@@ -1,7 +1,7 @@
 # ADR 006: `PsbSerialBus` / `PsbBoardSession` Split and Shared Topology Schema
 
 Date: 2026-07-20
-Status: Accepted (Implemented)
+Status: Accepted (Implemented; `psb_modbus_core` later consolidated into `host/libs/psb_core/` (`Psb::Core`) per [ADR 010](010-four-tier-host-architecture-and-sdk.md))
 
 ## Problem
 

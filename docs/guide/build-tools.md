@@ -1,64 +1,92 @@
-# Building Host Tools and Services — Jianwei Power Supply System
+# Building Host Tools, SDK, and Services — Jianwei Power Supply System
 
-This guide covers building the C++17 host-side power supply system software
-under `host/`: shared libraries (`host/libs/`), headless services
-(`host/services/`: `psb-svc`, `psbctl`, `psb-gateway`), and interactive /
-factory apps (`host/apps/`: `psb_demo_app`, `psb_factory_tool`). Factory
-scripts (`tools/factory/`) and the lightweight Node.js lab demo
-(`tools/psb_web_demo/`) remain under `tools/`.
+This guide covers building the Four-Tier C++17 host software stack under
+`host/` (see [ADR 010](../adr/010-four-tier-host-architecture-and-sdk.md)):
 
-## Tool Inventory
+- **Tier 0 (`host/libs/`)**: Installable C++17 SDK (`find_package(Psb)` →
+  `Psb::Core`, `Psb::Store`, `Psb::StoreOpenMetrics`), plus internal libraries
+  (`Psb::Calibration`, `Psb::UiApi`, `Psb::UiInProcess`, `Psb::ServiceGrpc`).
+- **Tier 1 (`host/factory/`)**: Unified `psb-factory` binary (one-shot CLI
+  verbs + calibration REPL; emits `psb_demo_cli` & `psb_factory_tui`
+  compatibility aliases).
+- **Tier 2 (`host/desktop/`)**: Standalone zero-port `psb-desktop` native
+  WebView GUI (`WebKit2GTK-4.1` on Linux, `WebView2` on Windows) and `psb-tui`
+  FTXUI terminal dashboard.
+- **Tier 3 (`host/services/`, Linux-only)**: HTTP-free `psb-svc` gRPC daemon,
+  stateless Drogon `psb-gateway` HTTP/SSE web server, and `psbctl` gRPC CLI.
+- **Shared Frontend (`host/web/`)**: Single air-gapped `Preact` + `@preact/signals`
+  + `uPlot` SPA packed into `host/libs/psb_ui_api/embedded_assets.h`.
 
-| Target | Kind | Source Directory | Purpose |
-|--------|------|------------------|---------|
-| `psb_demo_cli` | CLI | `host/apps/psb_demo_app/cli/` | Direct-Modbus command-line debug & automation tool (`BUILD_APPS=ON`) |
-| `psb_demo_tui` | TUI | `host/apps/psb_demo_app/tui/` | Interactive multi-board terminal dashboard & topology authoring tool (`BUILD_APPS=ON`) |
-| `psb_demo_gui` | GUI | `host/apps/psb_demo_app/gui/` | Qt6 QML desktop application (`BUILD_APPS=ON`, `BUILD_GUI=ON`) |
-| `psb_factory_tui` | TUI | `host/apps/psb_factory_tool/repl/` | Factory calibration Cisco-style REPL (`BUILD_FACTORY=ON`) |
-| `psb_factory_gui` | GUI | `host/apps/psb_factory_tool/gui/` | Factory calibration Qt6 QML desktop app (`BUILD_FACTORY=ON`, `BUILD_GUI=ON`, not yet release-ready) |
-| `psb-svc` | Service | `host/services/psb_svc/` | Headless Power Supply Service daemon owning RS-485 buses (`BUILD_SERVICE=ON`) |
-| `psbctl` | CLI | `host/services/psbctl/` | Local Unix-socket gRPC operator CLI for `psb-svc` (`BUILD_SERVICE=ON`) |
-| `psb-gateway` | Service | `host/services/psb_gateway/` | Drogon HTTP/SSE web gateway & operator UI talking to `psb-svc` (`BUILD_SERVICE=ON`) |
-| `psb_modbus_core` | Static lib | `host/libs/psb_modbus_core/` | Shared Modbus RTU bus/session, register metadata, and TOML topology library |
-| `psb_service_core` | Static lib | `host/libs/psb_service_core/` | Transport-independent service runtime, policy gate, write lease, and audit library (`BUILD_SERVICE=ON`) |
-| `psb_service_grpc` | Static lib | `host/libs/psb_service_grpc/` | Protobuf/gRPC Unix-domain server & client adapter (`BUILD_SERVICE=ON`) |
-| `psb_gateway_core` | Static lib | `host/services/psb_gateway/` | Gateway HTTP/SSE handlers, auth, and JSON mapping library (`BUILD_SERVICE=ON`) |
+The 7-stage factory automation scripts remain under `tools/factory/`.
 
-### Catch2 CTest Suites (`ctest`)
+## Target Inventory
+
+### Executables (emitted to `host/bin/`)
+
+| Target | Tier | Source Directory | Built When | Purpose |
+|---|---|---|---|---|
+| `psb-factory` (`psb_demo_cli`, `psb_factory_tui`) | Tier 1 | `host/factory/` | `BUILD_FACTORY=ON` | Unified factory CLI & calibration REPL (`Psb::Core` + `Psb::Calibration`) |
+| `psb-desktop` | Tier 2 | `host/desktop/psb_desktop/` | `BUILD_DESKTOP_GUI=ON` | Zero-port standalone desktop WebView monitor (SQLite WAL, HV close guard) |
+| `psb-tui` | Tier 2 | `host/desktop/psb_tui/` | `BUILD_DESKTOP_TUI=ON` | Interactive FTXUI terminal dashboard & topology/group wizard |
+| `psb-svc` | Tier 3 | `host/services/psb_svc/` | `BUILD_SERVICE=ON` (Linux) | Headless HTTP-free Power Supply Service gRPC daemon owning RS-485 buses, SQLite WAL, & InfluxDB v2 sink |
+| `psb-gateway` | Tier 3 | `host/services/psb_gateway/` | `BUILD_SERVICE=ON` (Linux) | Stateless Drogon HTTP/REST + SSE + `/metrics` gateway serving embedded `host/web/` UI |
+| `psbctl` | Tier 3 | `host/services/psbctl/` | `BUILD_SERVICE=ON` (Linux) | Local UDS / remote TLS gRPC operator CLI for `psb-svc` |
+
+### Libraries (`host/libs/` & Service Internals)
+
+| Target (Alias) | Source Directory | SDK Exported? | Purpose |
+|---|---|---|---|
+| `psb_core` (`Psb::Core`) | `host/libs/psb_core/` | **Yes** | Domain types, Modbus RTU (`PsbSerialBus` / `PsbBoardSession`), `ServiceRuntime`, `BusScheduler`, RBAC, write lease, topology TOML |
+| `psb_store` (`Psb::Store`) & `psb_store_openmetrics` (`Psb::StoreOpenMetrics`) | `host/libs/psb_store/` | **Yes** | Drogon-free SQLite WAL & `:memory:` store, retention pruning, async HTTP/1.1 InfluxDB v2 push sink, OpenMetrics exporter |
+| `psb_calibration` (`Psb::Calibration`) | `host/libs/psb_calibration/` | No (Tier 1 only) | OLS calibration math, sweeps, stepped HV ramp-down |
+| `psb_ui_api` (`Psb::UiApi`) & `psb_ui_in_process` (`Psb::UiInProcess`) | `host/libs/psb_ui_api/` | No | Transport-free `IPsbUiBackend`, `PsbUiDispatcher`, `InProcessUiBackend`, `embedded_assets.h` |
+| `psb_service_grpc` (`Psb::ServiceGrpc`) & `psb_service_grpc_client` | `host/libs/psb_service_grpc/` | No | Protobuf/gRPC UDS + TCP/TLS server & persistent client adapter (`BUILD_SERVICE=ON`) |
+| `psb_gateway_core` | `host/services/psb_gateway/` | No | Drogon gateway HTTP/SSE handlers and `GrpcUiBackend` (`BUILD_SERVICE=ON`) |
+| `psbctl_json` | `host/services/psbctl/` | No | `jsoncpp`-based machine-readable JSON formatters for `psbctl --json` (`BUILD_SERVICE=ON`) |
+
+### CTest Suites (`ctest`)
 
 | Suite | Source Directory | Built When |
-|-------|------------------|------------|
-| `psb_tests` | `host/libs/psb_modbus_core/tests/` | Always |
-| `psb_demo_tui_tests` | `host/apps/psb_demo_app/tui/tests/` | `BUILD_APPS=ON` |
-| `psb_service_core_tests` | `host/libs/psb_service_core/tests/` | `BUILD_SERVICE=ON` |
-| `psb_service_grpc_tests` | `host/libs/psb_service_grpc/tests/` | `BUILD_SERVICE=ON` |
-| `psbctl_tests` | `host/services/psbctl/tests/` | `BUILD_SERVICE=ON` |
-| `psb_gateway_tests` | `host/services/psb_gateway/tests/` | `BUILD_SERVICE=ON` |
-| `psb_daemon_lifecycle_tests` | `host/services/psb_gateway/tests/` | `BUILD_SERVICE=ON` (Linux/Unix) |
+|---|---|---|
+| `psb_sdk_consumer_test` | `host/tests/sdk_consumer/` | `BUILD_SDK_INSTALL=ON` (native builds) |
+| `psb_core_tests` | `host/libs/psb_core/tests/` | Always |
+| `psb_store_tests` | `host/libs/psb_store/tests/` | Always |
+| `psb_calibration_tests` | `host/libs/psb_calibration/tests/` | Always |
+| `psb_ui_api_tests` | `host/libs/psb_ui_api/tests/` | Always |
+| `psb_factory_tests` | `host/factory/tests/` | `BUILD_FACTORY=ON` |
+| `psb_tui_tests` | `host/desktop/psb_tui/tests/` | `BUILD_DESKTOP_TUI=ON` |
+| `psb_desktop_self_test` | `host/desktop/psb_desktop/` | `BUILD_DESKTOP_GUI=ON` (Linux, runs under `xvfb-run` when headless) |
+| `psb_service_grpc_tests` | `host/libs/psb_service_grpc/tests/` | `BUILD_SERVICE=ON` (Linux) |
+| `psbctl_tests` | `host/services/psbctl/tests/` | `BUILD_SERVICE=ON` (Linux) |
+| `psb_gateway_tests` | `host/services/psb_gateway/tests/` | `BUILD_SERVICE=ON` (Linux) |
+| `psb_daemon_lifecycle_tests` | `host/services/psb_gateway/tests/` | `BUILD_SERVICE=ON` (Linux) |
 
 ## Prerequisites
 
 | Requirement | Version / Package | Notes |
-|-------------|-------------------|-------|
+|---|---|---|
 | C++17 compiler | GCC 11+ or Clang 14+ (MSVC 2022 on Windows) | `-Wall -Wextra` |
 | CMake | **3.21+** | Presets v3 (`host/CMakePresets.json`) |
 | Ninja | recommended | Used by all Linux & MinGW presets |
 | Git | any | Used for `tool_version` tags and `FetchContent` fallback |
-| Protobuf, gRPC & OpenSSL | `libgrpc++-dev protobuf-compiler-grpc libssl-dev pkg-config` | Required only when `BUILD_SERVICE=ON` (`linux-service`, `linux-service-only`) |
-| MinGW-w64 | `g++-mingw-w64-x86-64 zip` | Required only for Linux → Windows cross-builds (`mingw-release`); sysroot is discovered dynamically from the compiler |
-| Qt 6.5+ | [Qt Online Installer](https://www.qt.io/download) or distro `qt6-*` | Required only when `BUILD_GUI=ON` (`Core`, `SerialPort`, `Quick`, `QuickControls2`, `Charts`, `PrintSupport`) |
+| WebKit2GTK & GTK3 | `libwebkit2gtk-4.1-dev libgtk-3-dev pkg-config` (or offline sysroot in `<WKSPC_ROOT>/.cache/psb-deps/webkit2gtk-ubuntu2404`) | Required on Linux only when `BUILD_DESKTOP_GUI=ON` (`xvfb` for headless `psb_desktop_self_test`) |
+| Protobuf, gRPC & OpenSSL | `libgrpc++-dev protobuf-compiler-grpc libssl-dev pkg-config` | Required on Linux only when `BUILD_SERVICE=ON` (`linux-service`, `linux-service-only`) |
+| MinGW-w64 | `g++-mingw-w64-x86-64-posix zip` | Required only for Linux → Windows cross-builds (`mingw-release`); Windows WebView2 headers & static loader are vendored in `host/desktop/psb_desktop/win32/` |
+| Node.js + npm + Python 3 | Node 18+ | Required only when editing `host/web/` (`npm run build && python3 pack_assets.py`) |
 
 CMake pulls these C++ libraries via `FetchContent` (resolved offline in ~1–2 s when `<WKSPC_ROOT>/.cache/psb-deps` is present — see [Offline Dependency Cache](#offline-dependency-cache-psb_deps_cache_dir)):
 
 | Library | Version | Used By |
-|---------|---------|---------|
-| [ModbusLib](https://github.com/serhmarch/ModbusLib) | v0.4.8 | `psb_modbus_core` (all Modbus RTU tools & `psb-svc`) |
-| [CLI11](https://github.com/CLIUtils/CLI11) | v2.4.2 | `psb_demo_cli`, `psb_demo_tui`, `psb-svc`, `psbctl`, `psb-gateway` |
-| [toml++](https://github.com/marzer/tomlplusplus) | v3.4.0 | `psb_modbus_core`, `psb_service_core`, `psb_gateway_core` |
-| [FTXUI](https://github.com/ArthurSonzogni/FTXUI) | v5.0.0 | `psb_demo_tui` / `psb_demo_tui_tests` (`BUILD_APPS=ON`) |
-| [daniele77/cli](https://github.com/daniele77/cli) | v2.2.0 | `psb_factory_tui` (`BUILD_FACTORY=ON`) |
-| [Catch2](https://github.com/catchorg/Catch2) | v3.7.1 | All `*_tests` suites |
-| [jsoncpp](https://github.com/open-source-parsers/jsoncpp) | 1.9.6 | `psb-gateway` / Drogon (`BUILD_SERVICE=ON`) |
+|---|---|---|
+| [ModbusLib](https://github.com/serhmarch/ModbusLib) | v0.4.8 | `Psb::Core` |
+| [toml++](https://github.com/marzer/tomlplusplus) | v3.4.0 | `Psb::Core`, `psb-svc`, `psb-gateway` |
+| [CLI11](https://github.com/CLIUtils/CLI11) | v2.4.2 | `psb-factory`, `psb-tui`, `psb-desktop`, `psb-svc`, `psb-gateway`, `psbctl` |
+| [jsoncpp](https://github.com/open-source-parsers/jsoncpp) | 1.9.6 | `Psb::UiApi`, `psb-gateway`, `psbctl` |
+| [zlib](https://github.com/madler/zlib) | v1.3.1 (fallback if system `ZLIB` absent / MinGW) | `Psb::UiApi`, `Drogon` |
+| [SQLite3](https://www.sqlite.org/) | system `libsqlite3-dev` or amalgamation `3.47.2` (MinGW) | `Psb::Store`, `Psb::UiApi` |
+| [Catch2](https://github.com/catchorg/Catch2) | v3.7.1 | All CTest suites |
+| [FTXUI](https://github.com/ArthurSonzogni/FTXUI) | v5.0.0 | `psb-tui` (`BUILD_DESKTOP_TUI=ON`) |
+| [daniele77/cli](https://github.com/daniele77/cli) | v2.2.0 | `psb-factory` (`BUILD_FACTORY=ON`) |
 | [Drogon](https://github.com/drogonframework/drogon) | v1.9.11 | `psb-gateway` (`BUILD_SERVICE=ON`) |
 
 ## Build Presets
@@ -67,257 +95,195 @@ All presets are defined in `host/CMakePresets.json`. Build trees live under
 `host/build/<preset>` (`host/build/windows-release` for `win-release`), and
 executables are emitted into `host/bin/`.
 
-| Preset | Binary Dir | Type | Apps | GUI | Factory | Service | Notes |
-|--------|------------|------|------|-----|---------|---------|-------|
-| `linux-release` | `host/build/linux-release` | Release | ON | OFF | ON | OFF | Standard CLI/TUI/Factory Linux build |
-| `linux-debug` | `host/build/linux-debug` | Debug | ON | OFF | ON | OFF | Debug symbols for CLI/TUI/Factory |
-| `linux-service` | `host/build/linux-service` | Release | ON | OFF | ON | **ON** | Full host build: services, CLI/TUI/Factory, and all 7 CTest suites |
-| `linux-service-only` | `host/build/linux-service-only` | Release | OFF | OFF | OFF | **ON** | Lean headless edge SBC build (`psb-svc`, `psbctl`, `psb-gateway`; skips FTXUI, `daniele77/cli`, and Qt6) |
-| `linux-gui` | `host/build/linux-gui` | Release | ON | **ON** | ON | OFF | Adds Qt6 QML `psb_demo_gui` & `psb_factory_gui` |
-| `win-release` | `host/build/windows-release` | Release | ON | OFF | ON | OFF | Native Windows Visual Studio 17 2022 build |
-| `mingw-release` | `host/build/mingw-release` | Release | ON | OFF | ON | OFF | Linux → Windows static `.exe` cross-compile (`toolchain-mingw64.cmake`) |
+| Preset | Binary Dir | Type | Factory | Desktop GUI | Desktop TUI | Service | SDK Install | Notes |
+|---|---|---|---|---|---|---|---|---|
+| `linux-service` | `host/build/linux-service` | Release | ON | ON | ON | **ON** | ON | Full Linux build: all Tier 0–3 targets and all 12 CTest suites |
+| `linux-service-only` | `host/build/linux-service-only` | Release | ON | OFF | OFF | **ON** | ON | Headless edge SBC/server build (`psb-svc`, `psb-gateway`, `psbctl`, `psb-factory`; 10 CTest suites, skips WebKit2GTK & FTXUI) |
+| `linux-desktop` | `host/build/linux-desktop` | Release | ON | **ON** | **ON** | OFF | ON | Desktop + factory build (`psb-desktop`, `psb-tui`, `psb-factory`; 8 CTest suites, no gRPC/Drogon) |
+| `linux-release` | `host/build/linux-release` | Release | ON | ON | ON | OFF | ON | Release desktop + factory build (same options as `linux-desktop`) |
+| `linux-debug` | `host/build/linux-debug` | Debug | ON | ON | ON | OFF | ON | Debug symbols for desktop + factory development |
+| `mingw-release` | `host/build/mingw-release` | Release | ON | **ON** | **ON** | OFF | OFF | Linux → Windows x86_64 `.exe` cross-compile (`toolchain-mingw64.cmake`, stock Win32 DLLs only) |
+| `win-release` | `host/build/windows-release` | Release | ON | **ON** | **ON** | OFF | OFF | Native Windows Visual Studio 17 2022 build |
 
-## Quick Build: CLI + TUI + Factory TUI (no Qt / gRPC)
+## Common Build Commands
 
-From the repository root:
-
-```sh
-cmake --preset linux-release -S host
-cmake --build host/build/linux-release -j
-```
-
-Output binaries in `host/bin/`:
-- `psb_demo_cli`
-- `psb_demo_tui`
-- `psb_factory_tui`
-
-To build a single target:
-
-```sh
-cmake --build host/build/linux-release --target psb_demo_cli -j
-cmake --build host/build/linux-release --target psb_demo_tui -j
-cmake --build host/build/linux-release --target psb_factory_tui -j
-```
-
-## Build: `psb-svc`, `psbctl`, and `psb-gateway` (`linux-service` / `linux-service-only`)
-
-For development and running all 7 Catch2 suites, use `linux-service`:
+### Full Linux Build & All 12 CTest Suites (`linux-service`)
 
 ```sh
 cmake --preset linux-service -S host
-cmake --build host/build/linux-service -j
+cmake --build host/build/linux-service -j"$(nproc)"
 ctest --test-dir host/build/linux-service --output-on-failure
 ```
 
-For lean headless edge SBC deployments (skipping FTXUI and `daniele77/cli`), use
-`linux-service-only`:
+### Desktop & Factory Only (`linux-desktop`, no gRPC/Drogon)
+
+```sh
+cmake --preset linux-desktop -S host
+cmake --build host/build/linux-desktop -j"$(nproc)"
+ctest --test-dir host/build/linux-desktop --output-on-failure
+```
+
+Output binaries in `host/bin/`: `psb-desktop`, `psb-tui`, `psb-factory` (plus
+`psb_demo_cli` & `psb_factory_tui` compatibility symlinks).
+
+### Headless Edge SBC / Server (`linux-service-only`, no WebKit2GTK/FTXUI)
 
 ```sh
 cmake --preset linux-service-only -S host
-cmake --build host/build/linux-service-only -j
+cmake --build host/build/linux-service-only -j"$(nproc)"
 ctest --test-dir host/build/linux-service-only --output-on-failure
-```
-
-To package `psb-svc`, `psbctl`, `psb-gateway`, example configs, static web UI,
-and systemd units into `host/deploy/psb-svc-<ver>-linux-<arch>.tar.gz` (uses
-`linux-service-only`):
-
-```sh
-./host/deploy_psb_svc_linux.sh
 ```
 
 > **Ubuntu 24.04 target runtime note:** `psb-svc`, `psbctl`, and `psb-gateway`
 > dynamically link the host system's Protobuf/gRPC/OpenSSL shared libraries. On
 > clean Ubuntu 24.04 deployment hosts (where `libgrpc++-dev` is not installed),
-> install the runtime shared library package (`sudo apt install libgrpc++1.51t64`,
-> which pulls matching `libprotobuf` and `libssl3t64` dependencies) before
-> starting `psb-svc.service` or `psb-gateway.service`.
+> install `sudo apt-get install -y libgrpc++1.51t64` before starting
+> `psb-svc.service` or `psb-gateway.service`.
 
-See [`../../host/services/psb_svc/README.md`](../../host/services/psb_svc/README.md) and
-[`../../host/services/psb_gateway/README.md`](../../host/services/psb_gateway/README.md) for
-systemd installation, multi-instance (`psb-svc@.service`), and operator auth
+See [`../../host/services/psb_svc/README.md`](../../host/services/psb_svc/README.md),
+[`../../host/services/psb_gateway/README.md`](../../host/services/psb_gateway/README.md),
+and [`psb-monitor-guide.md`](psb-monitor-guide.md) for deployment and systemd
 configuration.
 
-## Build: GUI (requires Qt6)
+### Rebuilding the Embedded Web Frontend (`host/web/`)
 
-Point `CMAKE_PREFIX_PATH` to your Qt6 `gcc_64` directory:
+Whenever you modify `host/web/src/`, rebuild and repack `embedded_assets.h`
+before compiling `psb-desktop` or `psb-gateway`:
 
 ```sh
-cmake --preset linux-gui -S host -DCMAKE_PREFIX_PATH=/path/to/Qt/6.x/gcc_64
-cmake --build host/build/linux-gui -j
+cd host/web
+npm run build
+python3 pack_assets.py dist ../libs/psb_ui_api/embedded_assets.h
 ```
 
-### Finding Qt6
+### Installing & Consuming the Tier 0 SDK (`find_package(Psb)`)
 
 ```sh
-# If installed via Qt Online Installer
-ls ~/Qt/*/gcc_64/lib/cmake/Qt6/Qt6Config.cmake
+cmake --install host/build/linux-desktop --component PsbSdk --prefix /opt/psb-sdk
+```
 
-# Or via system package manager
-dpkg -l | grep qt6-base-dev
+Downstream CMake projects (e.g., `muon_wkspc`) link against `Psb::Core` and/or
+`Psb::Store`:
+
+```cmake
+find_package(Psb 1.0 REQUIRED)
+target_link_libraries(my_app PRIVATE Psb::Core Psb::Store)
 ```
 
 ## Windows Builds (MinGW Cross-Compile & Native MSVC)
 
 ### Cross-compiling from Linux (recommended for standalone `.exe` releases)
 
-`host/deploy_windows.sh` uses `mingw-release` to produce self-contained,
-statically linked Windows x86_64 `.exe` ZIP packages (`psb_demo_tui.exe`,
-`psb_demo_cli.exe`, `psb_factory_tui.exe`) in `host/deploy/`:
-
-```sh
-./host/deploy_windows.sh
-```
-
-Or run the preset directly:
-
 ```sh
 cmake --preset mingw-release -S host
-cmake --build host/build/mingw-release -j
+cmake --build host/build/mingw-release -j"$(nproc)"
 ```
 
-### Native Windows (Visual Studio 2022)
+Produces self-contained `psb-desktop.exe`, `psb-tui.exe`, `psb-factory.exe`,
+`psb_demo_cli.exe`, and `psb_factory_tui.exe` in `host/bin/` linking only stock
+Win32 OS DLLs (verified by `host/package_release.sh`).
 
-Note that the `win-release` preset outputs to `host/build/windows-release`:
+### Native Windows (Visual Studio 2022)
 
 ```bat
 cd host
 cmake --preset win-release
 cmake --build build/windows-release --config Release
-
-:: With Qt6 GUI
-cmake -B build/windows-gui -G "Visual Studio 17 2022" ^
-    -DBUILD_GUI=ON -DCMAKE_PREFIX_PATH=C:/Qt/6.x/msvc2022_64
-cmake --build build/windows-gui --config Release
 ```
 
-## Deployment Scripts
+## Unified Release Packaging (`host/package_release.sh`)
 
-All release tarballs/ZIPs are written to `host/deploy/` with per-tool Git-tag
-versioning (`<tool>-vX.Y.Z` — see [`version-management-guide.md`](version-management-guide.md)):
+All distributable archives are built and verified by one unified script into
+`host/deploy/`:
 
-| Script | Preset Used | Output in `host/deploy/` |
-|--------|-------------|--------------------------|
-| `./host/deploy_linux.sh` (`--install` optional) | `linux-release` | `psb_demo_tui-*.tar.gz`, `psb_demo_cli-*.tar.gz`, `psb_factory_tui-*.tar.gz` |
-| `./host/deploy_windows.sh` | `mingw-release` | `psb_demo_tui-*-win-x86_64.zip`, `psb_demo_cli-*-win-x86_64.zip`, `psb_factory_tui-*-win-x86_64.zip` |
-| `./host/deploy_psb_svc_linux.sh` | `linux-service-only` | `psb-svc-*-linux-<arch>.tar.gz` (`psb-svc`, `psbctl`, `psb-gateway`, web UI, configs, systemd units) |
+```sh
+./host/package_release.sh --platform all --version v1.0.0
+# Or single platform / reuse already-built binaries:
+./host/package_release.sh --platform linux --no-build
+./host/package_release.sh --platform windows --no-build
+```
+
+| Archive in `host/deploy/` | Contents |
+|---|---|
+| `psb-desktop-<ver>-linux-x86_64.tar.gz` | `bin/{psb-desktop,psb-tui,psb-factory,psb_demo_cli,psb_factory_tui}`, `config/topology.example.toml`, `docs/USER_GUIDE.md` |
+| `psb-desktop-<ver>-windows-x86_64.zip` | `{psb-desktop,psb-tui,psb-factory,psb_demo_cli,psb_factory_tui}.exe`, `config/topology.example.toml`, `USER_GUIDE.md` |
+| `psb-service-<ver>-linux-x86_64.tar.gz` | `bin/{psb-svc,psb-gateway,psbctl,psb-factory}`, `config/{psb-svc,psb-gateway,topology}.example.toml`, `systemd/*.service`, `docs/USER_GUIDE.md` |
 
 ## Running
 
-### CLI (`psb_demo_cli`)
-
-```sh
-host/bin/psb_demo_cli --help
-host/bin/psb_demo_cli -p /dev/ttyUSB0 info
-host/bin/psb_demo_cli -p /dev/ttyUSB0 status
-host/bin/psb_demo_cli -p /dev/ttyUSB0 monitor 2
-```
-
-### TUI (`psb_demo_tui`)
-
-```sh
-host/bin/psb_demo_tui
-```
-
-Full-screen terminal dashboard with launch-time Single-Board / Multi-Board mode
-selector, `[Topology]` / `[Group]` / `[Preferences]` wizards, Groups/Boards
-sidebar, `Monitor` + `CH0..CHn` tabs, and `[Setting]` (`System Config`) modal —
-see [`demo-tui-guide.md`](demo-tui-guide.md).
-
-### Factory Calibration REPL (`psb_factory_tui`)
-
-```sh
-host/bin/psb_factory_tui -p /dev/ttyUSB0
-```
-
-Cisco-style REPL for guided calibration — see [`calibration-guide.md`](calibration-guide.md).
-
-### Tests (`ctest` & `./check.sh`)
-
-```sh
-ctest --test-dir host/build/linux-service --output-on-failure
-# Or run the repo-wide quick gate (<2s: architecture check + host CTest):
-./check.sh --quick
-```
+- **Desktop GUI**: `host/bin/psb-desktop` (or `--port /dev/ttyUSB0 --slave 1`, `--portable`, `--ephemeral`, `--self-test`) — see [`psb-monitor-guide.md`](psb-monitor-guide.md).
+- **Terminal TUI**: `host/bin/psb-tui` — see [`demo-tui-guide.md`](demo-tui-guide.md).
+- **Factory CLI & Calibration REPL**: `host/bin/psb-factory` (or compatibility aliases `host/bin/psb_demo_cli` / `host/bin/psb_factory_tui`) — see [`calibration-guide.md`](calibration-guide.md) and [`../USER_GUIDE.md`](../USER_GUIDE.md).
+- **Tests & Local Gate**:
+  ```sh
+  ctest --test-dir host/build/linux-service --output-on-failure
+  ./check.sh --quick   # architecture boundary guard + host CTest
+  ```
 
 ## CMake Options
 
 | Option | Default | Description |
-|--------|---------|-------------|
-| `BUILD_APPS` | `ON` | Build interactive operator apps (`psb_demo_cli`, `psb_demo_tui`, `psb_demo_tui_tests`, and `psb_demo_gui` if `BUILD_GUI=ON`) |
-| `BUILD_GUI` | `OFF` | Build Qt6 QML GUI targets (`psb_demo_gui`, `psb_factory_gui`) |
-| `BUILD_FACTORY` | `ON` | Build factory calibration tools (`psb_factory_tui`, and `psb_factory_gui` if `BUILD_GUI=ON`) |
-| `BUILD_SERVICE` | `OFF` | Build `psb-svc`, `psbctl`, `psb-gateway`, `psb_service_core`, `psb_service_grpc`, and service/gateway test suites |
+|---|---|---|
+| `BUILD_FACTORY` | `ON` | Build Tier 1 `psb-factory` (`psb_demo_cli`, `psb_factory_tui`) and `psb_factory_tests` |
+| `BUILD_DESKTOP_GUI` | `ON` | Build Tier 2 `psb-desktop` native WebView shell and `psb_desktop_self_test` |
+| `BUILD_DESKTOP_TUI` | `ON` | Build Tier 2 `psb-tui` FTXUI dashboard and `psb_tui_tests` |
+| `BUILD_SERVICE` | `ON` | Build Tier 3 Linux services (`psb-svc`, `psb-gateway`, `psbctl`) and `Psb::ServiceGrpc` (ignored on Windows) |
+| `BUILD_SDK_INSTALL` | `ON` | Enable `PsbSdk` install rules, `PsbConfig.cmake`, and `psb_sdk_consumer_test` (native builds only) |
 | `BUILD_SHARED_LIBS` | `OFF` | Static library linking (`OFF` recommended) |
 | `PSB_DEPS_CACHE_DIR` | auto-detected | Path to offline `FetchContent` source cache (defaults to `<WKSPC_ROOT>/.cache/psb-deps` if present) |
 
-## Build Layout
+## Directory Layout
 
-```
+```text
 host/
-├── bin/                                        # Built executables across presets
-├── deploy/                                     # Packaged release tarballs & ZIPs
-├── build/
-│   ├── linux-release/
-│   ├── linux-debug/
-│   ├── linux-service/
-│   ├── linux-service-only/
-│   ├── linux-gui/
-│   ├── mingw-release/
-│   └── windows-release/
+├── bin/                            # Built executables & compatibility symlinks
+├── deploy/                         # Packaged release tarballs & ZIPs
+├── build/<preset>/                 # Preset build trees (gitignored)
 ├── cmake/
-│   ├── deps_cache.cmake                        # Offline FetchContent cache resolver
-│   ├── tool_version.cmake                      # Per-tool git-tag version header generator
-│   └── toolchain-mingw64.cmake                 # Dynamic MinGW-w64 cross-compile toolchain
+│   ├── PsbConfig.cmake.in          # find_package(Psb) package template
+│   ├── deps_cache.cmake            # Offline FetchContent cache resolver
+│   ├── tool_version.cmake          # Per-tool git-tag version header generator
+│   └── toolchain-mingw64.cmake     # Dynamic MinGW-w64 cross-compile toolchain
 ├── libs/
-│   ├── psb_modbus_core/                        # Shared Modbus bus/session & topology lib (+ tests/)
-│   ├── psb_service_core/                       # Transport-independent service runtime (+ tests/)
-│   └── psb_service_grpc/                       # Unix-domain gRPC adapter & proto (+ tests/)
+│   ├── psb_core/                   # Tier 0 SDK: Modbus, ServiceRuntime, BusScheduler, RBAC, topology (+ tests/)
+│   ├── psb_store/                  # Tier 0 SDK: SQLite WAL, InfluxDB v2 sink, OpenMetrics (+ tests/)
+│   ├── psb_calibration/            # Tier 1 only: OLS calibration math, sweeps, HV ramp-down (+ tests/)
+│   ├── psb_ui_api/                 # Transport-free IPsbUiBackend, PsbUiDispatcher, embedded_assets.h (+ tests/)
+│   └── psb_service_grpc/           # Tier 3: UDS/TCP gRPC proto, server & client (+ tests/)
+├── factory/                        # Tier 1: unified psb-factory CLI + REPL (+ tests/)
+├── desktop/
+│   ├── psb_desktop/                # Tier 2: zero-port WebKit2GTK-4.1 / Win32 WebView2 shell
+│   └── psb_tui/                    # Tier 2: FTXUI terminal dashboard (+ tests/)
 ├── services/
-│   ├── psb_svc/                                # psb-svc daemon & systemd units
-│   ├── psbctl/                                 # psbctl operator CLI (+ tests/)
-│   └── psb_gateway/                            # psb-gateway HTTP/SSE server & web UI (+ tests/)
-└── apps/
-    ├── psb_demo_app/
-    │   ├── cli/                                # psb_demo_cli
-    │   ├── tui/                                # psb_demo_tui (+ tests/)
-    │   └── gui/                                # psb_demo_gui (Qt6)
-    ├── psb_factory_tool/
-    │   ├── repl/                               # psb_factory_tui
-    │   └── gui/                                # psb_factory_gui (Qt6)
-    └── shared_qml/                             # Shared Qt Quick QML assets
+│   ├── psb_svc/                    # Tier 3: HTTP-free gRPC daemon & systemd units
+│   ├── psb_gateway/                # Tier 3: stateless Drogon HTTP/SSE gateway (+ tests/)
+│   └── psbctl/                     # Tier 3: gRPC operator CLI (+ tests/)
+├── tests/sdk_consumer/             # External find_package(Psb) consumer verification test
+├── web/                            # Shared Preact + @preact/signals + uPlot SPA + pack_assets.py
+└── package_release.sh              # Unified Linux & Windows release packager
 ```
 
 ## Troubleshooting
 
 ### Offline Dependency Cache (`PSB_DEPS_CACHE_DIR`)
 
-`host/cmake/deps_cache.cmake` automatically checks for `<WKSPC_ROOT>/.cache/psb-deps`
-(resolved via `git rev-parse --git-common-dir`, so isolated git worktrees share
-it automatically) or `$PSB_DEPS_CACHE_DIR`. When populated with `<dep>-src/`
-checkouts (`modbuslib-src`, `cli11-src`, `tomlplusplus-src`, `ftxui-src`,
-`catch2-src`, `jsoncpp-src`, `drogon-src`, `daniele77cli-src`), CMake binds
-`FETCHCONTENT_SOURCE_DIR_<NAME>` locally and configures in ~1–2 s with zero
-network access.
-
-If `FetchContent` fails on an air-gapped or rate-limited host, point
-`PSB_DEPS_CACHE_DIR` at a pre-populated cache directory:
+`host/cmake/deps_cache.cmake` automatically checks for
+`<WKSPC_ROOT>/.cache/psb-deps` (resolved via `git rev-parse --git-common-dir`,
+so isolated git worktrees share it automatically) or `$PSB_DEPS_CACHE_DIR`.
+When populated with `<dep>-src/` checkouts (`modbuslib-src`, `cli11-src`,
+`tomlplusplus-src`, `ftxui-src`, `catch2-src`, `jsoncpp-src`, `drogon-src`,
+`daniele77cli-src`, `zlib-src`, `sqlite3_amalgamation-src`) and the optional
+`webkit2gtk-ubuntu2404/` sysroot, CMake configures in ~1–2 s with zero network
+access:
 
 ```sh
 cmake --preset linux-service -S host -DPSB_DEPS_CACHE_DIR=/path/to/psb-deps
 ```
 
-### Qt6 not found
-
-```sh
-ls /path/to/Qt/6.x/gcc_64/lib/cmake/Qt6/Qt6Config.cmake
-cmake --preset linux-gui -S host -DCMAKE_PREFIX_PATH=/correct/path/to/Qt/6.x/gcc_64
-```
-
 ### Clear and rebuild
 
 ```sh
-rm -rf host/build/linux-release
-cmake --preset linux-release -S host
-cmake --build host/build/linux-release -j
+rm -rf host/build/linux-service
+cmake --preset linux-service -S host
+cmake --build host/build/linux-service -j"$(nproc)"
 ```

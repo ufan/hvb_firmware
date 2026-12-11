@@ -12,7 +12,9 @@ Day-to-day monitoring, voltage/current configuration, operating modes, and produ
 
 | Guide | What It Covers |
 | --- | --- |
-| [demo-tui-guide.md](demo-tui-guide.md) *(中文: [zh/demo-tui-guide.zh.md](zh/demo-tui-guide.zh.md))* | Interactive `psb_demo_tui` dashboard: single/multi-board setup wizard, Operator Channel Groups, live telemetry, and channel controls |
+| [`../USER_GUIDE.md`](../USER_GUIDE.md) | Packaged quick-start guide for Tier 1–3 release bundles (`psb-factory`, `psb-desktop`, `psb-tui`, `psb-svc`, `psb-gateway`, `psbctl`) |
+| [psb-monitor-guide.md](psb-monitor-guide.md) | Tier 2 standalone desktop monitor (`psb-desktop`) and Tier 3 central service (`psb-svc` + `psb-gateway` + `psbctl`): telemetry charts, SQLite retention, histograms, and InfluxDB v2 push |
+| [demo-tui-guide.md](demo-tui-guide.md) *(中文: [zh/demo-tui-guide.zh.md](zh/demo-tui-guide.zh.md))* | Interactive `psb-tui` (`psb_demo_tui`) terminal dashboard: single/multi-board setup wizard, Operator Channel Groups, live telemetry, and channel controls |
 | [operating-mode-guide.md](operating-mode-guide.md) | **Normal vs. Automatic** operating modes, current protection trips, safe-band recovery, auto-derate retry, and channel state machine |
 | [parameter-reference.md](parameter-reference.md) | Per-parameter units, valid ranges, default values, and scaling formulas across HVB and LVB variants |
 | [compatibility-matrix.md](compatibility-matrix.md) | Board variants (`jw_hvb`, `jw_lvb`), hardware revisions, and minimum firmware / protocol version requirements |
@@ -27,9 +29,9 @@ Board bring-up, flashing, 7-stage manufacturing pipeline, calibration, UART shel
 | Guide | What It Covers |
 | --- | --- |
 | [factory-procedures.md](factory-procedures.md) | End-to-end 7-stage manufacturing & verification sequence (`tools/factory/01_flash` → `07_instrumental_cal`) |
-| [calibration-guide.md](calibration-guide.md) *(中文: [zh/calibration-guide.zh.md](zh/calibration-guide.zh.md))* | `psb_factory_tui` calibration workflow, two-step unlock, DAC/ADC linear fit, `cal commit` NVS persistence, and safety rules |
+| [calibration-guide.md](calibration-guide.md) *(中文: [zh/calibration-guide.zh.md](zh/calibration-guide.zh.md))* | `psb-factory` (`psb_factory_tui`) calibration workflow, two-step unlock, DAC/ADC linear fit, `cal commit` NVS persistence, and safety rules |
 | [flashing-and-debug-guide.md](flashing-and-debug-guide.md) | Flashing and SWD debugging via J-Link or CMSIS-DAP / OpenOCD (`west flash` without wiping Bank 2 NVS calibration) |
-| [shell-reference.md](shell-reference.md) | Technician UART console command reference (`vc`, `mb`, `ss`) |
+| [shell-reference.md](shell-reference.md) | Technician UART/RTT console command reference (`vc`, `mb`, `ss`, `env`) |
 | [stress-test.md](stress-test.md) | Automated hardware burn-in, ramp/fault cycling, and RS-485 bus stress testing |
 
 ---
@@ -40,10 +42,10 @@ Implementing a custom Modbus RTU master, integrating against `psb-svc` gRPC, or 
 
 | Guide | What It Covers |
 | --- | --- |
-| [modbus-reference.md](modbus-reference.md) *(中文: [zh/modbus-reference.zh.md](zh/modbus-reference.zh.md))* | **Complete Modbus RTU Protocol v3.3 wire specification**: System, Channel (`0..15`), and Extension register blocks, scaling, exceptions, and bring-up sequence |
+| [modbus-reference.md](modbus-reference.md) *(中文: [zh/modbus-reference.zh.md](zh/modbus-reference.zh.md))* | **Complete Modbus RTU Protocol v3.4 wire specification**: System (including `EXT_ENV_*`), Channel (`0..15`), and Extension register blocks, scaling, exceptions, and bring-up sequence |
 | [channel-capability-model.md](channel-capability-model.md) | `CH_CAP_*` bitmask contract, capability-gated registers, and multi-variant client discovery rules |
 | [client-architecture-and-pitfalls.md](client-architecture-and-pitfalls.md) | Hard-won RS-485 timing, single-worker-per-bus serialization, capability self-healing, and atomic UI table publishing lessons |
-| [build-tools.md](build-tools.md) | Building Linux, Windows/MinGW, Qt6 GUI, and `psb-svc` / `psb-gateway` host deliverables from `host/` |
+| [build-tools.md](build-tools.md) | Building Linux, Windows/MinGW, `find_package(Psb)` SDK, `psb-desktop`/`psb-tui`/`psb-factory`, and `psb-svc`/`psb-gateway`/`psbctl` deliverables from `host/` |
 | [test-tools.md](test-tools.md) & [`tests/README.md`](../../tests/README.md) | Host CLI/Python verification utilities, `demos/modbus_sim`, 4-tier test/rig architecture (`L0..L3`), and local `tests/bench.local.md` setup |
 
 ---
@@ -57,7 +59,7 @@ Zephyr RTOS internals, adding board variants or channel drivers, PCB/sensor inte
 | [vc-runtime-execution.md](vc-runtime-execution.md) | Single-writer `vc_runtime` worker, `vc_channel` SMF state machine, `reg_store` catalog lifecycle, and step-by-step guide to writing a new hardware channel driver |
 | [api-reference.md](api-reference.md) | Internal C firmware APIs (`vc_runtime`, `vc_controller`, `vc_channel_api`, `reg_store`, `modbus_adapter`, `sys_status`) and NVS storage layout |
 | [version-management-guide.md](version-management-guide.md) | Cutting `firmware-vX.Y.Z` and `<tool>-vX.Y.Z` tags, bumping `VC_PROTOCOL_MINOR`, and adding board revisions/variants |
-| [bme280-micromegas-integration-guide.md](bme280-micromegas-integration-guide.md) | Hardware/PCB milling, HV creepage/clearance, and shielded `J7` grounding guide, plus a **proposed (unimplemented) Protocol v3.4 firmware specification** for BME280 `P/T/H` Micromegas gas gain stabilization |
+| [bme280-micromegas-integration-guide.md](bme280-micromegas-integration-guide.md) | Hardware/PCB milling, HV creepage/clearance, shielded `J7` grounding, and **as-built Protocol v3.4 (`lib/env_monitor/`)** BME280 `P/T/H` Micromegas gas-gain integration guide |
 | [mcu-requirements-16ch.md](mcu-requirements-16ch.md) | **Exploratory 16-channel MCU scaling study**: pin, SPI/GPIO/UART, flash/RAM, isolator, and BOM trade-off analysis for a hypothetical 16-channel board redesign (not an active firmware spec) |
 
 ---

@@ -1,14 +1,15 @@
 # Modbus Client Architecture & Hard-Won Lessons
 
-A synthesis of `psb_demo_tui`'s architecture and every non-obvious bug found while
+A synthesis of `psb-tui` (`psb_demo_tui`) and `Psb::Core`'s architecture and every non-obvious bug found while
 hardening it against a real board over USB-serial. Written for three audiences:
 
-1. **Whoever builds out `psb_demo_gui`** (Qt/QML) — several of these bugs already
-   exist there in latent form; this doc tells you exactly where.
-2. **Whoever designs the next TUI/GUI** for a future variant or feature.
-3. **Anyone writing their own client** against `psb_modbus_core`, or directly
-   against raw Modbus RTU — the pitfalls in §1 are library/protocol-level, not
-   TUI-specific, and will bite any client that doesn't know about them.
+1. **Maintainers of `psb-desktop` / `psb-svc` / `psb-tui`** — explains why
+   `Psb::Core`'s `PsbSerialBus`, `BusScheduler`, `ServiceRuntime`, and COW
+   snapshots enforce each invariant below.
+2. **Whoever designs a new TUI/GUI/frontend** for a future variant or feature.
+3. **Anyone writing their own client** against `Psb::Core` (`find_package(Psb)`),
+   or directly against raw Modbus RTU — the pitfalls in §1 are library/protocol-level,
+   not TUI-specific, and will bite any client that doesn't know about them.
 
 If you only read one section, read **§1.2 (the inter-byte timeout bug)** — it
 was responsible for the single largest, most confusing performance report in
@@ -18,14 +19,16 @@ with a generous overall timeout.
 
 ---
 
-## 1. Shared foundation: `psb_modbus_core`
+## 1. Shared foundation: `Psb::Core` (`host/libs/psb_core/`)
 
-`psb_demo_cli`, `psb_demo_tui`, `psb_demo_gui`, `psb_factory_tui`, and `psb-svc`
-all build on `host/libs/psb_modbus_core`: **`PsbSerialBus`**
-(`psb_serial_bus.{h,cpp}`, owning one physical RS-485 port and its Modbus RTU
-framing/locking), **`PsbBoardSession`** (`psb_board_session.{h,cpp}`, per-slave
-protocol verification and capability-gated register batching), and
-**`PsbModbusClient`** (`psb_modbus_client.{h,cpp}`, thin single-board facade
+`psb-factory` (`psb_demo_cli`/`psb_factory_tui`), `psb-tui` (`psb_demo_tui`),
+`psb-desktop`, and `psb-svc` all build on `host/libs/psb_core` (`Psb::Core`):
+**`PsbSerialBus`** (`psb_serial_bus.{h,cpp}`, owning one physical RS-485 port
+and its Modbus RTU framing/locking), **`PsbBoardSession`**
+(`psb_board_session.{h,cpp}`, per-slave protocol verification and
+capability-gated register batching), **`ServiceRuntime` + `BusScheduler`**
+(multi-board async runtime with COW snapshots and priority-queued bus access),
+and **`PsbModbusClient`** (`psb_modbus_client.{h,cpp}`, thin single-board facade
 composing one `PsbSerialBus` + one `PsbBoardSession`). Every lesson in this
 section applies to all clients — the bugs lived in the shared library, not in
 any one UI.
@@ -167,7 +170,7 @@ succeeds, maybe doesn't" case — 0 is a strong anomaly signal), and (b)
 self-heal during ongoing polling: if a channel is still stuck at `0`,
 opportunistically re-probe just that one register (`readChannelCapabilities()`,
 cheap — a single register) every poll cycle until it succeeds. See
-`doFullScan()`/`doPollScan()` in `host/apps/psb_demo_app/tui/board_session.h`
+`doFullScan()`/`doPollScan()` in `host/desktop/psb_tui/board_session.h`
 (invoked by `board_dashboard.h` and `tui/main.cpp`).
 
 ---
@@ -399,9 +402,9 @@ literally cannot express the same field twice with different rules.
 displayed in more than one place belongs in exactly one function, not
 copy-pasted-and-adapted.**
 
-### 2.10 Multi-board `Runtime` lifecycle invariants (`tui/main.cpp`)
+### 2.10 Multi-board `Runtime` lifecycle invariants (`host/desktop/psb_tui/main.cpp`)
 
-When `psb_demo_tui` generalized to multi-bus/multi-board topologies (ADR 006), two lifecycle invariants in `host/apps/psb_demo_app/tui/main.cpp` (`struct Runtime`, `PendingRemoval`, `applyNewBoardsLive()`, `removeBoardLive()`) became load-bearing:
+When `psb-tui` (`psb_demo_tui`) generalized to multi-bus/multi-board topologies (ADR 006), two lifecycle invariants in `host/desktop/psb_tui/main.cpp` (`struct Runtime`, `PendingRemoval`, `applyNewBoardsLive()`, `removeBoardLive()`) became load-bearing:
 
 1. **`board.connected` gating on full initial scan:** `board.connected` is set `true` **only after** `doFullScan()` finishes with `allChannelsLoaded() && !abortConnect`. Setting it earlier lets `doPollScan()` or UI write handlers observe half-populated capability masks (`caps == 0`) or race an aborted connect.
 2. **Two-phase `Runtime::pendingRemovals` teardown:** Removing a board or bus from the live setup wizard never destroys a `BoardSession` synchronously from the FTXUI render thread while a `BusWorker` thread may still hold a reference mid-transaction. Instead, removals are staged into `Runtime::pendingRemovals`, the affected `BusWorker` drains/detaches cleanly (shutting down its worker thread if the bus now has zero boards), and the `BoardSession` is destroyed only in phase two once no worker thread can touch it.
@@ -448,61 +451,26 @@ from reading code harder:
 
 ---
 
-## 4. Current state of `psb_demo_gui` (Qt/QML) — what already benefits, what still needs porting
+## 4. How `psb-desktop` and `psb-svc` inherit these invariants (ADR 010)
 
-`psb_demo_gui`'s `ModbusWorker`/`ModbusBackend` (`host/apps/psb_demo_app/gui/`)
-shares the same `psb_modbus_core` library, so:
+The legacy Qt6 QML prototypes (`psb_demo_gui` / `psb_factory_gui`) that
+originally motivated this audit were **retired under [ADR 010](../adr/010-four-tier-host-architecture-and-sdk.md)**.
+Both the standalone desktop GUI (`psb-desktop`) and the central daemon
+(`psb-svc`) now share **`Psb::Core`'s `ServiceRuntime` + `BusScheduler`**
+directly rather than maintaining a separate GUI worker loop:
 
-- **§1.2 and §1.3 are already fixed for the GUI too, with no GUI-side
-  changes needed** — it calls the same `connect()`, and confirmed it also
-  passes `timeoutMs = 3000` (`modbus_backend.cpp::connectToDevice()`), so it
-  was equally affected by the inter-byte timeout bug before the library fix,
-  and is not anymore.
-- Threading is Qt-idiomatic and doesn't have the TUI's manual busy-wait risk
-  of its own: `ModbusWorker` lives on a dedicated `QThread`
-  (`moveToThread()`), driven by a `QTimer` (`m_pollInterval = 1000ms`) firing
-  `pollTick()` → `QMetaObject::invokeMethod(..., Qt::QueuedConnection)`. Qt's
-  event loop handles the cross-thread handoff; there's no equivalent of the
-  TUI's manual condition-variable-and-queue design to get wrong here.
-- `doPollStatus()` (the realtime poll path) **already uses the
-  merge-on-success `readSystemStatus()`/`readChannelStatus()`** — someone
-  already applied §1.1's lesson here, whether independently or by copying
-  the TUI's pattern.
-- `setFrameCallback()` **is actually wired up** in the GUI (feeds a raw
-  tx/rx hex log, `onFrame()`) — better than the TUI, which sets a callback
-  that's stored but never invoked (dead code, harmless but worth knowing if
-  you go looking for a tracing hook — use the GUI's wiring as the reference
-  if you want to add this to the TUI).
-
-**Not yet ported — concrete, worth doing before the GUI is release-ready:**
-
-- `doRefreshSystemInfo()`, `doRefreshChannelInfo()`, and
-  `doReadChannelConfig()` still call the **value-returning**
-  `readSystemInfo()`/`readChannelInfo()`/`readChannelConfig()`/`readChannelCalConfig()`
-  (§1.1). These are connect-time/on-demand refreshes, not the steady polling
-  path, but they have the exact same silent-reset-to-default risk on a
-  transient failure — the same bug class already fixed in `psb_demo_tui`'s
-  `doFullScan` and `psb_demo_cli`'s `monitor`. Recommended fix: switch these
-  to the reference-taking overloads, merging into `m_cachedSysInfo`/
-  `m_cachedChInfo[ch]` in place rather than reassigning wholesale.
-- `doPollStatus()`'s channel loop emits `channelInfoReady(ch, ...)`
-  **per-channel, incrementally**, inside the same loop that reads them —
-  conceptually the same shape as the TUI's original (fixed) per-channel
-  reveal, just expressed as Qt signals instead of FTXUI PostEvents. Whether
-  this actually produces a visibly torn QML view depends on how the QML side
-  binds to these signals (Qt/QML's property-binding model behaves
-  differently from FTXUI's immediate-mode redraw, so it may or may not be
-  user-visible in practice) — but it's the same underlying race in the C++
-  layer, and worth testing for specifically (rapid-fire updates while
-  watching the Monitor table) rather than assuming QML's binding model makes
-  it moot.
-- No offline-channel detection (§2.7) — `doPollStatus()` doesn't track
-  consecutive per-channel failures, so a channel that stops responding will
-  silently keep showing its last-known values with no visual distinction
-  from a genuinely healthy, freshly-polled one.
-- No capability self-heal (§1.5) — if a channel's `chCapFlags` never gets
-  captured correctly at connect, nothing in the GUI's poll path will ever
-  retry that specific probe.
+- **Inter-byte timeout & non-blocking sleep (§1.2, §1.3)**: Shared inside
+  `PsbSerialBus::connect()` / `readRegsInternal()`.
+- **Merge-on-success & checked reads (§1.1)**: `ServiceRuntime` polls through
+  checked/merge-on-success session reads and publishes immutable **copy-on-write
+  `ServiceSnapshot`s** atomically — eliminating per-channel partial tear (§2.5)
+  and silent zero-flashes on transient Modbus timeouts.
+- **Per-bus serialization & priority writes (§2.1, §2.6)**: `BusScheduler`
+  owns one worker thread per physical serial port and prioritizes operator write
+  commands ahead of background telemetry polling.
+- **Offline detection & capability gating (§1.4, §1.5, §2.7)**: Tracked in
+  `BoardRuntime` (`poll_failure_offline_threshold`, exponential reconnect
+  backoff, `psb::ChannelPolicy` compile-time `vc_regs.def` predicates).
 
 ---
 

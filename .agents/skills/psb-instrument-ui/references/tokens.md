@@ -1,6 +1,6 @@
 # PSB Scientific Instrument CSS Design Tokens
 
-Reference palette, typography, and trace tokens for `psb-monitor`. Supports both **Oscilloscope Dark** (dim detector/laser lab) and **Daylight Lab Light** (bright bench / projector / paper export) via CSS `color-scheme: light dark` and `light-dark()`.
+Reference palette, typography, and trace tokens for `host/web/` (`psb-desktop` and `psb-gateway`). Supports both **Oscilloscope Dark** (dim detector/laser lab) and **Daylight Lab Light** (bright bench / projector / paper export) via CSS `color-scheme: light dark` and `light-dark()`.
 
 ```css
 :root {

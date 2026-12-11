@@ -11,9 +11,9 @@ For host/factory CLI test script flags (`board_test.sh`, `stress_test.py`, `dac_
 | Tier | Environment / Rig Archetype | Runner / Entrypoint | Speed | Hardware Required |
 | --- | --- | --- | --- | --- |
 | **L0 — Host & Native Sim** | Developer workstation or CI container (zero hardware) | `./check.sh --quick` (`< 2s`) / `./check.sh` (`~25s`) | `< 2s – 25s` | None (`native_sim`, CTest mocks) |
-| **L1 — Wire Simulator Rig** | Spare STM32 MCU board running `demos/modbus_sim` over RS-485 | `psb_demo_cli`, `psb_demo_tui`, `psb-svc` | Interactive | 1 MCU board + USB-RS485 adapter (no HV stage needed) |
+| **L1 — Wire Simulator Rig** | Spare STM32 MCU board running `demos/modbus_sim` over RS-485 | `psb-factory` (`psb_demo_cli`), `psb-tui`, `psb-desktop`, `psb-svc` | Interactive | 1 MCU board + USB-RS485 adapter (no HV stage needed) |
 | **L2 — Bench HIL Rig** | Workstation + SWD probe (J-Link / CMSIS-DAP) + USB-RS485 multi-drop bus + `jw_hvb` / `jw_lvb` boards | `flash.sh`, `board_test.sh`, `stress_test.py`, `dac_sweep_test.sh` | `15s – 60s` | Real `jw_hvb` / `jw_lvb` boards + SWD + RS-485 |
-| **L3 — Target Appliance / IPC Rig** | SSH-accessible Linux edge SBC (`arm64`) or industrial PC (`x86_64` Ubuntu) connected to PSB boards | `deploy_psb_svc_linux.sh` tarball → `psb-svc` + `psb-gateway` + `psbctl` | `1 – 3 min` | Target Linux host (`x86_64` IPC or `arm64` SBC) + RS-485 bus |
+| **L3 — Target Appliance / IPC Rig** | SSH-accessible Linux edge SBC (`arm64`) or industrial PC (`x86_64` Ubuntu) connected to PSB boards | `host/package_release.sh` tarball → `psb-svc` + `psb-gateway` + `psbctl` | `1 – 3 min` | Target Linux host (`x86_64` IPC or `arm64` SBC) + RS-485 bus |
 
 ### Hardware Rig Topologies (`L2` & `L3`)
 
@@ -75,7 +75,7 @@ Always invoke `west` from the parent workspace virtualenv (`../.venv/bin/west`):
 Suites under `tests/voltage_control/` share the mock channel provider at `tests/voltage_control/common/vc_channel_stub.c`:
 - `reg_store` — Semantic Register IDs, static catalog uniqueness, 16-channel composition, and Modbus v3 wire-offset invariants
 - `vc` — Public `vc_init()` / `vc_ctx_start()` + `reg_store` read/write seam
-- `modbus_adapter` — Protocol v3.3 register mapping, exceptions, and `CONFIG_SETTINGS` persistence
+- `modbus_adapter` — Protocol v3.4 register mapping, exceptions, and `CONFIG_SETTINGS` persistence
 - `shell` — Consolidated embedded shell tests (`vc`, `mb`, `ss`, and `cal_verify`)
 - `vc_channel_state`, `vc_controller`, `domain` — Protection, ramping, calibration gain/exponent, capability gating, and fault-recovery state machine
 
@@ -93,7 +93,7 @@ ctest --test-dir host/build/linux-service -R psb_gateway_tests --output-on-failu
 ### 4.3 Hardware Feature & Stress Tests (`L2`, Connected Board)
 
 ```sh
-# End-to-end Protocol v3.3 CLI & capability feature check (HV outputs stay off by default)
+# End-to-end Protocol v3.4 CLI & capability feature check (HV outputs stay off by default)
 tools/factory/03_feature_test/board_test.sh --port <RS485_PORT> --slave <SLAVE_ID>
 
 # RS-485 bus timing & register stress test (CI profile)
@@ -104,6 +104,6 @@ tools/factory/03_feature_test/board_test.sh --port <RS485_PORT> --slave <SLAVE_I
 
 ## 5. Testing Guidelines (Avoiding Test Bloat)
 
-1. **Protect high-consequence seams**: Always cover HV safety/fault transitions, wire register layouts (`reg_store` / `modbus_adapter`), and host write-lease/policy rules (`psb_service_core`).
+1. **Protect high-consequence seams**: Always cover HV safety/fault transitions, wire register layouts (`reg_store` / `modbus_adapter`), and host write-lease/policy rules (`Psb::Core`).
 2. **Test public seams, not private internals**: Write new firmware tests against the `Register Catalog` (`reg_read`/`reg_write`) or protocol adapter rather than adding parallel internal `vc_controller_*` suites, and reuse `tests/voltage_control/common/vc_channel_stub.c`.
 3. **Keep prototyping lightweight**: Skip ceremony during exploratory spikes or board bring-up; add focused seam tests once behavior stabilizes, and run `./check.sh` once before pushing to `main`.
