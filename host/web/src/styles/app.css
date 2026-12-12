@@ -1177,6 +1177,7 @@ body.is-resizing-rows * {
 }
 
 .chart-panel--env {
+  min-height: 94px;
   background: var(--bg-active-surface);
 }
 
@@ -1251,7 +1252,8 @@ body.is-resizing-rows * {
 
 .chart-panel-title {
   display: flex;
-  align-items: baseline;
+  align-items: center;
+  gap: 8px;
   min-width: 0;
 }
 
@@ -1973,6 +1975,80 @@ body.is-resizing-rows * {
   font-weight: 700;
 }
 
+.status-env-segment {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.status-env-dim {
+  opacity: 0.65;
+}
+
+.status-env-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 3px;
+  border: 1px solid var(--state-off-bd);
+  background: var(--state-off-bg);
+  color: var(--state-off-fg);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.status-env-pill-dot--stale {
+  width: 5px;
+  height: 5px;
+  border-radius: 1px;
+  transform: rotate(45deg);
+  background: currentColor;
+  flex-shrink: 0;
+}
+
+.status-env-pill--stale {
+  border-color: var(--state-stale-bd);
+  background: var(--state-stale-bg);
+  color: var(--state-stale-fg);
+}
+
+.status-env-pill--fault {
+  border-color: var(--state-fault-bd);
+  background: var(--state-fault-bg);
+  color: var(--state-fault-fg);
+}
+
+.chart-env-inline-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+
+.chart-env-empty-strip {
+  flex: 0 0 28px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-panel);
+  font-size: 11px;
+  color: var(--ink-secondary);
+}
+
+.chart-env-empty-hint {
+  color: var(--ink-muted);
+}
+
 .status-theme-btn {
   display: inline-flex;
   align-items: center;
@@ -2105,12 +2181,26 @@ body.is-resizing-rows * {
   z-index: 20;
 }
 
-.status-bar-left,
-.status-bar-right {
+.status-bar-left {
+  flex: 1 1 auto;
   display: flex;
   align-items: center;
   gap: 10px;
   min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.status-bar-left::-webkit-scrollbar {
+  display: none;
+}
+
+.status-bar-right {
+  flex: 0 0 auto;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
 }
 
 .status-db-item {

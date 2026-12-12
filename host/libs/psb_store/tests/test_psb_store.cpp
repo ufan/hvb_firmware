@@ -686,8 +686,16 @@ TEST_CASE("InfluxPushSink formats Line Protocol / OpenMetrics and recovers 503->
     auto snap = makeSyntheticSnapshot("jw_hvb", 15005, 1, 15000, 15000, 3, 0);
     const std::string metrics = formatOpenMetrics(snap, InfluxSinkStatus{}, 1, 4096);
     REQUIRE(metrics.find("psb_channel_current_amperes{board=\"jw_hvb\",ch=\"0\"} 1e-10\n") != std::string::npos);
+    REQUIRE(metrics.find("psb_ext_env_status_flags{board=\"jw_hvb\"} 3\n") != std::string::npos);
     REQUIRE(metrics.find("psb_ext_env_temperature_celsius{board=\"jw_hvb\"} 23.1\n") != std::string::npos);
     REQUIRE(metrics.find("psb_monitor_store_samples_total 1\n") != std::string::npos);
+
+    // Paused / stale / absent BME280 suppresses frozen value gauges while still exposing status bitmask
+    snap.boards[0].systemInfo.extEnvStatus =
+        psb::ExtEnvStatus::PRESENT | psb::ExtEnvStatus::VALID | psb::ExtEnvStatus::PAUSED;
+    const std::string pausedMetrics = formatOpenMetrics(snap, InfluxSinkStatus{}, 1, 4096);
+    REQUIRE(pausedMetrics.find("psb_ext_env_status_flags{board=\"jw_hvb\"} 19\n") != std::string::npos);
+    REQUIRE(pausedMetrics.find("psb_ext_env_temperature_celsius{board=\"jw_hvb\"}") == std::string::npos);
 
     // Unsupported https:// and malformed URLs return clear errors cleanly.
     {
@@ -1003,4 +1011,59 @@ TEST_CASE("StoreRuntimeAttachment observes ServiceRuntime end-to-end across samp
     runtime.stop();
     sink.stop();
     server.stop();
+}
+
+TEST_CASE("TelemetryStore querySeries null-gaps paused, stale, faulted, and absent ext_env rows",
+          "[psb_store][ext_env]") {
+    TelemetryStore store;
+    std::string err;
+    REQUIRE(store.open(":memory:", err));
+
+    const int64_t t0 = 1796712220000LL;
+
+    // 1. Healthy PRESENT | VALID sample -> populated ext values
+    auto sValid = makeSyntheticSnapshot("jw_hvb", 0, 0, 0, 0, 0, 0);
+    sValid.boards[0].systemInfo.extEnvTempRaw = 180;
+    sValid.boards[0].systemInfo.extEnvHumidityRaw = 136;
+    sValid.boards[0].systemInfo.extEnvPressureRaw = 10126;
+    sValid.boards[0].systemInfo.extEnvStatus =
+        psb::ExtEnvStatus::PRESENT | psb::ExtEnvStatus::VALID;
+    REQUIRE(store.recordSnapshot(sValid, t0));
+
+    // 2. PAUSED (firmware retains frozen raw registers alongside PRESENT | VALID | PAUSED) -> null-gapped
+    auto sPaused = sValid;
+    sPaused.boards[0].systemInfo.extEnvStatus =
+        psb::ExtEnvStatus::PRESENT | psb::ExtEnvStatus::VALID | psb::ExtEnvStatus::PAUSED;
+    REQUIRE(store.recordSnapshot(sPaused, t0 + 10000LL));
+
+    // 3. STALE (firmware retains last raw registers alongside PRESENT | VALID | STALE) -> null-gapped
+    auto sStale = sValid;
+    sStale.boards[0].systemInfo.extEnvStatus =
+        psb::ExtEnvStatus::PRESENT | psb::ExtEnvStatus::VALID | psb::ExtEnvStatus::STALE;
+    REQUIRE(store.recordSnapshot(sStale, t0 + 20000LL));
+
+    // 4. ABSENT (sentinels + status=0) -> null-gapped
+    auto sAbsent = sValid;
+    sAbsent.boards[0].systemInfo.extEnvTempRaw = ENV_TEMP_INVALID_RAW;
+    sAbsent.boards[0].systemInfo.extEnvHumidityRaw = ENV_HUMIDITY_INVALID_RAW;
+    sAbsent.boards[0].systemInfo.extEnvPressureRaw = ENV_PRESSURE_INVALID_RAW;
+    sAbsent.boards[0].systemInfo.extEnvStatus = 0;
+    REQUIRE(store.recordSnapshot(sAbsent, t0 + 30000LL));
+
+    const auto ser = store.querySeries("jw_hvb", 0, t0, t0 + 30000LL, 30);
+    REQUIRE(ser.env.size() == 4);
+    REQUIRE(ser.env[0].extTempC.has_value());
+    CHECK(*ser.env[0].extTempC == Catch::Approx(18.0));
+    CHECK(*ser.env[0].extRhPct == Catch::Approx(13.6));
+    CHECK(*ser.env[0].extPressHpa == Catch::Approx(1012.6));
+
+    CHECK_FALSE(ser.env[1].extTempC.has_value());
+    CHECK_FALSE(ser.env[1].extRhPct.has_value());
+    CHECK_FALSE(ser.env[1].extPressHpa.has_value());
+
+    CHECK_FALSE(ser.env[2].extTempC.has_value());
+    CHECK_FALSE(ser.env[2].extPressHpa.has_value());
+
+    CHECK_FALSE(ser.env[3].extTempC.has_value());
+    CHECK_FALSE(ser.env[3].extPressHpa.has_value());
 }

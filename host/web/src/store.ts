@@ -50,6 +50,7 @@ import type {
   UiMode,
   WriteLeaseState,
 } from './types';
+import { isExtEnvLiveFresh } from './format';
 
 export const PRESET_DURATION_MS: Record<Exclude<TimePreset, 'custom'>, number> = {
   '5m': 5 * 60 * 1000,
@@ -1828,7 +1829,7 @@ function handleIncomingSnapshot(snap: SnapshotResponse): void {
     const b = snap.boards.find((x) => x.boardId === selectedBoardId.value) ?? snap.boards[0];
     const ch = b?.channels.find((c) => c.ch === selectedChannel.value);
 
-    if (seriesData.value && b && ch) {
+    if (seriesData.value && b && b.state === 'online' && ch && ch.online) {
       const cur = seriesData.value;
       if (cur.boardId === b.boardId && cur.ch === ch.ch) {
         const pts = cur.points;
@@ -1851,13 +1852,14 @@ function handleIncomingSnapshot(snap: SnapshotResponse): void {
           while (pts.length > 2 && pts[0].tsMs < cutoff) {
             pts.shift();
           }
+          const extFresh = isExtEnvLiveFresh(b);
           cur.env.push({
             tsMs: snap.tsMs,
             boardTempC: b.system.boardTempC,
             boardRhPct: b.system.boardHumidityPct,
-            extTempC: b.extEnv.temperatureC,
-            extRhPct: b.extEnv.humidityPct,
-            extPressHpa: b.extEnv.pressureHpa,
+            extTempC: extFresh ? b.extEnv.temperatureC : null,
+            extRhPct: extFresh ? b.extEnv.humidityPct : null,
+            extPressHpa: extFresh ? b.extEnv.pressureHpa : null,
             extStatus: b.extEnv.status,
           });
           while (cur.env.length > 2 && cur.env[0].tsMs < cutoff) {
@@ -1923,13 +1925,14 @@ function handleIncomingSnapshot(snap: SnapshotResponse): void {
         while (pts.length > 2 && pts[0].tsMs < cutoff) {
           pts.shift();
         }
+        const pbExtFresh = isExtEnvLiveFresh(pb);
         ser.env.push({
           tsMs: snap.tsMs,
           boardTempC: pb.system.boardTempC,
           boardRhPct: pb.system.boardHumidityPct,
-          extTempC: pb.extEnv.temperatureC,
-          extRhPct: pb.extEnv.humidityPct,
-          extPressHpa: pb.extEnv.pressureHpa,
+          extTempC: pbExtFresh ? pb.extEnv.temperatureC : null,
+          extRhPct: pbExtFresh ? pb.extEnv.humidityPct : null,
+          extPressHpa: pbExtFresh ? pb.extEnv.pressureHpa : null,
           extStatus: pb.extEnv.status,
         });
         while (ser.env.length > 2 && ser.env[0].tsMs < cutoff) {

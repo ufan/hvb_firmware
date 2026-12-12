@@ -15,6 +15,8 @@ import {
   formatCount,
   formatCurrentValue,
   getBoardEnvCapabilities,
+  isBoardRhValid,
+  isBoardTempValid,
   pickCurrentUnit,
   type CurrentUnitSpec,
 } from '../format';
@@ -233,16 +235,24 @@ export function HistogramRail() {
   const sData = seriesData.value;
   const eps = anomalies.value;
 
-  const { hasBoardEnv, hasExtEnv } = getBoardEnvCapabilities(board);
+  const { hasBoardEnv, extEnvSupported, hasExtEnv } = getBoardEnvCapabilities(board);
+  const envPoints = sData?.env ?? [];
+  const hasBoardEnvTab =
+    hasBoardEnv ||
+    envPoints.some((e) => isBoardTempValid(e.boardTempC) || isBoardRhValid(e.boardRhPct));
+  const hasExtEnvData =
+    extEnvSupported ||
+    hasExtEnv ||
+    envPoints.some((e) => e.extTempC !== null || e.extRhPct !== null || e.extPressHpa !== null);
   const [tab, setTab] = useState<DistTab>('vi');
 
   useEffect(() => {
-    if (tab === 'board_env' && !hasBoardEnv) {
+    if (tab === 'board_env' && !hasBoardEnvTab) {
       setTab('vi');
-    } else if (tab === 'ext_env' && !hasExtEnv) {
+    } else if (tab === 'ext_env' && !hasExtEnvData) {
       setTab('vi');
     }
-  }, [tab, hasBoardEnv, hasExtEnv, board?.boardId]);
+  }, [tab, hasBoardEnvTab, hasExtEnvData, board?.boardId]);
 
   const unitExp = hist?.currentUnitExp ?? board?.system.currentUnitExp ?? -10;
   const iMaxAbs = hist?.current ? Math.max(Math.abs(hist.current.min), Math.abs(hist.current.max)) : 0;
@@ -251,18 +261,16 @@ export function HistogramRail() {
   const vHist = hist?.voltage;
   const iHist = hist?.current;
   const spikeCount = eps.filter((e) => e.kind === 'spike' && (e.ch < 0 || e.ch === ch)).length;
-
-  const envPoints = sData?.env ?? [];
   const boardTempHist =
     tab === 'board_env'
       ? computeClientHistogram(
-          envPoints.map((e) => e.boardTempC).filter((v) => Number.isFinite(v)),
+          envPoints.map((e) => e.boardTempC).filter((v) => isBoardTempValid(v)),
         )
       : undefined;
   const boardRhHist =
     tab === 'board_env'
       ? computeClientHistogram(
-          envPoints.map((e) => e.boardRhPct).filter((v) => Number.isFinite(v)),
+          envPoints.map((e) => e.boardRhPct).filter((v) => isBoardRhValid(v)),
         )
       : undefined;
 
@@ -293,10 +301,14 @@ export function HistogramRail() {
 
   const activeSampleCount =
     tab === 'vi'
-      ? (vHist?.sampleCount ?? iHist?.sampleCount ?? 0)
+      ? Math.max(vHist?.sampleCount ?? 0, iHist?.sampleCount ?? 0)
       : tab === 'board_env'
-        ? (boardTempHist?.sampleCount ?? 0)
-        : (extTempHist?.sampleCount ?? extPressHist?.sampleCount ?? 0);
+        ? Math.max(boardTempHist?.sampleCount ?? 0, boardRhHist?.sampleCount ?? 0)
+        : Math.max(
+            extTempHist?.sampleCount ?? 0,
+            extRhHist?.sampleCount ?? 0,
+            extPressHist?.sampleCount ?? 0,
+          );
 
   return (
     <section class="dist-drawer" aria-label="Active window distributions">
@@ -317,7 +329,7 @@ export function HistogramRail() {
               Voltage &amp; Current
             </button>
 
-            {hasBoardEnv && (
+            {hasBoardEnvTab && (
               <button
                 type="button"
                 role="tab"
@@ -329,7 +341,7 @@ export function HistogramRail() {
               </button>
             )}
 
-            {hasExtEnv && (
+            {hasExtEnvData && (
               <button
                 type="button"
                 role="tab"
@@ -389,12 +401,12 @@ export function HistogramRail() {
         </div>
       )}
 
-      {tab === 'board_env' && hasBoardEnv && (
+      {tab === 'board_env' && hasBoardEnvTab && (
         <div class="dist-drawer-grid dist-drawer-grid--2">
           <MetricDistPane
             title="SHT31 Temperature"
             hist={boardTempHist}
-            barColor="#fb923c"
+            barColor="var(--trace-env-temp)"
             scale={1}
             decimals={2}
             unit="°C"
@@ -402,7 +414,7 @@ export function HistogramRail() {
           <MetricDistPane
             title="SHT31 Humidity"
             hist={boardRhHist}
-            barColor="#2dd4bf"
+            barColor="var(--trace-env-rh)"
             scale={1}
             decimals={1}
             unit="%RH"
@@ -410,28 +422,28 @@ export function HistogramRail() {
         </div>
       )}
 
-      {tab === 'ext_env' && hasExtEnv && (
+      {tab === 'ext_env' && hasExtEnvData && (
         <div class="dist-drawer-grid dist-drawer-grid--3">
           <MetricDistPane
-            title="BME280 Temperature"
+            title="Temperature"
             hist={extTempHist}
-            barColor="#fb923c"
+            barColor="var(--trace-env-temp)"
             scale={1}
             decimals={2}
             unit="°C"
           />
           <MetricDistPane
-            title="BME280 Humidity"
+            title="Humidity"
             hist={extRhHist}
-            barColor="#2dd4bf"
+            barColor="var(--trace-env-rh)"
             scale={1}
             decimals={1}
             unit="%RH"
           />
           <MetricDistPane
-            title="BME280 Pressure"
+            title="Pressure"
             hist={extPressHist}
-            barColor="#a78bfa"
+            barColor="var(--trace-env-hpa)"
             scale={1}
             decimals={1}
             unit="hPa"

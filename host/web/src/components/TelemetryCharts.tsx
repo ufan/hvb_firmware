@@ -48,9 +48,14 @@ import {
   formatTimeHms,
   getBoardEnvCapabilities,
   getChannelDisplayState,
+  getExtEnvDisplayInfo,
+  isBoardRhValid,
+  isBoardTempValid,
+  isExtEnvLiveFresh,
   pickCurrentUnit,
   type CurrentUnitSpec,
 } from '../format';
+import { EnvStatusPill } from './StatusBar';
 import { IconClose, IconRefresh } from '../icons';
 import type { BoardSnapshot, ChannelRef, EnvPoint, SearchEpisode, SeriesPoint, SeriesResponse } from '../types';
 
@@ -283,8 +288,8 @@ function buildBoardEnvSeries(env: EnvPoint[]): uPlot.AlignedData {
       bRh.push(null);
     }
     ts.push(e.tsMs / 1000);
-    bTemp.push(e.boardTempC > -100 && e.boardTempC < 150 ? e.boardTempC : null);
-    bRh.push(e.boardRhPct >= 0 && e.boardRhPct <= 100 ? e.boardRhPct : null);
+    bTemp.push(isBoardTempValid(e.boardTempC) ? e.boardTempC : null);
+    bRh.push(isBoardRhValid(e.boardRhPct) ? e.boardRhPct : null);
   }
   return [ts, bTemp, bRh];
 }
@@ -1222,24 +1227,29 @@ export function TelemetryCharts() {
     sData && (!board || sData.boardId === board.boardId) ? sData.env : [];
 
   const envCaps = getBoardEnvCapabilities(board);
-  const hasBoardEnv = envCaps.hasBoardEnv;
+  const extInfo = getExtEnvDisplayInfo(board);
+  const extFresh = isExtEnvLiveFresh(board);
+  const hasBoardEnv =
+    envCaps.hasBoardEnv ||
+    envPoints.some((e) => isBoardTempValid(e.boardTempC) || isBoardRhValid(e.boardRhPct));
 
   const hasExtTempRh =
-    envCaps.hasExtEnv &&
-    (Boolean(
-      board?.extEnv.valid &&
+    Boolean(
+      envCaps.hasExtEnv &&
+        extFresh &&
+        board &&
         (board.extEnv.temperatureC !== null || board.extEnv.humidityPct !== null),
-    ) ||
-      envPoints.some((e) => e.extTempC !== null || e.extRhPct !== null));
+    ) || envPoints.some((e) => e.extTempC !== null || e.extRhPct !== null);
 
   const hasExtPress =
-    envCaps.hasExtEnv &&
-    (Boolean(board?.extEnv.valid && board.extEnv.pressureHpa !== null) ||
-      envPoints.some((e) => e.extPressHpa !== null));
+    Boolean(envCaps.hasExtEnv && extFresh && board && board.extEnv.pressureHpa !== null) ||
+    envPoints.some((e) => e.extPressHpa !== null);
 
   const showBoardEnv = envVisible && hasBoardEnv;
   const showExtEnv = envVisible && hasExtTempRh;
   const showExtPress = envVisible && hasExtPress;
+  const showExtEnvEmptyNotice =
+    envVisible && extInfo.supported && !showExtEnv && !showExtPress;
 
   const visiblePanes: PlotPaneId[] = ['v', 'i'];
   if (showBoardEnv) visiblePanes.push('boardEnv');
@@ -1569,7 +1579,7 @@ export function TelemetryCharts() {
       rhKey: 'boardRh' | 'extRh',
     ): uPlot.Options => ({
       width: Math.max(280, el.clientWidth),
-      height: Math.max(96, el.clientHeight),
+      height: Math.max(68, el.clientHeight),
       legend: { show: false },
       padding: [8, 12, 2, 0],
       cursor: {
@@ -1773,7 +1783,7 @@ export function TelemetryCharts() {
       el.innerHTML = '';
       const pOpts: uPlot.Options = {
         width: Math.max(280, el.clientWidth),
-        height: Math.max(96, el.clientHeight),
+        height: Math.max(68, el.clientHeight),
         legend: { show: false },
         padding: [8, 16, 2, 0],
         cursor: {
@@ -1830,9 +1840,9 @@ export function TelemetryCharts() {
     const ro = new ResizeObserver(() => {
       resizePlot(vWrapRef.current, vPlotRef.current, 92);
       resizePlot(iWrapRef.current, iPlotRef.current, 92);
-      resizePlot(boardEnvWrapRef.current, boardEnvPlotRef.current, 88);
-      resizePlot(extEnvWrapRef.current, extEnvPlotRef.current, 88);
-      resizePlot(extPressWrapRef.current, extPressPlotRef.current, 88);
+      resizePlot(boardEnvWrapRef.current, boardEnvPlotRef.current, 68);
+      resizePlot(extEnvWrapRef.current, extEnvPlotRef.current, 68);
+      resizePlot(extPressWrapRef.current, extPressPlotRef.current, 68);
     });
     ro.observe(vEl);
     ro.observe(iEl);
@@ -2444,6 +2454,15 @@ export function TelemetryCharts() {
             <div class="chart-panel-head">
               <div class="chart-panel-title">
                 <h2 class="plot-heading">{envPrefix}On-Board SHT31 (°C / %RH)</h2>
+                {showExtEnvEmptyNotice && extInfo.badge && (
+                  <span
+                    class="chart-env-inline-status telemetry-num"
+                    title={`External BME280 is ${board?.extEnv.statusText || extInfo.badge} with no valid samples in active time window (select a wider window such as 7d to view earlier recordings)`}
+                  >
+                    <span>Ext BME280</span>
+                    <EnvStatusPill badge={extInfo.badge} tone={extInfo.tone} />
+                  </span>
+                )}
               </div>
               <div class="chart-panel-legend telemetry-num">
                 <span class="legend-item">
@@ -2471,6 +2490,9 @@ export function TelemetryCharts() {
             <div class="chart-panel-head">
               <div class="chart-panel-title">
                 <h2 class="plot-heading">{envPrefix}External BME280 (°C / %RH)</h2>
+                {extInfo.supported && extInfo.badge && (
+                  <EnvStatusPill badge={extInfo.badge} tone={extInfo.tone} />
+                )}
               </div>
               <div class="chart-panel-legend telemetry-num">
                 <span class="legend-item">
@@ -2536,11 +2558,29 @@ export function TelemetryCharts() {
     const pb = snap?.boards.find((b) => b.boardId === ref.boardId);
     if (pb) uniquePinnedBoards.push(pb);
   }
+  const findBoardEnvPoints = (boardId: string): EnvPoint[] => {
+    for (const ref of pinnedList) {
+      if (ref.boardId !== boardId) continue;
+      const ser = pSeriesMap[channelRefKey(ref.boardId, ref.ch)];
+      if (ser && ser.env.length > 0) return ser.env;
+    }
+    return [];
+  };
+
   const anyPinnedTempRh = uniquePinnedBoards.some((pb) => {
     const c = getBoardEnvCapabilities(pb);
-    return c.hasBoardEnv || c.hasExtEnv;
+    const envPts = findBoardEnvPoints(pb.boardId);
+    return (
+      c.hasBoardEnv ||
+      c.hasExtEnv ||
+      envPts.some((e) => e.extTempC !== null || e.extRhPct !== null)
+    );
   });
-  const anyPinnedPress = uniquePinnedBoards.some((pb) => getBoardEnvCapabilities(pb).hasExtEnv);
+  const anyPinnedPress = uniquePinnedBoards.some((pb) => {
+    const c = getBoardEnvCapabilities(pb);
+    const envPts = findBoardEnvPoints(pb.boardId);
+    return c.hasExtEnv || envPts.some((e) => e.extPressHpa !== null);
+  });
 
   const renderByMetricPanes = () => {
     const panes: JSX.Element[] = [];
@@ -2669,22 +2709,14 @@ export function TelemetryCharts() {
       );
     }
 
-    const findBoardEnvPoints = (boardId: string): EnvPoint[] => {
-      for (const ref of pinnedList) {
-        if (ref.boardId !== boardId) continue;
-        const ser = pSeriesMap[channelRefKey(ref.boardId, ref.ch)];
-        if (ser && ser.env.length > 0) return ser.env;
-      }
-      return [];
-    };
-
     if (cmpMetrics.temp && anyPinnedTempRh) {
       const tempTraces: OverlayTraceDef[] = [];
       let colorIdx = 0;
       for (const pb of uniquePinnedBoards) {
         const caps = getBoardEnvCapabilities(pb);
-        if (!caps.hasBoardEnv && !caps.hasExtEnv) continue;
         const envPts = findBoardEnvPoints(pb.boardId);
+        const hasExtTemp = caps.hasExtEnv || envPts.some((e) => e.extTempC !== null);
+        if (!caps.hasBoardEnv && !hasExtTemp) continue;
         const col = OVERLAY_PALETTE[colorIdx % OVERLAY_PALETTE.length];
         colorIdx += 1;
         if (caps.hasBoardEnv) {
@@ -2697,12 +2729,15 @@ export function TelemetryCharts() {
             decimals: 1,
             points: envPts.map((e) => ({
               tsMs: e.tsMs,
-              val: e.boardTempC > -100 && e.boardTempC < 150 ? e.boardTempC : null,
+              val: isBoardTempValid(e.boardTempC) ? e.boardTempC : null,
             })),
-            latestVal: pb.system.boardTempC,
+            latestVal:
+              pb.state === 'online' && isBoardTempValid(pb.system.boardTempC)
+                ? pb.system.boardTempC
+                : null,
           });
         }
-        if (caps.hasExtEnv) {
+        if (hasExtTemp) {
           tempTraces.push({
             key: `temp-bme:${pb.boardId}`,
             label: `${pb.boardId} BME280`,
@@ -2712,7 +2747,7 @@ export function TelemetryCharts() {
             unit: '°C',
             decimals: 1,
             points: envPts.map((e) => ({ tsMs: e.tsMs, val: e.extTempC })),
-            latestVal: pb.extEnv.temperatureC,
+            latestVal: isExtEnvLiveFresh(pb) ? pb.extEnv.temperatureC : null,
           });
         }
       }
@@ -2738,8 +2773,9 @@ export function TelemetryCharts() {
       let colorIdx = 0;
       for (const pb of uniquePinnedBoards) {
         const caps = getBoardEnvCapabilities(pb);
-        if (!caps.hasBoardEnv && !caps.hasExtEnv) continue;
         const envPts = findBoardEnvPoints(pb.boardId);
+        const hasExtRh = caps.hasExtEnv || envPts.some((e) => e.extRhPct !== null);
+        if (!caps.hasBoardEnv && !hasExtRh) continue;
         const col = OVERLAY_PALETTE[colorIdx % OVERLAY_PALETTE.length];
         colorIdx += 1;
         if (caps.hasBoardEnv) {
@@ -2752,12 +2788,15 @@ export function TelemetryCharts() {
             decimals: 1,
             points: envPts.map((e) => ({
               tsMs: e.tsMs,
-              val: e.boardRhPct >= 0 && e.boardRhPct <= 100 ? e.boardRhPct : null,
+              val: isBoardRhValid(e.boardRhPct) ? e.boardRhPct : null,
             })),
-            latestVal: pb.system.boardHumidityPct,
+            latestVal:
+              pb.state === 'online' && isBoardRhValid(pb.system.boardHumidityPct)
+                ? pb.system.boardHumidityPct
+                : null,
           });
         }
-        if (caps.hasExtEnv) {
+        if (hasExtRh) {
           rhTraces.push({
             key: `rh-bme:${pb.boardId}`,
             label: `${pb.boardId} BME280`,
@@ -2767,7 +2806,7 @@ export function TelemetryCharts() {
             unit: '%',
             decimals: 1,
             points: envPts.map((e) => ({ tsMs: e.tsMs, val: e.extRhPct })),
-            latestVal: pb.extEnv.humidityPct,
+            latestVal: isExtEnvLiveFresh(pb) ? pb.extEnv.humidityPct : null,
           });
         }
       }
@@ -2792,8 +2831,10 @@ export function TelemetryCharts() {
       const pressTraces: OverlayTraceDef[] = [];
       let colorIdx = 0;
       for (const pb of uniquePinnedBoards) {
-        if (!getBoardEnvCapabilities(pb).hasExtEnv) continue;
         const envPts = findBoardEnvPoints(pb.boardId);
+        const hasPress =
+          getBoardEnvCapabilities(pb).hasExtEnv || envPts.some((e) => e.extPressHpa !== null);
+        if (!hasPress) continue;
         pressTraces.push({
           key: `press-bme:${pb.boardId}`,
           label: `${pb.boardId} BME280`,
@@ -2802,7 +2843,7 @@ export function TelemetryCharts() {
           unit: 'hPa',
           decimals: 1,
           points: envPts.map((e) => ({ tsMs: e.tsMs, val: e.extPressHpa })),
-          latestVal: pb.extEnv.pressureHpa,
+          latestVal: isExtEnvLiveFresh(pb) ? pb.extEnv.pressureHpa : null,
         });
       }
       if (pressTraces.length > 0) {
@@ -3035,6 +3076,18 @@ export function TelemetryCharts() {
               {renderPane(paneId)}
             </Fragment>
           ))}
+          {showExtEnvEmptyNotice && !showBoardEnv && extInfo.badge && (
+            <section
+              class="chart-env-empty-strip telemetry-num"
+              aria-label="External environment sensor status"
+            >
+              <span>External BME280</span>
+              <EnvStatusPill badge={extInfo.badge} tone={extInfo.tone} />
+              <span class="chart-env-empty-hint">
+                No valid BME280 samples in active window
+              </span>
+            </section>
+          )}
         </div>
       )}
 

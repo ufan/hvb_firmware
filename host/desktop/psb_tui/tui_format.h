@@ -187,10 +187,11 @@ inline std::string protCompact(ProtectionMode mode, OutputAction action) {
 }
 
 inline std::string fmtExtEnvBadge(uint16_t status) {
-    if (status & psb::ExtEnvStatus::PAUSED)  return "PAUSED";
     if (status & psb::ExtEnvStatus::FAULT)   return "FAULT";
+    if (status & psb::ExtEnvStatus::PAUSED)  return "PAUSED";
     if (!(status & psb::ExtEnvStatus::PRESENT)) return "ABSENT";
     if (status & psb::ExtEnvStatus::STALE)   return "STALE";
+    if (!(status & psb::ExtEnvStatus::VALID)) return "INIT";
     return {};
 }
 
@@ -201,22 +202,25 @@ inline std::string fmtExtEnvTelemetry(const psb::SystemInfo& si) {
     if (!si.hasExtEnvSensor()) return {};
 
     const std::string badge = fmtExtEnvBadge(si.extEnvStatus);
-    if (!(si.extEnvStatus & psb::ExtEnvStatus::PRESENT) && !si.hasExtEnvValidData()) {
+    const auto t = si.extEnvTempC();
+    const auto h = si.extEnvHumidityPct();
+    const auto p = si.extEnvPressureHpa();
+    if (!t && !h && !p) {
         return "Ext: N/A [" + (badge.empty() ? std::string("ABSENT") : badge) + "]";
     }
 
     char tBuf[16], hBuf[16], pBuf[20];
-    if (auto t = si.extEnvTempC()) {
+    if (t) {
         snprintf(tBuf, sizeof(tBuf), "%.1fC", *t);
     } else {
         snprintf(tBuf, sizeof(tBuf), "N/A");
     }
-    if (auto h = si.extEnvHumidityPct()) {
+    if (h) {
         snprintf(hBuf, sizeof(hBuf), "%.1f%%", *h);
     } else {
         snprintf(hBuf, sizeof(hBuf), "N/A");
     }
-    if (auto p = si.extEnvPressureHpa()) {
+    if (p) {
         snprintf(pBuf, sizeof(pBuf), "%.1fhPa", *p);
     } else {
         snprintf(pBuf, sizeof(pBuf), "N/A");

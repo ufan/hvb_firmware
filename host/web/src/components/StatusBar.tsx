@@ -18,8 +18,38 @@ import {
   toggleHistogramsPanel,
   toggleTheme,
 } from '../store';
-import { formatBytes, formatCount, getBoardEnvCapabilities } from '../format';
-import { IconDatabase, IconMoon, IconSun, IconThermo } from '../icons';
+import {
+  formatBytes,
+  formatCount,
+  getBoardEnvCapabilities,
+  getExtEnvDisplayInfo,
+  isBoardRhValid,
+  isBoardTempValid,
+  type ExtEnvBadgeLabel,
+  type ExtEnvDisplayTone,
+} from '../format';
+import { IconDatabase, IconMoon, IconOffCircle, IconSun, IconThermo, IconWarning } from '../icons';
+
+export function EnvStatusPill({
+  badge,
+  tone,
+}: {
+  badge: ExtEnvBadgeLabel;
+  tone: ExtEnvDisplayTone;
+}) {
+  return (
+    <span class={`status-env-pill status-env-pill--${tone}`}>
+      {tone === 'fault' ? (
+        <IconWarning size={9} />
+      ) : tone === 'stale' ? (
+        <span class="status-env-pill-dot status-env-pill-dot--stale" aria-hidden="true" />
+      ) : (
+        <IconOffCircle size={8} />
+      )}
+      <span>{badge}</span>
+    </span>
+  );
+}
 
 export function StatusBar() {
   const snap = snapshot.value;
@@ -45,10 +75,16 @@ export function StatusBar() {
     (e) => (e.kind === 'spike' || e.kind === 'fault' || e.kind === 'tracking') && (e.ch < 0 || e.ch === selCh),
   ).length;
 
-  const { hasBoardEnv, hasExtEnv, hasAnyEnv } = getBoardEnvCapabilities(board);
-  const extValid = hasExtEnv && Boolean(board?.extEnv.valid);
+  const { hasBoardEnv, hasAnyEnv } = getBoardEnvCapabilities(board);
+  const extInfo = getExtEnvDisplayInfo(board);
+  const boardOffline = Boolean(board && board.state !== 'online');
   const showEnvBoardOrigin =
     Boolean(board) && ((snap?.boards.length ?? 0) > 1 || activeScope.value.kind === 'group');
+  const envTitle = boardOffline
+    ? `Board ${board?.boardId ?? ''} is ${board?.state ?? 'offline'} (showing last cached readings) · Click to show or hide synchronized Environment sensor plots`
+    : extInfo.supported && extInfo.badge
+      ? `External BME280: ${board?.extEnv.statusText || extInfo.badge} (poll ${board?.extEnv.pollIntervalSec ?? 0}s) · Click to show or hide synchronized Environment sensor plots`
+      : 'Click to show or hide synchronized Environment sensor plots';
 
   return (
     <footer class="status-bar" role="contentinfo" aria-label="Environment sensors, database status, and analysis drawers">
@@ -86,7 +122,7 @@ export function StatusBar() {
               type="button"
               class={`status-env-btn telemetry-num${envOpen ? ' is-active' : ''}`}
               aria-pressed={envOpen}
-              title="Click to show or hide synchronized Environment sensor plots"
+              title={envTitle}
               onClick={() => {
                 showEnvChart.value = !envOpen;
               }}
@@ -96,19 +132,44 @@ export function StatusBar() {
                 <span>{board.boardId} · </span>
               )}
               {hasBoardEnv && (
-                <span>
-                  SHT31 <strong>{board.system.boardTempC.toFixed(1)}°C</strong> ·{' '}
-                  <strong>{board.system.boardHumidityPct.toFixed(1)}%</strong>
+                <span class="status-env-segment">
+                  <span class={boardOffline ? 'status-env-dim' : undefined}>
+                    SHT31{' '}
+                    <strong>
+                      {isBoardTempValid(board.system.boardTempC)
+                        ? `${board.system.boardTempC.toFixed(1)}°C`
+                        : '—'}
+                    </strong>{' '}
+                    ·{' '}
+                    <strong>
+                      {isBoardRhValid(board.system.boardHumidityPct)
+                        ? `${board.system.boardHumidityPct.toFixed(1)}%`
+                        : '—'}
+                    </strong>
+                  </span>
+                  {boardOffline && !extInfo.supported && (
+                    <EnvStatusPill badge="OFFLINE" tone="off" />
+                  )}
                 </span>
               )}
-              {extValid && (
-                <span>
-                  {hasBoardEnv ? ' | ' : ''}BME280{' '}
-                  <strong>
-                    {board.extEnv.temperatureC !== null ? `${board.extEnv.temperatureC.toFixed(1)}°C` : '—'}
-                  </strong>
-                  {board.extEnv.humidityPct !== null ? ` · ${board.extEnv.humidityPct.toFixed(1)}%` : ''}
-                  {board.extEnv.pressureHpa !== null ? ` · ${board.extEnv.pressureHpa.toFixed(1)} hPa` : ''}
+              {hasBoardEnv && extInfo.supported && (
+                <span aria-hidden="true">|</span>
+              )}
+              {extInfo.supported && (
+                <span class="status-env-segment">
+                  <span>BME280</span>
+                  {extInfo.hasValues && (
+                    <span class={extInfo.dimValues ? 'status-env-dim' : undefined}>
+                      <strong>
+                        {board.extEnv.temperatureC !== null ? `${board.extEnv.temperatureC.toFixed(1)}°C` : '—'}
+                      </strong>
+                      {board.extEnv.humidityPct !== null ? ` · ${board.extEnv.humidityPct.toFixed(1)}%` : ''}
+                      {board.extEnv.pressureHpa !== null ? ` · ${board.extEnv.pressureHpa.toFixed(1)} hPa` : ''}
+                    </span>
+                  )}
+                  {extInfo.badge && (
+                    <EnvStatusPill badge={extInfo.badge} tone={extInfo.tone} />
+                  )}
                 </span>
               )}
             </button>

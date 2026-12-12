@@ -80,6 +80,18 @@ TEST_CASE("fmtExtEnvTelemetry gates on SYS_CAP_EXT_ENV_SENSOR and renders badges
     si.extEnvStatus = ExtEnvStatus::FAULT;
     CHECK(fmtExtEnvTelemetry(si) == "Ext: N/A [FAULT]");
 
+    // Firmware env_monitor asserts PRESENT | STALE | FAULT (0x000D) and clears VALID + values on I2C fault
+    si.extEnvStatus = ExtEnvStatus::PRESENT | ExtEnvStatus::STALE | ExtEnvStatus::FAULT;
+    CHECK(fmtExtEnvTelemetry(si) == "Ext: N/A [FAULT]");
+
+    // FAULT takes precedence over PAUSED so active hardware faults are never masked
+    si.extEnvStatus = ExtEnvStatus::PRESENT | ExtEnvStatus::STALE | ExtEnvStatus::FAULT | ExtEnvStatus::PAUSED;
+    CHECK(fmtExtEnvTelemetry(si) == "Ext: N/A [FAULT]");
+
+    // PRESENT before first sample completes renders INIT badge cleanly
+    si.extEnvStatus = ExtEnvStatus::PRESENT;
+    CHECK(fmtExtEnvTelemetry(si) == "Ext: N/A [INIT]");
+
     si.extEnvStatus = 0;
     CHECK(fmtExtEnvTelemetry(si) == "Ext: N/A [ABSENT]");
 }

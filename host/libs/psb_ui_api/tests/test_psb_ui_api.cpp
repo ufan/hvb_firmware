@@ -1078,3 +1078,79 @@ TEST_CASE("InProcessUiBackend with authRequired=true enforces ServiceWriteGate a
          {{"X-PSB-API-Key", "alice-pw"}, {"X-PSB-Lease-Id", leaseId}}, R"({"groupId":"g1"})", false});
     CHECK(aliceAdd.status == 200);
 }
+
+TEST_CASE("UI JSON mapping preserves extEnv ABSENT/FAULT/STALE states and historical env series",
+          "[psb_ui_api][ext_env]") {
+    psb::svc::ServiceSnapshot snap;
+    snap.serviceInstanceId = "ext-env-test";
+
+    psb::svc::BoardSnapshot absentBoard;
+    absentBoard.boardId = "hvb-revb-absent";
+    absentBoard.state = psb::svc::BoardConnectionState::Online;
+    absentBoard.systemInfo.variantId = 1;
+    absentBoard.systemInfo.boardHwRevision = 1;
+    absentBoard.systemInfo.sysCapFlags = psb::SysCap::ENV_SENSOR | psb::SysCap::EXT_ENV_SENSOR;
+    absentBoard.systemInfo.boardTempRaw = 215;
+    absentBoard.systemInfo.boardHumidityRaw = 374;
+    absentBoard.systemInfo.extEnvTempRaw = ENV_TEMP_INVALID_RAW;
+    absentBoard.systemInfo.extEnvHumidityRaw = ENV_HUMIDITY_INVALID_RAW;
+    absentBoard.systemInfo.extEnvPressureRaw = ENV_PRESSURE_INVALID_RAW;
+    absentBoard.systemInfo.extEnvStatus = 0;
+    absentBoard.systemInfo.extEnvPollIntervalSec = 5;
+    snap.boards.push_back(absentBoard);
+
+    psb::svc::BoardSnapshot faultBoard = absentBoard;
+    faultBoard.boardId = "hvb-revb-fault";
+    faultBoard.systemInfo.extEnvStatus =
+        psb::ExtEnvStatus::PRESENT | psb::ExtEnvStatus::FAULT | psb::ExtEnvStatus::STALE;
+    snap.boards.push_back(faultBoard);
+
+    const auto sj = snapshotToJsonValue(snap, 1700000000000LL, {}, nullptr);
+    REQUIRE(sj["boards"].size() == 2);
+
+    const auto& jAbsent = sj["boards"][0]["extEnv"];
+    CHECK(jAbsent["supported"].asBool());
+    CHECK_FALSE(jAbsent["valid"].asBool());
+    CHECK(jAbsent["status"].asUInt() == 0);
+    CHECK(jAbsent["statusText"].asString() == "ABSENT");
+    CHECK(jAbsent["pollIntervalSec"].asUInt() == 5);
+    CHECK(jAbsent["temperatureC"].isNull());
+    CHECK(jAbsent["humidityPct"].isNull());
+    CHECK(jAbsent["pressureHpa"].isNull());
+
+    const auto& jFault = sj["boards"][1]["extEnv"];
+    CHECK(jFault["supported"].asBool());
+    CHECK_FALSE(jFault["valid"].asBool());
+    CHECK(jFault["statusText"].asString() == "PRESENT,STALE,FAULT");
+    CHECK(jFault["temperatureC"].isNull());
+
+    // Historical series preserves prior BME280 samples alongside subsequent ABSENT null-gaps
+    psb::store::SeriesResult series;
+    series.boardId = "hvb-revb-absent";
+    series.ch = 0;
+    series.tier = "raw";
+    psb::store::EnvSeriesPoint pValid;
+    pValid.tsMs = 1796714396000LL;
+    pValid.boardTempC = 20.0;
+    pValid.boardRhPct = 35.0;
+    pValid.extTempC = 18.0;
+    pValid.extRhPct = 13.6;
+    pValid.extPressHpa = 1012.6;
+    pValid.extStatus = psb::ExtEnvStatus::PRESENT | psb::ExtEnvStatus::VALID;
+    series.env.push_back(pValid);
+
+    psb::store::EnvSeriesPoint pAbsent;
+    pAbsent.tsMs = 1797064821000LL;
+    pAbsent.boardTempC = 21.3;
+    pAbsent.boardRhPct = 40.5;
+    pAbsent.extStatus = 0;
+    series.env.push_back(pAbsent);
+
+    const auto serJ = seriesToJsonValue(series);
+    REQUIRE(serJ["env"].size() == 2);
+    CHECK(serJ["env"][0]["extTempC"].asDouble() == 18.0);
+    CHECK(serJ["env"][0]["extPressHpa"].asDouble() == 1012.6);
+    CHECK(serJ["env"][1]["extTempC"].isNull());
+    CHECK(serJ["env"][1]["extRhPct"].isNull());
+    CHECK(serJ["env"][1]["extPressHpa"].isNull());
+}

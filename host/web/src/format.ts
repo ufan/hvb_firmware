@@ -31,8 +31,19 @@ export const SYS_CAP = {
   EXT_ENV_SENSOR: 0x0008,
 } as const;
 
+export const EXT_ENV_STATUS = {
+  PRESENT: 0x0001,
+  VALID: 0x0002,
+  STALE: 0x0004,
+  FAULT: 0x0008,
+  PAUSED: 0x0010,
+} as const;
+
 export interface BoardEnvCapabilities {
   hasBoardEnv: boolean;
+  /** Board firmware advertises SYS_CAP_EXT_ENV_SENSOR (e.g. jw_hvb@B). */
+  extEnvSupported: boolean;
+  /** External BME280 is currently detected or reporting valid live readings. */
   hasExtEnv: boolean;
   hasAnyEnv: boolean;
 }
@@ -41,20 +52,91 @@ export function getBoardEnvCapabilities(
   board: BoardSnapshot | null | undefined,
 ): BoardEnvCapabilities {
   const hasBoardEnv = Boolean(board && (board.system.sysCapFlags & SYS_CAP.ENV_SENSOR) !== 0);
+  const extEnvSupported = Boolean(
+    board &&
+      ((board.system.sysCapFlags & SYS_CAP.EXT_ENV_SENSOR) !== 0 || board.extEnv.supported),
+  );
   const extPresent = Boolean(
     board &&
       (board.extEnv.valid ||
-        (board.extEnv.status & 0x0001) !== 0 ||
+        (board.extEnv.status & EXT_ENV_STATUS.PRESENT) !== 0 ||
         (board.extEnv as { present?: boolean }).present === true),
   );
-  const hasExtEnv = Boolean(
-    board && (board.system.sysCapFlags & SYS_CAP.EXT_ENV_SENSOR) !== 0 && extPresent,
-  );
+  const hasExtEnv = Boolean(extEnvSupported && extPresent);
   return {
     hasBoardEnv,
+    extEnvSupported,
     hasExtEnv,
-    hasAnyEnv: hasBoardEnv || hasExtEnv,
+    hasAnyEnv: hasBoardEnv || extEnvSupported || hasExtEnv,
   };
+}
+
+export function isBoardTempValid(tempC: number | null | undefined): tempC is number {
+  return typeof tempC === 'number' && Number.isFinite(tempC) && tempC > -100 && tempC < 150;
+}
+
+export function isBoardRhValid(rhPct: number | null | undefined): rhPct is number {
+  return typeof rhPct === 'number' && Number.isFinite(rhPct) && rhPct >= 0 && rhPct <= 100;
+}
+
+export function isExtEnvLiveFresh(board: BoardSnapshot | null | undefined): boolean {
+  if (!board || board.state !== 'online' || !board.extEnv.valid) {
+    return false;
+  }
+  const st = board.extEnv.status ?? 0;
+  return (st & (EXT_ENV_STATUS.FAULT | EXT_ENV_STATUS.STALE | EXT_ENV_STATUS.PAUSED)) === 0;
+}
+
+export type ExtEnvDisplayTone = 'ok' | 'stale' | 'fault' | 'off';
+export type ExtEnvBadgeLabel = 'OFFLINE' | 'FAULT' | 'PAUSED' | 'STALE' | 'ABSENT' | 'INIT';
+
+export interface ExtEnvDisplayInfo {
+  supported: boolean;
+  hasValues: boolean;
+  dimValues: boolean;
+  badge: ExtEnvBadgeLabel | null;
+  tone: ExtEnvDisplayTone;
+}
+
+export function getExtEnvDisplayInfo(
+  board: BoardSnapshot | null | undefined,
+): ExtEnvDisplayInfo {
+  const { extEnvSupported } = getBoardEnvCapabilities(board);
+  if (!board || !extEnvSupported) {
+    return { supported: false, hasValues: false, dimValues: false, badge: null, tone: 'off' };
+  }
+  const st = board.extEnv.status ?? 0;
+  const isFault = (st & EXT_ENV_STATUS.FAULT) !== 0;
+  const isPaused = (st & EXT_ENV_STATUS.PAUSED) !== 0;
+  const isStale = (st & EXT_ENV_STATUS.STALE) !== 0;
+  const isPresent =
+    (st & EXT_ENV_STATUS.PRESENT) !== 0 ||
+    (board.extEnv as { present?: boolean }).present === true;
+  const hasAnyNumber =
+    board.extEnv.temperatureC !== null ||
+    board.extEnv.humidityPct !== null ||
+    board.extEnv.pressureHpa !== null;
+  const hasValues = Boolean(board.extEnv.valid && hasAnyNumber);
+
+  if (board.state !== 'online') {
+    return { supported: true, hasValues, dimValues: true, badge: 'OFFLINE', tone: 'off' };
+  }
+  if (isFault) {
+    return { supported: true, hasValues, dimValues: true, badge: 'FAULT', tone: 'fault' };
+  }
+  if (isPaused) {
+    return { supported: true, hasValues, dimValues: true, badge: 'PAUSED', tone: 'off' };
+  }
+  if (!isPresent && !hasValues) {
+    return { supported: true, hasValues: false, dimValues: true, badge: 'ABSENT', tone: 'off' };
+  }
+  if (isStale) {
+    return { supported: true, hasValues, dimValues: true, badge: 'STALE', tone: 'stale' };
+  }
+  if (!hasValues) {
+    return { supported: true, hasValues: false, dimValues: true, badge: 'INIT', tone: 'off' };
+  }
+  return { supported: true, hasValues: true, dimValues: false, badge: null, tone: 'ok' };
 }
 
 export type ChannelDisplayState = 'fault' | 'stale' | 'offline' | 'ramping' | 'hv_on' | 'off';

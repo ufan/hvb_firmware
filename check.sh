@@ -47,6 +47,12 @@ echo "== [1] Architecture boundary check =="
 "${REPO_ROOT}/tests/architecture/controller_split.sh"
 echo "   PASS: controller_split.sh"
 
+if command -v node >/dev/null 2>&1 && [[ -d "${REPO_ROOT}/host/web/tests" ]]; then
+    echo ""
+    echo "== [1b] Web frontend TypeScript unit tests =="
+    (cd "${REPO_ROOT}/host/web" && node --test tests/*.test.ts)
+fi
+
 echo ""
 echo "== [2] Host & service CTest suites =="
 HOST_BUILD_DIR=""

@@ -48,7 +48,15 @@ std::string formatOpenMetrics(const psb::svc::ServiceSnapshot& snap,
         << "# HELP psb_board_temperature_celsius Board SHT31 temperature in Celsius\n"
         << "# TYPE psb_board_temperature_celsius gauge\n"
         << "# HELP psb_board_humidity_percent Board SHT31 relative humidity in percent\n"
-        << "# TYPE psb_board_humidity_percent gauge\n";
+        << "# TYPE psb_board_humidity_percent gauge\n"
+        << "# HELP psb_ext_env_status_flags External BME280 sensor status bitmask (0=absent,1=present,2=valid,4=stale,8=fault,16=paused)\n"
+        << "# TYPE psb_ext_env_status_flags gauge\n"
+        << "# HELP psb_ext_env_temperature_celsius External BME280 temperature in Celsius\n"
+        << "# TYPE psb_ext_env_temperature_celsius gauge\n"
+        << "# HELP psb_ext_env_humidity_percent External BME280 relative humidity in percent\n"
+        << "# TYPE psb_ext_env_humidity_percent gauge\n"
+        << "# HELP psb_ext_env_pressure_hpa External BME280 barometric pressure in hPa\n"
+        << "# TYPE psb_ext_env_pressure_hpa gauge\n";
 
     for (const auto& b : snap.boards) {
         const std::string bid = escapePromLabel(b.boardId);
@@ -59,17 +67,28 @@ std::string formatOpenMetrics(const psb::svc::ServiceSnapshot& snap,
             << detail::formatFloat10g(static_cast<double>(b.systemInfo.boardTempRaw) * 0.1) << "\n";
         out << "psb_board_humidity_percent{board=\"" << bid << "\"} "
             << detail::formatFloat10g(static_cast<double>(b.systemInfo.boardHumidityRaw) * 0.1) << "\n";
-        if (auto tc = b.systemInfo.extEnvTempC()) {
-            out << "psb_ext_env_temperature_celsius{board=\"" << bid << "\"} "
-                << detail::formatFloat10g(*tc) << "\n";
+        if (b.systemInfo.hasExtEnvSensor()) {
+            out << "psb_ext_env_status_flags{board=\"" << bid << "\"} "
+                << b.systemInfo.extEnvStatus << "\n";
         }
-        if (auto rh = b.systemInfo.extEnvHumidityPct()) {
-            out << "psb_ext_env_humidity_percent{board=\"" << bid << "\"} "
-                << detail::formatFloat10g(*rh) << "\n";
-        }
-        if (auto pr = b.systemInfo.extEnvPressureHpa()) {
-            out << "psb_ext_env_pressure_hpa{board=\"" << bid << "\"} "
-                << detail::formatFloat10g(*pr) << "\n";
+        const bool extMetricFresh =
+            b.state == psb::svc::BoardConnectionState::Online &&
+            b.systemInfo.hasExtEnvValidData() &&
+            (b.systemInfo.extEnvStatus &
+             (psb::ExtEnvStatus::FAULT | psb::ExtEnvStatus::PAUSED | psb::ExtEnvStatus::STALE)) == 0;
+        if (extMetricFresh) {
+            if (auto tc = b.systemInfo.extEnvTempC()) {
+                out << "psb_ext_env_temperature_celsius{board=\"" << bid << "\"} "
+                    << detail::formatFloat10g(*tc) << "\n";
+            }
+            if (auto rh = b.systemInfo.extEnvHumidityPct()) {
+                out << "psb_ext_env_humidity_percent{board=\"" << bid << "\"} "
+                    << detail::formatFloat10g(*rh) << "\n";
+            }
+            if (auto pr = b.systemInfo.extEnvPressureHpa()) {
+                out << "psb_ext_env_pressure_hpa{board=\"" << bid << "\"} "
+                    << detail::formatFloat10g(*pr) << "\n";
+            }
         }
 
         for (const auto& ch : b.channels) {

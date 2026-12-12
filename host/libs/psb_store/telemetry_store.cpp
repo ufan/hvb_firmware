@@ -1004,15 +1004,18 @@ SeriesResult TelemetryStore::querySeries(const std::string& boardId,
                     ea.bRhSum += static_cast<double>(bRh);
                     ea.bRhCnt += 1;
                 }
-                if (psb::isExtEnvTempValid(eTemp)) {
+                const bool extFresh =
+                    (eStat & (psb::ExtEnvStatus::FAULT | psb::ExtEnvStatus::PAUSED |
+                              psb::ExtEnvStatus::STALE)) == 0;
+                if (extFresh && psb::isExtEnvTempValid(eTemp)) {
                     ea.eTempSum += static_cast<double>(eTemp);
                     ea.eTempCnt += 1;
                 }
-                if (psb::isExtEnvHumidityValid(eRh)) {
+                if (extFresh && psb::isExtEnvHumidityValid(eRh)) {
                     ea.eRhSum += static_cast<double>(eRh);
                     ea.eRhCnt += 1;
                 }
-                if (psb::isExtEnvPressureValid(ePress)) {
+                if (extFresh && psb::isExtEnvPressureValid(ePress)) {
                     ea.ePressSum += static_cast<double>(ePress);
                     ea.ePressCnt += 1;
                 }
