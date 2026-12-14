@@ -22,6 +22,13 @@ shutdown) and embeds the compiled `host/web/` (`Preact` + `@preact/signals` +
 - Mutating endpoints require `allow_writes = true`, an operator role with write
   permission (`operator`/`maintainer`/`admin`), and a valid service-owned Write
   Ownership Lease (`POST /api/lease/acquire` / `renew` / `release`).
+- **Lab/bench mode (`require_api_key = false`)**: with `allow_writes = false`
+  (default), anonymous requests are strictly read-only (`viewer`). When
+  `allow_writes = true` is explicitly configured alongside
+  `require_api_key = false`, `psb-gateway` logs a startup warning, grants
+  anonymous requests `operator`/`maintainer` roles, and auto-acquires a
+  service-owned `anonymous` write lease on demand (still yielding `409` if
+  another operator holds an active lease).
 - **Safety exemption**: `POST /api/safety/all-off` and `POST /api/hv/all-off`
   are lease-exempt so any authorized operator can drop HV immediately during an
   interlock or incident.

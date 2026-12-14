@@ -72,6 +72,10 @@ int main(int argc, char** argv) {
         std::cerr << "Error: failed to listen on " << cfg->listenHost << ":" << cfg->listenPort << "\n";
         return 1;
     }
+    if (!cfg->requireApiKey && cfg->allowWrites) {
+        std::cerr << "Warning: psb-gateway running with require_api_key=false and allow_writes=true "
+                     "(unauthenticated bench write mode)\n";
+    }
     std::cout << "psb-gateway " << TOOL_VERSION_STRING << " listening on " << cfg->listenHost << ":"
               << cfg->listenPort << " (upstream=" << cfg->effectiveUpstreamTarget() << ")\n";
     while (!g_stopRequested) {

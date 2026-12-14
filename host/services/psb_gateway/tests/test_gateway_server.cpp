@@ -355,3 +355,161 @@ baud_rate = 115200
 
     grpcServer.stop();
 }
+
+TEST_CASE("psb-gateway anonymous bench write mode (require_api_key=false)",
+          "[gateway_server][e2e]") {
+    const std::string sockPath = psb::test::tempPath("gw_anon_bench.sock");
+    const std::string topoPath = psb::test::tempPath("gw_anon_bench_topo.toml");
+    const std::string dbPath = psb::test::tempPath("gw_anon_bench.sqlite");
+    std::filesystem::remove(dbPath);
+
+    {
+        std::ofstream out(topoPath);
+        out << R"(
+[[bus]]
+name = "bus-main"
+port = "/dev/does-not-exist"
+baud_rate = 115200
+
+  [[bus.board]]
+  nickname = "hvb-1"
+  slave_id = 1
+  channel_aliases = ["Anode", "Grid"]
+)";
+    }
+
+    psb::svc::ServiceConfig svcCfg = psb::svc::ServiceConfig::defaults();
+    svcCfg.instanceId = "gw-anon-bench";
+    svcCfg.topologyPath = topoPath;
+    svcCfg.socketPath = sockPath;
+    svcCfg.allowLocalMutatingOperations = true;
+    svcCfg.allowRemoteMutatingOperations = true;
+    auto runtimeOpt = psb::svc::ServiceRuntime::create(svcCfg);
+    REQUIRE(runtimeOpt.has_value());
+    auto& runtime = **runtimeOpt;
+
+    psb::store::TelemetryStore store;
+    std::string storeErr;
+    REQUIRE(store.open(dbPath, storeErr));
+    store.initRetentionDefaults({7, 90});
+    psb::store::InfluxPushSink sink(store, {});
+
+    psb::svc::GrpcServerConfig srvCfg;
+    srvCfg.unixSocketPath = sockPath;
+    srvCfg.requireLocalAuth = false;
+    srvCfg.accessPolicy.allowLocalMutatingOperations = true;
+    srvCfg.accessPolicy.allowRemoteMutatingOperations = true;
+    srvCfg.daemonVersion = "anon-bench-svc";
+    srvCfg.store = &store;
+    srvCfg.influxSink = &sink;
+
+    psb::svc::GrpcServer grpcServer(runtime, srvCfg);
+    REQUIRE(grpcServer.start());
+
+    const std::string unixTarget = "unix://" + sockPath;
+
+    // 1. require_api_key=false + allow_writes=false remains strictly read-only.
+    {
+        psb::gateway::GatewayConfig roCfg = psb::gateway::GatewayConfig::defaults();
+        roCfg.serviceSocketPath = unixTarget;
+        roCfg.upstreamTarget = unixTarget;
+        roCfg.requireApiKey = false;
+        roCfg.allowWrites = false;
+
+        auto client = std::make_shared<psb::svc::GrpcClient>(roCfg.upstreamClientOptions());
+        psb::gateway::GrpcUiBackend backend(roCfg, client);
+        psb::ui::PsbUiDispatcher dispatcher(backend);
+
+        const auto st = dispatcher.dispatch(makeReq("GET", "/api/auth/status"));
+        REQUIRE(st.status == 200);
+        const auto sj = parseJson(st.body);
+        CHECK(sj["authRequired"] == false);
+        CHECK(sj["allowWrites"] == false);
+        CHECK(sj["canWrite"] == false);
+
+        const auto denied = dispatcher.dispatch(
+            makeReq("PATCH",
+                    "/api/topology/boards/hvb-1",
+                    "",
+                    R"({"channelAliases":["Blocked"]})"));
+        CHECK(denied.status == 403);
+    }
+
+    // 2. require_api_key=false + allow_writes=true enables passwordless bench writes
+    //    via an auto-acquired anonymous gateway lease while respecting other lease holders.
+    {
+        psb::gateway::GatewayConfig rwCfg = psb::gateway::GatewayConfig::defaults();
+        rwCfg.serviceSocketPath = unixTarget;
+        rwCfg.upstreamTarget = unixTarget;
+        rwCfg.requireApiKey = false;
+        rwCfg.allowWrites = true;
+        rwCfg.allowSharedWriteLease = true;
+
+        auto client = std::make_shared<psb::svc::GrpcClient>(rwCfg.upstreamClientOptions());
+        psb::gateway::GrpcUiBackend backend(rwCfg, client);
+        psb::ui::PsbUiDispatcher dispatcher(backend);
+
+        const auto st = dispatcher.dispatch(makeReq("GET", "/api/auth/status"));
+        REQUIRE(st.status == 200);
+        const auto sj = parseJson(st.body);
+        CHECK(sj["authRequired"] == false);
+        CHECK(sj["authenticated"] == true);
+        CHECK(sj["allowWrites"] == true);
+        CHECK(sj["canWrite"] == true);
+        CHECK(sj["operator"]["id"] == "anonymous");
+
+        const auto boot = dispatcher.dispatch(makeReq("GET", "/api/bootstrap"));
+        REQUIRE(boot.status == 200);
+        CHECK(parseJson(boot.body)["auth"]["canWrite"] == true);
+
+        const auto patch = dispatcher.dispatch(
+            makeReq("PATCH",
+                    "/api/topology/boards/hvb-1",
+                    "",
+                    R"({"channelAliases":["Drift","Gem1"]})"));
+        REQUIRE(patch.status == 200);
+        CHECK(parseJson(patch.body)["completed"] == true);
+
+        const auto ret = dispatcher.dispatch(
+            makeReq("POST",
+                    "/api/storage/retention",
+                    "",
+                    R"({"rawRetentionDays":10,"rollupRetentionDays":120})"));
+        REQUIRE(ret.status == 200);
+        CHECK(parseJson(ret.body)["retention"]["rawRetentionDays"] == 10);
+
+        const auto prune = dispatcher.dispatch(makeReq("POST", "/api/storage/prune", "", "{}"));
+        REQUIRE(prune.status == 200);
+        CHECK(parseJson(prune.body)["ok"] == true);
+
+        const auto allOff = dispatcher.dispatch(
+            makeReq("POST", "/api/safety/all-off", "", R"({"immediate":true})"));
+        REQUIRE(allOff.status == 200);
+        CHECK(parseJson(allOff.body)["ok"] == true);
+
+        // Release anonymous lease, then let an authenticated operator take the lease;
+        // subsequent anonymous mutations must fail with 409 rather than overriding.
+        psb::svc::GatewayCommandContext anonCtx;
+        anonCtx.operatorId = "anonymous";
+        anonCtx.displayName = "Anonymous";
+        anonCtx.credentialType = "shared";
+        anonCtx.roles = {"operator"};
+        REQUIRE(client->releaseWriteLease(anonCtx).ok());
+
+        psb::svc::GatewayCommandContext aliceCtx;
+        aliceCtx.operatorId = "alice";
+        aliceCtx.displayName = "Alice";
+        aliceCtx.credentialType = "individual";
+        aliceCtx.roles = {"operator"};
+        REQUIRE(client->acquireWriteLease(aliceCtx, "alice-tab").ok());
+
+        const auto conflict = dispatcher.dispatch(
+            makeReq("PATCH",
+                    "/api/topology/boards/hvb-1",
+                    "",
+                    R"({"channelAliases":["ShouldConflict"]})"));
+        CHECK(conflict.status == 409);
+    }
+
+    grpcServer.stop();
+}

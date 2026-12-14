@@ -209,10 +209,34 @@ psb::ui::UiAuthStatus GrpcUiBackend::authStatus(const std::string& apiKey,
     out.allowSharedWriteLease = m_config.allowSharedWriteLease;
     out.authenticated = auth.authenticated;
     out.operatorIdentity = auth.identity;
-    out.canRead = psb::svc::canRead(auth.identity);
-    out.canWrite = m_config.allowWrites && psb::svc::canWrite(auth.identity);
-    out.canForceLease = psb::svc::canForceLease(auth.identity);
+    if (!m_config.requireApiKey && m_config.allowWrites) {
+        out.operatorIdentity.roles = {psb::svc::OperatorRole::Operator,
+                                      psb::svc::OperatorRole::Maintainer};
+    }
+    out.canRead = psb::svc::canRead(out.operatorIdentity);
+    out.canWrite = m_config.allowWrites && psb::svc::canWrite(out.operatorIdentity);
+    out.canForceLease = psb::svc::canForceLease(out.operatorIdentity);
     return out;
+}
+
+bool GrpcUiBackend::prepareMutationContext(const psb::ui::UiMutationRequest& req,
+                                           psb::svc::GatewayCommandContext& ctxOut,
+                                           std::string& errorOut) {
+    ctxOut = makeGatewayContext(req);
+    if (!m_config.requireApiKey && m_config.allowWrites && ctxOut.expectedLeaseId.empty()) {
+        try {
+            const auto leaseResp = m_client->acquireWriteLease(ctxOut, effectiveParticipantId(req));
+            if (!leaseResp.ok() || leaseResp.lease_id().empty()) {
+                errorOut = leaseResp.error().empty() ? "write lease required" : leaseResp.error();
+                return false;
+            }
+            ctxOut.expectedLeaseId = leaseResp.lease_id();
+        } catch (const std::exception& err) {
+            errorOut = err.what();
+            return false;
+        }
+    }
+    return true;
 }
 
 psb::svc::WriteLeaseState GrpcUiBackend::writeLeaseStatus() {
@@ -295,7 +319,11 @@ psb::svc::SerialScanResult GrpcUiBackend::scanSerialPort(const std::string& port
                                                          int endSlaveId,
                                                          const psb::ui::UiMutationRequest& req) {
     psb::svc::SerialScanResult out;
-    const auto ctx = makeGatewayContext(req);
+    psb::svc::GatewayCommandContext ctx;
+    if (!prepareMutationContext(req, ctx, out.error)) {
+        out.ok = false;
+        return out;
+    }
     try {
         const auto resp = m_client->scanSerialPort(port, baudRate, startSlaveId, endSlaveId, &ctx);
         out.ok = resp.ok();
@@ -323,13 +351,21 @@ psb::svc::ServiceCommandResult GrpcUiBackend::replaceTopology(
     psb::TopologyConfig topology,
     bool persist,
     const psb::ui::UiMutationRequest& req) {
-    const auto ctx = makeGatewayContext(req);
+    psb::svc::GatewayCommandContext ctx;
+    std::string leaseErr;
+    if (!prepareMutationContext(req, ctx, leaseErr)) {
+        return {psb::svc::ServiceCommandStatus::Rejected, false, false, leaseErr};
+    }
     const std::string toml = topology.toTomlString();
     return runCommandRpc([&]() { return m_client->replaceTopologyToml(toml, persist, &ctx); });
 }
 
 psb::svc::ServiceCommandResult GrpcUiBackend::saveTopology(const psb::ui::UiMutationRequest& req) {
-    const auto ctx = makeGatewayContext(req);
+    psb::svc::GatewayCommandContext ctx;
+    std::string leaseErr;
+    if (!prepareMutationContext(req, ctx, leaseErr)) {
+        return {psb::svc::ServiceCommandStatus::Rejected, false, false, leaseErr};
+    }
     return runCommandRpc([&]() { return m_client->saveTopology(&ctx); });
 }
 
@@ -340,7 +376,11 @@ psb::svc::ServiceCommandResult GrpcUiBackend::addBoard(const std::string& busNam
                                                        const std::string& boardId,
                                                        bool persist,
                                                        const psb::ui::UiMutationRequest& req) {
-    const auto ctx = makeGatewayContext(req);
+    psb::svc::GatewayCommandContext ctx;
+    std::string leaseErr;
+    if (!prepareMutationContext(req, ctx, leaseErr)) {
+        return {psb::svc::ServiceCommandStatus::Rejected, false, false, leaseErr};
+    }
     return runCommandRpc([&]() {
         return m_client->addBoard(busName, port, baudRate, slaveId, boardId, persist, &ctx);
     });
@@ -349,7 +389,11 @@ psb::svc::ServiceCommandResult GrpcUiBackend::addBoard(const std::string& busNam
 psb::svc::ServiceCommandResult GrpcUiBackend::removeBoard(const std::string& boardId,
                                                           bool persist,
                                                           const psb::ui::UiMutationRequest& req) {
-    const auto ctx = makeGatewayContext(req);
+    psb::svc::GatewayCommandContext ctx;
+    std::string leaseErr;
+    if (!prepareMutationContext(req, ctx, leaseErr)) {
+        return {psb::svc::ServiceCommandStatus::Rejected, false, false, leaseErr};
+    }
     return runCommandRpc([&]() { return m_client->removeBoard(boardId, persist, &ctx); });
 }
 
@@ -357,7 +401,11 @@ psb::svc::ServiceCommandResult GrpcUiBackend::renameBoard(const std::string& pre
                                                           const std::string& nextBoardId,
                                                           bool persist,
                                                           const psb::ui::UiMutationRequest& req) {
-    const auto ctx = makeGatewayContext(req);
+    psb::svc::GatewayCommandContext ctx;
+    std::string leaseErr;
+    if (!prepareMutationContext(req, ctx, leaseErr)) {
+        return {psb::svc::ServiceCommandStatus::Rejected, false, false, leaseErr};
+    }
     return runCommandRpc(
         [&]() { return m_client->renameBoard(previousBoardId, nextBoardId, persist, &ctx); });
 }
@@ -367,7 +415,11 @@ psb::svc::ServiceCommandResult GrpcUiBackend::setBoardChannelAliases(
     const std::vector<std::string>& channelAliases,
     bool persist,
     const psb::ui::UiMutationRequest& req) {
-    const auto ctx = makeGatewayContext(req);
+    psb::svc::GatewayCommandContext ctx;
+    std::string leaseErr;
+    if (!prepareMutationContext(req, ctx, leaseErr)) {
+        return {psb::svc::ServiceCommandStatus::Rejected, false, false, leaseErr};
+    }
     return runCommandRpc([&]() {
         return m_client->setBoardChannelAliases(boardId, channelAliases, persist, &ctx);
     });
@@ -376,14 +428,22 @@ psb::svc::ServiceCommandResult GrpcUiBackend::setBoardChannelAliases(
 psb::svc::ServiceCommandResult GrpcUiBackend::addGroup(const std::string& groupId,
                                                        bool persist,
                                                        const psb::ui::UiMutationRequest& req) {
-    const auto ctx = makeGatewayContext(req);
+    psb::svc::GatewayCommandContext ctx;
+    std::string leaseErr;
+    if (!prepareMutationContext(req, ctx, leaseErr)) {
+        return {psb::svc::ServiceCommandStatus::Rejected, false, false, leaseErr};
+    }
     return runCommandRpc([&]() { return m_client->addGroup(groupId, persist, &ctx); });
 }
 
 psb::svc::ServiceCommandResult GrpcUiBackend::removeGroup(const std::string& groupId,
                                                           bool persist,
                                                           const psb::ui::UiMutationRequest& req) {
-    const auto ctx = makeGatewayContext(req);
+    psb::svc::GatewayCommandContext ctx;
+    std::string leaseErr;
+    if (!prepareMutationContext(req, ctx, leaseErr)) {
+        return {psb::svc::ServiceCommandStatus::Rejected, false, false, leaseErr};
+    }
     return runCommandRpc([&]() { return m_client->removeGroup(groupId, persist, &ctx); });
 }
 
@@ -391,7 +451,11 @@ psb::svc::ServiceCommandResult GrpcUiBackend::renameGroup(const std::string& pre
                                                           const std::string& nextGroupId,
                                                           bool persist,
                                                           const psb::ui::UiMutationRequest& req) {
-    const auto ctx = makeGatewayContext(req);
+    psb::svc::GatewayCommandContext ctx;
+    std::string leaseErr;
+    if (!prepareMutationContext(req, ctx, leaseErr)) {
+        return {psb::svc::ServiceCommandStatus::Rejected, false, false, leaseErr};
+    }
     return runCommandRpc(
         [&]() { return m_client->renameGroup(previousGroupId, nextGroupId, persist, &ctx); });
 }
@@ -403,7 +467,11 @@ psb::svc::ServiceCommandResult GrpcUiBackend::addGroupChannel(
     const std::string& alias,
     bool persist,
     const psb::ui::UiMutationRequest& req) {
-    const auto ctx = makeGatewayContext(req);
+    psb::svc::GatewayCommandContext ctx;
+    std::string leaseErr;
+    if (!prepareMutationContext(req, ctx, leaseErr)) {
+        return {psb::svc::ServiceCommandStatus::Rejected, false, false, leaseErr};
+    }
     return runCommandRpc([&]() {
         return m_client->addGroupChannel(groupId, boardId, channelIndex, alias, persist, &ctx);
     });
@@ -414,7 +482,11 @@ psb::svc::ServiceCommandResult GrpcUiBackend::removeGroupChannel(
     const std::string& alias,
     bool persist,
     const psb::ui::UiMutationRequest& req) {
-    const auto ctx = makeGatewayContext(req);
+    psb::svc::GatewayCommandContext ctx;
+    std::string leaseErr;
+    if (!prepareMutationContext(req, ctx, leaseErr)) {
+        return {psb::svc::ServiceCommandStatus::Rejected, false, false, leaseErr};
+    }
     return runCommandRpc(
         [&]() { return m_client->removeGroupChannel(groupId, alias, persist, &ctx); });
 }
@@ -425,7 +497,11 @@ psb::svc::ServiceCommandResult GrpcUiBackend::renameGroupChannel(
     const std::string& nextAlias,
     bool persist,
     const psb::ui::UiMutationRequest& req) {
-    const auto ctx = makeGatewayContext(req);
+    psb::svc::GatewayCommandContext ctx;
+    std::string leaseErr;
+    if (!prepareMutationContext(req, ctx, leaseErr)) {
+        return {psb::svc::ServiceCommandStatus::Rejected, false, false, leaseErr};
+    }
     return runCommandRpc([&]() {
         return m_client->renameGroupChannel(groupId, previousAlias, nextAlias, persist, &ctx);
     });
@@ -433,21 +509,33 @@ psb::svc::ServiceCommandResult GrpcUiBackend::renameGroupChannel(
 
 psb::svc::ServiceCommandResult GrpcUiBackend::connectBoard(const std::string& boardId,
                                                            const psb::ui::UiMutationRequest& req) {
-    const auto ctx = makeGatewayContext(req);
+    psb::svc::GatewayCommandContext ctx;
+    std::string leaseErr;
+    if (!prepareMutationContext(req, ctx, leaseErr)) {
+        return {psb::svc::ServiceCommandStatus::Rejected, false, false, leaseErr};
+    }
     return runCommandRpc([&]() { return m_client->connectBoard(boardId, ctx); });
 }
 
 psb::svc::ServiceCommandResult GrpcUiBackend::reconnectBoard(
     const std::string& boardId,
     const psb::ui::UiMutationRequest& req) {
-    const auto ctx = makeGatewayContext(req);
+    psb::svc::GatewayCommandContext ctx;
+    std::string leaseErr;
+    if (!prepareMutationContext(req, ctx, leaseErr)) {
+        return {psb::svc::ServiceCommandStatus::Rejected, false, false, leaseErr};
+    }
     return runCommandRpc([&]() { return m_client->reconnectBoard(boardId, ctx); });
 }
 
 psb::svc::ServiceCommandResult GrpcUiBackend::disconnectBoard(
     const std::string& boardId,
     const psb::ui::UiMutationRequest& req) {
-    const auto ctx = makeGatewayContext(req);
+    psb::svc::GatewayCommandContext ctx;
+    std::string leaseErr;
+    if (!prepareMutationContext(req, ctx, leaseErr)) {
+        return {psb::svc::ServiceCommandStatus::Rejected, false, false, leaseErr};
+    }
     return runCommandRpc([&]() { return m_client->disconnectBoard(boardId, ctx); });
 }
 
@@ -455,7 +543,11 @@ psb::svc::ServiceCommandResult GrpcUiBackend::setOperatingMode(
     const std::string& boardId,
     psb::OpMode mode,
     const psb::ui::UiMutationRequest& req) {
-    const auto ctx = makeGatewayContext(req);
+    psb::svc::GatewayCommandContext ctx;
+    std::string leaseErr;
+    if (!prepareMutationContext(req, ctx, leaseErr)) {
+        return {psb::svc::ServiceCommandStatus::Rejected, false, false, leaseErr};
+    }
     return runCommandRpc([&]() { return m_client->setOperatingMode(boardId, mode, ctx); });
 }
 
@@ -463,7 +555,11 @@ psb::svc::ServiceCommandResult GrpcUiBackend::setStartupChannelPolicy(
     const std::string& boardId,
     uint16_t startupPolicy,
     const psb::ui::UiMutationRequest& req) {
-    const auto ctx = makeGatewayContext(req);
+    psb::svc::GatewayCommandContext ctx;
+    std::string leaseErr;
+    if (!prepareMutationContext(req, ctx, leaseErr)) {
+        return {psb::svc::ServiceCommandStatus::Rejected, false, false, leaseErr};
+    }
     return runCommandRpc(
         [&]() { return m_client->setStartupChannelPolicy(boardId, startupPolicy, &ctx); });
 }
@@ -472,7 +568,11 @@ psb::svc::ServiceCommandResult GrpcUiBackend::setExtEnvPollInterval(
     const std::string& boardId,
     uint16_t seconds,
     const psb::ui::UiMutationRequest& req) {
-    const auto ctx = makeGatewayContext(req);
+    psb::svc::GatewayCommandContext ctx;
+    std::string leaseErr;
+    if (!prepareMutationContext(req, ctx, leaseErr)) {
+        return {psb::svc::ServiceCommandStatus::Rejected, false, false, leaseErr};
+    }
     return runCommandRpc([&]() { return m_client->setExtEnvPollInterval(boardId, seconds, ctx); });
 }
 
@@ -481,7 +581,11 @@ psb::svc::ServiceCommandResult GrpcUiBackend::sendParamAction(
     std::optional<int> channelIndex,
     psb::ParamAction action,
     const psb::ui::UiMutationRequest& req) {
-    const auto ctx = makeGatewayContext(req);
+    psb::svc::GatewayCommandContext ctx;
+    std::string leaseErr;
+    if (!prepareMutationContext(req, ctx, leaseErr)) {
+        return {psb::svc::ServiceCommandStatus::Rejected, false, false, leaseErr};
+    }
     return runCommandRpc(
         [&]() { return m_client->sendParamAction(boardId, channelIndex, action, ctx); });
 }
@@ -491,7 +595,11 @@ psb::svc::ServiceCommandResult GrpcUiBackend::setConfiguredTargetVoltage(
     int channelIndex,
     int16_t raw,
     const psb::ui::UiMutationRequest& req) {
-    const auto ctx = makeGatewayContext(req);
+    psb::svc::GatewayCommandContext ctx;
+    std::string leaseErr;
+    if (!prepareMutationContext(req, ctx, leaseErr)) {
+        return {psb::svc::ServiceCommandStatus::Rejected, false, false, leaseErr};
+    }
     return runCommandRpc(
         [&]() { return m_client->setConfiguredTargetVoltage(boardId, channelIndex, raw, ctx); });
 }
@@ -501,7 +609,11 @@ psb::svc::ServiceCommandResult GrpcUiBackend::sendOutputAction(
     int channelIndex,
     psb::OutputAction action,
     const psb::ui::UiMutationRequest& req) {
-    const auto ctx = makeGatewayContext(req);
+    psb::svc::GatewayCommandContext ctx;
+    std::string leaseErr;
+    if (!prepareMutationContext(req, ctx, leaseErr)) {
+        return {psb::svc::ServiceCommandStatus::Rejected, false, false, leaseErr};
+    }
     return runCommandRpc(
         [&]() { return m_client->sendOutputAction(boardId, channelIndex, action, ctx); });
 }
@@ -511,7 +623,11 @@ psb::svc::ServiceCommandResult GrpcUiBackend::sendChannelFaultCommand(
     int channelIndex,
     psb::ChannelFaultCommand command,
     const psb::ui::UiMutationRequest& req) {
-    const auto ctx = makeGatewayContext(req);
+    psb::svc::GatewayCommandContext ctx;
+    std::string leaseErr;
+    if (!prepareMutationContext(req, ctx, leaseErr)) {
+        return {psb::svc::ServiceCommandStatus::Rejected, false, false, leaseErr};
+    }
     return runCommandRpc(
         [&]() { return m_client->sendChannelFaultCommand(boardId, channelIndex, command, ctx); });
 }
@@ -524,7 +640,11 @@ psb::svc::ServiceCommandResult GrpcUiBackend::setChannelRampConfig(
     uint16_t downStepRaw,
     uint16_t downInterval,
     const psb::ui::UiMutationRequest& req) {
-    const auto ctx = makeGatewayContext(req);
+    psb::svc::GatewayCommandContext ctx;
+    std::string leaseErr;
+    if (!prepareMutationContext(req, ctx, leaseErr)) {
+        return {psb::svc::ServiceCommandStatus::Rejected, false, false, leaseErr};
+    }
     return runCommandRpc([&]() {
         return m_client->setChannelRampConfig(
             boardId, channelIndex, upStepRaw, upInterval, downStepRaw, downInterval, &ctx);
@@ -540,7 +660,11 @@ psb::svc::ServiceCommandResult GrpcUiBackend::setChannelCurrentProtection(
     uint16_t safeBandPct,
     uint16_t derateStepRaw,
     const psb::ui::UiMutationRequest& req) {
-    const auto ctx = makeGatewayContext(req);
+    psb::svc::GatewayCommandContext ctx;
+    std::string leaseErr;
+    if (!prepareMutationContext(req, ctx, leaseErr)) {
+        return {psb::svc::ServiceCommandStatus::Rejected, false, false, leaseErr};
+    }
     return runCommandRpc([&]() {
         return m_client->setChannelCurrentProtection(
             boardId, channelIndex, mode, action, thresholdRaw, safeBandPct, derateStepRaw, &ctx);
@@ -555,7 +679,11 @@ psb::svc::ServiceCommandResult GrpcUiBackend::setChannelRecovery(
     uint16_t maxCount,
     uint16_t window,
     const psb::ui::UiMutationRequest& req) {
-    const auto ctx = makeGatewayContext(req);
+    psb::svc::GatewayCommandContext ctx;
+    std::string leaseErr;
+    if (!prepareMutationContext(req, ctx, leaseErr)) {
+        return {psb::svc::ServiceCommandStatus::Rejected, false, false, leaseErr};
+    }
     return runCommandRpc([&]() {
         return m_client->setChannelRecovery(
             boardId, channelIndex, recPolicy, delay, maxCount, window, &ctx);
@@ -678,7 +806,10 @@ psb::store::PruneResult GrpcUiBackend::lastPruneResult() const {
 bool GrpcUiBackend::setRetentionConfig(const psb::store::RetentionConfig& cfg,
                                        const psb::ui::UiMutationRequest& req,
                                        std::string& errorOut) {
-    const auto ctx = makeGatewayContext(req);
+    psb::svc::GatewayCommandContext ctx;
+    if (!prepareMutationContext(req, ctx, errorOut)) {
+        return false;
+    }
     try {
         const auto resp = m_client->setRetentionPolicy(psb::svc::grpcmap::toProto(cfg), &ctx);
         if (!resp.ok()) {
@@ -693,7 +824,11 @@ bool GrpcUiBackend::setRetentionConfig(const psb::store::RetentionConfig& cfg,
 }
 
 psb::store::PruneResult GrpcUiBackend::pruneStorageNow(const psb::ui::UiMutationRequest& req) {
-    const auto ctx = makeGatewayContext(req);
+    psb::svc::GatewayCommandContext ctx;
+    std::string leaseErr;
+    if (!prepareMutationContext(req, ctx, leaseErr)) {
+        return {};
+    }
     try {
         return psb::svc::grpcmap::fromProto(m_client->pruneStorage(true, &ctx));
     } catch (const std::exception&) {

@@ -425,13 +425,19 @@ Authentication:
 - `viewer` is an authenticated read-only role, not anonymous access.
 - Static assets such as `/` and `/index.html` may be served without API
   authentication so the browser can load the app shell.
-- If `require_api_key = false`, the gateway may expose anonymous demo reads
-  through a synthetic identity:
+- If `require_api_key = false` and `allow_writes = false` (default), the gateway
+  exposes anonymous demo reads through a synthetic read-only identity:
   - `id = "anonymous"`
   - `display_name = "Anonymous"`
   - `credential_type = "shared"`
   - roles = `["viewer"]`
   - lease acquisition is denied
+- For isolated lab/bench deployments, setting both `require_api_key = false` and
+  `allow_writes = true` enables passwordless bench writes: `psb-gateway` emits a
+  startup warning, grants the synthetic `anonymous` identity
+  `["operator", "maintainer"]` roles, and transparently acquires/renews an
+  `anonymous` service-owned write lease on mutations (still returning `409` if
+  another operator holds an active lease).
 
 Identity endpoint:
 

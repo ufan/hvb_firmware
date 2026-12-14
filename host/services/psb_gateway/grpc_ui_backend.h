@@ -211,6 +211,10 @@ public:
     std::string formatMetrics() const override;
 
 private:
+    bool prepareMutationContext(const psb::ui::UiMutationRequest& req,
+                                psb::svc::GatewayCommandContext& ctxOut,
+                                std::string& errorOut);
+
     GatewayConfig m_config;
     std::shared_ptr<psb::svc::GrpcClient> m_client;
 };
