@@ -403,6 +403,20 @@ inline Component makeBoardDashboard(BoardSession& board, BusWorker& busWorker,
         busWorker.workCv.notify_one();
     });
 
+    auto scExtPoll = Input(&board.inputs.extEnvPoll, "0-3600");
+    auto scApplyExtPoll = ActionButton("Apply", [&board, &screen] {
+        uint16_t sec = 0;
+        if (!parseExtEnvPollInterval(board.inputs.extEnvPoll, sec)) {
+            publishBoardStatus(board, psb::MessageSeverity::Error,
+                               "Error: ext env poll interval must be 0-3600 s");
+            screen.PostEvent(Event::Custom);
+            return;
+        }
+        postWrite(*board.appState, board.inputs, "ExtEnvPoll",
+            [&board, sec] { return board.client->setExtEnvPollInterval(sec); },
+            [&board] { board.data.sysInfo = board.client->readSystemInfo(); });
+    });
+
     auto saveSystemConfig = [&board] {
         postWrite(*board.appState, board.inputs, "Save",
             [&board] { return board.client->sendParamAction(-1, ParamAction::Save); },
@@ -424,16 +438,27 @@ inline Component makeBoardDashboard(BoardSession& board, BusWorker& busWorker,
 
     auto sysCfgForm = Container::Vertical({
         scOpMode, scStartup, scSave, scLoad, scFactory,
+        scExtPoll, scApplyExtPoll,
         scSlave, scBaud, scSaveModbus,
         scReset, scClose,
     });
-    auto sysCfgPopup = Renderer(sysCfgForm, [&board, scOpMode, scStartup, scSave, scLoad, scFactory, scSlave, scBaud, scSaveModbus, scReset, scClose] {
+    auto sysCfgPopup = Renderer(sysCfgForm, [&board, scOpMode, scStartup, scSave, scLoad, scFactory, scExtPoll, scApplyExtPoll, scSlave, scBaud, scSaveModbus, scReset, scClose] {
+        const bool hasExtEnv = board.data.valid && board.data.sysInfo.hasExtEnvSensor();
+        Elements extPollRows;
+        if (hasExtEnv) {
+            extPollRows.push_back(separator());
+            extPollRows.push_back(text(" External BME280 (live) ") | bold | center);
+            extPollRows.push_back(hbox({ text("Poll Interval s: "),
+                                         scExtPoll->Render() | size(WIDTH, EQUAL, 6),
+                                         text(" "), scApplyExtPoll->Render() }));
+        }
         return vbox({
             text(" System Config — " + board.nickname + " ") | bold | center, separator(),
             hbox({ text("Working Mode  : "), scOpMode->Render()  }),
             hbox({ text("Startup Policy: "), scStartup->Render() }),
             separator(),
             hbox({ scSave->Render(), text("  "), scLoad->Render(), text("  "), scFactory->Render() }) | center,
+            vbox(std::move(extPollRows)),
             separator(),
             text(" Modbus (next boot) ") | bold | center,
             hbox({ text("Slave Address : "), scSlave->Render() | size(WIDTH, EQUAL, 8) }),

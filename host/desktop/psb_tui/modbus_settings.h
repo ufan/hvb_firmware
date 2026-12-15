@@ -52,6 +52,22 @@ inline bool parseModbusSlaveAddress(std::string_view text, uint16_t& address) {
     return true;
 }
 
+// External environment (BME280) poll interval: 0 = paused, 1..3600 s.
+inline bool parseExtEnvPollInterval(std::string_view text, uint16_t& seconds) {
+    if (text.empty()) return false;
+
+    uint16_t parsed = 0;
+    const char* begin = text.data();
+    const char* end = begin + text.size();
+    auto result = std::from_chars(begin, end, parsed);
+    if (result.ec != std::errc{} || result.ptr != end || parsed > EXT_ENV_POLL_INTERVAL_MAX_SEC) {
+        return false;
+    }
+
+    seconds = parsed;
+    return true;
+}
+
 inline ModbusSettingsSaveResult saveModbusSettings(
     std::string_view slaveText,
     int baudCode,

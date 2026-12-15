@@ -49,6 +49,7 @@ struct ConfigInputs {
 
     // System tab
     std::string slaveAddr;
+    std::string extEnvPoll;               // BME280 poll interval in seconds (0 = paused)
     int opModeIdx       = 0;
     int baudIdx         = 0;
     int startupIdx      = 0;
@@ -83,6 +84,7 @@ inline void syncDataToInputs(const ScannedData& data, ConfigInputs& cfg) {
     // System fields
     const auto& sc = data.sysCfg;
     cfg.slaveAddr  = std::to_string(sc.slaveAddr);
+    cfg.extEnvPoll = std::to_string(data.sysInfo.extEnvPollIntervalSec);
     cfg.opModeIdx  = std::min(static_cast<int>(sc.operatingMode), 1);  // kOpModes has 2 entries
     cfg.baudIdx    = static_cast<int>(sc.baudRateCode);
     cfg.startupIdx = static_cast<int>(sc.startupChannelPolicy);

@@ -114,3 +114,22 @@ TEST_CASE("failed Modbus writes stop the save sequence") {
               [](uint16_t) { return false; }) ==
           ModbusSettingsSaveResult::BaudWriteFailed);
 }
+
+TEST_CASE("ext env poll interval accepts 0..3600 s and rejects everything else") {
+    uint16_t sec = 99;
+    CHECK(psb::tui::parseExtEnvPollInterval("0", sec));
+    CHECK(sec == 0);
+    CHECK(psb::tui::parseExtEnvPollInterval("1", sec));
+    CHECK(sec == 1);
+    CHECK(psb::tui::parseExtEnvPollInterval("3600", sec));
+    CHECK(sec == 3600);
+
+    sec = 42;
+    CHECK_FALSE(psb::tui::parseExtEnvPollInterval("", sec));
+    CHECK_FALSE(psb::tui::parseExtEnvPollInterval("3601", sec));
+    CHECK_FALSE(psb::tui::parseExtEnvPollInterval("-1", sec));
+    CHECK_FALSE(psb::tui::parseExtEnvPollInterval("1.5", sec));
+    CHECK_FALSE(psb::tui::parseExtEnvPollInterval("5s", sec));
+    CHECK_FALSE(psb::tui::parseExtEnvPollInterval("70000", sec));
+    CHECK(sec == 42);
+}
