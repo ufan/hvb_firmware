@@ -1,6 +1,6 @@
 # Jianwei Power Supply System — Living Engineering Roadmap
 
-**Last Updated:** 2026-12-10  
+**Last Updated:** 2026-12-16<br>
 **Baseline:** `hvb_firmware.git` `main` @ `707f7fb` (Protocol **v3.4**, Zephyr v3.7.2 T2 west workspace)
 
 ## Role in Workflow
@@ -72,6 +72,7 @@ flowchart LR
   - Host tooling: [`docs/plans/2026-07-26-cobs-nanopb-host-tooling-plan.md`](plans/2026-07-26-cobs-nanopb-host-tooling-plan.md)
 - [ ] **On-device NVS config/calibration schema versioning**: implement persisted NVS schema migration & provisioning lifecycle states (deferred in [ADR 005 §8](adr/005-version-management-and-board-identity.md#L232-L240)).
 - [ ] *(Optional — when collaborators join)* **Automated cloud CI (`.github/workflows/`)**: mirror `./check.sh` on GitHub Actions alongside the fast local gate.
+- [ ] **BME280 humidity compensation edge cases** *(deferred, low priority)*. The Zephyr v3.7.2 [driver](https://github.com/zephyrproject-rtos/zephyr/blob/v3.7.2/drivers/sensor/bosch/bme280/bme280.c) applies runtime compensation but omits sign extension for signed 12-bit `dig_H4` and `dig_H5` and the zero clamp before unsigned humidity conversion. Impact on deployed sensors is unconfirmed. Revisit against [Bosch SensorAPI](https://github.com/boschsensortec/BME280_SensorAPI/blob/master/bme280.c) if anomalous humidity readings appear or during a Zephyr upgrade.
 
 ---
 
