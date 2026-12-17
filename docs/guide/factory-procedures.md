@@ -1,5 +1,7 @@
 # Factory Procedures Guide — New Board Bring-Up
 
+*(中文版本: [zh/factory-procedures.zh.md](zh/factory-procedures.zh.md))*
+
 The complete sequence a Jianwei voltage-control board goes through after
 being soldered, from first flash to final calibration. Each step lives in
 `tools/factory/`, numbered in the order you run them; this guide walks
