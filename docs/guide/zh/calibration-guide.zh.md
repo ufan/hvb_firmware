@@ -136,6 +136,14 @@ Usage: psb_factory_tui -p <port> [-b <baud>] [-i <slaveId>]
      然后执行 `cal commit`。
 3. **退出**：`cal exit-cal` 恢复进入校准模式之前的工作模式。
 
+### 固定基准仪表：汉泰 `HDM3065-2000V-50A` 参数与使用说明
+
+实验室用于 `jw_hvb` 校准的固定基准表为 **Hantek `HDM3065-2000V-50A`**（六位半台式万用表，本机局域网 IP 记录于 git 忽略文件 `tests/bench.local.md`）：
+
+- **高压直流电压（`2000 V` 专用端子）：** 实测输入阻抗 **`25.12 MΩ`**（在 `jw_hvb` 串联电阻 `R12–R15 = 400 kΩ` 上产生 `-1.57%` 压降，即 `1800 V` 时约 `-28.2 V`）。**必须使用 `2000 V` 耐压表笔**并接入 `2000 V` HI / `LO` 端子；`LO` 对大地浮地电压严禁超过 `500 Vpk`。低量程（`≤ 10 V`）支持 **`> 10 GΩ`** 自动高阻模式。
+- **电阻与电流档限制：** 电阻最大量程 `100 MΩ`（无法直接测量 `1 GΩ`/`2 GΩ` RI80 电阻，但可用 `1 MΩ` 档约 `0.015%` 精度支撑低压注入备选方案）；该 `2000V-50A` 定制型号直流电流档固定锁定为 **`50 A`**（`SENS:CURR:DC:RANG? MIN/MAX = +50`），不可用于 `µA`/`nA` 电流校准，因此 `jw_hvb` 保留板载 `0.1%` `R26` 出厂 `i_cal_k = 14901 × 10⁻⁶`。
+- **网口 SCPI 使用方式（TCP 端口 `5025`）：** 在 `jw_hvb_cal.py` 中指定 `--dmm scpi://<dmm-ip>:5025`。核心 SCPI 序列：`*CLS` → `CONF:VOLT:DC 2000` → `VOLT:DC:NPLC 10`（约 `425 ms`/次，抑制工频干扰）→ 通过 **`SENS:VOLT:DC:RANG?`** 校验返回 `+2.000000E+03` *（固件已知特性：`CONF?` 在 `2000 V` 档仍返回 `+1.000000E+03`，切勿用 `CONF?` 判档）* → `READ?` / `SYST:ERR?`。
+
 ### `jw_hvb` 高压万用表接线注意事项（`LO → GND1`，切勿接 `TP6`）
 
 **推荐自动化工具：** `tools/factory/07_instrumental_cal/jw_hvb_cal.py` 自动完成下述两步电压校准（支持 `HDM3065-2000V-50A` SCPI 或手动输入）、空载 `i_cal_b` 零偏校准、可选的 Normal 模式电流线性度验证（`--verify-current` / `--verify-current-only`），并输出 JSON + Markdown + SVG 校准证书（详见 `tools/factory/07_instrumental_cal/README.md`）。

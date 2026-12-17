@@ -152,6 +152,14 @@ Commands are used at the `factory>` prompt after launch.
 3. **Exit**: `cal exit-cal` returns to the operating mode that was active
    before you entered calibration.
 
+### Standard Reference Instrument: Hantek `HDM3065-2000V-50A`
+
+The lab's fixed HV calibration instrument for `jw_hvb` is the **Hantek `HDM3065-2000V-50A`** (6½-digit bench DMM; local LAN IP recorded in gitignored `tests/bench.local.md`):
+
+- **DCV (`2000 V` terminal):** Dedicated `2000 V` HI jack with **`25.12 MΩ` measured input impedance** (`-1.57%` droop across `jw_hvb`'s `400 kΩ` `R12–R15`). Use **`2000 V`-rated leads** only; never float `LO > 500 Vpk` above earth. Low ranges (`≤ 10 V`) support **`> 10 GΩ`** Auto Hi-Z.
+- **Resistance & DCI limits:** Max `Ω` range is `100 MΩ` (cannot measure `1 GΩ`/`2 GΩ` RI80 loads; can measure `1 MΩ` to `~0.015%`). On the `2000V-50A` variant, DCI is locked to **`50 A`** (`SENS:CURR:DC:RANG? MIN/MAX = +50`), so `µA`/`nA` calibration uses the board's `0.1%` `R26` shunt (`i_cal_k = 14901 × 10⁻⁶`).
+- **LAN SCPI usage (port `5025`):** Pass `--dmm scpi://<dmm-ip>:5025` to `jw_hvb_cal.py`. Key SCPI sequence: `*CLS` → `CONF:VOLT:DC 2000` → `VOLT:DC:NPLC 10` (~425 ms/sample) → verify `+2.000000E+03` via **`SENS:VOLT:DC:RANG?`** *(firmware quirk: `CONF?` reports `+1.000000E+03` even in `2000 V` range)* → `READ?` / `SYST:ERR?`.
+
 ### `jw_hvb` HV DMM Wiring Caveat (`LO → GND1`, NOT `TP6`)
 
 **Automated tool (recommended for `jw_hvb`):** `tools/factory/07_instrumental_cal/jw_hvb_cal.py`

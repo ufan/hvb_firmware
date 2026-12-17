@@ -7,6 +7,39 @@ Stage 7 provides two complementary tools for official, instrument-referenced cal
 
 ---
 
+## Reference Instrument: Hantek `HDM3065-2000V-50A`
+
+The lab's standard HV calibration DMM is the **Hantek `HDM3065-2000V-50A`** (6½-digit bench DMM, native `2000 V DC` terminal). Local bench IP is tracked in gitignored `tests/bench.local.md`.
+
+### Key Specifications (Bench-Verified)
+
+| Parameter | Specification / Verified Behavior | Notes for `jw_hvb` Calibration |
+| --- | --- | --- |
+| **Resolution** | 6½ digits (`2,000,000` counts) | `VOLT:DC:NPLC 10` ≈ `425 ms`/reading with line-noise rejection |
+| **DCV `2000 V` Terminal** | Dedicated `2000 V` HI jack; **measured input impedance = `25.12 MΩ`** | Causes `-1.57%` droop across `jw_hvb` `R12–R15 (400 kΩ)` (`-28.2 V` @ `1800 V`) → mandates 2-step calibration |
+| **DCV Low Ranges (`≤ 10 V`)** | Auto Hi-Z **`> 10 GΩ`** (or fixed `10 MΩ`) | Suitable for backup low-voltage `1 MΩ` `i_cal_k` injection (`V_TP6` probe) |
+| **Resistance (`Ω`)** | Max `100 MΩ` (`1 MΩ` range `~0.015%`) | Cannot directly measure `1 GΩ` / `2 GΩ` RI80 resistors |
+| **DC Current (`DCI`)** | Locked to **`50 A`** (`SENS:CURR:DC:RANG? MIN/MAX = +50`) on `2000V-50A` variant | Not usable for `nA`/`µA` HV current calibration; keep `jw_hvb` onboard `0.1%` `R26` (`i_cal_k = 14901 × 10⁻⁶`) |
+| **Remote Interface** | LAN raw TCP SCPI (port **`5025`**), USB-TMC (`/dev/usbtmc*`), RS-232 | Preferred transport: `--dmm scpi://<dmm-ip>:5025` |
+
+### Verified SCPI Commands & Firmware Quirks
+
+```text
+*IDN?                    -> Hantek, HDM3065_2000V_50A, <serial>, 2.0.0.6
+*CLS                     -> Clear error queue
+CONF:VOLT:DC 2000        -> Select 2000 V DCV range
+VOLT:DC:NPLC 10          -> Set 10 PLC integration (~425 ms/sample)
+SENS:VOLT:DC:RANG?       -> +2.000000E+03  (authoritative range check!)
+READ?                    -> Single DCV reading in volts
+SYST:ERR?                -> +0,"No error"
+```
+
+- **Firmware quirk (`CONF?`):** `CONF?` returns `"VOLT,+1.000000E+03,+1.000000E-03"` even when in `2000 V` range. Always verify range via **`SENS:VOLT:DC:RANG?`** (`jw_hvb_cal.py` does this automatically).
+- **Firmware quirk (unknown queries):** Unrecognized SCPI queries time out without replying instead of returning an error.
+- **Safety:** Always use **`2000 V`-rated leads** in the dedicated `2000 V` HI / `LO` jacks; never float `LO > 500 Vpk` above earth.
+
+---
+
 ## Automated `jw_hvb` Calibration (`jw_hvb_cal.py`)
 
 ### Critical Wiring Rules (see `docs/guide/calibration-guide.md` §5)
