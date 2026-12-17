@@ -10,8 +10,6 @@ namespace psb::factory {
 
 enum class FactoryBinaryRole {
     Unified,
-    DemoCli,
-    FactoryTui,
 };
 
 enum class FactoryEntryMode {

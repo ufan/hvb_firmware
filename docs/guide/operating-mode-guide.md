@@ -3,7 +3,7 @@
 This guide covers `operating_mode`'s two supervised-operation states — **Normal**
 and **Automatic** — with a focus on how current protection and recovery policy
 behave differently in each. **Calibration mode is out of scope**; it's a
-separate, exclusive maintenance state covered in `docs/guide/calibration-guide.md`.
+separate, exclusive maintenance state covered in `docs/guide/calibration-theory.md` and `docs/guide/psb-factory-reference.md`.
 
 Related references: `docs/guide/parameter-reference.md` (field-by-field
 defaults and units), `docs/guide/modbus-reference.md` (register addresses),

@@ -131,7 +131,7 @@ package_linux() {
         echo "[Linux] Configuring & building Tier 1/2/3 targets (linux-service)..."
         cmake --preset linux-service -S "$HOST_DIR"
         cmake --build "$linux_build" \
-            --target psb-desktop psb-tui psb-factory psb-svc psb-gateway psbctl \
+            --target psb-desktop psb-tui psb-factory psb-cal psb-svc psb-gateway psbctl \
             -j"$(nproc)"
     fi
 
@@ -143,16 +143,19 @@ package_linux() {
     require_file "${BIN_DIR}/psb-desktop"
     require_file "${BIN_DIR}/psb-tui"
     require_file "${BIN_DIR}/psb-factory"
-    require_symlink_and_target "${BIN_DIR}/psb_demo_cli"
-    require_symlink_and_target "${BIN_DIR}/psb_factory_tui"
+    require_file "${BIN_DIR}/psb-cal"
 
     rm -rf "$desktop_stage" "$desktop_tar"
     mkdir -p "${desktop_stage}/bin" "${desktop_stage}/config" "${desktop_stage}/docs"
     cp -a "${BIN_DIR}/psb-desktop" "${desktop_stage}/bin/"
     cp -a "${BIN_DIR}/psb-tui" "${desktop_stage}/bin/"
     cp -a "${BIN_DIR}/psb-factory" "${desktop_stage}/bin/"
-    cp -a "${BIN_DIR}/psb_demo_cli" "${desktop_stage}/bin/"
-    cp -a "${BIN_DIR}/psb_factory_tui" "${desktop_stage}/bin/"
+    cp -a "${BIN_DIR}/psb-cal" "${desktop_stage}/bin/"
+    if [[ -f "${BIN_DIR}/fonts/NotoSansSC-Regular.otf" ]]; then
+        cp -a "${BIN_DIR}/fonts" "${desktop_stage}/bin/"
+    else
+        echo "NOTE: Bundled CJK fonts not staged in ${BIN_DIR}/fonts; psb-cal will use OS CJK font discovery."
+    fi
     cp "${TOPOLOGY_EXAMPLE}" "${desktop_stage}/config/topology.example.toml"
     cp "${USER_GUIDE}" "${desktop_stage}/docs/USER_GUIDE.md"
 
@@ -205,14 +208,14 @@ package_windows() {
     if (( ! NO_BUILD )); then
         echo "[Windows] Cross-compiling Tier 1/2 targets (mingw-release)..."
         cmake --preset mingw-release -S "$HOST_DIR"
-        cmake --build "$mingw_build" --target psb-desktop psb-tui psb-factory -j"$(nproc)"
+        cmake --build "$mingw_build" --target psb-desktop psb-tui psb-factory psb-cal -j"$(nproc)"
     fi
 
     local win_pkg="psb-desktop-${VERSION}-windows-x86_64"
     local win_stage="${DEPLOY_DIR}/${win_pkg}"
     local win_zip="${DEPLOY_DIR}/${win_pkg}.zip"
 
-    for exe in psb-desktop.exe psb-tui.exe psb-factory.exe psb_demo_cli.exe psb_factory_tui.exe; do
+    for exe in psb-desktop.exe psb-tui.exe psb-factory.exe psb-cal.exe; do
         require_file "${BIN_DIR}/${exe}"
         verify_windows_dlls "${BIN_DIR}/${exe}"
     done
@@ -222,8 +225,12 @@ package_windows() {
     cp "${BIN_DIR}/psb-desktop.exe" "${win_stage}/"
     cp "${BIN_DIR}/psb-tui.exe" "${win_stage}/"
     cp "${BIN_DIR}/psb-factory.exe" "${win_stage}/"
-    cp "${BIN_DIR}/psb_demo_cli.exe" "${win_stage}/"
-    cp "${BIN_DIR}/psb_factory_tui.exe" "${win_stage}/"
+    cp "${BIN_DIR}/psb-cal.exe" "${win_stage}/"
+    if [[ -f "${BIN_DIR}/fonts/NotoSansSC-Regular.otf" ]]; then
+        cp -r "${BIN_DIR}/fonts" "${win_stage}/fonts"
+    else
+        echo "NOTE: Bundled CJK fonts not staged in ${BIN_DIR}/fonts; psb-cal.exe will use Windows system fonts."
+    fi
     cp "${TOPOLOGY_EXAMPLE}" "${win_stage}/config/topology.example.toml"
     cp "${USER_GUIDE}" "${win_stage}/USER_GUIDE.md"
 

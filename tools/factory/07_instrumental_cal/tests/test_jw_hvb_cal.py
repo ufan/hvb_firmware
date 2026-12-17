@@ -343,6 +343,133 @@ class TestJwHvbCal(unittest.TestCase):
             self.assertIn(svg_p.name, md)
             self.assertTrue(data["channels"][0]["post_cal"]["readback_ok"])
 
+    def test_usbtmc_unbuffered_and_auto_discovery(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            dev_dir = pathlib.Path(tmpdir) / "dev"
+            sys_dir = pathlib.Path(tmpdir) / "sys"
+            dev_dir.mkdir()
+            (dev_dir / "usbtmc1").touch()
+            (dev_dir / "usbtmc0").touch()
+
+            # sysfs metadata marks usbtmc1 as Hantek HDM3065
+            d1 = sys_dir / "usbtmc1" / "device"
+            d1.mkdir(parents=True)
+            (sys_dir / "usbtmc1" / "device" / "idVendor").write_text("049f", encoding="utf-8")
+            (sys_dir / "usbtmc1" / "device" / "idProduct").write_text("605e", encoding="utf-8")
+            (sys_dir / "usbtmc1" / "device" / "product").write_text("HDM3065", encoding="utf-8")
+
+            devs = cal.discover_linux_usbtmc(str(dev_dir), str(sys_dir))
+            self.assertEqual(len(devs), 2)
+            self.assertEqual(devs[0]["path"], str(dev_dir / "usbtmc1"))
+            self.assertTrue(devs[0]["is_hantek"])
+
+        # Test unbuffered ScpiUsbtmcDmm read/write framing without Poll
+        writes = []
+        reads = [
+            b"Hantek, HDM3065_2000V_50A, CN2515013002455, 2.0.0.6\n",
+            b'+0,"No error"\n',
+            b'+0,"No error"\n',
+            b"+2.000000E+03\n",
+            b"+1.000500E+03\n",
+        ]
+        closed = [False]
+
+        class DummyPoll:
+            def register(self, *_args):
+                pass
+
+            def poll(self, _ms):
+                return [(99, 1)]
+
+        dmm = cal.ScpiUsbtmcDmm(
+            "/dev/usbtmc0",
+            timeout=2.0,
+            fd=99,
+            poll_factory=DummyPoll,
+            os_write=lambda _fd, b: (writes.append(b), len(b))[1],
+            os_read=lambda _fd, _n: reads.pop(0) if reads else b"",
+            os_close=lambda _fd: closed.__setitem__(0, True),
+        )
+        self.assertIn("HDM3065_2000V_50A", dmm.idn())
+        dmm.configure_dcv(range_v=2000.0, nplc=10)
+        self.assertAlmostEqual(dmm.read_dcv()[0], 1000.5, places=3)
+        dmm.close()
+        self.assertTrue(closed[0])
+
+    def test_visa_dll_and_serial_dmm_backends(self):
+        import ctypes
+        from unittest import mock
+
+        class FakeVisaLib:
+            def __init__(self):
+                self.last_cmd = b""
+                self.closed = []
+
+            def viOpenDefaultRM(self, rm_ptr):
+                rm_ptr._obj.value = 1
+                return 0
+
+            def viFindRsrc(self, _rm, _expr, fl_ptr, cnt_ptr, desc_buf):
+                fl_ptr._obj.value = 2
+                cnt_ptr._obj.value = 1
+                ctypes.memmove(desc_buf, b"USB0::0x049F::0x605E::CN2515013002455::INSTR\x00", 47)
+                return 0
+
+            def viFindNext(self, _fl, _desc):
+                return -1
+
+            def viOpen(self, _rm, _rsrc, _mode, _tmo, instr_ptr):
+                instr_ptr._obj.value = 3
+                return 0
+
+            def viSetAttribute(self, _instr, _attr, _val):
+                return 0
+
+            def viWrite(self, _instr, payload, length, written_ptr):
+                self.last_cmd = payload.strip()
+                written_ptr._obj.value = length
+                return 0
+
+            def viRead(self, _instr, buf, _maxlen, ret_ptr):
+                replies = {
+                    b"*IDN?": b"Hantek, HDM3065_2000V_50A, CN2515013002455, 2.0.0.6\n",
+                    b"SYST:ERR?": b'+0,"No error"\n',
+                    b"SENS:VOLT:DC:RANG?": b"+2.000000E+03\n",
+                    b"READ?": b"+4.999000E+02\n",
+                }
+                rep = replies.get(self.last_cmd, b"0\n")
+                ctypes.memmove(buf, rep, len(rep))
+                ret_ptr._obj.value = len(rep)
+                return 0
+
+            def viClose(self, handle):
+                self.closed.append(handle if isinstance(handle, int) else handle.value)
+                return 0
+
+        fake_visa = FakeVisaLib()
+        dmm_v = cal.ScpiVisaDllDmm("auto", visa_lib=fake_visa)
+        self.assertIn("HDM3065", dmm_v.idn())
+        dmm_v.configure_dcv(range_v=2000.0, nplc=10)
+        self.assertAlmostEqual(dmm_v.read_dcv()[0], 499.9, places=2)
+        dmm_v.close()
+        self.assertIn(3, fake_visa.closed)
+
+        with mock.patch.object(cal, "discover_linux_usbtmc", return_value=[]), \
+             mock.patch.object(cal, "_load_visa_cdll", return_value=None):
+            with self.assertRaises(cal.DmmError):
+                cal.create_dmm("usb")
+
+        with mock.patch.object(cal, "serial") as mock_serial:
+            fake_ser = mock.MagicMock()
+            fake_ser.readline.return_value = b"Hantek, HDM3065_2000V_50A, MOCK, 2.0\n"
+            mock_serial.Serial.return_value = fake_ser
+            dmm_s = cal.create_dmm("serial:///dev/ttyUSB1?baud=9600", timeout=2.0)
+            self.assertIsInstance(dmm_s, cal.ScpiSerialDmm)
+            self.assertEqual(dmm_s.port, "/dev/ttyUSB1")
+            self.assertEqual(dmm_s.baud, 9600)
+            self.assertIn("HDM3065", dmm_s.idn())
+            dmm_s.close()
+
 
 if __name__ == "__main__":
     unittest.main()

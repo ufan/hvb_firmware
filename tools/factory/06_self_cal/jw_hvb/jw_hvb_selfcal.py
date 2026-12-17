@@ -4,7 +4,7 @@ jw_hvb self-calibration — NO EXTERNAL INSTRUMENTS.
 
 *** THIS IS A FALLBACK, NOT THE OFFICIAL CALIBRATION PROCEDURE. ***
 Official calibration always uses a real DMM/reference load against the
-raw ADC codes, per docs/guide/calibration-guide.md §5-6. Use THIS tool
+raw ADC codes, per docs/guide/calibration-theory.md. Use THIS tool
 only when professional instruments genuinely aren't available.
 
 *** THIS COMMANDS REAL HIGH VOLTAGE (up to ~90% of the board's rated
@@ -29,7 +29,7 @@ What it does, per channel:
   3. Voltage axis: least-squares fit of (raw_adc, target_voltage)
      across all 5 points, keeping k_exp unless the fit falls outside
      uint16 range (same accommodation as the manual worked example in
-     calibration-guide.md §6). Reports the fit's residual — near-zero
+     docs/guide/calibration-theory.md §2). Reports the fit's residual — near-zero
      means the measurement path is genuinely linear across the range;
      a large one means something is off that a 2-point fit could never
      have revealed.
@@ -242,7 +242,7 @@ def k_kexp_from_gain(gain, k_exp_hint):
     """Pick k (uint16) + k_exp (int16, -9..4) reproducing `gain` as closely as
     possible, preferring to keep k_exp_hint (the channel's current exponent)
     if k lands in uint16 range there — same accommodation as the manual
-    worked example in calibration-guide.md §6."""
+    worked example in docs/guide/calibration-theory.md §2."""
     k_exp = k_exp_hint
     for _ in range(20):
         d = 10.0 ** (-k_exp)
@@ -789,7 +789,7 @@ def main():
           f"{[round(f*args.max_voltage) for f in args.fractions]} V")
     print("*** This is a fallback for when professional instruments are not "
           "available. Official calibration always uses a real DMM/reference "
-          "load (see docs/guide/calibration-guide.md §5-6). ***")
+          "load (see docs/guide/calibration-theory.md). ***")
 
     plans = []
     if not args.dry_run:

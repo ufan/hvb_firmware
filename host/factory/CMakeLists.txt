@@ -29,31 +29,10 @@ set_target_properties(psb-factory PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_SOURCE_DIR}/bin"
 )
 
-if(WIN32 OR MINGW)
-    add_custom_command(TARGET psb-factory POST_BUILD
-        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-            "$<TARGET_FILE:psb-factory>"
-            "${CMAKE_SOURCE_DIR}/bin/psb_demo_cli${CMAKE_EXECUTABLE_SUFFIX}"
-        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-            "$<TARGET_FILE:psb-factory>"
-            "${CMAKE_SOURCE_DIR}/bin/psb_factory_tui${CMAKE_EXECUTABLE_SUFFIX}"
-        COMMENT "Creating compatibility copies psb_demo_cli${CMAKE_EXECUTABLE_SUFFIX} and psb_factory_tui${CMAKE_EXECUTABLE_SUFFIX}"
-    )
-else()
-    add_custom_command(TARGET psb-factory POST_BUILD
-        COMMAND "${CMAKE_COMMAND}" -E create_symlink
-            psb-factory
-            "${CMAKE_SOURCE_DIR}/bin/psb_demo_cli"
-        COMMAND "${CMAKE_COMMAND}" -E create_symlink
-            psb-factory
-            "${CMAKE_SOURCE_DIR}/bin/psb_factory_tui"
-        COMMENT "Creating compatibility symlinks psb_demo_cli and psb_factory_tui -> psb-factory"
-    )
-endif()
-
-add_custom_target(psb_demo_cli DEPENDS psb-factory)
-add_custom_target(psb_factory_tui DEPENDS psb-factory)
-
 if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
     add_subdirectory(tests)
+endif()
+
+if(BUILD_FACTORY_TUI)
+    add_subdirectory(psb_cal)
 endif()

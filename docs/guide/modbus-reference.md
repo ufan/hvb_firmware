@@ -12,8 +12,9 @@ truth; this document should never drift from them.
 *(中文版本: [zh/modbus-reference.zh.md](zh/modbus-reference.zh.md))*
 
 Related documents, once you have a working connection:
-[`calibration-guide.md`](calibration-guide.md) (factory calibration
-workflow), [`operating-mode-guide.md`](operating-mode-guide.md) (Normal vs.
+[`psb-cal-guide.md`](psb-cal-guide.md) / [`calibration-theory.md`](calibration-theory.md) /
+[`psb-factory-reference.md`](psb-factory-reference.md) (factory calibration),
+[`operating-mode-guide.md`](operating-mode-guide.md) (Normal vs.
 Automatic mode, protection/recovery semantics),
 [`parameter-reference.md`](parameter-reference.md) (field-by-field defaults
 and derivations), [`version-management-guide.md`](version-management-guide.md)
@@ -377,8 +378,8 @@ identically once `K_EXP` is at its default). The measurement axes default to
 a large negative exponent because they typically scale down a small,
 attenuated raw ADC gain, but `K_EXP` can go positive for a front-end that
 amplifies instead — see [`parameter-reference.md`](parameter-reference.md)
-for the full derivation. Full calibration walkthrough:
-[`calibration-guide.md`](calibration-guide.md).
+for the full derivation. Full calibration walkthrough & principles:
+[`calibration-theory.md`](calibration-theory.md) & [`psb-factory-reference.md`](psb-factory-reference.md).
 
 ### Calibration session (offsets 30–33)
 
@@ -406,7 +407,7 @@ for the full derivation. Full calibration walkthrough:
 
 Behavioral differences between Normal and Automatic are in
 [`operating-mode-guide.md`](operating-mode-guide.md); Calibration is
-covered in [`calibration-guide.md`](calibration-guide.md).
+covered in [`psb-cal-guide.md`](psb-cal-guide.md) and [`psb-factory-reference.md`](psb-factory-reference.md).
 
 ### 11.2 Output Action
 
@@ -581,7 +582,7 @@ exhausted, the signature of an auto-retry policy giving up).
 | Default ramp | Step `150` (`15.0 V`) per `1 s` interval |
 | Default operating mode | `Normal` (`0`) |
 | Default recovery / safe band | `Manual Latch` (`0`) / `10%` |
-| Default calibration nominals | Output `K=32768, K_EXP=-4, B=0`; Voltage `K=2387, K_EXP=-6, B=0`; Current `K=14901, K_EXP=-6, B=0` (superseded by per-board NVS calibration — see [`calibration-guide.md`](calibration-guide.md)) |
+| Default calibration nominals | Output `K=32768, K_EXP=-4, B=0`; Voltage `K=2387, K_EXP=-6, B=0`; Current `K=14901, K_EXP=-6, B=0` (superseded by per-board NVS calibration — see [`calibration-theory.md`](calibration-theory.md)) |
 
 ### 14.2 LVB (`jw_lvb`, Variant ID = 2)
 
@@ -595,7 +596,7 @@ exhausted, the signature of an auto-retry policy giving up).
 | Current scale | `1 mA/LSB` (`Current Unit Exp = -3`, default limit `6000` = `6.000 A`) |
 | Default operating mode | `Automatic` (`1`), with `Configured Output Enabled = 1` on CH1–CH9 so all 10 channels power up active at boot |
 | Default recovery / safe band | `Manual Latch` (`0`) / `10%` |
-| Default calibration nominals | Voltage `K=45177, K_EXP=-6, B=0`; Current `K=16113, K_EXP=-3` with per-channel DTS `B` zero-offsets (`~-27000..-27950`, superseded by per-board NVS calibration — see [`calibration-guide.md`](calibration-guide.md)) |
+| Default calibration nominals | Voltage `K=45177, K_EXP=-6, B=0`; Current `K=16113, K_EXP=-3` with per-channel DTS `B` zero-offsets (`~-27000..-27950`, superseded by per-board NVS calibration — see [`calibration-theory.md`](calibration-theory.md)) |
 
 Never hardcode channel count, current scale, or capability assumptions from
 these tables; always derive them dynamically from `Supported Channels`,

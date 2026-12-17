@@ -182,7 +182,7 @@ enforced in:
   - `host/libs/psb_core` (`Psb::Core`) — `ChannelConfig`/`ChannelCalConfig` read
     batching (`psb_board_session.cpp`) queries `psb::ChannelPolicy` so batch
     FC03/FC04 reads request only capability-supported ranges.
-  - `host/factory` (`psb-factory` / `psb_demo_cli` / `psb_factory_tui`) —
+  - `host/factory` (`psb-factory` — `cli` & `repl`) —
     capability pre-checks via `psb::ChannelPolicy` before `voltage`/`enable-cfg`
     and `target`/`cal enable`/`cal disable`/`cal dac`/`cal coeff`, plus
     capability-branched display in `channel <n> config`.

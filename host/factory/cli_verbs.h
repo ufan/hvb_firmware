@@ -13,7 +13,7 @@ namespace psb::factory {
 
 int runCliVerbs(int argc,
                 char** argv,
-                const std::string& toolLabel = "psb_demo_cli",
+                const std::string& toolLabel = "psb-factory",
                 psb::PsbModbusClient* testClientOverride = nullptr);
 
 } // namespace psb::factory

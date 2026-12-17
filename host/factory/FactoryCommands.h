@@ -11,6 +11,6 @@
 namespace psb::factory {
 
 std::unique_ptr<cli::Menu> buildRootMenu(FactorySession& session,
-                                         const std::string& toolLabel = "psb_factory_tui");
+                                         const std::string& toolLabel = "psb-factory");
 
 } // namespace psb::factory

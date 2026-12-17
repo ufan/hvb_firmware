@@ -23,24 +23,6 @@ set_target_properties(psb-tui PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_SOURCE_DIR}/bin"
 )
 
-if(WIN32 OR MINGW)
-    add_custom_command(TARGET psb-tui POST_BUILD
-        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-            "$<TARGET_FILE:psb-tui>"
-            "${CMAKE_SOURCE_DIR}/bin/psb_demo_tui${CMAKE_EXECUTABLE_SUFFIX}"
-        COMMENT "Creating compatibility copy psb_demo_tui${CMAKE_EXECUTABLE_SUFFIX}"
-    )
-else()
-    add_custom_command(TARGET psb-tui POST_BUILD
-        COMMAND "${CMAKE_COMMAND}" -E create_symlink
-            psb-tui
-            "${CMAKE_SOURCE_DIR}/bin/psb_demo_tui"
-        COMMENT "Creating compatibility symlink psb_demo_tui -> psb-tui"
-    )
-endif()
-
-add_custom_target(psb_demo_tui DEPENDS psb-tui)
-
 if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
     add_subdirectory(tests)
 endif()

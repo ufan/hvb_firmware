@@ -1,6 +1,8 @@
 add_library(psb_calibration STATIC
     calibration_math.cpp
     calibration_safety.cpp
+    dmm_client.cpp
+    calibration_workflow.cpp
 )
 
 target_include_directories(psb_calibration
@@ -10,6 +12,10 @@ target_include_directories(psb_calibration
 target_link_libraries(psb_calibration
     PUBLIC Psb::Core
 )
+
+if(WIN32)
+    target_link_libraries(psb_calibration PRIVATE ws2_32 setupapi winusb)
+endif()
 
 target_compile_features(psb_calibration PUBLIC cxx_std_17)
 target_compile_options(psb_calibration PRIVATE -Wall -Wextra)

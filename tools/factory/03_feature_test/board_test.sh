@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# board_test.sh — psb_demo_cli end-to-end board test
+# board_test.sh — psb-factory cli end-to-end board test
 #
-# Drives the compiled psb_demo_cli binary itself (not raw pymodbus) against
+# Drives the compiled psb-factory binary itself (`psb-factory cli ...`, not raw pymodbus) against
 # a live board over its Modbus RTU interface — the same commands an operator
 # would type. Variant-agnostic by construction: channel count and every
 # per-channel capability flag (CH_CAP_*) are discovered at runtime from the
@@ -42,7 +42,7 @@ PORT="/dev/ttyUSB0"
 BAUD=115200
 SLAVE=1
 TIMEOUT_MS=2000
-CLI="$SCRIPT_DIR/../../../host/bin/psb_demo_cli"
+CLI="$SCRIPT_DIR/../../../host/bin/psb-factory"
 REPORT=""
 ONLY_CHANNEL=-1
 READ_ONLY=0
@@ -57,7 +57,7 @@ Usage: $(basename "$0") [options]
   --baud RATE           Baud rate (default: 115200)
   --slave ID            Modbus slave ID (default: 1)
   --timeout MS          CLI timeout in milliseconds (default: 2000)
-  --cli PATH            psb_demo_cli executable
+  --cli PATH            psb-factory executable
   --report PATH         Markdown report path
   --channel N           Test only channel N (default: all supported channels)
   --read-only            Skip every write test; only exercise read/describe commands
@@ -126,7 +126,7 @@ cli() {
     local attempt
     for attempt in 1 2; do
         sleep 0.15
-        "$CLI" -p "$PORT" -b "$BAUD" -i "$SLAVE" -t "$TIMEOUT_MS" "$@" >"$OUTF" 2>"$ERRF"
+        "$CLI" cli -p "$PORT" -b "$BAUD" -i "$SLAVE" -t "$TIMEOUT_MS" "$@" >"$OUTF" 2>"$ERRF"
         LAST_RC=$?
         LAST_OUT="$(cat "$OUTF")"
         LAST_ERR="$(cat "$ERRF")"
@@ -224,7 +224,7 @@ finish() {
     local rc=$?
     trap - EXIT INT TERM
     {
-        echo "# psb_demo_cli Board Test Report"
+        echo "# psb-factory CLI Board Test Report"
         echo
         echo "- **Time**: $(date -u -Iseconds)"
         echo "- **Port**: $PORT  **Baud**: $BAUD  **Slave**: $SLAVE  **Timeout**: ${TIMEOUT_MS}ms"
@@ -341,7 +341,7 @@ cli list ports
 [[ $LAST_RC -eq 0 ]] && pass "list ports: ran OK" || fail "list ports: exit $LAST_RC"
 
 sleep 0.15
-mon_out="$(timeout 8s "$CLI" -p "$PORT" -b "$BAUD" -i "$SLAVE" -t "$TIMEOUT_MS" monitor 1 2>&1 || true)"
+mon_out="$(timeout 8s "$CLI" cli -p "$PORT" -b "$BAUD" -i "$SLAVE" -t "$TIMEOUT_MS" monitor 1 2>&1 || true)"
 if grep -q '=== PSB Monitor \[' <<<"$mon_out"; then
     pass "monitor: rendered at least one frame"
 else

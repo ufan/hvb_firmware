@@ -1,5 +1,6 @@
 add_executable(psb_calibration_tests
     test_psb_calibration.cpp
+    test_dmm_and_workflow.cpp
     "${CMAKE_SOURCE_DIR}/libs/psb_core/tests/virtual_board.cpp"
 )
 

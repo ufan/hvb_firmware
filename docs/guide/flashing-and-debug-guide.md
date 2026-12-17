@@ -153,7 +153,7 @@ openocd -f boards/jianwei/jw_lvb/support/openocd.cfg -c "init; reset halt; exit"
 tooling (`JLinkRTTViewer`/`JLinkRTTLogger`) only talks to J-Link probes, so
 a CMSIS-DAP probe on `jw_lvb` gives you flashing and gdb debugging, but not
 shell/log access — use J-Link for that, or fall back to Modbus-level
-inspection via `tools/factory/03_feature_test/board_test.sh` / `psb_demo_cli`.
+inspection via `tools/factory/03_feature_test/board_test.sh` / `psb-factory cli`.
 `jw_hvb` isn't affected by this — nothing here changes its console.
 
 ## Troubleshooting
@@ -172,4 +172,4 @@ is not a reliable way to tell them apart.
 ## Related docs
 
 - [`test-tools.md`](test-tools.md) — `board_test.sh`/`factory_bringup.sh`, used above for board/port identification and post-flash verification
-- [`build-tools.md`](build-tools.md) — building the host-side tools referenced here (`psb_demo_cli`, etc.)
+- [`build-tools.md`](build-tools.md) — building the host-side tools referenced here (`psb-factory`, etc.)

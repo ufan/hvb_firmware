@@ -7,7 +7,7 @@
 # now also available at compile time so a running tool can report its
 # own version, not just the firmware's.
 #
-# Usage: tool_version(psb_demo_tui) — call after add_executable()/
+# Usage: tool_version(psb-tui) — call after add_executable()/
 # qt_add_executable(). Adds an include dir exposing tool_version.h with
 # TOOL_VERSION_STRING, e.g. "v1.0.0" (falls back to an abbreviated commit
 # hash, or "dev" if git is unavailable — never fails the build).
@@ -27,7 +27,7 @@ function(tool_version TARGET_NAME)
 		)
 		if(_tv_describe_result EQUAL 0 AND _tv_describe_out)
 			# git describe's output is "<tag-name>-<commits>-g<hash>[-dirty]",
-			# i.e. it repeats the full tag ("psb_demo_tui-v1.0.0-5-g709b081")
+			# i.e. it repeats the full tag ("psb-tui-v1.0.0-5-g709b081")
 			# — strip the "<target-name>-" prefix since the UI showing this
 			# string already labels which tool it belongs to.
 			string(REGEX REPLACE "^${TARGET_NAME}-" "" _tv_version "${_tv_describe_out}")

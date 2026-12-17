@@ -35,7 +35,7 @@ package "host/desktop/psb_tui (psb-tui)\nFTXUI application" as Tui {
   component "FTXUI" as Ftxui
 }
 
-package "host/factory (psb-factory / psb_demo_cli)\nFactory CLI & calibration REPL" as Cli {
+package "host/factory (psb-factory)\nFactory CLI & calibration REPL" as Cli {
   component "CLI main.cpp\ncommands and options" as CliMain
   component "CLI11" as Cli11
 }

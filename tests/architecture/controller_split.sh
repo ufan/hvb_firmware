@@ -82,3 +82,12 @@ if rg -n 'Psb::Store|telemetry_store\.h|sqlite3' \
 	echo "host/desktop/psb_tui must not depend on Psb::Store or sqlite3" >&2
 	exit 1
 fi
+
+if rg -n 'psb_demo_cli|psb_factory_tui|psb_demo_tui' \
+	"$repo_root/host/factory/CMakeLists.txt" \
+	"$repo_root/host/factory/psb_cal/CMakeLists.txt" \
+	"$repo_root/host/desktop/psb_tui/CMakeLists.txt" \
+	"$repo_root/host/package_release.sh"; then
+	echo "retired legacy binary aliases must not remain in host build/packaging files" >&2
+	exit 1
+fi

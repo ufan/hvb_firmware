@@ -1,6 +1,6 @@
 @startuml
 !theme plain
-title PSB Demo TUI - Launch, Topology, Runtime, and Polling Sequence
+title PSB TUI - Launch, Topology, Runtime, and Polling Sequence
 
 actor User
 participant "main()" as Main
@@ -17,7 +17,7 @@ participant "PsbBoardSession" as Client
 participant "PsbSerialBus" as Bus
 participant "ScreenInteractive" as Screen
 
-User -> Main : start psb_demo_tui
+User -> Main : start psb-tui
 Main -> Mode : showModeChoicePopup()
 
 alt Single-board quick connect

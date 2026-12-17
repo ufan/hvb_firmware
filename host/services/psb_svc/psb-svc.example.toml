@@ -1,4 +1,4 @@
-# Uses the same topology TOML schema as psb_demo_tui/psb_demo_cli.
+# Uses the same topology TOML schema as psb-tui / psb-factory.
 # Stable service instance identity exposed to clients ("default", "hv", "lv", "bench").
 instance_id = "default"
 topology_path = "/etc/psb/topology.toml"

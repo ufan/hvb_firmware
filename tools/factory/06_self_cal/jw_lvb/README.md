@@ -1,7 +1,7 @@
 # jw_lvb Current Zero-Offset Calibration
 
 `jw_lvb_calibrate.py` automates the jw_lvb-specific current calibration
-procedure documented in `docs/guide/calibration-guide.md` §7. **jw_lvb
+procedure documented in `docs/guide/calibration-theory.md` §6. **jw_lvb
 only** — jw_hvb calibration needs external reference instruments (DMM,
 precision load) and a DAC sweep, so it isn't automatable the same way; this
 tool refuses to run against anything but a jw_lvb board (checked via the
@@ -11,7 +11,7 @@ Every channel must be genuinely unloaded (no external load connected) and
 enabled (ON) while this runs — the zero-offset is derived from live,
 already-calibrated `Measured Current` readings taken under real operating
 conditions, not from Calibration Mode's forced-off state. See the module
-docstring and calibration-guide.md §7 for the rationale.
+docstring and calibration-theory.md §6 for the rationale.
 
 ## Install
 

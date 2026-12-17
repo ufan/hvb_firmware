@@ -76,6 +76,9 @@ cmake --build "$HOST_BUILD_DIR" \
 if grep -q '^BUILD_FACTORY:BOOL=ON' "${HOST_BUILD_DIR}/CMakeCache.txt" 2>/dev/null; then
     cmake --build "$HOST_BUILD_DIR" --target psb-factory psb_factory_tests -j"$(nproc)" >/dev/null
 fi
+if grep -q '^BUILD_FACTORY_TUI:BOOL=ON' "${HOST_BUILD_DIR}/CMakeCache.txt" 2>/dev/null; then
+    cmake --build "$HOST_BUILD_DIR" --target psb-cal psb_cal_tests -j"$(nproc)" >/dev/null
+fi
 if grep -q '^BUILD_DESKTOP_TUI:BOOL=ON' "${HOST_BUILD_DIR}/CMakeCache.txt" 2>/dev/null; then
     cmake --build "$HOST_BUILD_DIR" --target psb-tui psb_tui_tests -j"$(nproc)" >/dev/null
 fi

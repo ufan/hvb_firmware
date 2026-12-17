@@ -8,7 +8,7 @@ SPDX-License-Identifier: Apache-2.0
 *** THIS COMMANDS REAL HIGH VOLTAGE (up to ~90% of the board's rated max,
 ~1800 V at default settings) ON THE CHANNEL'S HV OUTPUT TERMINALS. ***
 
-Why 2 steps (see docs/guide/calibration-guide.md §5):
+Why 2 steps (see docs/guide/calibration-theory.md §3):
   - HDM3065 >= 100 V ranges have a fixed 10 MOhm input impedance. Across
     jw_hvb's series R12-R15 (4 x 100 kOhm = 400 kOhm), that 10 MOhm load
     causes -3.85% (-77 V @ 2000 V) droop at TP4 while the DMM is attached.
@@ -29,15 +29,23 @@ Source of truth for register addresses: docs/guide/modbus-reference.md.
 """
 
 import argparse
+import ctypes
 import datetime
 import json
 import math
+import os
 import pathlib
+import select
 import socket
 import statistics
 import sys
 import time
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
+
+try:
+    import serial
+except ImportError:  # pragma: no cover - optional for serial:// DMM transport
+    serial = None
 
 try:
     import minimalmodbus
@@ -235,28 +243,243 @@ class ScpiTcpDmm(_ScpiBaseDmm):
                 self._sock = None
 
 
-class ScpiUsbtmcDmm(_ScpiBaseDmm):
-    """Linux kernel /dev/usbtmc* backend."""
+def discover_linux_usbtmc(dev_dir: str = "/dev",
+                          sys_usbmisc_dir: str = "/sys/class/usbmisc") -> list:
+    """Discover /dev/usbtmc* character devices and read sysfs USB identity metadata."""
+    dev_root = pathlib.Path(dev_dir)
+    sys_root = pathlib.Path(sys_usbmisc_dir)
+    if not dev_root.exists():
+        return []
 
-    def __init__(self, device_path: str, nplc: float = DEFAULT_DMM_NPLC):
+    def _read_txt(p: pathlib.Path) -> str:
+        try:
+            return p.read_text(encoding="utf-8", errors="ignore").strip()
+        except OSError:
+            return ""
+
+    def _sort_key(p: pathlib.Path):
+        suffix = p.name.replace("usbtmc", "")
+        return (0, int(suffix)) if suffix.isdigit() else (1, p.name)
+
+    found = []
+    for dev_path in sorted(dev_root.glob("usbtmc*"), key=_sort_key):
+        sys_iface = sys_root / dev_path.name / "device"
+        usb_dev = sys_iface.resolve().parent if sys_iface.exists() else sys_iface
+        vid = _read_txt(usb_dev / "idVendor") or _read_txt(sys_iface / "idVendor")
+        pid = _read_txt(usb_dev / "idProduct") or _read_txt(sys_iface / "idProduct")
+        mfg = _read_txt(usb_dev / "manufacturer") or _read_txt(sys_iface / "manufacturer")
+        prod = _read_txt(usb_dev / "product") or _read_txt(sys_iface / "product")
+        label = f"{mfg} {prod} {vid}:{pid}".lower()
+        is_hantek = ("hantek" in label or "hdm30" in label
+                     or (vid.lower() == "049f" and pid.lower() == "605e")
+                     or vid.lower() == "2474")
+        found.append({
+            "path": str(dev_path),
+            "vid": vid,
+            "pid": pid,
+            "manufacturer": mfg,
+            "product": prod,
+            "is_hantek": is_hantek,
+        })
+    found.sort(key=lambda item: (0 if item["is_hantek"] else 1, item["path"]))
+    return found
+
+
+class ScpiUsbtmcDmm(_ScpiBaseDmm):
+    """Unbuffered Linux kernel /dev/usbtmc* backend (uses os.open/poll/os.read)."""
+
+    def __init__(self, device_path: str, nplc: float = DEFAULT_DMM_NPLC,
+                 timeout: float = 5.0, fd: int = None,
+                 poll_factory=None, os_read=None, os_write=None, os_close=None):
         super().__init__(nplc=nplc)
         self.device_path = device_path
-        self._fp = open(device_path, "r+b", buffering=0)
+        self.timeout = timeout
+        self._read = os_read or os.read
+        self._write = os_write or os.write
+        self._close = os_close or os.close
+        self._poll_factory = poll_factory or getattr(select, "poll", None)
+        if fd is not None:
+            self._fd = fd
+        else:
+            try:
+                self._fd = os.open(device_path, os.O_RDWR)
+            except PermissionError as exc:
+                raise DmmError(
+                    f"Permission denied opening {device_path} — add udev rule "
+                    f'(GROUP="plugdev", MODE="0666") and re-plug USB.'
+                ) from exc
+
+    def _write_all(self, data: bytes) -> None:
+        sent = 0
+        while sent < len(data):
+            n = self._write(self._fd, data[sent:])
+            if n <= 0:
+                raise DmmError(f"Short write on {self.device_path}")
+            sent += n
 
     def _write_line(self, cmd: str) -> None:
-        self._fp.write((cmd + "\n").encode("ascii"))
+        self._write_all((cmd + "\n").encode("ascii"))
         time.sleep(0.05)
 
     def _query_line(self, cmd: str) -> str:
-        self._fp.write((cmd + "\n").encode("ascii"))
-        return self._fp.readline().decode("ascii", errors="replace").strip()
+        self._write_all((cmd + "\n").encode("ascii"))
+        deadline = time.monotonic() + self.timeout
+        buf = bytearray()
+        while b"\n" not in buf:
+            rem_s = deadline - time.monotonic()
+            if rem_s <= 0:
+                raise DmmError(f"USBTMC timeout waiting for {cmd!r} on {self.device_path}")
+            if self._poll_factory is not None:
+                poller = self._poll_factory()
+                poller.register(self._fd, getattr(select, "POLLIN", 1))
+                events = poller.poll(max(1, int(rem_s * 1000)))
+                if not events:
+                    raise DmmError(f"USBTMC timeout waiting for {cmd!r} on {self.device_path}")
+            chunk = self._read(self._fd, 4096)
+            if not chunk:
+                break
+            buf.extend(chunk)
+            if len(buf) > 65536:
+                break
+        line = bytes(buf).split(b"\n", 1)[0]
+        reply = line.decode("ascii", errors="replace").strip()
+        if not reply:
+            raise DmmError(f"Empty USBTMC reply for {cmd!r} on {self.device_path}")
+        return reply
 
     def close(self) -> None:
-        if self._fp is not None:
+        if self._fd is not None:
             try:
-                self._fp.close()
+                self._close(self._fd)
             finally:
-                self._fp = None
+                self._fd = None
+
+
+def _load_visa_cdll():
+    candidates = ["visa64.dll", "visa32.dll"] if sys.platform.startswith("win") else ["libvisa.so", "libvisa.so.0"]
+    loader = getattr(ctypes, "WinDLL", ctypes.CDLL) if sys.platform.startswith("win") else ctypes.CDLL
+    for name in candidates:
+        try:
+            lib = loader(name)
+            return lib
+        except OSError:
+            continue
+    return None
+
+
+class ScpiVisaDllDmm(_ScpiBaseDmm):
+    """Dynamic ctypes IVI-VISA USBTMC backend (visa64.dll / libvisa.so; zero pyvisa dependency)."""
+
+    VI_ATTR_TMO_VALUE = 0x3FFF001A
+
+    def __init__(self, resource_name: str = "auto", nplc: float = DEFAULT_DMM_NPLC,
+                 timeout: float = 5.0, visa_lib=None):
+        super().__init__(nplc=nplc)
+        self.timeout = timeout
+        self._lib = visa_lib if visa_lib is not None else _load_visa_cdll()
+        if self._lib is None:
+            raise DmmError("No IVI-VISA runtime library (visa64.dll / libvisa.so) found")
+        self._rm = ctypes.c_uint32(0)
+        self._instr = ctypes.c_uint32(0)
+
+        if self._lib.viOpenDefaultRM(ctypes.byref(self._rm)) < 0 or self._rm.value == 0:
+            raise DmmError("VISA viOpenDefaultRM failed")
+
+        target = resource_name
+        if not target or target.lower() == "auto":
+            target = self._find_usb_resource()
+
+        if self._lib.viOpen(self._rm, target.encode("ascii"), 0,
+                            int(timeout * 1000), ctypes.byref(self._instr)) < 0 or self._instr.value == 0:
+            self.close()
+            raise DmmError(f"VISA viOpen failed for {target!r}")
+        self.resource_name = target
+        self._lib.viSetAttribute(self._instr, self.VI_ATTR_TMO_VALUE, ctypes.c_uint64(int(timeout * 1000)))
+
+    def _find_usb_resource(self) -> str:
+        fl = ctypes.c_uint32(0)
+        cnt = ctypes.c_uint32(0)
+        desc = ctypes.create_string_buffer(512)
+        st = self._lib.viFindRsrc(self._rm, b"USB?*::INSTR", ctypes.byref(fl), ctypes.byref(cnt), desc)
+        if st < 0 or cnt.value == 0:
+            self.close()
+            raise DmmError("No USB?*::INSTR resources reported by VISA")
+        found = [desc.value.decode("ascii", errors="replace")]
+        for _ in range(1, cnt.value):
+            if self._lib.viFindNext(fl, desc) >= 0:
+                found.append(desc.value.decode("ascii", errors="replace"))
+        self._lib.viClose(fl)
+        for r in found:
+            low = r.lower()
+            if "049f" in low or "2474" in low or "hantek" in low:
+                return r
+        return found[0]
+
+    def _write_line(self, cmd: str) -> None:
+        payload = (cmd + "\n").encode("ascii")
+        written = ctypes.c_uint32(0)
+        st = self._lib.viWrite(self._instr, payload, len(payload), ctypes.byref(written))
+        if st < 0 or written.value != len(payload):
+            raise DmmError(f"VISA viWrite failed (status={st}) for {cmd!r}")
+        time.sleep(0.05)
+
+    def _query_line(self, cmd: str) -> str:
+        self._write_line(cmd)
+        buf = ctypes.create_string_buffer(4096)
+        ret = ctypes.c_uint32(0)
+        st = self._lib.viRead(self._instr, buf, 4096, ctypes.byref(ret))
+        if st < 0:
+            raise DmmError(f"VISA viRead failed (status={st}) for {cmd!r}")
+        return buf.raw[:ret.value].decode("ascii", errors="replace").strip()
+
+    def close(self) -> None:
+        if getattr(self, "_instr", None) and self._instr.value:
+            try:
+                self._lib.viClose(self._instr)
+            finally:
+                self._instr = ctypes.c_uint32(0)
+        if getattr(self, "_rm", None) and self._rm.value:
+            try:
+                self._lib.viClose(self._rm)
+            finally:
+                self._rm = ctypes.c_uint32(0)
+
+
+class ScpiSerialDmm(_ScpiBaseDmm):
+    """RS-232 / USB-CDC serial SCPI backend (serial://<port>?baud=115200)."""
+
+    def __init__(self, port: str, baud: int = 115200,
+                 timeout: float = 5.0, nplc: float = DEFAULT_DMM_NPLC,
+                 serial_conn=None):
+        super().__init__(nplc=nplc)
+        self.port = port
+        self.baud = baud
+        self.timeout = timeout
+        if serial_conn is not None:
+            self._ser = serial_conn
+        else:
+            if serial is None:
+                raise DmmError("pyserial is required for serial:// DMM transport")
+            self._ser = serial.Serial(port, baudrate=baud, timeout=timeout, write_timeout=timeout)
+
+    def _write_line(self, cmd: str) -> None:
+        self._ser.write((cmd + "\n").encode("ascii"))
+        time.sleep(0.05)
+
+    def _query_line(self, cmd: str) -> str:
+        self._ser.write((cmd + "\n").encode("ascii"))
+        line = self._ser.readline()
+        reply = line.decode("ascii", errors="replace").strip()
+        if not reply:
+            raise DmmError(f"Serial SCPI timeout/empty reply for {cmd!r} on {self.port}")
+        return reply
+
+    def close(self) -> None:
+        if self._ser is not None:
+            try:
+                self._ser.close()
+            finally:
+                self._ser = None
 
 
 class ManualDmm(DmmBackend):
@@ -289,12 +512,26 @@ def create_dmm(spec: str, nplc: float = DEFAULT_DMM_NPLC,
                timeout: float = 5.0) -> DmmBackend:
     """Create a DmmBackend from a URI spec:
       - scpi://192.168.101.9:5025 (or tcp://192.168.101.9[:5025])
-      - usbtmc:///dev/usbtmc0
+      - usb / usbtmc://auto / usbtmc:///dev/usbtmc0 / usbtmc://USB0::...::INSTR
+      - serial:///dev/ttyUSB1?baud=115200 / serial://COM4?baud=115200
       - manual
     """
-    if spec.strip().lower() == "manual":
+    raw = spec.strip()
+    low = raw.lower()
+    if low == "manual":
         return ManualDmm()
-    parsed = urlparse(spec)
+    if low in ("usb", "usbtmc", "usbtmc://auto", "usbtmc://"):
+        devs = discover_linux_usbtmc()
+        if devs:
+            return ScpiUsbtmcDmm(devs[0]["path"], nplc=nplc, timeout=timeout)
+        if _load_visa_cdll() is not None:
+            return ScpiVisaDllDmm("auto", nplc=nplc, timeout=timeout)
+        raise DmmError(
+            "No USBTMC DMM detected (/dev/usbtmc* absent and no visa64.dll/libvisa.so found). "
+            "Connect HDM3065 USB Device port or pass --dmm scpi://<ip>:5025."
+        )
+
+    parsed = urlparse(raw)
     scheme = parsed.scheme.lower()
     if scheme in ("scpi", "tcp"):
         if not parsed.hostname:
@@ -302,12 +539,30 @@ def create_dmm(spec: str, nplc: float = DEFAULT_DMM_NPLC,
         port = parsed.port or 5025
         return ScpiTcpDmm(parsed.hostname, port=port, timeout=timeout, nplc=nplc)
     if scheme == "usbtmc":
+        target = parsed.netloc + parsed.path if parsed.netloc else parsed.path
+        if "::INSTR" in target or target.upper().startswith("USB"):
+            return ScpiVisaDllDmm(target, nplc=nplc, timeout=timeout)
         if not parsed.path:
             raise ValueError(f"Invalid USB-TMC URI (missing device path): {spec!r}")
-        return ScpiUsbtmcDmm(parsed.path, nplc=nplc)
+        return ScpiUsbtmcDmm(parsed.path, nplc=nplc, timeout=timeout)
+    if scheme == "serial":
+        port_path = f"{parsed.netloc}{parsed.path}" if parsed.netloc else parsed.path
+        baud = 115200
+        if ":" in port_path and not port_path.upper().startswith("COM:"):
+            # Handle serial:///dev/ttyUSB1:9600 or serial://COM4:9600
+            head, tail = port_path.rsplit(":", 1)
+            if tail.isdigit():
+                port_path = head
+                baud = int(tail)
+        qs = parse_qs(parsed.query)
+        if "baud" in qs and qs["baud"]:
+            baud = int(qs["baud"][0])
+        if not port_path:
+            raise ValueError(f"Invalid serial DMM URI (missing port): {spec!r}")
+        return ScpiSerialDmm(port_path, baud=baud, timeout=timeout, nplc=nplc)
     raise ValueError(
         f"Unsupported --dmm spec {spec!r}. "
-        f"Use scpi://<ip>[:5025], usbtmc:///dev/usbtmc0, or manual."
+        f"Use scpi://<ip>[:5025], usb, usbtmc://auto, usbtmc:///dev/usbtmc0, serial://<port>?baud=115200, or manual."
     )
 
 
@@ -1383,7 +1638,8 @@ def build_parser():
     parser.add_argument("--slave", type=int, default=1, help="Modbus slave ID")
     parser.add_argument("--timeout", type=float, default=3.0, help="Modbus timeout (s)")
     parser.add_argument("--dmm", default="scpi://192.168.101.9:5025",
-                        help="DMM backend URI: scpi://<ip>[:5025], usbtmc:///dev/usbtmc0, or manual")
+                        help="DMM backend URI: scpi://<ip>[:5025], usb, usbtmc://auto, "
+                             "usbtmc:///dev/usbtmc0, serial://<port>?baud=115200, or manual")
     parser.add_argument("--dmm-timeout", type=float, default=5.0, help="DMM SCPI timeout (s)")
     parser.add_argument("--dmm-nplc", type=float, default=DEFAULT_DMM_NPLC,
                         help="DMM DCV integration NPLC (default 10)")

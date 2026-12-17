@@ -322,31 +322,7 @@ private:
 
 } // namespace
 
-TEST_CASE("argv[0] and psb-factory dispatch routing", "[psb_factory][dispatch]") {
-    SECTION("psb_demo_cli basename always routes strictly to Cli") {
-        auto d1 = dispatchVec({"/usr/local/bin/psb_demo_cli", "--version"});
-        CHECK(d1.role == psb::factory::FactoryBinaryRole::DemoCli);
-        CHECK(d1.mode == psb::factory::FactoryEntryMode::Cli);
-        CHECK(d1.toolLabel == "psb_demo_cli");
-        CHECK(d1.forwardedArgs == std::vector<std::string>{"/usr/local/bin/psb_demo_cli", "--version"});
-
-        auto d2 = dispatchVec({R"(C:\tools\psb_demo_cli.exe)", "-p", "COM3", "info"});
-        CHECK(d2.role == psb::factory::FactoryBinaryRole::DemoCli);
-        CHECK(d2.mode == psb::factory::FactoryEntryMode::Cli);
-        CHECK(d2.toolLabel == "psb_demo_cli");
-    }
-
-    SECTION("psb_factory_tui basename always routes strictly to Repl") {
-        auto d1 = dispatchVec({"./host/bin/psb_factory_tui", "-p", "/dev/ttyUSB0"});
-        CHECK(d1.role == psb::factory::FactoryBinaryRole::FactoryTui);
-        CHECK(d1.mode == psb::factory::FactoryEntryMode::Repl);
-        CHECK(d1.toolLabel == "psb_factory_tui");
-
-        auto d2 = dispatchVec({R"(C:\tools\PSB_FACTORY_TUI.EXE)", "--help"});
-        CHECK(d2.role == psb::factory::FactoryBinaryRole::FactoryTui);
-        CHECK(d2.mode == psb::factory::FactoryEntryMode::Repl);
-    }
-
+TEST_CASE("psb-factory dispatch routing", "[psb_factory][dispatch]") {
     SECTION("psb-factory routes repl and no-verb invocations to Repl") {
         auto d1 = dispatchVec({"psb-factory", "repl", "-p", "/dev/ttyUSB0"});
         CHECK(d1.role == psb::factory::FactoryBinaryRole::Unified);
@@ -385,19 +361,19 @@ TEST_CASE("argv[0] and psb-factory dispatch routing", "[psb_factory][dispatch]")
     }
 }
 
-TEST_CASE("psb_demo_cli CLI verb parsing and stdout compatibility without hardware",
+TEST_CASE("psb-factory cli verb parsing and stdout compatibility without hardware",
           "[psb_factory][cli]") {
     SECTION("version and help flags") {
         ScopedStreamCapture cap;
-        CHECK(invokeCli({"psb_demo_cli", "--version"}, "psb_demo_cli", nullptr) == 0);
-        CHECK(cap.out.str().find("psb_demo_cli ") != std::string::npos);
+        CHECK(invokeCli({"psb-factory", "--version"}, "psb-factory", nullptr) == 0);
+        CHECK(cap.out.str().find("psb-factory ") != std::string::npos);
 
         cap.out.str("");
-        CHECK(invokeCli({"psb_demo_cli", "--help"}, "psb_demo_cli", nullptr) == 0);
+        CHECK(invokeCli({"psb-factory", "--help"}, "psb-factory", nullptr) == 0);
         CHECK(cap.out.str().find("PSB Factory") != std::string::npos);
 
         cap.out.str("");
-        CHECK(invokeCli({"psb_demo_cli", "ports"}, "psb_demo_cli", nullptr) == 0);
+        CHECK(invokeCli({"psb-factory", "ports"}, "psb-factory", nullptr) == 0);
         // Either lists serial ports or prints "No serial ports found."
         CHECK_FALSE(cap.out.str().empty());
     }
@@ -412,8 +388,8 @@ TEST_CASE("psb_demo_cli CLI verb parsing and stdout compatibility without hardwa
 
         {
             ScopedStreamCapture cap;
-            CHECK(invokeCli({"psb_demo_cli", "info"}, "psb_demo_cli", &client) == 0);
-            CHECK(cap.out.str().find("psb_demo_cli ") != std::string::npos);
+            CHECK(invokeCli({"psb-factory", "info"}, "psb-factory", &client) == 0);
+            CHECK(cap.out.str().find("psb-factory ") != std::string::npos);
             CHECK(cap.out.str().find("Protocol:") != std::string::npos);
             CHECK(cap.out.str().find("3.0") != std::string::npos);
             CHECK(cap.out.str().find("Variant:") != std::string::npos);
@@ -423,7 +399,7 @@ TEST_CASE("psb_demo_cli CLI verb parsing and stdout compatibility without hardwa
 
         {
             ScopedStreamCapture cap;
-            CHECK(invokeCli({"psb_demo_cli", "status"}, "psb_demo_cli", &client) == 0);
+            CHECK(invokeCli({"psb-factory", "status"}, "psb-factory", &client) == 0);
             CHECK(cap.out.str().find("=== Channel 0 ===") != std::string::npos);
             CHECK(cap.out.str().find("=== Channel 1 ===") != std::string::npos);
             CHECK(cap.out.str().find("=== Channel 2 ===") != std::string::npos);
@@ -431,58 +407,58 @@ TEST_CASE("psb_demo_cli CLI verb parsing and stdout compatibility without hardwa
 
         {
             ScopedStreamCapture cap;
-            CHECK(invokeCli({"psb_demo_cli", "system", "config"}, "psb_demo_cli", &client) == 0);
+            CHECK(invokeCli({"psb-factory", "system", "config"}, "psb-factory", &client) == 0);
             CHECK(cap.out.str().find("Slave Address:") != std::string::npos);
             CHECK(cap.out.str().find("Baud Rate:") != std::string::npos);
         }
 
         {
             ScopedStreamCapture cap;
-            CHECK(invokeCli({"psb_demo_cli", "channel", "99", "info"}, "psb_demo_cli", &client) != 0);
+            CHECK(invokeCli({"psb-factory", "channel", "99", "info"}, "psb-factory", &client) != 0);
         }
 
         {
             ScopedStreamCapture cap;
-            CHECK(invokeCli({"psb_demo_cli", "channel", "0", "config"}, "psb_demo_cli", &client) == 0);
+            CHECK(invokeCli({"psb-factory", "channel", "0", "config"}, "psb-factory", &client) == 0);
             CHECK(cap.out.str().find("Configured Target:") != std::string::npos);
             CHECK(cap.out.str().find("no DAC") == std::string::npos);
         }
 
         {
             ScopedStreamCapture cap;
-            CHECK(invokeCli({"psb_demo_cli", "channel", "1", "config"}, "psb_demo_cli", &client) == 0);
+            CHECK(invokeCli({"psb-factory", "channel", "1", "config"}, "psb-factory", &client) == 0);
             CHECK(cap.out.str().find("no DAC") != std::string::npos);
             CHECK(cap.out.str().find("Output Enabled (cfg):") != std::string::npos);
         }
 
         {
             ScopedStreamCapture cap;
-            CHECK(invokeCli({"psb_demo_cli", "channel", "2", "config"}, "psb_demo_cli", &client) == 0);
+            CHECK(invokeCli({"psb-factory", "channel", "2", "config"}, "psb-factory", &client) == 0);
             CHECK(cap.out.str().find("locked always-on") != std::string::npos);
         }
 
         {
             ScopedStreamCapture cap;
-            CHECK(invokeCli({"psb_demo_cli", "channel", "0", "enable-cfg", "1"}, "psb_demo_cli", &client) == 0);
+            CHECK(invokeCli({"psb-factory", "channel", "0", "enable-cfg", "1"}, "psb-factory", &client) == 0);
             CHECK(cap.err.str().find("has a DAC") != std::string::npos);
         }
 
         {
             ScopedStreamCapture cap;
-            CHECK(invokeCli({"psb_demo_cli", "channel", "1", "voltage", "0"}, "psb_demo_cli", &client) == 0);
+            CHECK(invokeCli({"psb-factory", "channel", "1", "voltage", "0"}, "psb-factory", &client) == 0);
             CHECK(cap.err.str().find("has no DAC") != std::string::npos);
         }
 
         {
             ScopedStreamCapture cap;
-            CHECK(invokeCli({"psb_demo_cli", "set-voltage", "0", "2500"}, "psb-factory", &client) == 0);
+            CHECK(invokeCli({"psb-factory", "set-voltage", "0", "2500"}, "psb-factory", &client) == 0);
             CHECK(cap.out.str() == "OK\n");
             CHECK(holding[psb::reg::chAddr(0, CH_CFG_TARGET_VOLTAGE)] == 2500);
         }
 
         {
             ScopedStreamCapture cap;
-            CHECK(invokeCli({"psb_demo_cli", "on", "0"}, "psb-factory", &client) == 0);
+            CHECK(invokeCli({"psb-factory", "on", "0"}, "psb-factory", &client) == 0);
             CHECK(cap.out.str() == "OK\n");
             CHECK(holding[psb::reg::chAddr(0, CH_OUTPUT_ACTION)] ==
                   static_cast<uint16_t>(psb::OutputAction::Enable));
@@ -490,7 +466,7 @@ TEST_CASE("psb_demo_cli CLI verb parsing and stdout compatibility without hardwa
 
         {
             ScopedStreamCapture cap;
-            CHECK(invokeCli({"psb_demo_cli", "off", "0"}, "psb-factory", &client) == 0);
+            CHECK(invokeCli({"psb-factory", "off", "0"}, "psb-factory", &client) == 0);
             CHECK(cap.out.str() == "OK\n");
             CHECK(holding[psb::reg::chAddr(0, CH_OUTPUT_ACTION)] ==
                   static_cast<uint16_t>(psb::OutputAction::DisableGraceful));
@@ -498,19 +474,19 @@ TEST_CASE("psb_demo_cli CLI verb parsing and stdout compatibility without hardwa
 
         {
             ScopedStreamCapture cap;
-            CHECK(invokeCli({"psb_demo_cli", "raw", "fc06", "71", "1234"}, "psb_demo_cli", &client) == 0);
+            CHECK(invokeCli({"psb-factory", "raw", "fc06", "71", "1234"}, "psb-factory", &client) == 0);
             CHECK(cap.out.str() == "OK\n");
             CHECK(holding[71] == 1234);
         }
         {
             ScopedStreamCapture cap;
-            CHECK(invokeCli({"psb_demo_cli", "raw", "fc03", "71", "1"}, "psb_demo_cli", &client) == 0);
+            CHECK(invokeCli({"psb-factory", "raw", "fc03", "71", "1"}, "psb-factory", &client) == 0);
             INFO("raw fc03 out='" << cap.out.str() << "' err='" << cap.err.str() << "'");
             CHECK(cap.out.str().find("04D2") != std::string::npos);
         }
         {
             ScopedStreamCapture cap;
-            CHECK(invokeCli({"psb_demo_cli", "raw", "fc04", "0", "2"}, "psb_demo_cli", &client) == 0);
+            CHECK(invokeCli({"psb-factory", "raw", "fc04", "0", "2"}, "psb-factory", &client) == 0);
             INFO("raw fc04 out='" << cap.out.str() << "' err='" << cap.err.str() << "'");
             CHECK(cap.out.str().find("0003 0000") != std::string::npos);
         }

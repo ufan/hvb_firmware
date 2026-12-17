@@ -1,15 +1,14 @@
-# PSB TUI User Guide (`psb-tui` / `psb_demo_tui`)
+# PSB TUI User Guide (`psb-tui`)
 
-A quick-start reference for `psb-tui` (also compatible with the legacy
-`psb_demo_tui` name), the Tier 2 interactive terminal dashboard for
+A quick-start reference for `psb-tui`, the Tier 2 interactive terminal dashboard for
 live monitoring and control of one or more Jianwei voltage-control boards over
 Modbus RTU. This is an **engineering / bring-up / SSH terminal tool**, not the
 factory calibration tool — it has no calibration-mode UI. For calibrating a
-board, see [`calibration-guide.md`](calibration-guide.md); for the full desktop
+board, use [`psb-cal`](psb-cal-guide.md) (or [`psb-factory-reference.md`](psb-factory-reference.md)); for the full desktop
 graphical monitor with SQLite history and charts, see
 [`psb-monitor-guide.md`](psb-monitor-guide.md).
 
-*(中文版本: [zh/demo-tui-guide.zh.md](zh/demo-tui-guide.zh.md))*
+*(中文版本: [zh/psb-tui-guide.zh.md](zh/psb-tui-guide.zh.md))*
 
 ---
 
@@ -442,7 +441,7 @@ membership checks before writing the file.
 
 ### Using a TUI topology with `psb-svc`
 
-`psb-svc`, `psb-desktop`, `psb-tui`, and `psb-factory` (`psb_demo_cli`) share
+`psb-svc`, `psb-desktop`, `psb-tui`, and `psb-factory` (`psb-factory cli`) share
 the same topology model and TOML parser from `Psb::Core` (`host/libs/psb_core/`).
 The only intentional difference is the default path: interactive desktop/TUI apps
 write user-owned files under `~/.config/psb/` (with legacy `~/.psb_demo_app/`
@@ -482,7 +481,7 @@ daemon does not depend on an interactive user's home directory.
 
 Bring channel 0 up to 500 V on a `jw_hvb` board, watch it, then take it back down:
 
-1. Launch `psb_demo_tui` → select `Single Board` → fill in port in Quick Connect → click `[ Connect ]` (auto-connects and scans channels).
+1. Launch `psb-tui` → select `Single Board` → fill in port in Quick Connect → click `[ Connect ]` (auto-connects and scans channels).
 2. Select the `Monitor` tab (or `CH0` for the full control/protection view).
 3. Type `500.0` into `Vset (V)` for CH0, press **Enter**.
 4. Click the `Status` button (`[ OFF ]` → enables). It shows `[ RAMP ]` while
@@ -502,7 +501,8 @@ Bring channel 0 up to 500 V on a `jw_hvb` board, watch it, then take it back dow
 |---|---|---|
 | Terminal TUI (this guide) | `psb-tui` | Interactive terminal monitoring/control & topology authoring (FTXUI) |
 | Desktop Monitor GUI | `psb-desktop` | Zero-port standalone WebView monitor with SQLite history & charts — see [`psb-monitor-guide.md`](psb-monitor-guide.md) |
-| Factory CLI & REPL | `psb-factory` (`psb_demo_cli`, `psb_factory_tui`) | Scriptable one-shot CLI verbs & production calibration REPL — see [`calibration-guide.md`](calibration-guide.md) |
+| Production Calibration Wizard | `psb-cal` | Guided FTXUI production calibration wizard, `JW_HVB_CAL_FIXTURE` prompts & A4 PDF certificates — see [`psb-cal-guide.md`](psb-cal-guide.md) |
+| Factory CLI & REPL | `psb-factory` (`cli` / `repl`) | Scriptable one-shot CLI verbs & expert calibration REPL — see [`psb-factory-reference.md`](psb-factory-reference.md) |
 | Central Service Stack | `psb-svc`, `psb-gateway`, `psbctl` | Headless RS-485 owner daemon, HTTP/SSE web gateway, and gRPC operator CLI |
 
 Building or maintaining a client (this TUI, `psb-desktop`, or your own
@@ -517,7 +517,7 @@ hardening it against real hardware.
 
 | Symptom | Cause / fix |
 |---|---|
-| Connect fails immediately | Wrong port, board not powered, or another process (e.g. `psb_demo_cli`, `psb_factory_tui`) already holds the serial port. Only one tool can hold the port at a time. |
+| Connect fails immediately | Wrong port, board not powered, or another process (e.g. `psb-factory`, `psb-svc`) already holds the serial port. Only one tool can hold the port at a time. |
 | A field reverts after you type a new value | You navigated away or the field lost focus before pressing **Enter** — nothing was sent. Re-enter the value and press Enter. |
 | Cycler shows a new value but nothing happened on the board | You cycled a Mode/Action/Policy/Startup Policy selector without pressing **Enter** — only Working Mode (in `[Setting]`) and fixed-voltage `En`/`Startup` cyclers auto-commit on change (see §6–§7). |
 | Channel tabs disappear | The connection dropped. Reconnect; channel tabs reappear after a successful channel scan. |

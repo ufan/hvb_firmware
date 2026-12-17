@@ -85,7 +85,7 @@ namespace scale {
     // Calibration coefficient (Cal K) fixed-point divisors — calibrated = raw * k / DIVISOR + b.
     // Single source of truth: every host-tool call site that scales a Cal K
     // value (register_meta.cpp's catalog, psb_factory_tool's CalibrationBackend/
-    // ReportEngine, psb_demo_cli) must use these constants, not a literal
+    // ReportEngine, psb-factory) must use these constants, not a literal
     // 10000/1000000, so the three can never drift apart again.
     inline constexpr double OUTPUT_CAL_DIVISOR = 10000.0;    // output_calib_k; unity = 10000
     inline constexpr double MEAS_CAL_DIVISOR   = 1000000.0;  // measured_{voltage,current}_calib_k;

@@ -1,12 +1,13 @@
 # PSB TUI 用户指南（`psb-tui`）
 
-`psb-tui`（兼容原名称 `psb_demo_tui`）是面向工程调试、上电联调与 SSH 终端控制的
+`psb-tui` 是面向工程调试、上电联调与 SSH 终端控制的
 Tier 2 交互式终端面板，支持通过 Modbus RTU 同时监控和控制一块或多块 Jianwei 电压
-控制板（`jw_hvb` / `jw_lvb`）。它**不是**出厂校准工具，不包含校准模式界面；校准
-流程请参阅 [`calibration-guide.zh.md`](calibration-guide.zh.md)；需要本地图表与
+控制板（`jw_hvb` / `jw_lvb`）。它**不是**出厂校准工具，不包含校准模式界面；产线校准请使用
+`psb-cal`（[`psb-cal-guide.zh.md`](psb-cal-guide.zh.md)），底层命令行与原理请参阅
+[`psb-factory-reference.zh.md`](psb-factory-reference.zh.md) 与 [`calibration-theory.zh.md`](calibration-theory.zh.md)；需要本地图表与
 SQLite 历史记录的图形界面请使用 `psb-desktop`（参见 [`../psb-monitor-guide.md`](../psb-monitor-guide.md)）。
 
-*(English version: [../demo-tui-guide.md](../demo-tui-guide.md))*
+*(English version: [../psb-tui-guide.md](../psb-tui-guide.md))*
 
 ---
 
@@ -107,7 +108,7 @@ host/bin/psb-tui
 | `[Group]` | 打开分组向导，管理面向操作员的跨板逻辑通道分组 |
 | `[Preferences]` | 编辑连接超时与轮询间隔，保存到 `~/.psb_demo_app/preferences.toml` |
 | `[Connect All]` / `[Disconnect All]` | 仅在配置了多块板卡时显示；一键连接或断开全部板卡 |
-| 居中标题 | 应用名称与 `psb_demo_tui` 版本号 |
+| 居中标题 | 应用名称与 `psb-tui` 版本号 |
 | `[Quit]` | 退出应用 |
 
 ### 板卡菜单栏
@@ -357,7 +358,7 @@ name = "detector"
 
 ### 将 TUI 编排好的拓扑交付给 `psb-svc`
 
-`psb-svc`、`psb-desktop`、`psb-tui` 与 `psb-factory`（`psb_demo_cli`）共用 `Psb::Core`（`host/libs/psb_core/`）中的同一套 TOML 解析与校验规则：
+`psb-svc`、`psb-desktop`、`psb-tui` 与 `psb-factory`（`psb-factory cli`）共用 `Psb::Core`（`host/libs/psb_core/`）中的同一套 TOML 解析与校验规则：
 
 ```sh
 sudo install -m 0644 ~/.psb_demo_app/topology.toml /etc/psb/topology.toml
@@ -372,7 +373,7 @@ psbctl health
 
 在 `jw_hvb` 上将通道 0 升压至 500 V，观察运行后再平滑关断：
 
-1. 启动 `psb_demo_tui` → 选择 `Single Board` → 在 Quick Connect 中确认串口并点击 `[ Connect ]`（自动连接并扫描通道）。
+1. 启动 `psb-tui` → 选择 `Single Board` → 在 Quick Connect 中确认串口并点击 `[ Connect ]`（自动连接并扫描通道）。
 2. 在 `Monitor` 标签页（或 `CH0` 标签页）的 CH0 `Vset (V)` 中输入 `500.0`，按 **Enter**。
 3. 点击 `Status` 按钮（`[ OFF ]` → 触发使能），斜坡期间显示 `[ RAMP ]`，`Vop` 到达 `Vset` 后变为 `[  ON  ]`。
 4. 实时观察 `V (V)` 与 `I (<单位>)`。
@@ -385,9 +386,9 @@ psbctl health
 
 | 工具 | 可执行文件 | 用途 |
 |---|---|---|
-| Demo TUI（本文档） | `psb_demo_tui` | 交互式多板监控、控制与拓扑/分组可视化编排 |
-| Demo CLI | `psb_demo_cli` | 可脚本化单次命令工具；支持 `--topology`/`--board` 或 `-p`/`-b`/`-i`，`--save` 可将连接写入拓扑文件 |
-| Factory TUI | `psb_factory_tui` | 出厂校准工具——见 [`calibration-guide.zh.md`](calibration-guide.zh.md) |
+| Terminal TUI（本文档） | `psb-tui` | 交互式多板监控、控制与拓扑/分组可视化编排 |
+| Production Calibration Wizard | `psb-cal` | 产线全屏向导、工装提示、闭环自检与单页 A4 PDF 证书导出 — 见 [`psb-cal-guide.zh.md`](psb-cal-guide.zh.md) |
+| Factory CLI & REPL | `psb-factory` (`cli` / `repl`) | 可脚本化单次命令与专家校准 REPL；支持 `--topology`/`--board` 或 `-p`/`-b`/`-i` — 见 [`psb-factory-reference.zh.md`](psb-factory-reference.zh.md) |
 | PSB Service / Gateway | `psb-svc` / `psbctl` / `psb-gateway` | 生产环境后台守护进程、本地控制 CLI 与 Web 网关 |
 
 若需开发或维护主机端客户端，请一并阅读 [`../client-architecture-and-pitfalls.md`](../client-architecture-and-pitfalls.md)。
@@ -398,7 +399,7 @@ psbctl health
 
 | 现象 | 原因 / 处理方法 |
 |---|---|
-| 连接立即失败 | 串口选错、板卡未上电，或另一进程（如 `psb-svc`、`psb_demo_cli`、`psb_factory_tui`）已持有串口锁——同一物理串口同一时刻只能由一个进程独占。 |
+| 连接立即失败 | 串口选错、板卡未上电，或另一进程（如 `psb-svc`、`psb-factory`）已持有串口锁——同一物理串口同一时刻只能由一个进程独占。 |
 | 输入新数值后又跳回原值 | 未按 **Enter** 就移开了焦点，修改未发送。重新输入后按 Enter。 |
 | 切换了选择器但板卡未变化 | 切换了 Mode/Action/Policy/Startup Policy 选择器但未按 **Enter**——只有 `[Setting]` 中的 Working Mode 和固定电压通道的 `En`/`Startup` 会自动提交（见第 6–7 节）。 |
 | 通道标签页消失 | 连接已断开，自动收起为仅剩 `Monitor`；重连并完成扫描后会恢复。 |

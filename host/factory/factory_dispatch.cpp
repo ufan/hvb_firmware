@@ -3,21 +3,11 @@
 
 #include "factory_dispatch.h"
 
-#include <algorithm>
-#include <cctype>
 #include <string_view>
 
 namespace psb::factory {
 
 namespace {
-
-std::string toLowerCopy(std::string_view input) {
-    std::string out(input);
-    std::transform(out.begin(), out.end(), out.begin(), [](unsigned char c) {
-        return static_cast<char>(std::tolower(c));
-    });
-    return out;
-}
 
 bool isValueOption(std::string_view arg) {
     return arg == "-p" || arg == "--port" ||
@@ -44,22 +34,6 @@ DispatchDecision decideFactoryDispatch(int argc, const char* const* argv) {
     decision.forwardedArgs.reserve(static_cast<size_t>(argc));
     for (int i = 0; i < argc; ++i) {
         decision.forwardedArgs.emplace_back(argv[i] ? argv[i] : "");
-    }
-
-    const std::string baseLower = toLowerCopy(extractExecutableBasename(decision.forwardedArgs[0]));
-
-    if (baseLower.find("psb_demo_cli") != std::string::npos) {
-        decision.role = FactoryBinaryRole::DemoCli;
-        decision.mode = FactoryEntryMode::Cli;
-        decision.toolLabel = "psb_demo_cli";
-        return decision;
-    }
-
-    if (baseLower.find("psb_factory_tui") != std::string::npos) {
-        decision.role = FactoryBinaryRole::FactoryTui;
-        decision.mode = FactoryEntryMode::Repl;
-        decision.toolLabel = "psb_factory_tui";
-        return decision;
     }
 
     decision.role = FactoryBinaryRole::Unified;

@@ -70,10 +70,10 @@ Total: ~117 register-level checks per channel. Exit 0 on all-pass, exit 1 otherw
 |--------|--------|------------|-----|
 | `stress_test.py --mode ci` | `minimalmodbus` (Python) | Persistent | CI pipeline |
 | `stress_test.py --mode qa` | `minimalmodbus` (Python) | Persistent | Production QA |
-| `stress_test_native.sh` | `psb_demo_cli` (C++ / serhmarch `ModbusLib` v0.4.8) | Per-invocation | Functional smoke test |
+| `stress_test_native.sh` | `psb-factory cli` (C++ / serhmarch `ModbusLib` v0.4.8) | Per-invocation | Functional smoke test |
 
 The Python script uses a persistent connection for accurate latency measurement. The
-native CLI wrapper uses the project's own `psb_demo_cli` binary but adds ~50ms
+native CLI wrapper uses the project's own `psb-factory` binary (`cli` mode) but adds ~50ms
 process-spawn overhead per transaction — use it for smoke/functional validation,
 not latency profiling.
 
@@ -135,7 +135,7 @@ bash tools/factory/04_stress_test/stress_test_native.sh \
 | `--slave` | `1` | Modbus slave ID |
 | `--rounds` | `500` | Iterations for read tests |
 | `--burst` | `10` | Sustained burst duration (seconds) |
-| `--cli` | `host/bin/psb_demo_cli` | Path to CLI binary |
+| `--cli` | `host/bin/psb-factory` | Path to CLI binary |
 | `--report` | `reports/stress_test_native_<ts>.md` | Output report path |
 
 ## Report Output
@@ -217,4 +217,4 @@ Results from a 1-channel HVB board at 115200 baud over USB-serial:
 - Python 3.10+ with `minimalmodbus` and `pyserial`
 - `jw_hvb` or `jw_lvb` board connected via USB-serial / RS-485 (e.g. `/dev/ttyUSB0`)
 - Board flashed with `applications/psb_controller` firmware
-- For native CLI: pre-built `psb_demo_cli` binary in `host/bin/`
+- For native CLI: pre-built `psb-factory` binary in `host/bin/`

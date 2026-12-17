@@ -3,7 +3,7 @@
 Stage 7 provides two complementary tools for official, instrument-referenced calibration:
 
 1. **Automated `jw_hvb` 2-Step Instrumental Calibration (`jw_hvb_cal.py`)** — automated SCPI (`HDM3065-2000V-50A` over LAN TCP or USB-TMC) or manual DMM calibration of `meas-v`, unloaded `out`, and unloaded `i_cal_b` (keeping factory `0.1%` shunt `i_cal_k = 14901 × 10⁻⁶`), with optional Normal-mode current linearity verification (`--verify-current` / `--verify-current-only`) against `1 GΩ` / `2 GΩ` HV load resistors and traceable JSON + Markdown + SVG calibration certificates.
-2. **Interactive Factory REPL & CLI (`psb-factory` / `psb_factory_tui` / `psb_demo_cli`)** — C++17 tool in [`host/factory/`](../../../host/factory/) for manual step-by-step calibration on any Jianwei board.
+2. **Interactive Factory REPL & CLI (`psb-factory`)** — C++17 tool in [`host/factory/`](../../../host/factory/) for manual step-by-step calibration on any Jianwei board (`psb-factory repl` / `psb-factory cli`).
 
 ---
 
@@ -20,7 +20,7 @@ The lab's standard HV calibration DMM is the **Hantek `HDM3065-2000V-50A`** (6½
 | **DCV Low Ranges (`≤ 10 V`)** | Auto Hi-Z **`> 10 GΩ`** (or fixed `10 MΩ`) | Suitable for backup low-voltage `1 MΩ` `i_cal_k` injection (`V_TP6` probe) |
 | **Resistance (`Ω`)** | Max `100 MΩ` (`1 MΩ` range `~0.015%`) | Cannot directly measure `1 GΩ` / `2 GΩ` RI80 resistors |
 | **DC Current (`DCI`)** | Locked to **`50 A`** (`SENS:CURR:DC:RANG? MIN/MAX = +50`) on `2000V-50A` variant | Not usable for `nA`/`µA` HV current calibration; keep `jw_hvb` onboard `0.1%` `R26` (`i_cal_k = 14901 × 10⁻⁶`) |
-| **Remote Interface** | LAN raw TCP SCPI (port **`5025`**), USB-TMC (`/dev/usbtmc*`), RS-232 | Preferred transport: `--dmm scpi://<dmm-ip>:5025` |
+| **Remote Interface** | LAN raw TCP SCPI (port **`5025`**), USB-TMC (`--dmm usb` / `usbtmc://auto` / `/dev/usbtmc*` or Windows VISA), RS-232 (`serial://...`) | Preferred: `--dmm scpi://<dmm-ip>:5025` or `--dmm usb` |
 
 ### Verified SCPI Commands & Firmware Quirks
 
@@ -42,7 +42,7 @@ SYST:ERR?                -> +0,"No error"
 
 ## Automated `jw_hvb` Calibration (`jw_hvb_cal.py`)
 
-### Critical Wiring Rules (see `docs/guide/calibration-guide.md` §5)
+### Critical Wiring Rules (see `docs/guide/calibration-theory.md` §3–4)
 - Use **`2000 V`-rated leads** on the HDM3065.
 - **Step 1 (`meas-v`)**: Connect **`DMM HI → TP4 (Vout+)`** and **`DMM LO → GND1`** (active channel's isolated `GND1`, e.g., `M1` pin 2 `HGND` or `R23`/`R29` `GND1` pad). **Never** connect `LO` to `TP6 (Vout-)` (drives `R26`/`D1` TVS clamp, corrupting every point by `3.3–5.5 V`) and **never** connect `LO` to digital `GND`.
 - **Step 2 (`out` + `i_cal_b`)**: **Disconnect the DMM leads** (`25.12 MΩ` measured on HDM3065 `2000 V` jack → `-1.57%` / `-31 V` droop @ `2000 V`, or `-3.85%` / `-77 V` for `10 MΩ` DMMs) and any `1 GΩ`/`2 GΩ` load resistor so `TP4` is completely unloaded.
@@ -91,4 +91,4 @@ cmake --build host/build/linux-desktop --target psb-factory -j
 ./host/bin/psb-factory -p /dev/ttyUSB0
 ```
 
-Invoking `./host/bin/psb_factory_tui -p /dev/ttyUSB0` (or `psb-factory repl -p /dev/ttyUSB0`) enters the interactive calibration REPL directly; `./host/bin/psb_demo_cli ...` (or `psb-factory cli ...`) runs one-shot CLI verbs.
+Invoking `./host/bin/psb-factory -p /dev/ttyUSB0` (or `psb-factory repl -p /dev/ttyUSB0`) enters the interactive calibration REPL directly; `./host/bin/psb-factory cli ...` runs one-shot CLI verbs.

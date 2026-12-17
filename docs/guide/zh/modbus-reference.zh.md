@@ -9,8 +9,10 @@
 
 *(English version: [../modbus-reference.md](../modbus-reference.md))*
 
-建立连接后可进一步参考：[`calibration-guide.zh.md`](calibration-guide.zh.md)
-（出厂校准流程）、[`../operating-mode-guide.md`](../operating-mode-guide.md)
+建立连接后可进一步参考：[`psb-cal-guide.zh.md`](psb-cal-guide.zh.md) /
+[`calibration-theory.zh.md`](calibration-theory.zh.md) /
+[`psb-factory-reference.zh.md`](psb-factory-reference.zh.md)
+（出厂校准流程与原理）、[`../operating-mode-guide.md`](../operating-mode-guide.md)
 （Normal 与 Automatic 模式、保护/恢复语义）、
 [`../parameter-reference.md`](../parameter-reference.md)（逐字段默认值与推导）、
 [`../version-management-guide.md`](../version-management-guide.md)
@@ -299,8 +301,8 @@ Calibration 模式后解锁状态同样清零。Calibration 模式本身不落�
 
 **校准换算公式：** `calibrated = raw × K × 10^K_EXP + B`，其中测量轴的 `raw` 为未
 校准原始 ADC 码，输出轴的 `raw` 为目标电压原始值（`×0.1 V`），换算结果为原始 DAC 码。
-完整推导见 [`../parameter-reference.md`](../parameter-reference.md)，实操流程见
-[`calibration-guide.zh.md`](calibration-guide.zh.md)。
+完整推导见 [`../parameter-reference.md`](../parameter-reference.md)，原理与实操见
+[`calibration-theory.zh.md`](calibration-theory.zh.md) 与 [`psb-factory-reference.zh.md`](psb-factory-reference.zh.md)。
 
 ### 校准会话命令（偏移 30–33）
 

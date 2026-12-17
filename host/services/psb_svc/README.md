@@ -8,7 +8,7 @@ middleware, `psb-gateway`, `psbctl`, and system-level applications (see
 [ADR 007](../../../docs/adr/007-psb-svc-service-layer-architecture.md) and
 [ADR 010](../../../docs/adr/010-four-tier-host-architecture-and-sdk.md)).
 
-`psb-svc`, `psb-desktop`, `psb-tui`, and `psb-factory` (`psb_demo_cli`) share
+`psb-svc`, `psb-desktop`, `psb-tui`, and `psb-factory` (`psb-factory cli`) share
 the same `TopologyConfig` TOML schema from `Psb::Core` (`host/libs/psb_core/`).
 The daemon defaults to `/etc/psb/topology.toml` instead of the interactive
 user config path (`~/.config/psb/topology.toml`), while keeping identical file

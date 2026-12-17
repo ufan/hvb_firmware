@@ -11,7 +11,7 @@ For host/factory CLI test script flags (`board_test.sh`, `stress_test.py`, `dac_
 | Tier | Environment / Rig Archetype | Runner / Entrypoint | Speed | Hardware Required |
 | --- | --- | --- | --- | --- |
 | **L0 — Host & Native Sim** | Developer workstation or CI container (zero hardware) | `./check.sh --quick` (`< 2s`) / `./check.sh` (`~25s`) | `< 2s – 25s` | None (`native_sim`, CTest mocks) |
-| **L1 — Wire Simulator Rig** | Spare STM32 MCU board running `demos/modbus_sim` over RS-485 | `psb-factory` (`psb_demo_cli`), `psb-tui`, `psb-desktop`, `psb-svc` | Interactive | 1 MCU board + USB-RS485 adapter (no HV stage needed) |
+| **L1 — Wire Simulator Rig** | Spare STM32 MCU board running `demos/modbus_sim` over RS-485 | `psb-factory`, `psb-tui`, `psb-desktop`, `psb-svc` | Interactive | 1 MCU board + USB-RS485 adapter (no HV stage needed) |
 | **L2 — Bench HIL Rig** | Workstation + SWD probe (J-Link / CMSIS-DAP) + USB-RS485 multi-drop bus + `jw_hvb` / `jw_lvb` boards | `flash.sh`, `board_test.sh`, `stress_test.py`, `dac_sweep_test.sh` | `15s – 60s` | Real `jw_hvb` / `jw_lvb` boards + SWD + RS-485 |
 | **L3 — Target Appliance / IPC Rig** | SSH-accessible Linux edge SBC (`arm64`) or industrial PC (`x86_64` Ubuntu) connected to PSB boards | `host/package_release.sh` tarball → `psb-svc` + `psb-gateway` + `psbctl` | `1 – 3 min` | Target Linux host (`x86_64` IPC or `arm64` SBC) + RS-485 bus |
 

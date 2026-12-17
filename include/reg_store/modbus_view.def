@@ -117,7 +117,7 @@ MODBUS_VC16(MEASURED_I_CAL_B,        HOLDING, 25, CONFIG)
  * v3.1, additive-only — default k_exp values reproduce the legacy fixed
  * /10000 (output) and /1000000 (measurement) divisors exactly, so existing
  * calibrated k/b values are unaffected unless k_exp is deliberately changed.
- * See docs/guide/channel-capability-model.md and calibration-guide.md. */
+ * See docs/guide/channel-capability-model.md and calibration-theory.md. */
 MODBUS_VC16(OUTPUT_CAL_K_EXP,        HOLDING, 26, CONFIG)
 MODBUS_VC16(MEASURED_V_CAL_K_EXP,    HOLDING, 27, CONFIG)
 MODBUS_VC16(MEASURED_I_CAL_K_EXP,    HOLDING, 28, CONFIG)

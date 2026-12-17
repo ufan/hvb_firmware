@@ -1178,7 +1178,7 @@ export function ConnectionsPortal() {
           <h2 class="expert-title">Connections &amp; Topology</h2>
           <span
             class="conn-topo-badge telemetry-num"
-            title="Active persistent topology TOML file (compatible with psb_demo_tui & psb-svc)"
+            title="Active persistent topology TOML file (compatible with psb-tui & psb-svc)"
           >
             {activeTopologyPath}
           </span>
@@ -1219,7 +1219,7 @@ export function ConnectionsPortal() {
           <button
             type="button"
             class="btn-expert-secondary conn-btn-icon conn-link-btn"
-            title="Download current topology.toml for backup or psb_demo_tui / psb-svc use"
+            title="Download current topology.toml for backup or psb-tui / psb-svc use"
             onClick={() => void exportTopologyFile()}
           >
             <IconDownload size={13} />

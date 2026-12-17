@@ -2,9 +2,9 @@
 
 `jw_hvb_selfcal.py` is a **fallback** calibration procedure for jw_hvb,
 for use when a real DMM/reference load isn't available. **Official
-calibration uses `tools/factory/07_instrumental_cal/jw_hvb_cal.py`**
+calibration uses `psb-cal` or `tools/factory/07_instrumental_cal/jw_hvb_cal.py`**
 (automated 2-step HDM3065 SCPI/manual calibration) or `psb-factory` against
-raw ADC codes — see `docs/guide/calibration-guide.md` §5–6.
+raw ADC codes — see `docs/guide/calibration-theory.md` & `docs/guide/psb-factory-reference.md`.
 
 > **Skip this tool when you have a `2000 V` DMM:** `jw_hvb_cal.py` is a
 > strict superset (`meas-v`, unloaded `out`, and unloaded `i_cal_b`).

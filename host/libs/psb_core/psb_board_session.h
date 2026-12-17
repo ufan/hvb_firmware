@@ -43,7 +43,7 @@ public:
 
     // Changes which slave ID this session addresses on its bus, in place —
     // same object, same address, so existing references to it (e.g.
-    // AppState::client in psb_demo_tui) stay valid. Resets verified state:
+    // AppState::client in psb-tui) stay valid. Resets verified state:
     // the previous verifyProtocol() result was for the old slave ID and
     // doesn't apply to the new one. Used by the TUI's connection modal to
     // let the user correct a wrong slave ID and reconnect without

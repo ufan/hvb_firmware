@@ -4,7 +4,7 @@
 
 本文档描述一块健为（Jianwei）电压控制板焊接完成后，从首次烧录到最终校准的完整 7 阶段流程。各阶段工具均位于 `tools/factory/` 下并按执行顺序编号；对于 `jw_hvb` 与 `jw_lvb` 存在差异的阶段，下文会明确给出分支说明。
 
-*前置条件：已为目标板卡编译好固件（`../.venv/bin/west build -b jw_hvb -d build/jw_hvb applications/psb_controller` 或 `-b jw_lvb -d build/jw_lvb`），并已构建上位机工具（`cmake --preset linux-desktop -S host && cmake --build host/build/linux-desktop --target psb-factory -j`）——详见 [`../build-tools.md`](../build-tools.md)。*
+*前置条件：已为目标板卡编译好固件（`../.venv/bin/west build -b jw_hvb -d build/jw_hvb applications/psb_controller` 或 `-b jw_lvb -d build/jw_lvb`），并已构建上位机工具（`cmake --preset linux-desktop -S host && cmake --build host/build/linux-desktop -j`）——详见 [`../build-tools.md`](../build-tools.md)。*
 
 ---
 
@@ -18,14 +18,14 @@ flowchart TD
     S4["阶段 4：压力测试 (04_stress_test/stress_test.py --mode qa)"]
     B{"板卡型号?"}
 
-    LVB6["阶段 6：jw_lvb 自校准 (06_self_cal/jw_lvb/jw_lvb_calibrate.py - 官方正式流程)"]
-    LVB_DONE["jw_lvb 可交付部署"]
+    LVB6["阶段 6：jw_lvb 自校准 (psb-cal 自校准 或 jw_lvb_calibrate.py - 官方正式流程)"]
+    LVB_DONE["jw_lvb 合格单页 A4 PDF 盖章留档"]
 
     HVB5["阶段 5：DAC 线性度扫描 (05_sweep_test/dac_sweep_test.sh)"]
     DMM{"现场是否有 2000 V 万用表? (如 HDM3065)"}
-    HVB7["阶段 7：官方两步仪器校准 (07_instrumental_cal/jw_hvb_cal.py) - 跳过阶段 6"]
-    HVB6["阶段 6：仅作应急备选的自校准 (06_self_cal/jw_hvb/jw_hvb_selfcal.py) - 严禁在阶段 7 后执行"]
-    HVB_DONE["jw_hvb 可交付部署"]
+    HVB7["阶段 7：官方两步仪器校准 (psb-cal + 专用校准板，或 jw_hvb_cal.py) - 跳过阶段 6"]
+    HVB6["阶段 6：仅作应急备选的自校准 (psb-cal 自校准 或 jw_hvb_selfcal.py) - 严禁在阶段 7 后执行"]
+    HVB_DONE["jw_hvb 合格单页 A4 PDF 盖章留档"]
 
     S1 --> S2 --> S3 --> S4 --> B
     B -->|"jw_lvb (无 DAC)"| LVB6 --> LVB_DONE
@@ -83,6 +83,8 @@ tools/factory/05_sweep_test/dac_sweep_test.sh --port <port>
 
 按板卡型号分支——两者的脚本与定位完全不同：
 
+**产线操作员首选：** 无论是 `jw_lvb` 还是 `jw_hvb`，产线批量作业均建议直接运行 **`host/bin/psb-cal`**（Windows 下 `psb-cal.exe`），完整引导流程与单页 A4 盖章报告见 [`psb-cal-guide.zh.md`](psb-cal-guide.zh.md)。下方 Python 脚本保留供研发与自动化流水线使用。
+
 **`jw_lvb` —— 这是官方正式且完整的校准流程（非备选）：**
 
 ```bash
@@ -90,7 +92,7 @@ python3 tools/factory/06_self_cal/jw_lvb/jw_lvb_calibrate.py --port <port> --dry
 python3 tools/factory/06_self_cal/jw_lvb/jw_lvb_calibrate.py --port <port>
 ```
 
-`jw_lvb` 唯一具有明显个体离散性的轴是 ACS712 霍尔电流传感器的零电流偏置（`i_cal_b`）；增益与分压电阻精度足以直接保留出厂标称值。按设计无需外部基准仪表，脚本自动完成“采样 → 计算 → 写入”。完整原理（为何必须在通道真正开启且空载状态下采样，而非校准模式强制关断状态）见 [`calibration-guide.zh.md`](calibration-guide.zh.md) 第 7 节。
+`jw_lvb` 唯一具有明显个体离散性的轴是 ACS712 霍尔电流传感器的零电流偏置（`i_cal_b`）；增益与分压电阻精度足以直接保留出厂标称值。按设计无需外部基准仪表，脚本自动完成“采样 → 计算 → 写入”。完整物理原理解析见 [`calibration-theory.zh.md`](calibration-theory.zh.md) 第 6 节。
 
 **`jw_hvb` —— 明确为无仪表时的应急备选，不是官方正式流程：**
 
@@ -123,7 +125,9 @@ flowchart TD
     PRE --> S1_WIRE --> S1_RUN --> S1_FIT --> BARRIER --> S2_RUN --> S2_FIT --> S2_COM --> S3 --> CERT
 ```
 
-**推荐自动化工具：** `tools/factory/07_instrumental_cal/jw_hvb_cal.py` —— 自动完成 `jw_hvb` 的标准两步电压校准（`HI → TP4, LO → GND1` 拟合 `meas-v` → 交互式断开万用表屏障 → 空载拟合 `out` 与空载 `i_cal_b`，同时保留板载 `0.1%` 采样电阻 `R26` 的出厂 `i_cal_k = 14901 × 10⁻⁶`），支持 `HDM3065-2000V-50A` SCPI（LAN TCP / USB-TMC）或手动输入、可选的 Normal 模式电流线性度验证（`--verify-current` / `--verify-current-only`），并自动生成 JSON + Markdown + SVG 校准证书。高压接线禁忌（`LO → GND1`，严禁接 `TP6`）详见 [`../../../tools/factory/07_instrumental_cal/README.md`](../../../tools/factory/07_instrumental_cal/README.md) 与 [`calibration-guide.zh.md`](calibration-guide.zh.md) 第 5 节。
+**产线向导工具（推荐大批量生产）：** 使用 **`host/bin/psb-cal`**（`psb-cal.exe`）配合专用校准板 `JW_HVB_CAL_FIXTURE`，引导完成 `CH0/CH1` 两步扫描、`< 5 V` 拔表防呆、软重启 NVS 回读、`1 GΩ`/`2 GΩ` 闭环自检、`合格`/`不合格` 判定与单页 A4 PDF 报告导出（详见 [`psb-cal-guide.zh.md`](psb-cal-guide.zh.md)）。
+
+**专家自动化脚本（`jw_hvb_cal.py`）：** `tools/factory/07_instrumental_cal/jw_hvb_cal.py` —— 自动完成 `jw_hvb` 的标准两步电压校准（`HI → TP4, LO → GND1` 拟合 `meas-v` → 交互式断开万用表屏障 → 空载拟合 `out` 与空载 `i_cal_b`，同时保留板载 `0.1%` 采样电阻 `R26` 的出厂 `i_cal_k = 14901 × 10⁻⁶`），支持 `HDM3065-2000V-50A` SCPI（LAN TCP / USB-TMC）或手动输入、可选的 Normal 模式电流线性度验证（`--verify-current` / `--verify-current-only`），并自动生成 JSON + Markdown + SVG 校准证书。高压接线禁忌（`LO → GND1`，严禁接 `TP6`）详见 [`../../../tools/factory/07_instrumental_cal/README.md`](../../../tools/factory/07_instrumental_cal/README.md) 与 [`calibration-theory.zh.md`](calibration-theory.zh.md) 第 3–5 节。
 
 ```bash
 # 1. 预检查（校验板卡与万用表 SCPI 2000 V 档位，不输出高压）：
@@ -142,7 +146,7 @@ tools/factory/07_instrumental_cal/.venv/bin/python \
   --port <port> --verify-current-only --verify-current 0:1e9,1:2e9
 ```
 
-**手动 REPL 备选工具（`psb-factory`）：** 如需单寄存器调试或手工录入两点拟合系数，可运行 `host/bin/psb-factory -p <port>`（或兼容别名 `host/bin/psb_factory_tui -p <port>`，源码位于 `host/factory/`）。完整 REPL 命令参考与手算示例见 [`calibration-guide.zh.md`](calibration-guide.zh.md) 第 1–6、8 节。
+**专家手动 REPL 备选工具（`psb-factory`）：** 如需单寄存器调试或手工录入两点拟合系数，可运行 `host/bin/psb-factory -p <port>`（源码位于 `host/factory/`）。完整 REPL 命令参考见 [`psb-factory-reference.zh.md`](psb-factory-reference.zh.md)，手算原理与示例见 [`calibration-theory.zh.md`](calibration-theory.zh.md) 第 1–2 节。
 
 ---
 
@@ -171,7 +175,9 @@ python3 tools/factory/06_self_cal/jw_lvb/jw_lvb_calibrate.py --port <port>      
 
 ## 相关文档
 
+- [`psb-cal-guide.zh.md`](psb-cal-guide.zh.md) —— 产线操作员校准 SOP（`psb-cal` 向导与单页 A4 打印盖章）
+- [`calibration-theory.zh.md`](calibration-theory.zh.md) —— 三轴数学模型、`LO → GND1` 电路原理与 `HDM3065` 规格
+- [`psb-factory-reference.zh.md`](psb-factory-reference.zh.md) —— 专家 `psb-factory repl/cli` 与脚本参考
 - [`../test-tools.md`](../test-tools.md) —— 阶段 2–5 测试工具详解
-- [`calibration-guide.zh.md`](calibration-guide.zh.md) —— 阶段 6–7 校准指南（中文版）
 - [`../flashing-and-debug-guide.md`](../flashing-and-debug-guide.md) —— 阶段 1 烧录与调试器配置
 - [`../build-tools.md`](../build-tools.md) —— 上位机工具构建指南

@@ -2,7 +2,7 @@
 """
 jw_lvb current zero-offset calibration.
 
-Automates docs/guide/calibration-guide.md §7 for the jw_lvb board only.
+Automates docs/guide/calibration-theory.md §6 for the jw_lvb board only.
 jw_hvb calibration needs external reference instruments (DMM, precision
 load) and a DAC sweep — not automatable the same way, so this tool refuses
 to run against anything but a jw_lvb board (checked via System Input

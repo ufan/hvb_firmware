@@ -12,7 +12,7 @@ order you run them. Full procedure detail and per-board-variant branching:
 | 4 | `04_stress_test/` | `stress_test.py` | jw_hvb, jw_lvb |
 | 5 | `05_sweep_test/` | `dac_sweep_test.sh` | jw_hvb only |
 | 6 | `06_self_cal/` | `jw_hvb/jw_hvb_selfcal.py` (fallback), `jw_lvb/jw_lvb_calibrate.py` (official) | both, different roles |
-| 7 | `07_instrumental_cal/` | `jw_hvb_cal.py` (automated HDM3065 2-step SCPI/manual cal) & `psb-factory` (`host/factory/`) | jw_hvb only |
+| 7 | `07_instrumental_cal/` | `psb-cal` (guided factory TUI + A4 PDF), `jw_hvb_cal.py` (scripted HDM3065 2-step cal) & `psb-factory` (`host/factory/`) | jw_hvb only |
 
 Each numbered directory has its own README with the full flag reference for
 that step's tool.

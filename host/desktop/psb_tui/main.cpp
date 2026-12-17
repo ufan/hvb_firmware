@@ -576,7 +576,7 @@ void removeGoneBoardsLive(Runtime& rt, const psb::TopologyConfig& newTopo,
 }
 
 int main(int argc, char** argv) {
-    // psb_demo_tui is a double-click-launched UI app (Sub-project C) — the
+    // psb-tui is a double-click-launched UI app (Sub-project C) — the
     // only CLI-level concept left is --version (and CLI11's own --help),
     // both standard conventions even for GUI-first tools. Every launch is a
     // fresh launch: the mode-selection popup always shows first, letting

@@ -1,6 +1,6 @@
 # Modbus Client Architecture & Hard-Won Lessons
 
-A synthesis of `psb-tui` (`psb_demo_tui`) and `Psb::Core`'s architecture and every non-obvious bug found while
+A synthesis of `psb-tui` and `Psb::Core`'s architecture and every non-obvious bug found while
 hardening it against a real board over USB-serial. Written for three audiences:
 
 1. **Maintainers of `psb-desktop` / `psb-svc` / `psb-tui`** — explains why
@@ -21,7 +21,7 @@ with a generous overall timeout.
 
 ## 1. Shared foundation: `Psb::Core` (`host/libs/psb_core/`)
 
-`psb-factory` (`psb_demo_cli`/`psb_factory_tui`), `psb-tui` (`psb_demo_tui`),
+`psb-factory`, `psb-tui`,
 `psb-desktop`, and `psb-svc` all build on `host/libs/psb_core` (`Psb::Core`):
 **`PsbSerialBus`** (`psb_serial_bus.{h,cpp}`, owning one physical RS-485 port
 and its Modbus RTU framing/locking), **`PsbBoardSession`**
@@ -48,8 +48,8 @@ polling loop) and call a value-returning function every refresh cycle, one
 single transient Modbus error will flash your entire display to zeros/defaults
 for that frame — protocol version "0.0", uptime "0s", every channel "OFF" —
 even though the board never actually reset. This is not hypothetical: it's the
-exact bug found live in both `psb_demo_tui`'s original poll loop and
-`psb_demo_cli`'s `monitor` command (both fixed; see §3.2 and §4).
+exact bug found live in both `psb-tui`'s original poll loop and
+`psb-factory`'s `monitor` command (both fixed; see §3.2 and §4).
 
 **Rule:** any function that runs in a loop against a cache must use the
 merge-on-success family. Value-returning functions are fine for genuine
@@ -83,7 +83,7 @@ this cost in full.
 
 Confirmed via `strace -tt` (absolute timestamps) against a live board: every
 transaction measured **~306-308ms**, essentially zero variance — a strong
-signal it's a fixed formula artifact, not hardware jitter. `psb_demo_cli`
+signal it's a fixed formula artifact, not hardware jitter. `psb-factory cli`
 happened to dodge this by accident: its default `timeoutMs = 500` computed
 `timeoutInterByte = 50ms`, which is small enough not to matter — so CLI
 commands "looked fine" while the TUI, doing the exact same kind of reads, was
@@ -175,7 +175,7 @@ cheap — a single register) every poll cycle until it succeeds. See
 
 ---
 
-## 2. `psb_demo_tui` architecture
+## 2. `psb-tui` architecture
 
 ### 2.1 Threading model
 
@@ -404,7 +404,7 @@ copy-pasted-and-adapted.**
 
 ### 2.10 Multi-board `Runtime` lifecycle invariants (`host/desktop/psb_tui/main.cpp`)
 
-When `psb-tui` (`psb_demo_tui`) generalized to multi-bus/multi-board topologies (ADR 006), two lifecycle invariants in `host/desktop/psb_tui/main.cpp` (`struct Runtime`, `PendingRemoval`, `applyNewBoardsLive()`, `removeBoardLive()`) became load-bearing:
+When `psb-tui` generalized to multi-bus/multi-board topologies (ADR 006), two lifecycle invariants in `host/desktop/psb_tui/main.cpp` (`struct Runtime`, `PendingRemoval`, `applyNewBoardsLive()`, `removeBoardLive()`) became load-bearing:
 
 1. **`board.connected` gating on full initial scan:** `board.connected` is set `true` **only after** `doFullScan()` finishes with `allChannelsLoaded() && !abortConnect`. Setting it earlier lets `doPollScan()` or UI write handlers observe half-populated capability masks (`caps == 0`) or race an aborted connect.
 2. **Two-phase `Runtime::pendingRemovals` teardown:** Removing a board or bus from the live setup wizard never destroys a `BoardSession` synchronously from the FTXUI render thread while a `BusWorker` thread may still hold a reference mid-transaction. Instead, removals are staged into `Runtime::pendingRemovals`, the affected `BusWorker` drains/detaches cleanly (shutting down its worker thread if the bus now has zero boards), and the `BoardSession` is destroyed only in phase two once no worker thread can touch it.

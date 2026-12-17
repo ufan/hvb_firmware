@@ -11,7 +11,7 @@ diverge.
 *Prerequisite: firmware built for the target board (`../.venv/bin/west build
 -b jw_hvb -d build/jw_hvb applications/psb_controller` or `-b jw_lvb -d
 build/jw_lvb`) and, for the host-tool steps, host tools built (`cmake --preset
-linux-desktop -S host && cmake --build host/build/linux-desktop --target psb-factory -j`) — see
+linux-desktop -S host && cmake --build host/build/linux-desktop -j`) — see
 [`build-tools.md`](build-tools.md).*
 
 ---
@@ -26,14 +26,14 @@ flowchart TD
     S4["Stage 4: Stress Test (04_stress_test/stress_test.py --mode qa)"]
     B{"Board Variant?"}
 
-    LVB6["Stage 6: jw_lvb Self-Cal (06_self_cal/jw_lvb/jw_lvb_calibrate.py - Official)"]
-    LVB_DONE["jw_lvb Ready for Deployment"]
+    LVB6["Stage 6: jw_lvb Self-Cal (psb-cal Self-Cal or jw_lvb_calibrate.py - Official 10-CH)"]
+    LVB_DONE["jw_lvb PASS A4 PDF Stamped / Ready"]
 
     HVB5["Stage 5: DAC Linearity Sweep (05_sweep_test/dac_sweep_test.sh)"]
     DMM{"2000 V DMM Available? (e.g. HDM3065)"}
-    HVB7["Stage 7: Official 2-Step Instrumental Cal (07_instrumental_cal/jw_hvb_cal.py) - SKIP Stage 6"]
-    HVB6["Stage 6: Fallback Self-Cal ONLY (06_self_cal/jw_hvb/jw_hvb_selfcal.py) - Never run after Stage 7"]
-    HVB_DONE["jw_hvb Ready for Deployment"]
+    HVB7["Stage 7: Official 2-Step Instrumental Cal (psb-cal + JW_HVB_CAL_FIXTURE, or jw_hvb_cal.py) - SKIP Stage 6"]
+    HVB6["Stage 6: Fallback Self-Cal ONLY (psb-cal Self-Cal or jw_hvb_selfcal.py) - Never run after Stage 7"]
+    HVB_DONE["jw_hvb PASS A4 PDF Stamped / Ready"]
 
     S1 --> S2 --> S3 --> S4 --> B
     B -->|"jw_lvb (no DAC)"| LVB6 --> LVB_DONE
@@ -115,6 +115,8 @@ catch a genuinely nonlinear channel before spending time calibrating it.
 Branches by board — these are two different tools with two different
 roles, not the same procedure applied twice.
 
+**Production operator recommendation:** For batch calibration on both `jw_lvb` and `jw_hvb`, launch **`host/bin/psb-cal`** (`psb-cal.exe` on Windows) — see [`psb-cal-guide.md`](psb-cal-guide.md) for guided fixture steps, closed-loop self-test, PASS/FAIL verdict, and single-page A4 PDF stamping. The Python scripts below remain documented for headless R&D and CI automation.
+
 **jw_lvb — this is the normal, complete procedure, not a fallback:**
 
 ```bash
@@ -126,9 +128,8 @@ jw_lvb's only per-unit-variable axis is the ACS712 current sensor's
 zero-current offset (real chip-to-chip tolerance); gain and voltage are
 fixed-resistor-divider stable enough to leave at their factory nominal. No
 reference instrument needed by design — this fully automates
-measure→compute→write. Full procedure detail (why it measures with the
-channel genuinely on, not via Calibration Mode's forced-off state):
-[`calibration-guide.md`](calibration-guide.md) §7.
+measure→compute→write. Theory & relay-ON rationale:
+[`calibration-theory.md`](calibration-theory.md) §6.
 
 **jw_hvb — explicitly a fallback, not the official procedure:**
 
@@ -172,15 +173,17 @@ flowchart TD
     PRE --> S1_WIRE --> S1_RUN --> S1_FIT --> BARRIER --> S2_RUN --> S2_FIT --> S2_COM --> S3 --> CERT
 ```
 
-**Automated tool (recommended):** `tools/factory/07_instrumental_cal/jw_hvb_cal.py`
+**Primary factory operator wizard (`psb-cal`):** Use **`host/bin/psb-cal`** (`psb-cal.exe`) together with the dedicated `JW_HVB_CAL_FIXTURE` (`J_HI0`/`J_GND0`, `J_HI1`/`J_GND1`, `SW_LOAD0/1`) for guided per-channel calibration, `< 5 V` DMM unplug verification, soft-reboot NVS readback, `1 GΩ` / `2 GΩ` closed-loop self-test, PASS/FAIL banner, `batch_ledger.csv`, and single-page A4 PDF certificates ([`psb-cal-guide.md`](psb-cal-guide.md)).
+
+**Automated CLI/Python tool (`jw_hvb_cal.py`):** `tools/factory/07_instrumental_cal/jw_hvb_cal.py`
 — automates the exact 2-step `jw_hvb` voltage calibration (`HI → TP4, LO → GND1`
 `meas-v` fit → interactive DMM disconnect barrier → unloaded `out` + unloaded
 `i_cal_b` fit, preserving factory `0.1%` shunt `i_cal_k = 14901 × 10⁻⁶`),
-supports SCPI (`HDM3065-2000V-50A` over LAN TCP / USB-TMC) or manual DMM entry,
+supports SCPI (`HDM3065-2000V-50A` over LAN TCP or USB-TMC) or manual DMM entry,
 optional Normal-mode current linearity verification (`--verify-current` /
 `--verify-current-only`), and emits JSON + Markdown + SVG calibration
 certificates. See [`../../tools/factory/07_instrumental_cal/README.md`](../../tools/factory/07_instrumental_cal/README.md)
-and [`calibration-guide.md`](calibration-guide.md) §5 for critical HV wiring
+and [`calibration-theory.md`](calibration-theory.md) §3–5 for critical HV wiring
 rules (`LO → GND1`, never `TP6`).
 
 ```bash
@@ -200,11 +203,10 @@ tools/factory/07_instrumental_cal/.venv/bin/python \
   --port <port> --verify-current-only --verify-current 0:1e9,1:2e9
 ```
 
-**Manual REPL alternative (`psb-factory`):** for ad-hoc single-register
+**Expert manual REPL alternative (`psb-factory`):** for ad-hoc single-register
 inspection or manual two-point entry, use `host/bin/psb-factory -p <port>`
-(or compatibility alias `host/bin/psb_factory_tui -p <port>`, built from
-`host/factory/`). Full REPL command reference and hand-fit worked examples:
-[`calibration-guide.md`](calibration-guide.md) §1–6, §8.
+(built from `host/factory/`). Full REPL command reference:
+[`psb-factory-reference.md`](psb-factory-reference.md); hand-fit math examples: [`calibration-theory.md`](calibration-theory.md) §1–2.
 
 ---
 
@@ -233,7 +235,9 @@ python3 tools/factory/06_self_cal/jw_lvb/jw_lvb_calibrate.py --port <port>  # of
 
 ## Related docs
 
+- [`psb-cal-guide.md`](psb-cal-guide.md) — factory operator SOP for `psb-cal` (steps 6–7 production workflow + A4 PDF stamping)
+- [`calibration-theory.md`](calibration-theory.md) — calibration math, `LO → GND1` circuit physics, and `HDM3065` metrology specs
+- [`psb-factory-reference.md`](psb-factory-reference.md) — expert `psb-factory repl/cli` & `tools/factory/*.py` automation reference
 - [`test-tools.md`](test-tools.md) — deeper detail on steps 2-5
-- [`calibration-guide.md`](calibration-guide.md) — deeper detail on steps 6-7
 - [`flashing-and-debug-guide.md`](flashing-and-debug-guide.md) — step 1, probe setup
 - [`build-tools.md`](build-tools.md) — building the host tools these steps invoke

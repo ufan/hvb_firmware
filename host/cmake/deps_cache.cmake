@@ -51,6 +51,7 @@ if(PSB_DEPS_CACHE_DIR AND EXISTS "${PSB_DEPS_CACHE_DIR}")
         "jsoncpp|JSONCPP"
         "drogon|DROGON"
         "daniele77cli|DANIELE77CLI"
+        "pdf-writer|PDF_WRITER"
     )
         string(REPLACE "|" ";" _pair_list "${_dep_pair}")
         list(GET _pair_list 0 _dep_dir)

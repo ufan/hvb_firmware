@@ -14,7 +14,7 @@
 namespace psb {
 
 // Capability-aware channel on/off derivation — shared by every client
-// (psb_demo_tui, psb_demo_gui, ...) so "is this channel on" can never be
+// (psb-tui, psb-desktop, ...) so "is this channel on" can never be
 // computed two different ways that disagree with each other.
 //   - OUTPUT_ENABLE + RAW_OUTPUT_DRIVE (e.g. jw_hvb): both the enable gate
 //     and the drive value matter — enabled but driving 0 still reads "off".

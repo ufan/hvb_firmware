@@ -1,6 +1,6 @@
 # Board Test
 
-`board_test.sh` is an end-to-end test of `host/bin/psb_demo_cli` itself —
+`board_test.sh` is an end-to-end test of `host/bin/psb-factory` (`cli` mode) itself —
 every subcommand exercised against a live board over its Modbus RTU
 interface, the same way an operator would use the tool. It is
 variant-agnostic: channel count and every per-channel `CH_CAP_*` flag are
@@ -25,7 +25,7 @@ Options:
 --baud RATE           Baud rate (default: 115200)
 --slave ID            Modbus slave ID (default: 1)
 --timeout MS          CLI timeout in milliseconds (default: 2000)
---cli PATH            psb_demo_cli executable
+--cli PATH            psb-factory executable
 --report PATH         Markdown report path
 --channel N           Test only channel N (default: all supported channels)
 --read-only            Skip every write test; only exercise read/describe commands
@@ -117,7 +117,7 @@ failures before reporting them.
 
 **Before assuming a bad run means hardware flakiness or a regression, check
 for a process already holding the port** (`fuser /dev/ttyUSB0` or
-`lsof /dev/ttyUSB0`) — `psb_demo_tui`/`psb_demo_cli monitor` left running in
+`lsof /dev/ttyUSB0`) — `psb-tui`/`psb-factory cli monitor` left running in
 another terminal will race every `board_test.sh` invocation for the same
 serial port, producing exactly the same symptoms as a degraded USB link
 (intermittent "Connection error", partial multi-register reads failing more

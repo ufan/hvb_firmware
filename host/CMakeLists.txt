@@ -2,6 +2,7 @@ cmake_minimum_required(VERSION 3.21)
 project(psb_host LANGUAGES C CXX)
 
 option(BUILD_FACTORY "Build Tier 1 factory CLI & REPL (psb-factory)" ON)
+option(BUILD_FACTORY_TUI "Build Tier 1 guided calibration TUI & PDF exporter (psb-cal)" ON)
 option(BUILD_DESKTOP_TUI "Build Tier 2 standalone TUI (psb-tui)" ON)
 option(BUILD_DESKTOP_GUI "Build Tier 2 standalone GUI (psb-desktop)" ON)
 option(BUILD_SERVICE "Build Tier 3 Linux central service (psb-svc, psb-gateway, psbctl)" ON)
@@ -106,7 +107,7 @@ FetchContent_Declare(cli11
 set(CLI11_INSTALL OFF CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(cli11)
 
-if(BUILD_DESKTOP_TUI)
+if(BUILD_DESKTOP_TUI OR (BUILD_FACTORY AND BUILD_FACTORY_TUI))
     # ftxui — C++ TUI library
     FetchContent_Declare(ftxui
         GIT_REPOSITORY https://github.com/ArthurSonzogni/FTXUI.git
@@ -282,6 +283,21 @@ if(BUILD_FACTORY)
             "${DANIELE77CLI_CASE_DIR}/VersionHelpers.h"
         )
         include_directories(BEFORE SYSTEM "${DANIELE77CLI_CASE_DIR}")
+    endif()
+
+    if(BUILD_FACTORY_TUI)
+        # PDF-Writer (PDFHummus) — pure C++/FreeType PDF generation with CJK OTF/TTF/TTC subsetting
+        set(USE_BUNDLED TRUE CACHE BOOL "" FORCE)
+        set(PDFHUMMUS_NO_DCT TRUE CACHE BOOL "" FORCE)
+        set(PDFHUMMUS_NO_TIFF TRUE CACHE BOOL "" FORCE)
+        set(PDFHUMMUS_NO_PNG TRUE CACHE BOOL "" FORCE)
+        set(PDFHUMMUS_NO_OPENSSL TRUE CACHE BOOL "" FORCE)
+        set(PDFHUMMUS_NO_BCRYPT TRUE CACHE BOOL "" FORCE)
+        FetchContent_Declare(pdf_writer
+            GIT_REPOSITORY https://github.com/galkahana/PDF-Writer.git
+            GIT_TAG v4.9.2
+        )
+        FetchContent_MakeAvailable(pdf_writer)
     endif()
 endif()
 

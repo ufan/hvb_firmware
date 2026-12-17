@@ -5,7 +5,7 @@
 
 namespace psb {
 
-// App-level runtime preferences for psb_demo_tui — connection timeout and
+// App-level runtime preferences for psb-tui — connection timeout and
 // idle poll interval. Distinct from TopologyConfig (what to connect to, not
 // how long to wait / how often to poll) and from TopologyConfig's own
 // lastSingleConnectPath() (single-board quick-connect's separate
