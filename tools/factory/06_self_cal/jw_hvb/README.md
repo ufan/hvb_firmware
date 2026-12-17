@@ -4,8 +4,12 @@
 for use when a real DMM/reference load isn't available. **Official
 calibration uses `tools/factory/07_instrumental_cal/jw_hvb_cal.py`**
 (automated 2-step HDM3065 SCPI/manual calibration) or `psb-factory` against
-raw ADC codes — see `docs/guide/calibration-guide.md` §5–6. Use this tool
-only as an alternative when that isn't possible.
+raw ADC codes — see `docs/guide/calibration-guide.md` §5–6.
+
+> **Skip this tool when you have a `2000 V` DMM:** `jw_hvb_cal.py` is a
+> strict superset (`meas-v`, unloaded `out`, and unloaded `i_cal_b`).
+> **Never run `jw_hvb_selfcal.py` *after* `jw_hvb_cal.py`** — it will
+> overwrite DMM-referenced `v_cal_*` with a DAC-referenced fit.
 
 **This drives real high voltage** — up to ~90% of the board's rated max
 (1800V at default settings) on the channel's HV output terminals. Ensure

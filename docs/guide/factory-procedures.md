@@ -14,6 +14,34 @@ linux-desktop -S host && cmake --build host/build/linux-desktop --target psb-fac
 
 ---
 
+## Overall Factory Flow (Stages 1–7)
+
+```mermaid
+flowchart TD
+    S1["Stage 1: Flash Firmware (01_flash/flash.sh)"]
+    S2["Stage 2: Deterministic Bring-Up (02_bringup/factory_bringup.sh --assert-fresh)"]
+    S3["Stage 3: Feature Test (03_feature_test/board_test.sh)"]
+    S4["Stage 4: Stress Test (04_stress_test/stress_test.py --mode qa)"]
+    B{"Board Variant?"}
+
+    LVB6["Stage 6: jw_lvb Self-Cal (06_self_cal/jw_lvb/jw_lvb_calibrate.py - Official)"]
+    LVB_DONE["jw_lvb Ready for Deployment"]
+
+    HVB5["Stage 5: DAC Linearity Sweep (05_sweep_test/dac_sweep_test.sh)"]
+    DMM{"2000 V DMM Available? (e.g. HDM3065)"}
+    HVB7["Stage 7: Official 2-Step Instrumental Cal (07_instrumental_cal/jw_hvb_cal.py) - SKIP Stage 6"]
+    HVB6["Stage 6: Fallback Self-Cal ONLY (06_self_cal/jw_hvb/jw_hvb_selfcal.py) - Never run after Stage 7"]
+    HVB_DONE["jw_hvb Ready for Deployment"]
+
+    S1 --> S2 --> S3 --> S4 --> B
+    B -->|"jw_lvb (no DAC)"| LVB6 --> LVB_DONE
+    B -->|"jw_hvb (HV DAC)"| HVB5 --> DMM
+    DMM -->|"Yes (Official)"| HVB7 --> HVB_DONE
+    DMM -->|"No (Field fallback)"| HVB6 --> HVB_DONE
+```
+
+---
+
 ## 1. Flash
 
 ```bash
@@ -113,13 +141,34 @@ voltage mapping rather than true ground truth — it cannot detect an error
 common to both the output and measurement paths. **It commands real high
 voltage (up to ~90% of the board's rated max, ~1800V at default settings)
 on the channel's HV output terminals** — ensure the output is safely
-terminated/isolated before running it. The official jw_hvb procedure is
-step 7 below.
+terminated/isolated before running it.
+
+> **Important (`jw_hvb`):** When you have a `2000 V` DMM (e.g. `HDM3065`),
+> **skip Stage 6 completely** and go straight to Stage 7 (`jw_hvb_cal.py`),
+> which is a strict superset (`meas-v`, unloaded `out`, and unloaded `i_cal_b`).
+> **Never run `jw_hvb_selfcal.py` *after* `jw_hvb_cal.py`** — doing so
+> overwrites DMM-referenced `v_cal_*` with a DAC-referenced fit.
 
 ## 7. Real-instrumental calibration — jw_hvb only
 
 jw_lvb has no instrumental-calibration step — step 6 above is its complete
 official procedure.
+
+```mermaid
+flowchart TD
+    PRE["Dry-Run Check (--dry-run): Verify jw_hvb + DMM 2000 V range (SENS:VOLT:DC:RANG?)"]
+    S1_WIRE["Step 1 Wiring: 2000 V HI -> TP4, LO -> active ch GND1 (NEVER TP6 / digital GND)"]
+    S1_RUN["Step 1 (meas-v): Sweep 200..1800 V -> Paired raw_v + V_DMM -> Reverse ramp to 0 V OFF"]
+    S1_FIT["Fit & Commit v_cal (gate: resid < 5 V, int16); 10-25 MOhm droop cancels 100%"]
+    BARRIER["Disconnect Barrier (0 V OFF): Unplug DMM + any 1G/2G load; verify DMM < 5 V"]
+    S2_RUN["Step 2 (Unloaded): Sweep 200..1800 V unloaded -> Reverse ramp to 0 V OFF"]
+    S2_FIT["Fit out_cal against Step 1 meas-v + Real-Load Guard -> Unloaded i_cal_b (keep R26 i_cal_k=14901e-6)"]
+    S2_COM["Commit out_cal & i_cal_b to NVS -> Exit Cal Mode -> Normal-mode readback"]
+    S3["Optional Step 3 (--verify-current-only): Normal-mode 200..1800 V on 1G/2G RI80 (+/-7% PASS)"]
+    CERT["Save JSON + Markdown + SVG Certificates & Soft-Reboot NVS Check"]
+
+    PRE --> S1_WIRE --> S1_RUN --> S1_FIT --> BARRIER --> S2_RUN --> S2_FIT --> S2_COM --> S3 --> CERT
+```
 
 **Automated tool (recommended):** `tools/factory/07_instrumental_cal/jw_hvb_cal.py`
 — automates the exact 2-step `jw_hvb` voltage calibration (`HI → TP4, LO → GND1`
@@ -160,15 +209,17 @@ inspection or manual two-point entry, use `host/bin/psb-factory -p <port>`
 ## Quick reference — full sequence
 
 ```bash
-# jw_hvb
+# jw_hvb (official — skip Stage 6 when a 2000 V DMM is available!)
 tools/factory/01_flash/flash.sh --board jw_hvb --build-dir <dir>
 tools/factory/02_bringup/factory_bringup.sh --build-dir <dir> --port <port>
 tools/factory/03_feature_test/board_test.sh --port <port>
 python3 tools/factory/04_stress_test/stress_test.py --mode qa --port <port>
 tools/factory/05_sweep_test/dac_sweep_test.sh --port <port>
-python3 tools/factory/06_self_cal/jw_hvb/jw_hvb_selfcal.py --port <port>              # fallback only (no DMM)
-python3 tools/factory/07_instrumental_cal/jw_hvb_cal.py --port <port> --dmm <uri>     # official automated cal
-host/bin/psb-factory -p <port>                                                        # manual REPL alternative
+python3 tools/factory/07_instrumental_cal/jw_hvb_cal.py --port <port> --dmm <uri>     # official automated cal (replaces Stage 6)
+# Fallback ONLY if no 2000 V DMM is available (never run after jw_hvb_cal.py):
+# python3 tools/factory/06_self_cal/jw_hvb/jw_hvb_selfcal.py --port <port>
+# Manual REPL alternative:
+# host/bin/psb-factory -p <port>
 
 # jw_lvb
 tools/factory/01_flash/flash.sh --board jw_lvb --build-dir <dir>
