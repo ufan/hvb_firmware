@@ -152,6 +152,43 @@ Commands are used at the `factory>` prompt after launch.
 3. **Exit**: `cal exit-cal` returns to the operating mode that was active
    before you entered calibration.
 
+### `jw_hvb` HV DMM Wiring Caveat (`LO → GND1`, NOT `TP6`)
+
+On `jw_hvb` (`HV1_HV_MOD` / `HV2_HV_MOD`, see `ref/jw_hvb/schematic_1v1_rev_b.pdf`), the HV return terminal `TP6 (Vout-)` is **not** at `GND1` — it sits behind the `200 kΩ` current-sense shunt `R26`, clamped by the `3.3 V` TVS diode `D1` (`UDD32C03L01`):
+
+```text
+  DW-P202 (M1)        R12–R15 (400 kΩ)         TP4 (Vout+)  ◄── DMM HI
+  [ HV Out ] ─────────/\/\/\/\/\─────────┬───────●
+                                         │
+                                  R16+R17+R20
+                                  (400 MΩ HV divider → Board Voltage ADC)
+                                         │
+  [ Pin 2: HGND ] ───────────────────────┴───────● GND1     ◄── DMM LO (CORRECT)
+                                         │
+                                    ┌────┴────┐
+                              R26 (200 kΩ)   D1 (3.3 V TVS)
+                                    └────┬────┘
+                                         ● TP6 (Vout-)      ◄── DO NOT CONNECT LO HERE
+```
+
+- **Connect `DMM HI → TP4 (Vout+)` and `DMM LO → GND1`** (`M1` pin 2 `HGND`, or the `GND1` pad of `R23`/`R29` on the active channel's isolated side).
+- **Never connect `DMM LO` to `TP6 (Vout-)`:** a standard `10 MΩ` HV DMM draws `20–180 µA` across `200–1800 V`, which drives `R26 (200 kΩ)` to `4–36 V` and clamps `D1` at **`~3.3–5.5 V` above `GND1`**. Because the board's `400 MΩ` divider is referenced to `GND1`, connecting `LO → TP6` makes the DMM read `3.3–5.5 V` too low (nonlinearly) at every point and saturates the current-sense ADC.
+- **Galvanic isolation:** `CH0` (`HV1`) and `CH1` (`HV2`) are galvanically isolated from each other and from MCU digital `GND`. Always connect `DMM LO` to the **`GND1` of the channel currently being calibrated** — never digital `GND` and never the other channel's `GND1`.
+- **Two-step voltage calibration (`10 MΩ` droop):** `R12–R15 (400 kΩ)` causes `-3.85%` (`-77 V` @ `2000 V`) droop at `TP4` while a `10 MΩ` DMM is attached.
+  1. **Step A (`meas-v`):** With DMM connected (`HI → TP4`, `LO → GND1`), both DMM and board divider tap `TP4` directly (droop cancels 100%) → fit and commit `v_cal_*`.
+  2. **Step B (`out`):** **Disconnect the `10 MΩ` DMM** (and any `1 GΩ`/`2 GΩ` test load) so `TP4` is unloaded (`400 MΩ` divider only) → sweep DAC codes and fit `out_cal_*` against the newly DMM-calibrated `meas-v`, and derive unloaded `i_cal_b`.
+
+### `jw_hvb` Current Calibration (`i_cal_k` vs. `i_cal_b` & Load Resistor Selection)
+
+`jw_hvb`'s current-sense front-end (`R26 = 200 kΩ 0.1%` → unity `AD8220` → `ADS1232` with `ADR4550BRZ 0.02%` reference, `0.1 nA/LSB`, `int16_t` max `3.27 µA`) is already **`~0.15–0.2%` accurate by design** at factory default `i_cal_k = 14901 × 10⁻⁶`. Any `i_cal_k` calibration method must beat `~0.1%` to improve on the factory gain:
+
+| Method | Accuracy | Hardware Needed | Notes |
+| --- | --- | --- | --- |
+| **1. Keep factory `i_cal_k = 14901 × 10⁻⁶` + unloaded `i_cal_b` *(Recommended default)*** | `~0.15–0.2%` gain; `< 1 nA` offset | Unloaded channel + RI80 `2 W` `1 GΩ`/`2 GΩ` `±5%` (`1GJ`/`2GJ`) for verify-only | RI80 `2 W` glass-glaze resistors are HV-safe (`5–10 kV`, `2–4 mW` @ `2000 V`) and ideal for `0.1–1.8 µA` linearity verification, but **`±5%` must never overwrite `i_cal_k`**. Disconnect load before calibrating unloaded `i_cal_b`. |
+| **2. Low-voltage `1 MΩ` injection into `TP6`–`GND1` *(Best `< 0.1%` `i_cal_k` method with 6½-digit DMM)*** | `~0.02–0.05%` | Low-TCR `1 MΩ` thin-film/foil resistor (`$1–$15`, no HV rating needed) + `0.5–3.6 V` bench PSU + 6½-digit DMM (`1 MΩ` Ω-range & `> 10 GΩ` Hi-Z `1 V` DCV) | **HV OFF (`dac = 0`)**: `PSU(+) → R_ref (1 MΩ) → TP6 → R26 (200 kΩ) → GND1 ← PSU(-)`. Measure `R_ref` directly on DMM (`~0.015%`), sweep `V_PSU = 0.5–3.6 V` (`0.42–3.00 µA`, `V_TP6 < 0.6 V` well below `D1`), compute `I_true = (V_PSU − V_TP6) / R_ref`. |
+| **3. Precision HV `1 GΩ` resistor (HV ON)** | `0.1%–1%` (nominal) | Caddock `MG`/`TG`, Ohmite `Super-MOX` (`MOX920`/`930`), or Vishay `HPS`/`FHV` (`$15–$60+`; `0.1%` factory-order) | Cannot be verified on a `100 MΩ`-max DMM; humidity, flux leakage, and VCR easily add `0.1–0.5%` drift at `1 GΩ`. |
+| **4. Picoammeter / SMU** | `0.05%–0.2%` | Keithley `6485`/`6514` (low-side in series with RI80 `1 GΩ` at `TP6`) or `6220`/`2450` SMU into `TP6`–`GND1` | Gold standard if already in the lab (`$2k–$8k`); resistor tolerance drops out completely. |
+
 ---
 
 ## 6. Worked example: computing k, exp, and b
