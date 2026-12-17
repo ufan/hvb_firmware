@@ -2,9 +2,10 @@
 
 `jw_hvb_selfcal.py` is a **fallback** calibration procedure for jw_hvb,
 for use when a real DMM/reference load isn't available. **Official
-calibration always uses professional instruments** against the raw ADC
-codes — see `docs/guide/calibration-guide.md` §5-6. Use this tool only
-as an alternative when that isn't possible.
+calibration uses `tools/factory/07_instrumental_cal/jw_hvb_cal.py`**
+(automated 2-step HDM3065 SCPI/manual calibration) or `psb-factory` against
+raw ADC codes — see `docs/guide/calibration-guide.md` §5–6. Use this tool
+only as an alternative when that isn't possible.
 
 **This drives real high voltage** — up to ~90% of the board's rated max
 (1800V at default settings) on the channel's HV output terminals. Ensure

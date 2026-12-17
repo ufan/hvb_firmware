@@ -1,8 +1,7 @@
 # Factory Tool Bundle
 
 The full sequence a new board goes through after being soldered, in the
-order you run them. Full procedure detail, per-board-variant branching,
-and the known real-instrumental-calibration gap for jw_hvb:
+order you run them. Full procedure detail and per-board-variant branching:
 [`docs/guide/factory-procedures.md`](../../docs/guide/factory-procedures.md).
 
 | Step | Directory | Tool | Board(s) |

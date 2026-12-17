@@ -121,31 +121,39 @@ step 7 below.
 jw_lvb has no instrumental-calibration step — step 6 above is its complete
 official procedure.
 
+**Automated tool (recommended):** `tools/factory/07_instrumental_cal/jw_hvb_cal.py`
+— automates the exact 2-step `jw_hvb` voltage calibration (`HI → TP4, LO → GND1`
+`meas-v` fit → interactive DMM disconnect barrier → unloaded `out` + unloaded
+`i_cal_b` fit, preserving factory `0.1%` shunt `i_cal_k = 14901 × 10⁻⁶`),
+supports SCPI (`HDM3065-2000V-50A` over LAN TCP / USB-TMC) or manual DMM entry,
+optional Normal-mode current linearity verification (`--verify-current` /
+`--verify-current-only`), and emits JSON + Markdown + SVG calibration
+certificates. See [`../../tools/factory/07_instrumental_cal/README.md`](../../tools/factory/07_instrumental_cal/README.md)
+and [`calibration-guide.md`](calibration-guide.md) §5 for critical HV wiring
+rules (`LO → GND1`, never `TP6`).
+
 ```bash
-host/bin/psb-factory -p <port>    # or compatibility symlink: host/bin/psb_factory_tui -p <port>
+# Preview plan + verify DMM SCPI connectivity (no HV commanded):
+tools/factory/07_instrumental_cal/.venv/bin/python \
+  tools/factory/07_instrumental_cal/jw_hvb_cal.py \
+  --port <port> --dmm scpi://<dmm-ip>:5025 --dry-run
+
+# Live 2-step instrumental calibration:
+tools/factory/07_instrumental_cal/.venv/bin/python \
+  tools/factory/07_instrumental_cal/jw_hvb_cal.py \
+  --port <port> --dmm scpi://<dmm-ip>:5025 --operator <name> --serial <sn>
+
+# Optional standalone Normal-mode current linearity verification (e.g. 1 GΩ / 2 GΩ RI80):
+tools/factory/07_instrumental_cal/.venv/bin/python \
+  tools/factory/07_instrumental_cal/jw_hvb_cal.py \
+  --port <port> --verify-current-only --verify-current 0:1e9,1:2e9
 ```
 
-(built from `host/factory/` as target `psb-factory`, which emits `psb-factory`
-plus `psb_factory_tui` and `psb_demo_cli` compatibility aliases in `host/bin/`)
-
-The official jw_hvb procedure: a two-point linear fit of raw DAC/ADC codes
-against a real DMM (voltage axis) and a reference current source or
-precision load (current axis), entered via the REPL's `cal` command family
-and persisted with `cal commit`. Full command reference, the
-unlock/enable/sample/coeff/commit workflow, and worked examples for
-computing `k`/`exp`/`b` by hand:
-[`calibration-guide.md`](calibration-guide.md) §1-6, §8 (post-calibration
-verification).
-
-**Known gap:** unlike step 6's jw_lvb path, there is no automated tool for
-this step today. The technician manually reads the DMM/reference source at
-each point and types the resulting `cal coeff` commands into the REPL by
-hand — `dac_sweep_test.sh` (step 5) automates the *sampling and fitting*
-half of this same job but deliberately never writes calibration
-coefficients (it's a characterization tool). Closing this gap would look
-like combining step 5's sweep/fit logic with a real-instrument reading
-input and step 7's REPL write path into a new automated tool — not built
-yet.
+**Manual REPL alternative (`psb-factory`):** for ad-hoc single-register
+inspection or manual two-point entry, use `host/bin/psb-factory -p <port>`
+(or compatibility alias `host/bin/psb_factory_tui -p <port>`, built from
+`host/factory/`). Full REPL command reference and hand-fit worked examples:
+[`calibration-guide.md`](calibration-guide.md) §1–6, §8.
 
 ---
 
@@ -158,8 +166,9 @@ tools/factory/02_bringup/factory_bringup.sh --build-dir <dir> --port <port>
 tools/factory/03_feature_test/board_test.sh --port <port>
 python3 tools/factory/04_stress_test/stress_test.py --mode qa --port <port>
 tools/factory/05_sweep_test/dac_sweep_test.sh --port <port>
-python3 tools/factory/06_self_cal/jw_hvb/jw_hvb_selfcal.py --port <port>   # only if no DMM available
-host/bin/psb_factory_tui -p <port>                                        # official calibration
+python3 tools/factory/06_self_cal/jw_hvb/jw_hvb_selfcal.py --port <port>              # fallback only (no DMM)
+python3 tools/factory/07_instrumental_cal/jw_hvb_cal.py --port <port> --dmm <uri>     # official automated cal
+host/bin/psb-factory -p <port>                                                        # manual REPL alternative
 
 # jw_lvb
 tools/factory/01_flash/flash.sh --board jw_lvb --build-dir <dir>
