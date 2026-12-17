@@ -294,3 +294,39 @@ export function formatFwVersion(v: number): string {
   const patch = (v >>> 8) & 0xff;
   return `v${major}.${minor}.${patch}`;
 }
+
+export interface PlotHorizontalInsets {
+  leftAxisSize: number;
+  rightAxisSize: number;
+  rightPadding: number;
+  totalLeftInset: number;
+  totalRightInset: number;
+}
+
+/**
+ * Computes consistent left/right uPlot axis sizes and right padding so stacked
+ * time-series panes (e.g. single-Y Voltage/Current/Pressure and dual-Y Temp/RH)
+ * share the exact same horizontal plot area and vertically aligned datetime ticks.
+ */
+export function computePlotHorizontalInsets(opts: {
+  leftAxisSize: number;
+  rightAxisSize: number;
+  baseRightPad: number;
+  hasRightAxis: boolean;
+  reserveRightAxis: boolean;
+}): PlotHorizontalInsets {
+  const leftAxisSize = opts.leftAxisSize;
+  const rightAxisSize = opts.hasRightAxis ? opts.rightAxisSize : 0;
+  const rightPadding = opts.hasRightAxis
+    ? opts.baseRightPad
+    : opts.reserveRightAxis
+      ? opts.baseRightPad + opts.rightAxisSize
+      : opts.baseRightPad;
+  return {
+    leftAxisSize,
+    rightAxisSize,
+    rightPadding,
+    totalLeftInset: leftAxisSize,
+    totalRightInset: rightAxisSize + rightPadding,
+  };
+}

@@ -40,6 +40,7 @@ import {
   PRESET_DURATION_MS,
 } from '../store';
 import {
+  computePlotHorizontalInsets,
   formatCount,
   formatCurrentValue,
   formatDateTimeShort,
@@ -802,6 +803,7 @@ function MetricOverlayPane({
   leftAxisDecimals,
   rightAxisLabel,
   rightAxisDecimals,
+  reserveRightAxis = false,
   currentTheme,
   fromMs,
   toMs,
@@ -813,6 +815,7 @@ function MetricOverlayPane({
   leftAxisDecimals: number;
   rightAxisLabel?: string;
   rightAxisDecimals?: number;
+  reserveRightAxis?: boolean;
   currentTheme: string;
   fromMs: number;
   toMs: number;
@@ -904,6 +907,13 @@ function MetricOverlayPane({
       x: { time: true, min: windowFromMs.value / 1000, max: windowToMs.value / 1000 },
       y: { auto: true },
     };
+    const cmpLayout = computePlotHorizontalInsets({
+      leftAxisSize: 62,
+      rightAxisSize: 62,
+      baseRightPad: 12,
+      hasRightAxis,
+      reserveRightAxis,
+    });
     const axes: uPlot.Axis[] = [
       {
         stroke: cAxis,
@@ -919,7 +929,7 @@ function MetricOverlayPane({
         font: monoFont,
         grid: { stroke: cGrid, width: 1 },
         ticks: { show: false },
-        size: 62,
+        size: cmpLayout.leftAxisSize,
         values: (_u, vals) => vals.map((v) => v.toFixed(leftAxisDecimals)),
       },
     ];
@@ -932,7 +942,7 @@ function MetricOverlayPane({
         font: monoFont,
         grid: { show: false },
         ticks: { show: false },
-        size: 62,
+        size: cmpLayout.rightAxisSize,
         values: (_u, vals) => vals.map((v) => v.toFixed(rightAxisDecimals ?? 1)),
       });
     }
@@ -954,7 +964,7 @@ function MetricOverlayPane({
       width: Math.max(280, el.clientWidth),
       height: Math.max(120, el.clientHeight),
       legend: { show: false },
-      padding: [8, 12, 2, 0],
+      padding: [8, cmpLayout.rightPadding, 2, 0],
       cursor: {
         sync: { key: syncKey.key },
         drag: { x: true, y: false, setScale: false },
@@ -972,6 +982,11 @@ function MetricOverlayPane({
 
     el.innerHTML = '';
     const plot = new uPlot(opts, aligned, el);
+    const initMinSec = windowFromMs.value / 1000;
+    const initMaxSec = windowToMs.value / 1000;
+    if (initMaxSec > initMinSec) {
+      plot.setScale('x', { min: initMinSec, max: initMaxSec });
+    }
     plotRef.current = plot;
 
     const ro = new ResizeObserver(() => {
@@ -989,7 +1004,7 @@ function MetricOverlayPane({
       plot.destroy();
       plotRef.current = null;
     };
-  }, [currentTheme, structKey, hasRightAxis, leftAxisDecimals, rightAxisDecimals]);
+  }, [currentTheme, structKey, hasRightAxis, reserveRightAxis, leftAxisDecimals, rightAxisDecimals]);
 
   useEffect(() => {
     const plot = plotRef.current;
@@ -1573,6 +1588,22 @@ export function TelemetryCharts() {
       };
     };
 
+    const hasDualEnvPane = showBoardEnv || showExtEnv;
+    const singleAxisLayout = computePlotHorizontalInsets({
+      leftAxisSize: 62,
+      rightAxisSize: 48,
+      baseRightPad: hasDualEnvPane ? 12 : 16,
+      hasRightAxis: false,
+      reserveRightAxis: hasDualEnvPane,
+    });
+    const dualEnvLayout = computePlotHorizontalInsets({
+      leftAxisSize: 62,
+      rightAxisSize: 48,
+      baseRightPad: 12,
+      hasRightAxis: true,
+      reserveRightAxis: true,
+    });
+
     const makeTempRhOpts = (
       el: HTMLDivElement,
       tempKey: 'boardTemp' | 'extTemp',
@@ -1581,7 +1612,7 @@ export function TelemetryCharts() {
       width: Math.max(280, el.clientWidth),
       height: Math.max(68, el.clientHeight),
       legend: { show: false },
-      padding: [8, 12, 2, 0],
+      padding: [8, dualEnvLayout.rightPadding, 2, 0],
       cursor: {
         sync: { key: syncKey.key },
         drag: { x: true, y: false, setScale: false },
@@ -1606,7 +1637,7 @@ export function TelemetryCharts() {
           font: monoFont,
           grid: { stroke: cGrid, width: 1 },
           ticks: { show: false },
-          size: 56,
+          size: dualEnvLayout.leftAxisSize,
           values: (_u, vals) => vals.map((v) => `${v.toFixed(1)}°`),
         },
         {
@@ -1616,7 +1647,7 @@ export function TelemetryCharts() {
           font: monoFont,
           grid: { show: false },
           ticks: { show: false },
-          size: 48,
+          size: dualEnvLayout.rightAxisSize,
           values: (_u, vals) => vals.map((v) => `${v.toFixed(0)}%`),
         },
       ],
@@ -1639,7 +1670,7 @@ export function TelemetryCharts() {
       width: Math.max(280, vEl.clientWidth),
       height: Math.max(100, vEl.clientHeight),
       legend: { show: false },
-      padding: [8, 16, 2, 0],
+      padding: [8, singleAxisLayout.rightPadding, 2, 0],
       cursor: {
         sync: { key: syncKey.key },
         drag: { x: true, y: false, setScale: false },
@@ -1663,7 +1694,7 @@ export function TelemetryCharts() {
           font: monoFont,
           grid: { stroke: cGrid, width: 1 },
           ticks: { show: false },
-          size: 56,
+          size: singleAxisLayout.leftAxisSize,
           values: (_u, vals) => vals.map((v) => v.toFixed(1)),
         },
       ],
@@ -1692,7 +1723,7 @@ export function TelemetryCharts() {
       width: Math.max(280, iEl.clientWidth),
       height: Math.max(100, iEl.clientHeight),
       legend: { show: false },
-      padding: [8, 16, 2, 0],
+      padding: [8, singleAxisLayout.rightPadding, 2, 0],
       cursor: {
         sync: { key: syncKey.key },
         drag: { x: true, y: false, setScale: false },
@@ -1716,7 +1747,7 @@ export function TelemetryCharts() {
           font: monoFont,
           grid: { stroke: cGrid, width: 1 },
           ticks: { show: false },
-          size: 56,
+          size: singleAxisLayout.leftAxisSize,
           values: (_u, vals) => vals.map((v) => v.toFixed(builtRef.current?.iSpec.decimals ?? 2)),
         },
       ],
@@ -1785,7 +1816,7 @@ export function TelemetryCharts() {
         width: Math.max(280, el.clientWidth),
         height: Math.max(68, el.clientHeight),
         legend: { show: false },
-        padding: [8, 16, 2, 0],
+        padding: [8, singleAxisLayout.rightPadding, 2, 0],
         cursor: {
           sync: { key: syncKey.key },
           drag: { x: true, y: false, setScale: false },
@@ -1808,7 +1839,7 @@ export function TelemetryCharts() {
             font: monoFont,
             grid: { stroke: cGrid, width: 1 },
             ticks: { show: false },
-            size: 62,
+            size: singleAxisLayout.leftAxisSize,
             values: (_u, vals) => vals.map((v) => v.toFixed(1)),
           },
         ],
@@ -1826,6 +1857,16 @@ export function TelemetryCharts() {
       };
       epPlot = new uPlot(pOpts, extPressData ?? [[], []], el);
       extPressPlotRef.current = epPlot;
+    }
+
+    const initMinSec = windowFromMs.value / 1000;
+    const initMaxSec = windowToMs.value / 1000;
+    if (initMaxSec > initMinSec) {
+      vp.setScale('x', { min: initMinSec, max: initMaxSec });
+      ip.setScale('x', { min: initMinSec, max: initMaxSec });
+      bePlot?.setScale('x', { min: initMinSec, max: initMaxSec });
+      eePlot?.setScale('x', { min: initMinSec, max: initMaxSec });
+      epPlot?.setScale('x', { min: initMinSec, max: initMaxSec });
     }
 
     const resizePlot = (el: HTMLDivElement | null, plot: uPlot | null, minH: number) => {
@@ -2585,6 +2626,19 @@ export function TelemetryCharts() {
   const renderByMetricPanes = () => {
     const panes: JSX.Element[] = [];
 
+    // Reserve right Y-axis width on all stacked compare panes whenever Current Overlay
+    // mixes HV (nA/µA) and LV (mA/A) scales so datetime axes stay vertically aligned.
+    const pinnedUnitExps = pinnedList.map((ref) => {
+      const key = channelRefKey(ref.boardId, ref.ch);
+      const pb = snap?.boards.find((b) => b.boardId === ref.boardId);
+      const ser = pSeriesMap[key];
+      return ser?.currentUnitExp ?? pb?.system.currentUnitExp ?? -10;
+    });
+    const reserveMetricRightAxis =
+      cmpMetrics.i &&
+      pinnedUnitExps.some((e) => e <= -7) &&
+      pinnedUnitExps.some((e) => e > -7);
+
     if (cmpMetrics.v) {
       const vTraces: OverlayTraceDef[] = pinnedList.map((ref, idx) => {
         const key = channelRefKey(ref.boardId, ref.ch);
@@ -2613,6 +2667,7 @@ export function TelemetryCharts() {
           traces={vTraces}
           leftAxisLabel="V"
           leftAxisDecimals={1}
+          reserveRightAxis={reserveMetricRightAxis}
           currentTheme={currentTheme}
           fromMs={fromMs}
           toMs={toMs}
@@ -2759,6 +2814,7 @@ export function TelemetryCharts() {
             traces={tempTraces}
             leftAxisLabel="°C"
             leftAxisDecimals={1}
+            reserveRightAxis={reserveMetricRightAxis}
             currentTheme={currentTheme}
             fromMs={fromMs}
             toMs={toMs}
@@ -2818,6 +2874,7 @@ export function TelemetryCharts() {
             traces={rhTraces}
             leftAxisLabel="%RH"
             leftAxisDecimals={1}
+            reserveRightAxis={reserveMetricRightAxis}
             currentTheme={currentTheme}
             fromMs={fromMs}
             toMs={toMs}
@@ -2854,6 +2911,7 @@ export function TelemetryCharts() {
             traces={pressTraces}
             leftAxisLabel="hPa"
             leftAxisDecimals={1}
+            reserveRightAxis={reserveMetricRightAxis}
             currentTheme={currentTheme}
             fromMs={fromMs}
             toMs={toMs}

@@ -6,6 +6,7 @@ import test from 'node:test';
 import {
   EXT_ENV_STATUS,
   SYS_CAP,
+  computePlotHorizontalInsets,
   getBoardEnvCapabilities,
   getExtEnvDisplayInfo,
   isBoardRhValid,
@@ -326,4 +327,52 @@ test('isBoardTempValid and isBoardRhValid reject raw invalid sentinels (-3276.8 
   assert.equal(isBoardRhValid(37.4), true);
   assert.equal(isBoardRhValid(6553.5), false);
   assert.equal(isBoardRhValid(-0.1), false);
+});
+
+test('computePlotHorizontalInsets aligns single-Y and dual-Y panes vertically on the datetime axis', () => {
+  const singleWithEnv = computePlotHorizontalInsets({
+    leftAxisSize: 62,
+    rightAxisSize: 48,
+    baseRightPad: 12,
+    hasRightAxis: false,
+    reserveRightAxis: true,
+  });
+  const dualEnv = computePlotHorizontalInsets({
+    leftAxisSize: 62,
+    rightAxisSize: 48,
+    baseRightPad: 12,
+    hasRightAxis: true,
+    reserveRightAxis: true,
+  });
+  assert.equal(singleWithEnv.totalLeftInset, dualEnv.totalLeftInset);
+  assert.equal(singleWithEnv.totalRightInset, dualEnv.totalRightInset);
+  assert.equal(singleWithEnv.totalLeftInset, 62);
+  assert.equal(singleWithEnv.totalRightInset, 60);
+
+  const singleCompact = computePlotHorizontalInsets({
+    leftAxisSize: 62,
+    rightAxisSize: 48,
+    baseRightPad: 16,
+    hasRightAxis: false,
+    reserveRightAxis: false,
+  });
+  assert.equal(singleCompact.totalRightInset, 16);
+
+  const cmpSingle = computePlotHorizontalInsets({
+    leftAxisSize: 62,
+    rightAxisSize: 62,
+    baseRightPad: 12,
+    hasRightAxis: false,
+    reserveRightAxis: true,
+  });
+  const cmpDual = computePlotHorizontalInsets({
+    leftAxisSize: 62,
+    rightAxisSize: 62,
+    baseRightPad: 12,
+    hasRightAxis: true,
+    reserveRightAxis: true,
+  });
+  assert.equal(cmpSingle.totalLeftInset, cmpDual.totalLeftInset);
+  assert.equal(cmpSingle.totalRightInset, cmpDual.totalRightInset);
+  assert.equal(cmpSingle.totalRightInset, 74);
 });
