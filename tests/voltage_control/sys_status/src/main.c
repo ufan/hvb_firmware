@@ -89,9 +89,18 @@ ZTEST(sys_status, test_generic_sensor_reads_and_handles_runtime_faults)
 	zassert_equal((int16_t)mb_read_sys_in(SYS_BOARD_TEMPERATURE), -12);
 	zassert_equal(mb_read_sys_in(SYS_BOARD_HUMIDITY), 653U);
 
-	/* Inject runtime -EIO: must report sentinels, keep SYS_STATUS == 0x0000. */
+	/*
+	 * Inject runtime -EIO: 1st failed poll (< CONFIG_SYS_STATUS_ENV_FAULT_THRESHOLD=3)
+	 * must retain the last valid reading; reaching the 3-strike threshold must publish
+	 * invalid sentinels while keeping SYS_STATUS == 0x0000.
+	 */
 	fake_env_sensor_set_fetch_result(dev, -EIO);
-	k_sleep(K_MSEC(700));
+	k_sleep(K_MSEC(600));
+	zassert_equal((int16_t)mb_read_sys_in(SYS_BOARD_TEMPERATURE), -12);
+	zassert_equal(mb_read_sys_in(SYS_BOARD_HUMIDITY), 653U);
+	zassert_equal(mb_read_sys_in(SYS_STATUS), 0U);
+
+	k_sleep(K_MSEC(1200));
 	zassert_equal((int16_t)mb_read_sys_in(SYS_BOARD_TEMPERATURE),
 		      ENV_TEMP_INVALID_RAW);
 	zassert_equal(mb_read_sys_in(SYS_BOARD_HUMIDITY),

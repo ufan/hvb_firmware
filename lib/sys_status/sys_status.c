@@ -119,6 +119,7 @@ SYS_INIT(sht3x_pre_init, POST_KERNEL, 80);
 
 #if HAS_BOARD_ENV_SENSOR
 static uint32_t board_env_fail_count;
+static bool board_env_has_valid;
 
 static void board_env_try_bus_recover(void)
 {
@@ -180,14 +181,18 @@ static void read_environment(void)
 		ret = sensor_sample_fetch(board_env_dev);
 	}
 	if (ret < 0) {
-		if (board_env_fail_count == 0U ||
-		    (board_env_fail_count % SYS_STATUS_LOG_THROTTLE_COUNT) == 0U) {
-			LOG_WRN("board env sensor fetch failed (%d, failures=%u)",
-				ret, board_env_fail_count + 1U);
-		}
 		board_env_fail_count++;
-		atomic_set(&env_temperature, ENV_TEMP_INVALID_RAW);
-		atomic_set(&env_humidity, ENV_HUMIDITY_INVALID_RAW);
+		if (board_env_fail_count == 1U ||
+		    ((board_env_fail_count - 1U) % SYS_STATUS_LOG_THROTTLE_COUNT) == 0U) {
+			LOG_WRN("board env sensor fetch failed (%d, failures=%u)",
+				ret, board_env_fail_count);
+		}
+		if (!board_env_has_valid ||
+		    board_env_fail_count >= CONFIG_SYS_STATUS_ENV_FAULT_THRESHOLD) {
+			atomic_set(&env_temperature, ENV_TEMP_INVALID_RAW);
+			atomic_set(&env_humidity, ENV_HUMIDITY_INVALID_RAW);
+			board_env_has_valid = false;
+		}
 		return;
 	}
 
@@ -195,13 +200,17 @@ static void read_environment(void)
 	int rc_h = sensor_channel_get(board_env_dev, SENSOR_CHAN_HUMIDITY, &hum);
 
 	if (rc_t < 0 && rc_h < 0) {
-		if (board_env_fail_count == 0U ||
-		    (board_env_fail_count % SYS_STATUS_LOG_THROTTLE_COUNT) == 0U) {
+		board_env_fail_count++;
+		if (board_env_fail_count == 1U ||
+		    ((board_env_fail_count - 1U) % SYS_STATUS_LOG_THROTTLE_COUNT) == 0U) {
 			LOG_WRN("board env channel_get failed (t=%d, h=%d)", rc_t, rc_h);
 		}
-		board_env_fail_count++;
-		atomic_set(&env_temperature, ENV_TEMP_INVALID_RAW);
-		atomic_set(&env_humidity, ENV_HUMIDITY_INVALID_RAW);
+		if (!board_env_has_valid ||
+		    board_env_fail_count >= CONFIG_SYS_STATUS_ENV_FAULT_THRESHOLD) {
+			atomic_set(&env_temperature, ENV_TEMP_INVALID_RAW);
+			atomic_set(&env_humidity, ENV_HUMIDITY_INVALID_RAW);
+			board_env_has_valid = false;
+		}
 		return;
 	}
 
@@ -210,6 +219,7 @@ static void read_environment(void)
 			board_env_fail_count);
 		board_env_fail_count = 0U;
 	}
+	board_env_has_valid = true;
 
 	atomic_set(&env_temperature,
 		   (atomic_val_t)(rc_t == 0 ? clamp_temp_01c(&temp)

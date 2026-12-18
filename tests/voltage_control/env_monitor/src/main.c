@@ -288,5 +288,31 @@ ZTEST(env_monitor, test_05_sys_param_action_nvs_persistence)
 		      CONFIG_ENV_MONITOR_DEFAULT_POLL_INTERVAL_S);
 }
 
+ZTEST(env_monitor, test_06_bme280_negative_humidity_underflow_clamp)
+{
+	/*
+	 * Simulate upstream Zephyr v3.7.2 bme280_compensate_humidity() unsigned
+	 * underflow for negative `h` in dry gas: comp_humidity = 0xFFFFFFF6 ->
+	 * val1 = (0xFFFFFFF6 >> 10) = 4194303. Must clamp to 0.0 %RH (0), not
+	 * peg to 6553.4 %RH.
+	 */
+	fake_env_sensor_set_values(
+		ext_dev,
+		(struct sensor_value){ 22, 0 },
+		(struct sensor_value){ 4194303, 990000 },
+		(struct sensor_value){ 101, 300000 });
+	k_sleep(K_MSEC(1200));
+	zassert_equal(mb_read_sys_in(SYS_EXT_ENV_HUMIDITY), 0U);
+
+	/* Values slightly above 100 %RH clamp cleanly to 100.0 %RH (1000). */
+	fake_env_sensor_set_values(
+		ext_dev,
+		(struct sensor_value){ 22, 0 },
+		(struct sensor_value){ 100, 500000 },
+		(struct sensor_value){ 101, 300000 });
+	k_sleep(K_MSEC(1200));
+	zassert_equal(mb_read_sys_in(SYS_EXT_ENV_HUMIDITY), 1000U);
+}
+
 ZTEST_SUITE(env_monitor, NULL, env_monitor_suite_setup, NULL, NULL,
 	    env_monitor_suite_teardown);

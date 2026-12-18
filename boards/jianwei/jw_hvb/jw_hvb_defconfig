@@ -3,3 +3,6 @@ CONFIG_CLOCK_CONTROL=y
 CONFIG_PINCTRL=y
 CONFIG_GPIO=y
 CONFIG_SERIAL=y
+
+# Avoid SHT31 periodic-mode internal RC clock beat against 1000 ms sys_status polling.
+CONFIG_SHT3XD_SINGLE_SHOT_MODE=y

@@ -1,0 +1,11 @@
+# Hardware & Metrology Characterization Baselines (`docs/reports/`)
+
+This directory holds **frozen, curated hardware and metrology characterization baselines** used for longitudinal comparison across board revisions, PCBA batches, and environmental chamber experiments.
+
+> **Storage policy:** Markdown reports (`*.md`), high-DPI publication figures (`assets/<run>/*.png`), and machine-readable statistical metrics (`assets/<run>/*.json`) are tracked in Git. Self-contained Base64 HTML renders (`*.html`) are gitignored (`/docs/reports/**/*.html`), and raw multi-megabyte SQLite telemetry archives (`*.sqlite.zst` + `*.sha256`, mode `0444`) live in `$HOME/psb_monitor/archive/` and `../.cache/baselines/` with their exact SHA-256 digests and reproduction commands recorded inside each report.
+
+## Index of Frozen Baselines
+
+| Date | Board / Revision | Report & Metrics | Archived Raw SQLite Dataset (`zstd -19`) | Key Baseline Takeaways |
+| --- | --- | --- | --- | --- |
+| **2026-12-18** | `jw_hvb@B` (`1v1_rev_b` prototype, `800 V`, `SHT31` + `BME280`) | • Report: [`2026-12-18-jw-hvb-current-drift-analysis.md`](2026-12-18-jw-hvb-current-drift-analysis.md)<br>• JSON metrics: [`analysis_report.json`](assets/2026-12-18-jw-hvb-drift/analysis_report.json)<br>• Figures: `assets/2026-12-18-jw-hvb-drift/01..11_*.png` | `2026-12-18-jw-hvb-revb-drift-baseline.sqlite.zst` (`4.59 MiB`; raw `24.68 MiB`, `363,378` channel samples)<br>• `.zst` SHA-256: `1d2e0f399e91ff9e20a2651ac0dde62855f9daee58b60195be7440d84c4dc7b1`<br>• `.sqlite` SHA-256: `e9af56dde01da1d8ac6553c5c2a264386d9c14971e32589312d39bc7a2a99785` | **Test 1 (`17.61 h`, `CH0=1 GΩ, CH1=2 GΩ`) + Test 2 (`2.40 h` swapped loads + 24-bit `RAW_ADC_*`) + `R26`/`R64` audit:**<br>1. `+556..+614 ppm` startup relaxation belongs 100% to external `1 GΩ RI80` load.<br>2. Board-temp HV drift `dV/V = -31.2 / -32.4 ppm/°C`.<br>3. Prototype `jw_hvb@B` has `R26 = 199.9 kΩ` vs. wrong-reel `R64 = 202.9 kΩ` (`+2.02%` static sense-gain offset + `+28.5 ± 4.5 ppm/°C` excess CH1 TCR); retained un-reworked as characterized baseline (`i_cal_k` trimmed per-channel in Protocol v4.0), while future boards use `200.0 kΩ ± 0.1%` thin-film shunts.<br>4. Zero dry-air humidity/vapor-pressure effect (`24–47% RH`, `p > 0.14–0.985`). |

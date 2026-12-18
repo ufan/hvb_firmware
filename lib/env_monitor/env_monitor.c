@@ -77,13 +77,23 @@ static int16_t convert_temp_01c(const struct sensor_value *val)
 
 static uint16_t convert_hum_01pct(const struct sensor_value *val)
 {
+	/*
+	 * Guard against upstream Zephyr v3.7.2 bme280_compensate_humidity():
+	 * negative `h` is not clamped to 0 before `(uint32_t)(h >> 12)`, so in
+	 * dry gas (~0 %RH) bit 31 propagates into bit 21 of `val->val1`
+	 * (>= 2,097,152, i.e. ~4.19M %RH). Treat wrapped values as 0.0 %RH.
+	 */
+	if (val->val1 < 0 || val->val1 >= (1 << 20)) {
+		return 0U;
+	}
+
 	int32_t raw = val->val1 * 10 + val->val2 / 100000;
 
 	if (raw < 0) {
 		return 0U;
 	}
-	if (raw >= (int32_t)ENV_HUMIDITY_INVALID_RAW) {
-		return (uint16_t)(ENV_HUMIDITY_INVALID_RAW - 1U);
+	if (raw > 1000) {
+		return 1000U;
 	}
 	return (uint16_t)raw;
 }

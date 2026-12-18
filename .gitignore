@@ -26,6 +26,9 @@ __pycache__/
 /ref/**/datasheets/*.pdf
 /tests/bench.local.md
 reports
+!/docs/reports/
+!/docs/reports/**
+/docs/reports/**/*.html
 *.zh.pdf
 
 # Web frontend build artifacts & dependencies (sources & embedded_assets.h are tracked)
