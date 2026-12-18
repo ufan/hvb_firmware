@@ -65,3 +65,20 @@ docs/             guide/ (living specs), adr/ (contracts), architecture/, plans/
 host/             Four-Tier C++17 host stack: SDK libs (libs/), factory (factory/), desktop (desktop/), services (services/), and web UI (web/) (see host/AGENTS.md)
 tools/            7-stage factory bring-up, stress, sweep, and calibration pipeline (factory/)
 ```
+
+## Shared Lab / Bench Infrastructure (`~/.config/xlab-bench/`)
+
+- **Non-secret service inventory:** `../.bench/bench.yml` (under parent `hvb_wkspc/`, symlinked to `~/.config/xlab-bench/bench.yml`) — safe to read for URLs, host aliases, Grafana folder UIDs, and RBAC/read-only constraints.
+- **Secrets (NEVER read or print):** `../.bench/credentials.env` (under parent `hvb_wkspc/`, symlinked to `~/.config/xlab-bench/credentials.env`, mode `0600` in a `0700` dir).
+  - **Hard rule:** Never read, cat, echo, log, copy, commit, or push `credentials.env` or any secret env var value.
+  - **Available env var names** (loaded only at runtime by scripts):
+    - Grafana: `MUON_BENCH_GRAFANA_URL`, `MUON_BENCH_GRAFANA_TOKEN`
+    - InfluxDB: `MUON_BENCH_INFLUXDB_URL`, `MUON_BENCH_INFLUXDB_ORG`, `MUON_BENCH_INFLUXDB_BUCKET`, `MUON_BENCH_INFLUXDB_USER`, `MUON_BENCH_INFLUXDB_PASSWORD`, `MUON_BENCH_INFLUXDB_TOKEN`
+    - MySQL: `MUON_BENCH_MYSQL_HOST`, `MUON_BENCH_MYSQL_PORT`, `MUON_BENCH_MYSQL_USER`, `MUON_BENCH_MYSQL_PASSWORD`
+    - MongoDB: `MUON_BENCH_MONGO_URI`, `MUON_BENCH_MONGO_HOST`, `MUON_BENCH_MONGO_PORT`, `MUON_BENCH_MONGO_USER`, `MUON_BENCH_MONGO_PASSWORD`
+- **Operational constraints:**
+  - Treat MySQL, MongoDB, and production Grafana folders as **strictly read-only** unless explicitly authorized.
+  - Grafana token (`muon_demo`) has `Org Viewer` globally and `Edit` only inside folder `muon-platform-demo` (`uid: ag6fhuc3jmayoa`).
+- **How scripts should load credentials:**
+  - In shell: verify `stat -L` permissions (`0700` dir / `0600` file), then `set -a; source ../.bench/credentials.env; set +a` without echoing values.
+  - In Python: check `stat.S_IMODE(Path("../.bench/credentials.env").stat().st_mode) & 0o077 == 0` and parse `KEY=VALUE` into `os.environ` or a local dict without logging values.
