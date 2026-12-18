@@ -41,8 +41,8 @@ private:
     struct Impl;
     std::unique_ptr<Impl> m_impl;
 
-    uint16_t inputRegs[280] = {};
-    uint16_t holdingRegs[280] = {};
+    uint16_t inputRegs[1200] = {};
+    uint16_t holdingRegs[1200] = {};
 };
 
 } // namespace psb::test

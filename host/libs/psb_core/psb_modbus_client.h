@@ -28,6 +28,7 @@ public:
     // need this to interpret a raw current register correctly; reading it
     // fresh on every format call would mean an extra Modbus round-trip per
     // display, so it's cached here instead.
+    int16_t voltageUnitExp() const;
     int16_t currentUnitExp() const;
 
     // Direct test mode — inject register arrays (bypasses Modbus RTU)
@@ -100,20 +101,20 @@ public:
     bool sendParamAction(int chScope, ParamAction action);
 
     // High-level writes — channel
-    bool writeConfiguredTargetVoltage(int ch, int16_t raw);
+    bool writeConfiguredTargetVoltage(int ch, int32_t raw);
     bool writeOutputEnabled(int ch, bool enabled);
     bool sendOutputAction(int ch, OutputAction action);
     bool sendChannelFaultCommand(int ch, ChannelFaultCommand cmd);
-    bool writeRampUp(int ch, uint16_t stepRaw, uint16_t interval);
-    bool writeRampDown(int ch, uint16_t stepRaw, uint16_t interval);
+    bool writeRampUp(int ch, uint32_t stepRaw, uint16_t interval);
+    bool writeRampDown(int ch, uint32_t stepRaw, uint16_t interval);
     bool writeChannelRecovery(int ch, RecoveryPolicy policy, int delay, int max, int window);
     bool writeChannelSafeBand(int ch, uint16_t pct);
-    bool writeCurrentProtection(int ch, ProtectionMode mode, OutputAction action, int16_t thresholdRaw);
-    bool writeDerateStep(int ch, uint16_t stepRaw);
-    bool writeCalibrationOutput(int ch, uint16_t k, int16_t b);
-    bool writeCalibrationMeasV(int ch, uint16_t k, int16_t b);
-    bool writeCalibrationMeasI(int ch, uint16_t k, int16_t b);
-    // Decimal exponent (k_exp): gain = k * 10^k_exp. Valid range [-9, 4].
+    bool writeCurrentProtection(int ch, ProtectionMode mode, OutputAction action, int32_t thresholdRaw);
+    bool writeDerateStep(int ch, uint32_t stepRaw);
+    bool writeCalibrationOutput(int ch, uint32_t k, int32_t b);
+    bool writeCalibrationMeasV(int ch, uint32_t k, int32_t b);
+    bool writeCalibrationMeasI(int ch, uint32_t k, int32_t b);
+    // Decimal exponent (k_exp): gain = k * 10^k_exp. Valid range [-12, 4].
     bool writeCalibrationOutputExp(int ch, int16_t exp);
     bool writeCalibrationMeasVExp(int ch, int16_t exp);
     bool writeCalibrationMeasIExp(int ch, int16_t exp);

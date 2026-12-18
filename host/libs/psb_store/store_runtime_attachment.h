@@ -8,6 +8,7 @@
 
 #include <chrono>
 #include <condition_variable>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -24,6 +25,9 @@ public:
     StoreRuntimeAttachment(const StoreRuntimeAttachment&) = delete;
     StoreRuntimeAttachment& operator=(const StoreRuntimeAttachment&) = delete;
 
+    // Thread-safe runtime swap for backends that dynamically reconfigure InfluxPushSink.
+    void setSink(std::shared_ptr<InfluxPushSink> sink, std::string sinkName = "influxdb_v2");
+
     void startPruneTimer(std::chrono::seconds interval = std::chrono::seconds(3600));
     void stopPruneTimer();
     PruneResult pruneNow();
@@ -38,6 +42,8 @@ private:
     void pruneLoop(std::chrono::seconds interval);
 
     TelemetryStore& m_store;
+    mutable std::mutex m_sinkMutex;
+    std::shared_ptr<InfluxPushSink> m_ownedSink;
     InfluxPushSink* m_sink = nullptr;
     std::string m_sinkName;
 

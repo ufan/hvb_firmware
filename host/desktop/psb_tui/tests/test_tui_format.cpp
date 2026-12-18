@@ -21,9 +21,11 @@ TEST_CASE("protCompact") {
 }
 
 TEST_CASE("fmtVoltage") {
-    CHECK(fmtVoltage(5000)  == "+500.0 V");
-    CHECK(fmtVoltage(0)     == "+0.0 V");
-    CHECK(fmtVoltage(-1000) == "-100.0 V");
+    CHECK(fmtVoltage(500000)     == "+500.000 V");
+    CHECK(fmtVoltage(0)          == "+0.000 V");
+    CHECK(fmtVoltage(-100000)    == "-100.000 V");
+    CHECK(fmtVoltage(5000, -1)   == "+500.0 V");
+    CHECK(fmtVoltage(-1000, -1)  == "-100.0 V");
 }
 
 TEST_CASE("fmtCurrentAuto is variant-aware via the unitExp parameter") {

@@ -226,7 +226,7 @@ static int adapter_save_config(const struct mb_adapter_config *cfg);
 
 static bool addr_decode(uint16_t addr, bool *is_sys, uint8_t *ch, uint16_t *off)
 {
-	if (addr < SYS_BLOCK_BASE + CH_BLOCK_SIZE) {
+	if (addr < SYS_BLOCK_BASE + SYS_BLOCK_SIZE) {
 		*is_sys = true;
 		*off = addr;
 		return true;

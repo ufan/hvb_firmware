@@ -34,19 +34,22 @@ import minimalmodbus
 # Register map (absolute Modbus addresses, 0-based). Same conventions as
 # tools/factory/04_stress_test/stress_test.py.
 # ---------------------------------------------------------------------------
+SYS_PROTO_MAJOR = 0
+SYS_PROTO_MINOR = 1
 SYS_VARIANT_ID = 2
 SYS_SUPPORTED_CH = 4
+SYS_CURRENT_UNIT_EXP = 15
 SYS_OPERATING_MODE = 0  # holding
 
-CH_BASE = lambda c: 40 + c * 40
-CH_STATUS = lambda c: CH_BASE(c) + 0        # input
-CH_CAPABILITIES = lambda c: CH_BASE(c) + 9  # input
-CH_MEASURED_CURRENT = lambda c: CH_BASE(c) + 11  # input
-CH_CAL_I_B = lambda c: CH_BASE(c) + 25      # holding
-CH_CAL_COMMIT_CMD = lambda c: CH_BASE(c) + 33  # holding
+CH_BASE = lambda c: 40 + c * 64
+CH_STATUS = lambda c: CH_BASE(c) + 0             # input
+CH_CAPABILITIES = lambda c: CH_BASE(c) + 10      # input
+CH_MEASURED_CURRENT_HI = lambda c: CH_BASE(c) + 16  # input, INT32
+CH_CAL_I_B_HI = lambda c: CH_BASE(c) + 44        # holding, INT32
+CH_CAL_COMMIT_CMD = lambda c: CH_BASE(c) + 53    # holding
 
-EXT_CAL_UNLOCK = 680
-EXT_CAL_EXIT = 681
+EXT_CAL_UNLOCK = 1064
+EXT_CAL_EXIT = 1065
 
 JW_LVB_VARIANT_ID = 2
 
@@ -89,8 +92,24 @@ def read_input(instr, addr, signed=False):
     return _with_retries(lambda: instr.read_register(addr, 0, functioncode=4, signed=signed))
 
 
+def read_input32(instr, addr_hi, signed=True):
+    hi, lo = _with_retries(lambda: instr.read_registers(addr_hi, 2, functioncode=4))
+    val = (hi << 16) | lo
+    if signed and val >= 0x80000000:
+        return val - 0x100000000
+    return val
+
+
 def read_holding(instr, addr, signed=False):
     return _with_retries(lambda: instr.read_register(addr, 0, functioncode=3, signed=signed))
+
+
+def read_holding32(instr, addr_hi, signed=True):
+    hi, lo = _with_retries(lambda: instr.read_registers(addr_hi, 2, functioncode=3))
+    val = (hi << 16) | lo
+    if signed and val >= 0x80000000:
+        return val - 0x100000000
+    return val
 
 
 def write_holding(instr, addr, value, signed=False):
@@ -98,7 +117,20 @@ def write_holding(instr, addr, value, signed=False):
         addr, value, number_of_decimals=0, functioncode=6, signed=signed))
 
 
+def write_holding32(instr, addr_hi, value, signed=True):
+    v = int(value)
+    if signed:
+        u = v & 0xFFFFFFFF
+    else:
+        u = v & 0xFFFFFFFF
+    _with_retries(lambda: instr.write_registers(addr_hi, [(u >> 16) & 0xFFFF, u & 0xFFFF]))
+
+
 def check_board_is_jw_lvb(instr):
+    proto_major = read_input(instr, SYS_PROTO_MAJOR)
+    if proto_major != 4:
+        print(f"ERROR: connected board reports protocol major={proto_major}, expected 4. Aborting.")
+        sys.exit(1)
     variant = read_input(instr, SYS_VARIANT_ID)
     if variant != JW_LVB_VARIANT_ID:
         print(f"ERROR: connected board reports VARIANT_ID={variant}, "
@@ -115,7 +147,7 @@ def measure_channel(instr, ch, samples, interval):
     for i in range(samples):
         status = read_input(instr, CH_STATUS(ch))
         if status is not None and not (status & STATUS_MEASUREMENT_STALE):
-            imeas = read_input(instr, CH_MEASURED_CURRENT(ch), signed=True)
+            imeas = read_input32(instr, CH_MEASURED_CURRENT_HI(ch), signed=True)
             values.append(imeas)
         if i < samples - 1:
             time.sleep(interval)
@@ -142,7 +174,7 @@ def looks_like_real_load(mean, stdev):
     return rel_noise < LOAD_SUSPECT_MAX_REL_NOISE
 
 
-def plan_channel(instr, ch, samples, interval, force_loaded):
+def plan_channel(instr, ch, samples, interval, force_loaded, current_unit_exp=-3):
     caps = read_input(instr, CH_CAPABILITIES(ch))
     if caps is None or not (caps & CH_CAP_CURRENT_MEASUREMENT):
         return {"ch": ch, "skip": "no CURRENT_MEASUREMENT capability"}
@@ -156,23 +188,26 @@ def plan_channel(instr, ch, samples, interval, force_loaded):
     if not values:
         return {"ch": ch, "skip": "no valid (non-stale) samples collected"}
 
-    mean = statistics.mean(values)
-    stdev = statistics.stdev(values) if len(values) > 1 else 0.0
+    mean_raw = statistics.mean(values)
+    stdev_raw = statistics.stdev(values) if len(values) > 1 else 0.0
+    ma_scale = 10.0 ** (current_unit_exp + 3)
+    mean_ma = mean_raw * ma_scale
+    stdev_ma = stdev_raw * ma_scale
 
-    if looks_like_real_load(mean, stdev) and not force_loaded:
+    if looks_like_real_load(mean_ma, stdev_ma) and not force_loaded:
         return {"ch": ch, "skip": f"looks like a real load, not no-load "
-                f"noise (mean={mean:.1f}mA, stdev={stdev:.1f}) — remove "
+                f"noise (mean={mean_ma:.1f}mA, stdev={stdev_ma:.1f}) — remove "
                 f"the load or pass --force-loaded if this is wrong"}
 
-    b_old = read_holding(instr, CH_CAL_I_B(ch), signed=True)
-    b_new = round(b_old - mean)
+    b_old = read_holding32(instr, CH_CAL_I_B_HI(ch), signed=True)
+    b_new = round(b_old - mean_raw)
 
-    if not (-32768 <= b_new <= 32767):
-        return {"ch": ch, "skip": f"computed B={b_new} out of int16 range"}
+    if not (-0x80000000 <= b_new <= 0x7FFFFFFF):
+        return {"ch": ch, "skip": f"computed B={b_new} out of int32 range"}
 
     return {
-        "ch": ch, "skip": None, "n": len(values), "mean": mean,
-        "stdev": stdev, "b_old": b_old, "b_new": b_new,
+        "ch": ch, "skip": None, "n": len(values), "mean_ma": mean_ma,
+        "stdev_ma": stdev_ma, "b_old": b_old, "b_new": b_new,
     }
 
 
@@ -184,8 +219,8 @@ def print_plan(plans):
             print(f"{p['ch']:>3} {'-':>3} {'-':>12} {'-':>8} "
                   f"{'-':>8} {'-':>8}  SKIP: {p['skip']}")
         else:
-            print(f"{p['ch']:>3} {p['n']:>3} {p['mean']:>9.1f} mA "
-                  f"{p['stdev']:>7.1f} {p['b_old']:>8} {p['b_new']:>8}")
+            print(f"{p['ch']:>3} {p['n']:>3} {p['mean_ma']:>9.2f} mA "
+                  f"{p['stdev_ma']:>7.2f} {p['b_old']:>8} {p['b_new']:>8}")
 
 
 def commit_plans(instr, plans):
@@ -204,8 +239,8 @@ def commit_plans(instr, plans):
         if p["skip"]:
             continue
         ch = p["ch"]
-        write_holding(instr, CH_CAL_I_B(ch), p["b_new"], signed=True)
-        readback = read_holding(instr, CH_CAL_I_B(ch), signed=True)
+        write_holding32(instr, CH_CAL_I_B_HI(ch), p["b_new"], signed=True)
+        readback = read_holding32(instr, CH_CAL_I_B_HI(ch), signed=True)
         write_holding(instr, CH_CAL_COMMIT_CMD(ch), 1)
         status = "OK" if readback == p["b_new"] else f"MISMATCH (got {readback})"
         print(f"  CH{ch}: B committed = {readback}  [{status}]")
@@ -257,6 +292,7 @@ def main():
 
     instr = connect(args)
     check_board_is_jw_lvb(instr)
+    current_unit_exp = read_input(instr, SYS_CURRENT_UNIT_EXP, signed=True)
 
     if args.channels:
         channels = [int(c) for c in args.channels.split(",")]
@@ -268,7 +304,7 @@ def main():
     print(f"Measuring {args.samples} live samples/channel, "
           f"{args.interval}s apart (channels must stay ON throughout)...")
 
-    plans = [plan_channel(instr, ch, args.samples, args.interval, args.force_loaded)
+    plans = [plan_channel(instr, ch, args.samples, args.interval, args.force_loaded, current_unit_exp)
              for ch in channels]
     print_plan(plans)
 

@@ -33,8 +33,8 @@ struct HvbFitResult {
 
 struct HvbCurrentOffsetResult {
     bool ok = false;
-    int16_t iB = 0;
-    std::vector<int16_t> impliedBPerPoint;
+    int32_t iB = 0;
+    std::vector<int32_t> impliedBPerPoint;
     double spreadRaw = 0.0;
     std::string error;
 };
@@ -62,7 +62,7 @@ struct HvbProgressEvent {
 struct HvbCalibrationConfig {
     std::vector<double> fractions = {0.10, 0.30, 0.50, 0.70, 0.90};
     std::vector<int> samplesPerPoint = {20, 15, 10, 8, 5};
-    double maxVoltageRaw = 20000.0; // 2000.0 V (x0.1 V)
+    double maxVoltageRaw = 2000000.0; // 2000.0 V (1 mV/LSB)
     double dmmRangeV = 2000.0;
     double dmmNplc = 10.0;
     int settleTimeoutMs = 15000;
@@ -134,7 +134,7 @@ struct LvbCalibrationConfig {
 
     std::function<void(int ch, int sampleIdx, int totalSamples)> onProgress{};
     std::function<void(int ch, int sampleIdx)> onBeforeSample{};
-    std::function<void(int ch, int16_t committedB)> onAfterCommit{};
+    std::function<void(int ch, int32_t committedB)> onAfterCommit{};
 };
 
 struct LvbZeroOffsetChannelResult {
@@ -144,8 +144,8 @@ struct LvbZeroOffsetChannelResult {
     int sampleCount = 0;
     double meanMa = 0.0;
     double stdevMa = 0.0;
-    int16_t bOld = 0;
-    int16_t bNew = 0;
+    int32_t bOld = 0;
+    int32_t bNew = 0;
     bool committed = false;
     bool postCalOutputEnabled = false;
 };
@@ -239,30 +239,33 @@ bool readChannelCalTriplet(psb::PsbBoardSession& session,
                            ChannelCalTriplet& out,
                            std::string* errorOut = nullptr);
 
-double applyCalGain(double raw, uint16_t k, int16_t kExp);
+double applyCalGain(double raw, uint32_t k, int16_t kExp);
 
 uint16_t dacCodeForVoltageRaw(double targetVRaw,
-                              uint16_t outK,
+                              uint32_t outK,
                               int16_t outKExp,
-                              int16_t outB);
+                              int32_t outB);
 
 AxisCoeffRegisters encodeGainWithExpHint(double gain, int16_t kExpHint);
 
 HvbFitResult fitHvbMeasV(const std::vector<double>& rawVMeans,
                          const std::vector<double>& dmmVoltsMeans,
                          int16_t vKExpHint,
-                         double maxAllowedResidualV = 5.0);
+                         double maxAllowedResidualV = 5.0,
+                         int16_t voltageUnitExp = -3);
 
 HvbFitResult fitHvbOutCal(const std::vector<double>& unloadedTrueVRaw,
                           const std::vector<int>& dacCodes,
                           int16_t outKExpHint,
-                          double maxAllowedResidualV = 5.0);
+                          double maxAllowedResidualV = 5.0,
+                          int16_t voltageUnitExp = -3);
 
 HvbCurrentOffsetResult evaluateHvbUnloadedIOffset(const std::vector<double>& rawIMeans,
-                                                  uint16_t iK,
+                                                  uint32_t iK,
                                                   int16_t iKExp,
-                                                  int16_t iBOld,
-                                                  double loadSuspectFraction = 0.05);
+                                                  int32_t iBOld,
+                                                  double loadSuspectFraction = 0.05,
+                                                  int16_t currentUnitExp = -12);
 
 bool looksLikeLvbRealLoad(double meanMa,
                           double stdevMa,
@@ -272,7 +275,7 @@ bool looksLikeLvbRealLoad(double meanMa,
 LvbZeroOffsetChannelResult evaluateLvbZeroCurrentOffset(
     int ch,
     const std::vector<double>& measCurrentSamplesRaw,
-    int16_t bOld,
+    int32_t bOld,
     int16_t currentUnitExp = -3,
     double absLoadMeanThresholdMa = 150.0,
     double maxLoadRelNoise = 0.2,

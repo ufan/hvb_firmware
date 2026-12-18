@@ -73,22 +73,38 @@ class MockPhysicsHvb:
         self.fail_on_read_count = None
         self.dmm_read_count = 0
 
-        # Holding registers (starting at nominal factory defaults)
+        self.voltage_unit_exp = -3
+        self.current_unit_exp = -12
+
+        # Holding registers (starting at v4 nominal factory defaults)
         self.holding = {
-            cal.CH_OUTPUT_CAL_K(0): 32768,
-            cal.CH_OUTPUT_CAL_K_EXP(0): -4,
-            cal.CH_OUTPUT_CAL_B(0): 0,
-            cal.CH_MEASURED_V_CAL_K(0): 2387,
-            cal.CH_MEASURED_V_CAL_K_EXP(0): -6,
-            cal.CH_MEASURED_V_CAL_B(0): 0,
-            cal.CH_MEASURED_I_CAL_K(0): 14901,
-            cal.CH_MEASURED_I_CAL_K_EXP(0): -6,
-            cal.CH_MEASURED_I_CAL_B(0): 0,
+            **self._encode_axis(cal.CH_OUTPUT_CAL_K_HI(0), 327680000, -10, 0),
+            **self._encode_axis(cal.CH_MEASURED_V_CAL_K_HI(0), 238700000, -9, 0),
+            **self._encode_axis(cal.CH_MEASURED_I_CAL_K_HI(0), 149010000, -8, 0),
             cal.CH_CAL_OUTPUT_ENABLE(0): 0,
             cal.CH_CAL_DAC_CODE(0): 0,
         }
         self.last_raw_v = 0
         self.last_raw_i = 0
+
+    @staticmethod
+    def _encode_axis(k_hi_addr, k, k_exp, b):
+        b_u = b & 0xFFFFFFFF
+        return {
+            k_hi_addr: (k >> 16) & 0xFFFF,
+            k_hi_addr + 1: k & 0xFFFF,
+            k_hi_addr + 2: (b_u >> 16) & 0xFFFF,
+            k_hi_addr + 3: b_u & 0xFFFF,
+            k_hi_addr + 4: k_exp & 0xFFFF,
+        }
+
+    def decode_axis(self, k_hi_addr):
+        regs = [self.holding.get(k_hi_addr + i, 0) for i in range(5)]
+        k = (regs[0] << 16) | regs[1]
+        b_u = (regs[2] << 16) | regs[3]
+        b = b_u - 0x100000000 if b_u >= 0x80000000 else b_u
+        exp = regs[4] - 0x10000 if regs[4] >= 0x8000 else regs[4]
+        return k, exp, b
 
     def true_unloaded_v(self, code):
         if not self.cal_enabled or code == 0:
@@ -128,11 +144,17 @@ class MockPhysicsHvb:
         return 0
 
     def read_registers(self, addr_hi, count, functioncode=4):
+        if functioncode == 3:
+            return [self.holding.get(addr_hi + i, 0) for i in range(count)]
         assert count == 2 and functioncode == 4
         val = self.last_raw_v if addr_hi == cal.CH_RAW_ADC_VOLTAGE_HI(0) else self.last_raw_i
         if val < 0:
             val += 0x100000000
         return [(val >> 16) & 0xFFFF, val & 0xFFFF]
+
+    def write_registers(self, addr_hi, values):
+        for i, val in enumerate(values):
+            self.holding[addr_hi + i] = int(val) & 0xFFFF
 
     def write_register(self, addr, value, number_of_decimals=0, functioncode=6, signed=False):
         if addr == cal.CH_CAL_OUTPUT_ENABLE(0):
@@ -185,7 +207,9 @@ def _make_fast_args():
     ])
     args.fractions = [float(f) for f in args.fractions.split(",")]
     args.samples_per_point = [int(n) for n in args.samples_per_point.split(",")]
-    args.max_voltage_raw = args.max_voltage * 10
+    args.voltage_unit_exp = -3
+    args.current_unit_exp = -12
+    args.max_voltage_raw = round(args.max_voltage * 1000)
     return args
 
 
@@ -238,22 +262,23 @@ class TestJwHvbCal(unittest.TestCase):
         self.assertEqual(len(plant.commits), 2)
 
         # Verify i_cal_k and i_cal_k_exp were NEVER modified
-        self.assertEqual(plant.holding[cal.CH_MEASURED_I_CAL_K(0)], 14901)
-        self.assertEqual(plant.holding[cal.CH_MEASURED_I_CAL_K_EXP(0)], -6)
-        # Verify unloaded i_cal_b recovered (+42 raw for -4.2 nA leakage)
-        self.assertAlmostEqual(plant.holding[cal.CH_MEASURED_I_CAL_B(0)], 42, delta=1)
+        ik, iexp, ib = plant.decode_axis(cal.CH_MEASURED_I_CAL_K_HI(0))
+        self.assertEqual(ik, 149010000)
+        self.assertEqual(iexp, -8)
+        # Verify unloaded i_cal_b recovered (~ +4200 pA for -4.2 nA leakage at 1 pA/LSB)
+        self.assertAlmostEqual(ib, 4200, delta=10)
 
-        # Verify meas-v accuracy at 1500 V (must be within < 0.5 V of true TP4 V)
+        # Verify meas-v accuracy at 1500 V (must be within < 0.05 V of true TP4 V at 32-bit/1mV!)
         vf = plan["step1_meas_v"]
-        self.assertLess(vf["max_resid_v"], 0.5)
+        self.assertLess(vf["max_resid_v"], 0.05)
         raw_v_at_1500 = round(1500.0 * plant.adc_counts_per_v + plant.adc_v_offset_counts)
-        meas_v_1500 = (cal.apply_gain(raw_v_at_1500, vf["v_k"], vf["v_k_exp"]) + vf["v_b"]) / 10.0
-        self.assertAlmostEqual(meas_v_1500, 1500.0, delta=0.5)
+        meas_v_1500 = (cal.apply_gain(raw_v_at_1500, vf["v_k"], vf["v_k_exp"]) + vf["v_b"]) * 1e-3
+        self.assertAlmostEqual(meas_v_1500, 1500.0, delta=0.05)
 
         # Verify out_cal predicts UNLOADED DAC code accurately (NO -3.85% / -58 V droop!)
         of = plan["step2_out"]
-        self.assertLess(of["max_resid_v"], 0.5)
-        dac_for_1500 = cal.dac_code_for_voltage_raw(15000, of["out_k"], of["out_k_exp"], of["out_b"])
+        self.assertLess(of["max_resid_v"], 0.05)
+        dac_for_1500 = cal.dac_code_for_voltage_raw(1500000, of["out_k"], of["out_k_exp"], of["out_b"])
         plant.cal_enabled = True
         achieved_unloaded_v = plant.true_unloaded_v(dac_for_1500)
         self.assertAlmostEqual(achieved_unloaded_v, 1500.0, delta=1.0)
@@ -275,7 +300,8 @@ class TestJwHvbCal(unittest.TestCase):
         self.assertFalse(plan["committed_i_b"])
         self.assertFalse(plan["step2_i_offset"]["ok"])
         # i_cal_b must remain untouched (0)
-        self.assertEqual(plant.holding[cal.CH_MEASURED_I_CAL_B(0)], 0)
+        _, _, ib = plant.decode_axis(cal.CH_MEASURED_I_CAL_K_HI(0))
+        self.assertEqual(ib, 0)
 
     def test_stepped_reverse_ramp_down_on_dmm_error(self):
         plant = MockPhysicsHvb()
@@ -305,14 +331,15 @@ class TestJwHvbCal(unittest.TestCase):
             return "yes"
 
         plan = cal.calibrate_channel(plant, dmm, 0, args, dry_run=False, input_fn=fake_input)
-        cal.verify_post_cal(plant, [plan], -10, 0.0)
+        cal.verify_post_cal(plant, [plan], -12, 0.0, voltage_unit_exp=-3)
         board_info = {
-            "protocol": "3.4",
+            "protocol": "4.0",
             "variant_id": 1,
             "supported_channels": 2,
             "fw_version": "0.92.0",
             "fw_version_hex": "0x005C0000",
-            "current_unit_exp": -10,
+            "current_unit_exp": -12,
+            "voltage_unit_exp": -3,
             "hw_rev": 1,
         }
         with tempfile.TemporaryDirectory() as tmpdir:

@@ -38,7 +38,7 @@ TEST_CASE("Portable reg_ids.h and reg_schema.h compile cleanly in C++17 and pres
     STATIC_REQUIRE(static_cast<psb::reg::PollCat>(psb::reg::SYS_EXT_ENV_STATUS_POLL) == psb::reg::PollCat::Realtime);
     STATIC_REQUIRE(static_cast<psb::reg::PollCat>(psb::reg::SYS_EXT_ENV_POLL_INTERVAL_POLL) == psb::reg::PollCat::Config);
     REQUIRE(static_cast<int>(REG_VC_ORD_COUNT) == 44);
-    REQUIRE(static_cast<int>(REG_VC_GLOBAL_ORD_COUNT) == 15);
+    REQUIRE(static_cast<int>(REG_VC_GLOBAL_ORD_COUNT) == 16);
 }
 
 TEST_CASE("ChannelPolicy single-sourced vc_regs.def gates match all board channel archetypes",
@@ -60,7 +60,8 @@ TEST_CASE("ChannelPolicy single-sourced vc_regs.def gates match all board channe
         REQUIRE(ChannelPolicy::supportsCalSample(caps));
         REQUIRE(ChannelPolicy::supportsCalCommit(caps));
 
-        REQUIRE(ChannelPolicy::supportsHoldingOffset(CH_CFG_TARGET_VOLTAGE, caps));
+        REQUIRE(ChannelPolicy::supportsHoldingOffset(CH_CFG_TARGET_VOLTAGE_HI, caps));
+        REQUIRE(ChannelPolicy::supportsHoldingOffset(CH_CFG_TARGET_VOLTAGE_LO, caps));
         REQUIRE_FALSE(ChannelPolicy::supportsHoldingOffset(CH_CFG_OUTPUT_ENABLED, caps));
         REQUIRE(ChannelPolicy::supportsInputOffset(CH_RAW_ADC_VOLTAGE_HI, caps));
         REQUIRE(ChannelPolicy::supportsInputOffset(CH_RAW_ADC_CURRENT_LO, caps));
@@ -105,7 +106,8 @@ TEST_CASE("ChannelPolicy single-sourced vc_regs.def gates match all board channe
         REQUIRE(ChannelPolicy::supportsCalSample(caps));
         REQUIRE(ChannelPolicy::supportsCalCommit(caps));
 
-        REQUIRE_FALSE(ChannelPolicy::supportsHoldingOffset(CH_CFG_TARGET_VOLTAGE, caps));
+        REQUIRE_FALSE(ChannelPolicy::supportsHoldingOffset(CH_CFG_TARGET_VOLTAGE_HI, caps));
+        REQUIRE_FALSE(ChannelPolicy::supportsHoldingOffset(CH_CFG_TARGET_VOLTAGE_LO, caps));
         REQUIRE(ChannelPolicy::supportsHoldingOffset(CH_CFG_OUTPUT_ENABLED, caps));
         REQUIRE_FALSE(ChannelPolicy::supportsHoldingOffset(CH_OUTPUT_CAL_K_EXP, caps));
         REQUIRE(ChannelPolicy::supportsHoldingOffset(CH_MEASURED_V_CAL_K_EXP, caps));
@@ -169,6 +171,6 @@ TEST_CASE("ChannelPolicy single-sourced vc_regs.def gates match all board channe
         REQUIRE_FALSE(ChannelPolicy::supportsInputOffset(CH_BLOCK_SIZE, caps));
         REQUIRE_FALSE(ChannelPolicy::supportsHoldingOffset(CH_BLOCK_SIZE, caps));
         REQUIRE(ChannelPolicy::supportsInputOffset(39U, caps));
-        REQUIRE(ChannelPolicy::supportsHoldingOffset(39U, caps));
+        REQUIRE(ChannelPolicy::supportsHoldingOffset(25U, caps));
     }
 }

@@ -120,7 +120,9 @@ function SingleChannelControlCard({
   ch: ChannelSnapshot;
   groupAlias?: string;
 }) {
-  const [draftV, setDraftV] = useState<string>(ch.targetVoltageV.toFixed(1));
+  const vDecimals = (board.system.voltageUnitExp ?? -3) <= -3 ? 3 : 1;
+  const vChangeThresh = (board.system.voltageUnitExp ?? -3) <= -3 ? 0.0005 : 0.05;
+  const [draftV, setDraftV] = useState<string>(ch.targetVoltageV.toFixed(vDecimals));
   const [editing, setEditing] = useState<boolean>(false);
 
   const [ocpOpen, setOcpOpen] = useState<boolean>(false);
@@ -135,14 +137,14 @@ function SingleChannelControlCard({
   useEffect(() => {
     setEditing(false);
     setOcpOpen(false);
-    setDraftV(ch.targetVoltageV.toFixed(1));
-  }, [board.boardId, ch.ch]);
+    setDraftV(ch.targetVoltageV.toFixed(vDecimals));
+  }, [board.boardId, ch.ch, vDecimals]);
 
   useEffect(() => {
     if (!editing) {
-      setDraftV(ch.targetVoltageV.toFixed(1));
+      setDraftV(ch.targetVoltageV.toFixed(vDecimals));
     }
-  }, [ch.targetVoltageV, editing]);
+  }, [ch.targetVoltageV, editing, vDecimals]);
 
   useEffect(() => {
     if (!ocpOpen) {
@@ -186,7 +188,7 @@ function SingleChannelControlCard({
 
   const parsedDraft = Number.parseFloat(draftV);
   const hasPendingEdit =
-    Number.isFinite(parsedDraft) && Math.abs(parsedDraft - ch.targetVoltageV) >= 0.05;
+    Number.isFinite(parsedDraft) && Math.abs(parsedDraft - ch.targetVoltageV) >= vChangeThresh;
 
   const handleSetTarget = () => {
     const parsed = Number.parseFloat(draftV);
@@ -231,7 +233,7 @@ function SingleChannelControlCard({
         ocpLimitText: ocpChipText,
         ocpMode: ch.config.iProtMode,
         onConfirm: async () => {
-          if (Math.abs(targetV - ch.targetVoltageV) >= 0.05) {
+          if (Math.abs(targetV - ch.targetVoltageV) >= vChangeThresh) {
             await dispatchTargetVoltage(board.boardId, ch.ch, targetV);
           }
           await dispatchChannelOutput(board.boardId, ch.ch, 'enable');
@@ -243,7 +245,7 @@ function SingleChannelControlCard({
   const handleApplyOcp = async () => {
     const phys = Number.parseFloat(ocpLimitPhys);
     if (!Number.isFinite(phys)) return;
-    const raw = Math.max(-32768, Math.min(32767, Math.round(phys / unit.scaleFromA / lsbA)));
+    const raw = Math.max(-2147483648, Math.min(2147483647, Math.round(phys / unit.scaleFromA / lsbA)));
     setOcpBusy(true);
     try {
       const ok = await dispatchChannelConfigPost(
@@ -293,7 +295,7 @@ function SingleChannelControlCard({
         <div class="ctrl-readout-row">
           <span class="ctrl-readout-label">V meas</span>
           <span class={`ctrl-readout-val ctrl-readout-val--v telemetry-num${ch.isOn ? ' is-v-live' : ''}`}>
-            {formatSignedVoltage(ch.voltageV, 1)}
+            {formatSignedVoltage(ch.voltageV, 2)}
             <span class="ctrl-readout-unit">V</span>
           </span>
         </div>
@@ -459,14 +461,16 @@ function CompareChannelControlCard({
   alias: string;
   isFocused: boolean;
 }) {
-  const [draftV, setDraftV] = useState<string>(ch.targetVoltageV.toFixed(1));
+  const vChangeThresh = (board.system.voltageUnitExp ?? -3) <= -3 ? 0.0005 : 0.05;
+  const vDecimals = (board.system.voltageUnitExp ?? -3) <= -3 ? 3 : 1;
+  const [draftV, setDraftV] = useState<string>(ch.targetVoltageV.toFixed(vDecimals));
   const [editing, setEditing] = useState<boolean>(false);
 
   useEffect(() => {
     if (!editing) {
-      setDraftV(ch.targetVoltageV.toFixed(1));
+      setDraftV(ch.targetVoltageV.toFixed(vDecimals));
     }
-  }, [ch.targetVoltageV, editing]);
+  }, [ch.targetVoltageV, editing, vDecimals]);
 
   const isHvBoard = board.system.currentUnitExp <= -7;
   const dispState = getChannelDisplayState(board, ch);
@@ -488,7 +492,7 @@ function CompareChannelControlCard({
 
   const parsedDraft = Number.parseFloat(draftV);
   const hasPendingEdit =
-    Number.isFinite(parsedDraft) && Math.abs(parsedDraft - ch.targetVoltageV) >= 0.05;
+    Number.isFinite(parsedDraft) && Math.abs(parsedDraft - ch.targetVoltageV) >= vChangeThresh;
 
   const writeEnabled = canNormalWrite.value;
   const disabledControls = board.state !== 'online' || !writeEnabled;
@@ -536,7 +540,7 @@ function CompareChannelControlCard({
         ocpLimitText: ocpChipText,
         ocpMode: ch.config.iProtMode,
         onConfirm: async () => {
-          if (Math.abs(targetV - ch.targetVoltageV) >= 0.05) {
+          if (Math.abs(targetV - ch.targetVoltageV) >= vChangeThresh) {
             await dispatchTargetVoltage(board.boardId, ch.ch, targetV);
           }
           await dispatchChannelOutput(board.boardId, ch.ch, 'enable');
@@ -566,7 +570,7 @@ function CompareChannelControlCard({
 
       <div class={`ctrl-compact-vals telemetry-num${isStaleOrOffline ? ' is-dimmed' : ''}`}>
         <span class={ch.isOn ? 'is-v-live' : ''}>
-          {formatSignedVoltage(ch.voltageV, 1)}&nbsp;V
+          {formatSignedVoltage(ch.voltageV, 2)}&nbsp;V
         </span>
         <span class="ctrl-compact-sep">·</span>
         <span class={ch.isOn ? 'is-i-live' : ''}>

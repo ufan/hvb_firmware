@@ -12,17 +12,28 @@
  * to protocol-neutral Semantic Register IDs; callers always use the wire
  * addresses defined here.
  *
- * Protocol v3 wire address layout:
+ * Protocol v4 wire address layout:
  *   0      System block           input + holding, 40 registers
- *   40     Channel 0 block        input + holding, 40 registers
- *   80     Channel 1 block        input + holding, 40 registers
+ *   40     Channel 0 block        input + holding, 64 registers
+ *   104    Channel 1 block        input + holding, 64 registers
  *   ...
- *   640    Channel 15 block       input + holding, 40 registers
- *   680    Extension block        holding only, 80 registers
+ *   1000   Channel 15 block       input + holding, 64 registers
+ *   1064   Extension block        holding only, 80 registers
  *
  * Unused channel slots (beyond SYS_SUPPORTED_CHANNELS) return protocol
  * exceptions; module-absent registers read as zero and are identified via
  * SYS_CAPABILITY_FLAGS.
+ *
+ * Breaking changes in v4.0 (from v3.x):
+ *   - CH_BLOCK_SIZE expanded from 40 to 64 (EXT_BLOCK_BASE = 1064).
+ *   - SYS_VOLTAGE_UNIT_EXP added at system input offset 21 (10^exp V/LSB,
+ *     default -3 = 1 mV/LSB).
+ *   - SYS_CURRENT_UNIT_EXP default shifted to -12 (1 pA/LSB on jw_hvb,
+ *     -6 = 1 uA/LSB on jw_lvb).
+ *   - Per-channel voltage, current, target, ramp step, auto-derate step,
+ *     current limit, and calibration k/b registers widened from 16-bit to
+ *     even-aligned 32-bit wire pairs (S32/U32) in CH_INPUT and CH_HOLDING,
+ *     written atomically via FC16 (HI then LO) through Modbus write_latch.
  *
  * Breaking changes from v2:
  *   - SYS_STARTUP_CHANNEL_POLICY added at holding offset 1
@@ -78,8 +89,8 @@
 
 #include "dt-bindings/voltage_control/capabilities.h"
 
-#define VC_PROTOCOL_MAJOR             3
-#define VC_PROTOCOL_MINOR             4
+#define VC_PROTOCOL_MAJOR             4
+#define VC_PROTOCOL_MINOR             0
 #define VC_PROTOCOL_MAX_CHANNELS      16
 
 /* System capability flags (SYS_CAPABILITY_FLAGS input register) */
@@ -127,8 +138,9 @@
 /* ------------------------------------------------------------------ */
 
 #define SYS_BLOCK_BASE    0
-#define CH_BLOCK_BASE(c)  (40 + (c) * 40)
-#define CH_BLOCK_SIZE     40
+#define SYS_BLOCK_SIZE    40
+#define CH_BLOCK_BASE(c)  (40 + (c) * 64)
+#define CH_BLOCK_SIZE     64
 #define EXT_BLOCK_BASE    (40 + VC_PROTOCOL_MAX_CHANNELS * CH_BLOCK_SIZE)
 #define EXT_BLOCK_SIZE    80
 
@@ -149,7 +161,7 @@ enum {
 #undef MODBUS_VC16
 #undef MODBUS_VC32
 };
-/* 21..39 reserved */
+/* 22..39 reserved */
 
 /* ------------------------------------------------------------------ */
 /* System holding block  (FC03 / FC06, offsets 0..39)                  */
@@ -175,15 +187,13 @@ enum {
 #undef MODBUS_VC16
 #undef MODBUS_VC32
 };
-/* 16..39 reserved */
+/* 20..63 reserved */
 
 /* ------------------------------------------------------------------ */
-/* Channel holding block  (FC03 / FC06, per-channel offsets 0..39)     */
+/* Channel holding block  (FC03 / FC06 / FC16, per-channel 0..63)     */
 /* ------------------------------------------------------------------ */
 
-/* 17..19 reserved */
-/* 26..29 reserved */
-/* 35..39 reserved */
+/* 17 reserved; 24..29 reserved; 35, 41, 47..49 reserved; 54..63 reserved */
 
 /* ------------------------------------------------------------------ */
 /* Extension holding block  (FC03 / FC06, offsets 0..79)               */

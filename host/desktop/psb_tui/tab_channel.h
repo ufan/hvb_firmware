@@ -76,14 +76,15 @@ inline Component makeChannelTab(AppState& s, ConfigInputs& inputs, GetBoardNickn
     // ---- Output / Control ----
     auto onTarget = [&s, &inputs, refreshOutput, ch] {
         try {
-            auto raw = reg::voltageFromV(std::stod(inputs.targetV[ch]));
+            auto raw = reg::voltageFromV(std::stod(inputs.targetV[ch]), s.data.sysInfo.voltageUnitExp);
             postWrite(s, inputs, "Target V",
                 [&s, ch, raw] { return s.client.writeConfiguredTargetVoltage(ch, raw); }, refreshOutput);
         } catch (...) { publishActionStatus(s, psb::MessageSeverity::Error, "Error: invalid voltage"); }
     };
     auto onRampUp = [&s, &inputs, refreshOutput, ch] {
         try {
-            auto stepRaw = reg::voltageFromV(std::stod(inputs.ruStep[ch]));
+            auto stepRaw = static_cast<uint32_t>(std::max<int32_t>(
+                0, reg::voltageFromV(std::stod(inputs.ruStep[ch]), s.data.sysInfo.voltageUnitExp)));
             auto iv = s.data.chCfg[ch].rampUpInterval;
             postWrite(s, inputs, "Ramp Up",
                 [&s, ch, stepRaw, iv] { return s.client.writeRampUp(ch, stepRaw, iv); }, refreshOutput);
@@ -91,7 +92,8 @@ inline Component makeChannelTab(AppState& s, ConfigInputs& inputs, GetBoardNickn
     };
     auto onRampDown = [&s, &inputs, refreshOutput, ch] {
         try {
-            auto stepRaw = reg::voltageFromV(std::stod(inputs.rdStep[ch]));
+            auto stepRaw = static_cast<uint32_t>(std::max<int32_t>(
+                0, reg::voltageFromV(std::stod(inputs.rdStep[ch]), s.data.sysInfo.voltageUnitExp)));
             auto iv = s.data.chCfg[ch].rampDownInterval;
             postWrite(s, inputs, "Ramp Down",
                 [&s, ch, stepRaw, iv] { return s.client.writeRampDown(ch, stepRaw, iv); }, refreshOutput);
@@ -301,8 +303,8 @@ inline Component makeChannelTab(AppState& s, ConfigInputs& inputs, GetBoardNickn
         if (s.data.valid) {
             const auto& ci = s.data.chInfo[ch];
             Elements liveParts;
-            if (hasVolts) { liveParts.push_back(text("  Vop: ")); liveParts.push_back(text(fmtVoltage(ci.operationalTargetVoltageRaw)) | bold); }
-            if (hasVolts) { liveParts.push_back(text("   V: "));  liveParts.push_back(text(fmtVoltage(ci.voltageRaw)) | bold); }
+            if (hasVolts) { liveParts.push_back(text("  Vop: ")); liveParts.push_back(text(fmtVoltage(ci.operationalTargetVoltageRaw, s.data.sysInfo.voltageUnitExp)) | bold); }
+            if (hasVolts) { liveParts.push_back(text("   V: "));  liveParts.push_back(text(fmtVoltage(ci.voltageRaw, s.data.sysInfo.voltageUnitExp)) | bold); }
             if (hasCurr)  {
                 // Fixed per-board unit (not fmtCurrentAuto's per-value
                 // auto-ranging) so this always matches the Limit row's unit

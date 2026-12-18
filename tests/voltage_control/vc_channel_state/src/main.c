@@ -71,12 +71,12 @@ ZTEST(vc_channel_state, test_default_config)
 
 	zassert_equal(vc_channel_get_config(&ch, &cfg), VC_OK);
 	zassert_equal(cfg.configured_target_voltage, 0);
-	zassert_equal(cfg.current_limit_threshold, 10000);
+	zassert_equal(cfg.current_limit_threshold, 1000000);
 	zassert_equal(cfg.current_protection_mode, VC_PROTECTION_MODE_DISABLED);
 	zassert_equal(cfg.recovery_policy_mode, VC_RECOVERY_MANUAL_LATCH);
 
 	zassert_equal(vc_channel_get_cal_config(&ch, &cal), VC_OK);
-	zassert_equal(cal.output_calib_k, 32768);
+	zassert_equal(cal.output_calib_k, 32768000);
 	zassert_equal(cal.output_calib_b, 0);
 	zassert_equal(cal.measured_voltage_calib_k, 1);
 	zassert_equal(cal.measured_current_calib_k, 1);
@@ -163,6 +163,8 @@ ZTEST(vc_channel_state, test_consume_voltage_applies_calibration)
 {
 	zassert_equal(vc_channel_set_cal_field(&ch, VC_CAL_FIELD_MEASURED_V_K, 50000),
 		      VC_OK);
+	zassert_equal(vc_channel_set_cal_field(&ch, VC_CAL_FIELD_MEASURED_V_K_EXP,
+					       (uint32_t)(int32_t)-6), VC_OK);
 	vc_channel_consume_voltage(&ch, 24000);
 	zassert_equal(ch.measured_voltage, 1200);
 	zassert_equal(ch.raw_adc_voltage, 24000);
@@ -172,16 +174,20 @@ ZTEST(vc_channel_state, test_consume_voltage_with_calibration_gain)
 {
 	zassert_equal(vc_channel_set_cal_field(&ch, VC_CAL_FIELD_MEASURED_V_K, 20000),
 		      VC_OK);
+	zassert_equal(vc_channel_set_cal_field(&ch, VC_CAL_FIELD_MEASURED_V_K_EXP,
+					       (uint32_t)(int32_t)-6), VC_OK);
 	vc_channel_consume_voltage(&ch, 10000);
 	zassert_equal(ch.measured_voltage, 200);
 }
 
-ZTEST(vc_channel_state, test_consume_voltage_clamps_to_int16)
+ZTEST(vc_channel_state, test_consume_voltage_clamps_to_int32)
 {
-	zassert_equal(vc_channel_set_cal_field(&ch, VC_CAL_FIELD_MEASURED_V_K, 65535),
+	zassert_equal(vc_channel_set_cal_field(&ch, VC_CAL_FIELD_MEASURED_V_K, VC_CAL_MAX_K),
 		      VC_OK);
-	vc_channel_consume_voltage(&ch, 600000);
-	zassert_equal(ch.measured_voltage, INT16_MAX);
+	zassert_equal(vc_channel_set_cal_field(&ch, VC_CAL_FIELD_MEASURED_V_K_EXP, 0),
+		      VC_OK);
+	vc_channel_consume_voltage(&ch, 100);
+	zassert_equal(ch.measured_voltage, INT32_MAX);
 }
 
 /* ---- Consume current ---- */
@@ -190,6 +196,8 @@ ZTEST(vc_channel_state, test_consume_current_applies_calibration)
 {
 	zassert_equal(vc_channel_set_cal_field(&ch, VC_CAL_FIELD_MEASURED_I_K, 50000),
 		      VC_OK);
+	zassert_equal(vc_channel_set_cal_field(&ch, VC_CAL_FIELD_MEASURED_I_K_EXP,
+					       (uint32_t)(int32_t)-6), VC_OK);
 	vc_channel_consume_current(&ch, 10000);
 	zassert_equal(ch.measured_current, 500);
 	zassert_equal(ch.raw_adc_current, 10000);
@@ -211,6 +219,8 @@ ZTEST(vc_channel_state, test_current_protection_triggers_fault)
 
 	zassert_equal(vc_channel_set_cal_field(&ch, VC_CAL_FIELD_MEASURED_I_K, 50000),
 		      VC_OK);
+	zassert_equal(vc_channel_set_cal_field(&ch, VC_CAL_FIELD_MEASURED_I_K_EXP,
+					       (uint32_t)(int32_t)-6), VC_OK);
 	vc_channel_consume_current(&ch, 10000);
 
 	zassert_true(ch.active_fault_cause & VC_FAULT_CURRENT);
@@ -223,6 +233,8 @@ ZTEST(vc_channel_state, test_current_protection_graceful_disable_ramps_to_zero)
 
 	zassert_equal(vc_channel_set_cal_field(&ch, VC_CAL_FIELD_MEASURED_I_K, 50000),
 		      VC_OK);
+	zassert_equal(vc_channel_set_cal_field(&ch, VC_CAL_FIELD_MEASURED_I_K_EXP,
+					       (uint32_t)(int32_t)-6), VC_OK);
 
 	vc_channel_get_config(&ch, &cfg);
 	cfg.configured_target_voltage = 5000;
@@ -265,6 +277,8 @@ static void arm_current_fault(struct vc_channel *ch, enum vc_recovery_policy_mod
 	struct vc_channel_config cfg;
 
 	zassert_equal(vc_channel_set_cal_field(ch, VC_CAL_FIELD_MEASURED_I_K, 50000), VC_OK);
+	zassert_equal(vc_channel_set_cal_field(ch, VC_CAL_FIELD_MEASURED_I_K_EXP,
+					       (uint32_t)(int32_t)-6), VC_OK);
 
 	vc_channel_get_config(ch, &cfg);
 	cfg.configured_target_voltage = 5000;
@@ -467,6 +481,8 @@ ZTEST(vc_channel_state, test_set_field_does_not_evaluate_protection_synchronousl
 	 * the caller's intended config had fully landed. */
 	zassert_equal(vc_channel_set_cal_field(&ch, VC_CAL_FIELD_MEASURED_I_K, 50000),
 		      VC_OK);
+	zassert_equal(vc_channel_set_cal_field(&ch, VC_CAL_FIELD_MEASURED_I_K_EXP,
+					       (uint32_t)(int32_t)-6), VC_OK);
 	zassert_equal(vc_channel_set_field(&ch, VC_FIELD_CURRENT_LIMIT_THRESHOLD, 100),
 		      VC_OK);
 	vc_channel_consume_current(&ch, 5000); /* measured = 250, already above 100 */
@@ -582,10 +598,10 @@ ZTEST(vc_channel_state, test_set_config_target_voltage_range)
 	struct vc_channel_config cfg;
 
 	vc_channel_get_config(&ch, &cfg);
-	cfg.configured_target_voltage = 20000;
+	cfg.configured_target_voltage = 2000000;
 	zassert_equal(vc_channel_set_config(&ch, &cfg), VC_OK);
 
-	cfg.configured_target_voltage = 20001;
+	cfg.configured_target_voltage = 2000001;
 	zassert_equal(vc_channel_set_config(&ch, &cfg), VC_ERR_INVALID_VALUE);
 
 	cfg.configured_target_voltage = -1;
@@ -597,26 +613,26 @@ ZTEST(vc_channel_state, test_set_cal_field_works_at_channel_level)
 	struct vc_channel_cal_config cal;
 
 	/* vc_channel_set_cal_field has no mode guard — mode gating is at controller level */
-	zassert_equal(vc_channel_set_cal_field(&ch, VC_CAL_FIELD_OUTPUT_K, 20000), VC_OK);
-	zassert_equal(vc_channel_set_cal_field(&ch, VC_CAL_FIELD_OUTPUT_B, (uint16_t)(int16_t)-5), VC_OK);
+	zassert_equal(vc_channel_set_cal_field(&ch, VC_CAL_FIELD_OUTPUT_K, 32441010), VC_OK);
+	zassert_equal(vc_channel_set_cal_field(&ch, VC_CAL_FIELD_OUTPUT_B, (uint32_t)(int32_t)-50000), VC_OK);
 	zassert_equal(vc_channel_get_cal_config(&ch, &cal), VC_OK);
-	zassert_equal(cal.output_calib_k, 20000);
-	zassert_equal(cal.output_calib_b, (int16_t)-5);
+	zassert_equal(cal.output_calib_k, 32441010);
+	zassert_equal(cal.output_calib_b, -50000);
 }
 
 ZTEST(vc_channel_state, test_set_cal_field_all_fields)
 {
 	struct vc_channel_cal_config cal;
 
-	zassert_equal(vc_channel_set_cal_field(&ch, VC_CAL_FIELD_MEASURED_V_K, 11000), VC_OK);
-	zassert_equal(vc_channel_set_cal_field(&ch, VC_CAL_FIELD_MEASURED_V_B, (uint16_t)(int16_t)-10), VC_OK);
-	zassert_equal(vc_channel_set_cal_field(&ch, VC_CAL_FIELD_MEASURED_I_K, 12000), VC_OK);
-	zassert_equal(vc_channel_set_cal_field(&ch, VC_CAL_FIELD_MEASURED_I_B, 3), VC_OK);
+	zassert_equal(vc_channel_set_cal_field(&ch, VC_CAL_FIELD_MEASURED_V_K, 239869926), VC_OK);
+	zassert_equal(vc_channel_set_cal_field(&ch, VC_CAL_FIELD_MEASURED_V_B, (uint32_t)(int32_t)-70000), VC_OK);
+	zassert_equal(vc_channel_set_cal_field(&ch, VC_CAL_FIELD_MEASURED_I_K, 149086155), VC_OK);
+	zassert_equal(vc_channel_set_cal_field(&ch, VC_CAL_FIELD_MEASURED_I_B, 70000), VC_OK);
 	zassert_equal(vc_channel_get_cal_config(&ch, &cal), VC_OK);
-	zassert_equal(cal.measured_voltage_calib_k, 11000);
-	zassert_equal(cal.measured_voltage_calib_b, (int16_t)-10);
-	zassert_equal(cal.measured_current_calib_k, 12000);
-	zassert_equal(cal.measured_current_calib_b, 3);
+	zassert_equal(cal.measured_voltage_calib_k, 239869926);
+	zassert_equal(cal.measured_voltage_calib_b, -70000);
+	zassert_equal(cal.measured_current_calib_k, 149086155);
+	zassert_equal(cal.measured_current_calib_b, 70000);
 }
 
 ZTEST(vc_channel_state, test_set_field_target_voltage)
@@ -764,7 +780,11 @@ ZTEST(vc_channel_state, test_run_consumes_meas_buffer)
 	vc_channel_buffer_publish_current(&meas, 300, 100);
 	vc_channel_init(&run_ch, NULL, 0, FULL_CAPS, &meas, NULL, NULL);
 	zassert_equal(vc_channel_set_cal_field(&run_ch, VC_CAL_FIELD_MEASURED_V_K, 50000), VC_OK);
+	zassert_equal(vc_channel_set_cal_field(&run_ch, VC_CAL_FIELD_MEASURED_V_K_EXP,
+					       (uint32_t)(int32_t)-6), VC_OK);
 	zassert_equal(vc_channel_set_cal_field(&run_ch, VC_CAL_FIELD_MEASURED_I_K, 50000), VC_OK);
+	zassert_equal(vc_channel_set_cal_field(&run_ch, VC_CAL_FIELD_MEASURED_I_K_EXP,
+					       (uint32_t)(int32_t)-6), VC_OK);
 
 	vc_channel_run(&run_ch, 100, &default_sys);
 
@@ -787,6 +807,8 @@ ZTEST(vc_channel_state, test_run_skips_unchanged_timestamps)
 
 	vc_channel_init(&run_ch, NULL, 0, FULL_CAPS, &meas, NULL, NULL);
 	zassert_equal(vc_channel_set_cal_field(&run_ch, VC_CAL_FIELD_MEASURED_V_K, 50000), VC_OK);
+	zassert_equal(vc_channel_set_cal_field(&run_ch, VC_CAL_FIELD_MEASURED_V_K_EXP,
+					       (uint32_t)(int32_t)-6), VC_OK);
 	vc_channel_run(&run_ch, 100, &default_sys);
 
 	meas.raw_voltage = 9999;
@@ -817,7 +839,7 @@ ZTEST(vc_channel_state, test_apply_hw_calls_driver)
 	struct vc_channel_config cfg;
 
 	vc_channel_get_config(&hw_ch, &cfg);
-	cfg.configured_target_voltage = 5000;
+	cfg.configured_target_voltage = 500000;
 	cfg.ramp_up_step = 0;
 	vc_channel_set_config(&hw_ch, &cfg);
 	vc_channel_output_action(&hw_ch, VC_OUTPUT_ACTION_ENABLE);
@@ -1062,6 +1084,8 @@ ZTEST(vc_channel_no_dac, test_voltage_measurement_consumed)
 
 	zassert_equal(vc_channel_set_cal_field(&no_dac_ch, VC_CAL_FIELD_MEASURED_V_K, 50000),
 		      VC_OK);
+	zassert_equal(vc_channel_set_cal_field(&no_dac_ch, VC_CAL_FIELD_MEASURED_V_K_EXP,
+					       (uint32_t)(int32_t)-6), VC_OK);
 	vc_channel_consume_voltage(&no_dac_ch, 70000);
 	vc_channel_get_snapshot(&no_dac_ch, &snap);
 	zassert_equal(snap.measured_voltage, 3500);
@@ -1073,6 +1097,8 @@ ZTEST(vc_channel_no_dac, test_current_measurement_consumed)
 
 	zassert_equal(vc_channel_set_cal_field(&no_dac_ch, VC_CAL_FIELD_MEASURED_I_K, 50000),
 		      VC_OK);
+	zassert_equal(vc_channel_set_cal_field(&no_dac_ch, VC_CAL_FIELD_MEASURED_I_K_EXP,
+					       (uint32_t)(int32_t)-6), VC_OK);
 	vc_channel_consume_current(&no_dac_ch, 4000);
 	vc_channel_get_snapshot(&no_dac_ch, &snap);
 	zassert_equal(snap.measured_current, 200);

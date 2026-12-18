@@ -604,17 +604,12 @@ public:
         if (const auto st = authorizeCall(context, true, false, reqCtx); !st.ok()) {
             return st;
         }
-        if (request->target_voltage_raw() < std::numeric_limits<int16_t>::min() ||
-            request->target_voltage_raw() > std::numeric_limits<int16_t>::max()) {
-            return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
-                                "target voltage raw must fit int16");
-        }
         const auto result = m_runtime.setConfiguredTargetVoltage(
             m_config.accessPolicy,
             reqCtx,
             request->board_id(),
             request->channel_index(),
-            static_cast<int16_t>(request->target_voltage_raw()));
+            request->target_voltage_raw());
         return writeCommandResponse(result, response);
     }
 
@@ -697,21 +692,19 @@ public:
         if (const auto st = authorizeCall(context, true, false, reqCtx); !st.ok()) {
             return st;
         }
-        if (request->up_step_raw() > std::numeric_limits<uint16_t>::max() ||
-            request->up_interval() > std::numeric_limits<uint16_t>::max() ||
-            request->down_step_raw() > std::numeric_limits<uint16_t>::max() ||
+        if (request->up_interval() > std::numeric_limits<uint16_t>::max() ||
             request->down_interval() > std::numeric_limits<uint16_t>::max()) {
             return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
-                                "ramp config values must fit uint16");
+                                "ramp interval values must fit uint16");
         }
         const auto result = m_runtime.setChannelRampConfig(
             m_config.accessPolicy,
             reqCtx,
             request->board_id(),
             request->channel_index(),
-            static_cast<uint16_t>(request->up_step_raw()),
+            request->up_step_raw(),
             static_cast<uint16_t>(request->up_interval()),
-            static_cast<uint16_t>(request->down_step_raw()),
+            request->down_step_raw(),
             static_cast<uint16_t>(request->down_interval()));
         return writeCommandResponse(result, response);
     }
@@ -724,10 +717,7 @@ public:
         if (const auto st = authorizeCall(context, true, false, reqCtx); !st.ok()) {
             return st;
         }
-        if (request->threshold_raw() < std::numeric_limits<int16_t>::min() ||
-            request->threshold_raw() > std::numeric_limits<int16_t>::max() ||
-            request->safe_band_pct() > std::numeric_limits<uint16_t>::max() ||
-            request->derate_step_raw() > std::numeric_limits<uint16_t>::max()) {
+        if (request->safe_band_pct() > std::numeric_limits<uint16_t>::max()) {
             return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
                                 "current protection values out of range");
         }
@@ -738,9 +728,9 @@ public:
             request->channel_index(),
             grpcmap::fromProto(request->mode()),
             grpcmap::fromProtoConfig(request->output_action()),
-            static_cast<int16_t>(request->threshold_raw()),
+            request->threshold_raw(),
             static_cast<uint16_t>(request->safe_band_pct()),
-            static_cast<uint16_t>(request->derate_step_raw()));
+            request->derate_step_raw());
         return writeCommandResponse(result, response);
     }
 

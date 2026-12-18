@@ -53,7 +53,7 @@ except ImportError:  # pragma: no cover - allows unit tests without serial deps
     minimalmodbus = None
 
 # ---------------------------------------------------------------------------
-# Register map (absolute Modbus addresses, 0-based).
+# Register map (absolute Modbus addresses, 0-based, Protocol v4.0).
 # ---------------------------------------------------------------------------
 SYS_PROTO_MAJOR = 0
 SYS_PROTO_MINOR = 1
@@ -63,39 +63,40 @@ SYS_FW_VERSION_HI = 10
 SYS_ACTIVE_MODE = 12
 SYS_CURRENT_UNIT_EXP = 15
 SYS_BOARD_HW_REV = 16
+SYS_VOLTAGE_UNIT_EXP = 21
 SYS_OPERATING_MODE = 0  # holding
 
-CH_BASE = lambda c: 40 + c * 40
-CH_STATUS = lambda c: CH_BASE(c) + 0               # input
-CH_CAPABILITIES = lambda c: CH_BASE(c) + 9         # input
-CH_MEASURED_VOLTAGE = lambda c: CH_BASE(c) + 10    # input, INT16 (x0.1 V)
-CH_MEASURED_CURRENT = lambda c: CH_BASE(c) + 11    # input, INT16 (x10^exp A)
-CH_RAW_ADC_VOLTAGE_HI = lambda c: CH_BASE(c) + 12  # input, INT32 (hi,lo)
-CH_RAW_ADC_CURRENT_HI = lambda c: CH_BASE(c) + 14  # input, INT32 (hi,lo)
+CH_BASE = lambda c: 40 + c * 64
+CH_STATUS = lambda c: CH_BASE(c) + 0                 # input
+CH_CAPABILITIES = lambda c: CH_BASE(c) + 10          # input
+CH_MEASURED_VOLTAGE_HI = lambda c: CH_BASE(c) + 12   # input, INT32 (10^v_exp V/LSB, default -3 = 1 mV)
+CH_RAW_ADC_VOLTAGE_HI = lambda c: CH_BASE(c) + 14    # input, INT32 (hi,lo)
+CH_MEASURED_CURRENT_HI = lambda c: CH_BASE(c) + 16   # input, INT32 (10^i_exp A/LSB, default -12 = 1 pA)
+CH_RAW_ADC_CURRENT_HI = lambda c: CH_BASE(c) + 18    # input, INT32 (hi,lo)
 
-CH_OUTPUT_ACTION_CMD = lambda c: CH_BASE(c) + 0    # holding (1=Enable, 2=Disable Graceful)
-CH_TARGET_VOLTAGE = lambda c: CH_BASE(c) + 3       # holding (x0.1 V)
+CH_OUTPUT_ACTION_CMD = lambda c: CH_BASE(c) + 0      # holding (1=Enable, 2=Disable Graceful)
+CH_CFG_TARGET_VOLTAGE_HI = lambda c: CH_BASE(c) + 4  # holding, INT32 (hi,lo)
 
 OUTPUT_ACTION_ENABLE = 1
 OUTPUT_ACTION_DISABLE_GRACEFUL = 2
 
-CH_OUTPUT_CAL_K = lambda c: CH_BASE(c) + 20        # holding
-CH_OUTPUT_CAL_B = lambda c: CH_BASE(c) + 21        # holding
-CH_MEASURED_V_CAL_K = lambda c: CH_BASE(c) + 22    # holding
-CH_MEASURED_V_CAL_B = lambda c: CH_BASE(c) + 23    # holding
-CH_MEASURED_I_CAL_K = lambda c: CH_BASE(c) + 24    # holding
-CH_MEASURED_I_CAL_B = lambda c: CH_BASE(c) + 25    # holding
-CH_OUTPUT_CAL_K_EXP = lambda c: CH_BASE(c) + 26    # holding
-CH_MEASURED_V_CAL_K_EXP = lambda c: CH_BASE(c) + 27  # holding
-CH_MEASURED_I_CAL_K_EXP = lambda c: CH_BASE(c) + 28  # holding
+CH_OUTPUT_CAL_K_HI = lambda c: CH_BASE(c) + 30       # holding, UINT32
+CH_OUTPUT_CAL_B_HI = lambda c: CH_BASE(c) + 32       # holding, INT32
+CH_OUTPUT_CAL_K_EXP = lambda c: CH_BASE(c) + 34      # holding, INT16 [-12, 4]
+CH_MEASURED_V_CAL_K_HI = lambda c: CH_BASE(c) + 36   # holding, UINT32
+CH_MEASURED_V_CAL_B_HI = lambda c: CH_BASE(c) + 38   # holding, INT32
+CH_MEASURED_V_CAL_K_EXP = lambda c: CH_BASE(c) + 40  # holding, INT16 [-12, 4]
+CH_MEASURED_I_CAL_K_HI = lambda c: CH_BASE(c) + 42   # holding, UINT32
+CH_MEASURED_I_CAL_B_HI = lambda c: CH_BASE(c) + 44   # holding, INT32
+CH_MEASURED_I_CAL_K_EXP = lambda c: CH_BASE(c) + 46  # holding, INT16 [-12, 4]
 
-CH_CAL_OUTPUT_ENABLE = lambda c: CH_BASE(c) + 30   # holding
-CH_CAL_DAC_CODE = lambda c: CH_BASE(c) + 31        # holding
-CH_CAL_SAMPLE_CMD = lambda c: CH_BASE(c) + 32      # holding
-CH_CAL_COMMIT_CMD = lambda c: CH_BASE(c) + 33      # holding
+CH_CAL_OUTPUT_ENABLE = lambda c: CH_BASE(c) + 50     # holding
+CH_CAL_DAC_CODE = lambda c: CH_BASE(c) + 51          # holding
+CH_CAL_SAMPLE_CMD = lambda c: CH_BASE(c) + 52        # holding
+CH_CAL_COMMIT_CMD = lambda c: CH_BASE(c) + 53        # holding
 
-EXT_CAL_UNLOCK = 680
-EXT_CAL_EXIT = 681
+EXT_CAL_UNLOCK = 1064
+EXT_CAL_EXIT = 1065
 
 JW_HVB_VARIANT_ID = 1
 
@@ -111,7 +112,10 @@ CAL_UNLOCK_STEP1 = 0xCA1B
 CAL_UNLOCK_STEP2 = 0xA11B
 OPERATING_MODE_CALIBRATION = 2
 
-JW_HVB_MAX_TARGET_VOLTAGE_RAW = 20000  # 2000.0 V (x0.1 V)
+JW_HVB_MAX_VOLTAGE_V = 2000.0
+MIN_CAL_K_EXP = -12
+MAX_CAL_K_EXP = 4
+MAX_CAL_K_MANTISSA = 999_999_999
 
 DEFAULT_FRACTIONS = [0.10, 0.30, 0.50, 0.70, 0.90]
 DEFAULT_SAMPLES_PER_POINT = [5, 4, 3, 3, 2]
@@ -611,9 +615,52 @@ def read_holding(instr, addr, signed=False):
     return _with_retries(lambda: instr.read_register(addr, 0, functioncode=3, signed=signed))
 
 
+def read_holding_regs(instr, addr, count):
+    return _with_retries(lambda: instr.read_registers(addr, count, functioncode=3))
+
+
+def read_holding32(instr, addr_hi, signed=True):
+    hi, lo = read_holding_regs(instr, addr_hi, 2)
+    val = (hi << 16) | lo
+    if signed and val >= 0x80000000:
+        return val - 0x100000000
+    return val
+
+
 def write_holding(instr, addr, value, signed=False):
     _with_retries(lambda: instr.write_register(
         addr, value, number_of_decimals=0, functioncode=6, signed=signed))
+
+
+def write_holding_regs(instr, addr, values):
+    vals = [int(v) & 0xFFFF for v in values]
+    _with_retries(lambda: instr.write_registers(addr, vals))
+
+
+def int32_to_regs(value, signed=True):
+    v = int(value)
+    if signed:
+        if v < -0x80000000 or v > 0x7FFFFFFF:
+            raise ValueError(f"int32 out of range: {value}")
+        u = v & 0xFFFFFFFF
+    else:
+        if v < 0 or v > 0xFFFFFFFF:
+            raise ValueError(f"uint32 out of range: {value}")
+        u = v
+    return [(u >> 16) & 0xFFFF, u & 0xFFFF]
+
+
+def write_holding32(instr, addr_hi, value, signed=True):
+    write_holding_regs(instr, addr_hi, int32_to_regs(value, signed=signed))
+
+
+def write_cal_axis(instr, k_hi_addr, k, k_exp, b):
+    regs = (
+        int32_to_regs(k, signed=False)
+        + int32_to_regs(b, signed=True)
+        + [int(k_exp) & 0xFFFF]
+    )
+    write_holding_regs(instr, k_hi_addr, regs)
 
 
 def read_board_info(instr):
@@ -623,9 +670,12 @@ def read_board_info(instr):
     supported_ch = read_input(instr, SYS_SUPPORTED_CH) or 0
     fw_raw = read_input32(instr, SYS_FW_VERSION_HI, signed=False)
     fw_ver = f"{(fw_raw >> 24) & 0xFF}.{(fw_raw >> 16) & 0xFF}.{fw_raw & 0xFFFF}"
-    current_unit_exp = -10
+    current_unit_exp = -12
+    voltage_unit_exp = -3
     if (proto_major, proto_minor) >= (3, 2):
         current_unit_exp = read_input(instr, SYS_CURRENT_UNIT_EXP, signed=True)
+    if (proto_major, proto_minor) >= (4, 0):
+        voltage_unit_exp = read_input(instr, SYS_VOLTAGE_UNIT_EXP, signed=True)
     hw_rev = None
     if (proto_major, proto_minor) >= (3, 3):
         hw_rev = read_input(instr, SYS_BOARD_HW_REV)
@@ -638,12 +688,18 @@ def read_board_info(instr):
         "fw_version": fw_ver,
         "fw_version_hex": f"0x{fw_raw:08X}",
         "current_unit_exp": current_unit_exp,
+        "voltage_unit_exp": voltage_unit_exp,
         "hw_rev": hw_rev,
     }
 
 
 def check_board_is_jw_hvb(instr):
     info = read_board_info(instr)
+    if info["proto_major"] != 4:
+        raise RuntimeError(
+            f"Connected board reports protocol v{info['protocol']}, "
+            f"expected v4.x. Aborting."
+        )
     if info["variant_id"] != JW_HVB_VARIANT_ID:
         raise RuntimeError(
             f"Connected board reports VARIANT_ID={info['variant_id']}, "
@@ -681,27 +737,17 @@ def least_squares(xs, ys):
     return slope, intercept, max(abs(r) for r in residuals), residuals
 
 
-def k_kexp_from_gain(gain, k_exp_hint):
-    """Pick k (uint16, 1..65535) + k_exp (int16, -9..4) reproducing `gain` as
-    closely as possible, preferring to keep k_exp_hint if k lands in uint16."""
+def k_kexp_from_gain(gain, k_exp_hint=None):
+    """Pick 9-digit uint32 mantissa k (1..999999999) + int16 k_exp (-12..4)
+    maximizing significant digits while matching Psb::Calibration v4 encoding."""
     if gain <= 0:
         raise ValueError(f"Calibration gain must be positive, got {gain}")
-    k_exp = k_exp_hint
-    for _ in range(20):
-        d = 10.0 ** (-k_exp)
+    for k_exp in range(MIN_CAL_K_EXP, MAX_CAL_K_EXP + 1):
+        d = 10.0 ** (-k_exp) if k_exp <= 0 else (1.0 / (10.0 ** k_exp))
         k = round(gain * d)
-        if 1 <= k <= 65535:
+        if 1 <= k <= MAX_CAL_K_MANTISSA:
             return k, k_exp
-        if k > 65535:
-            k_exp -= 1
-        else:
-            k_exp += 1
-        if k_exp < -9 or k_exp > 4:
-            break
-    k_exp = max(-9, min(4, k_exp))
-    d = 10.0 ** (-k_exp)
-    k = max(1, min(65535, round(gain * d)))
-    return k, k_exp
+    raise ValueError(f"Gain {gain} outside 9-digit mantissa range at exp [{MIN_CAL_K_EXP}, {MAX_CAL_K_EXP}]")
 
 
 # ---------------------------------------------------------------------------
@@ -720,17 +766,32 @@ def exit_calibration(instr):
     write_holding(instr, EXT_CAL_EXIT, 1)
 
 
+def _decode_cal_axis(regs):
+    k = ((regs[0] & 0xFFFF) << 16) | (regs[1] & 0xFFFF)
+    b_u = ((regs[2] & 0xFFFF) << 16) | (regs[3] & 0xFFFF)
+    b = b_u - 0x100000000 if b_u >= 0x80000000 else b_u
+    exp_u = regs[4] & 0xFFFF
+    exp = exp_u - 0x10000 if exp_u >= 0x8000 else exp_u
+    return k, exp, b
+
+
 def read_channel_cal(instr, ch):
+    out_regs = read_holding_regs(instr, CH_OUTPUT_CAL_K_HI(ch), 5)
+    v_regs = read_holding_regs(instr, CH_MEASURED_V_CAL_K_HI(ch), 5)
+    i_regs = read_holding_regs(instr, CH_MEASURED_I_CAL_K_HI(ch), 5)
+    out_k, out_exp, out_b = _decode_cal_axis(out_regs)
+    v_k, v_exp, v_b = _decode_cal_axis(v_regs)
+    i_k, i_exp, i_b = _decode_cal_axis(i_regs)
     return {
-        "out_k": read_holding(instr, CH_OUTPUT_CAL_K(ch)),
-        "out_k_exp": read_holding(instr, CH_OUTPUT_CAL_K_EXP(ch), signed=True),
-        "out_b": read_holding(instr, CH_OUTPUT_CAL_B(ch), signed=True),
-        "v_k": read_holding(instr, CH_MEASURED_V_CAL_K(ch)),
-        "v_k_exp": read_holding(instr, CH_MEASURED_V_CAL_K_EXP(ch), signed=True),
-        "v_b": read_holding(instr, CH_MEASURED_V_CAL_B(ch), signed=True),
-        "i_k": read_holding(instr, CH_MEASURED_I_CAL_K(ch)),
-        "i_k_exp": read_holding(instr, CH_MEASURED_I_CAL_K_EXP(ch), signed=True),
-        "i_b": read_holding(instr, CH_MEASURED_I_CAL_B(ch), signed=True),
+        "out_k": out_k,
+        "out_k_exp": out_exp,
+        "out_b": out_b,
+        "v_k": v_k,
+        "v_k_exp": v_exp,
+        "v_b": v_b,
+        "i_k": i_k,
+        "i_k_exp": i_exp,
+        "i_b": i_b,
     }
 
 
@@ -810,20 +871,21 @@ def ramp_down_channel(instr, ch, visited_codes, step_delay_s):
 # ---------------------------------------------------------------------------
 # 2-Step Instrumental Calibration Core
 # ---------------------------------------------------------------------------
-def fit_meas_v(raw_v_means, dmm_v_means, v_k_exp_hint, max_residual_v):
+def fit_meas_v(raw_v_means, dmm_v_means, v_k_exp_hint, max_residual_v, voltage_unit_exp=-3):
     """Fit measured_v_raw = raw_v * v_k * 10^v_k_exp + v_b against DMM truth."""
-    dmm_v_raw = [v * 10.0 for v in dmm_v_means]
+    v_lsb = 10.0 ** voltage_unit_exp
+    dmm_v_raw = [v / v_lsb for v in dmm_v_means]
     slope, intercept, max_resid_raw, resids_raw = least_squares(raw_v_means, dmm_v_raw)
     v_k, v_k_exp = k_kexp_from_gain(slope, v_k_exp_hint)
     v_b = round(intercept)
-    max_resid_v = max_resid_raw / 10.0
-    resids_v = [r / 10.0 for r in resids_raw]
+    max_resid_v = max_resid_raw * v_lsb
+    resids_v = [r * v_lsb for r in resids_raw]
 
     ok = True
     reason = None
-    if not (-32768 <= v_b <= 32767):
+    if not (-0x80000000 <= v_b <= 0x7FFFFFFF):
         ok = False
-        reason = f"v_cal_b={v_b} out of int16 range"
+        reason = f"v_cal_b={v_b} out of int32 range"
     elif max_resid_v > max_residual_v:
         ok = False
         reason = f"meas-v max residual {max_resid_v:.2f} V exceeds {max_residual_v:.2f} V"
@@ -838,20 +900,21 @@ def fit_meas_v(raw_v_means, dmm_v_means, v_k_exp_hint, max_residual_v):
     }
 
 
-def fit_out_cal(unloaded_v_true_raw, dac_codes, out_k_exp_hint, max_residual_v):
+def fit_out_cal(unloaded_v_true_raw, dac_codes, out_k_exp_hint, max_residual_v, voltage_unit_exp=-3):
     """Fit raw_dac = target_v_raw * out_k * 10^out_k_exp + out_b from unloaded sweep."""
+    v_lsb = 10.0 ** voltage_unit_exp
     slope, intercept, max_resid_dac, resids_dac = least_squares(unloaded_v_true_raw, dac_codes)
     out_k, out_k_exp = k_kexp_from_gain(slope, out_k_exp_hint)
     out_b = round(intercept)
     # Convert DAC-code residual into equivalent voltage error (volts)
-    max_resid_v = (max_resid_dac / slope) / 10.0 if slope > 0 else float("inf")
-    resids_v = [(r / slope) / 10.0 if slope > 0 else float("inf") for r in resids_dac]
+    max_resid_v = (max_resid_dac / slope) * v_lsb if slope > 0 else float("inf")
+    resids_v = [(r / slope) * v_lsb if slope > 0 else float("inf") for r in resids_dac]
 
     ok = True
     reason = None
-    if not (-32768 <= out_b <= 32767):
+    if not (-0x80000000 <= out_b <= 0x7FFFFFFF):
         ok = False
-        reason = f"out_cal_b={out_b} out of int16 range"
+        reason = f"out_cal_b={out_b} out of int32 range"
     elif max_resid_v > max_residual_v:
         ok = False
         reason = f"out max residual {max_resid_v:.2f} V exceeds {max_residual_v:.2f} V"
@@ -867,15 +930,16 @@ def fit_out_cal(unloaded_v_true_raw, dac_codes, out_k_exp_hint, max_residual_v):
 
 
 def evaluate_unloaded_i_offset(raw_i_means, i_k, i_k_exp, i_b_old,
-                               load_suspect_fraction=DEFAULT_LOAD_SUSPECT_FRACTION):
-    """Check real-load guard and derive unloaded i_cal_b from the lowest point.
+                               load_suspect_fraction=DEFAULT_LOAD_SUSPECT_FRACTION,
+                               current_unit_exp=-12):
+    """Check real-load guard in physical Amps (0.05 * 6.5535 uA) and derive unloaded i_cal_b.
     i_cal_k and i_cal_k_exp are NEVER modified."""
-    int16_span = 65535
-    load_threshold = load_suspect_fraction * int16_span
-    calibrated_old = [apply_gain(r, i_k, i_k_exp) + i_b_old for r in raw_i_means]
-    offending = [ci for ci in calibrated_old if abs(ci) > load_threshold]
-    i_span = max(calibrated_old) - min(calibrated_old)
-    spread_suspect = i_span > load_threshold
+    i_lsb_a = 10.0 ** current_unit_exp
+    load_threshold_a = load_suspect_fraction * 6.5535e-6
+    calibrated_old_a = [(apply_gain(r, i_k, i_k_exp) + i_b_old) * i_lsb_a for r in raw_i_means]
+    offending = [ci for ci in calibrated_old_a if abs(ci) > load_threshold_a]
+    i_span_a = max(calibrated_old_a) - min(calibrated_old_a)
+    spread_suspect = i_span_a > load_threshold_a
 
     implied_b = [-apply_gain(r, i_k, i_k_exp) for r in raw_i_means]
     i_b_new = round(implied_b[0])
@@ -885,17 +949,17 @@ def evaluate_unloaded_i_offset(raw_i_means, i_k, i_k_exp, i_b_old,
         return {
             "ok": False,
             "reason": (
-                f"real load suspected (max |I|={max(abs(c) for c in calibrated_old):.0f}, "
-                f"spread={i_span:.0f}, threshold={load_threshold:.0f} raw)"
+                f"real load suspected (max |I|={max(abs(c) for c in calibrated_old_a)*1e9:.1f} nA, "
+                f"spread={i_span_a*1e9:.1f} nA, threshold={load_threshold_a*1e9:.1f} nA)"
             ),
             "i_b": None,
             "implied_b_per_point": [round(b) for b in implied_b],
             "i_spread": i_spread,
         }
-    if not (-32768 <= i_b_new <= 32767):
+    if not (-0x80000000 <= i_b_new <= 0x7FFFFFFF):
         return {
             "ok": False,
-            "reason": f"i_cal_b={i_b_new} out of int16 range",
+            "reason": f"i_cal_b={i_b_new} out of int32 range",
             "i_b": None,
             "implied_b_per_point": [round(b) for b in implied_b],
             "i_spread": i_spread,
@@ -920,6 +984,9 @@ def calibrate_channel(instr, dmm, ch, args, dry_run=False, input_fn=input):
         print(f"  CH{ch}: SKIP — missing voltage/current measurement capability")
         return None
 
+    v_exp = getattr(args, "voltage_unit_exp", -3)
+    i_exp = getattr(args, "current_unit_exp", -12)
+    v_lsb = 10.0 ** v_exp
     before_cal = read_channel_cal(instr, ch)
     points_v_raw = [round(f * args.max_voltage_raw) for f in args.fractions]
     dac_codes = [
@@ -930,7 +997,7 @@ def calibrate_channel(instr, dmm, ch, args, dry_run=False, input_fn=input):
     print(f"\n  CH{ch} plan (existing out_cal: k={before_cal['out_k']} "
           f"exp={before_cal['out_k_exp']} b={before_cal['out_b']}):")
     for v_raw, code, n in zip(points_v_raw, dac_codes, args.samples_per_point):
-        print(f"    {v_raw/10:7.1f} V -> DAC code {code:5d}  ({n} samples)")
+        print(f"    {v_raw * v_lsb:7.1f} V -> DAC code {code:5d}  ({n} samples)")
 
     if dry_run:
         print("  Dry run — no output commanded, nothing written.")
@@ -943,7 +1010,7 @@ def calibrate_channel(instr, dmm, ch, args, dry_run=False, input_fn=input):
     print(f"    - Connect DMM HI -> CH{ch} TP4 (Vout+)")
     print(f"    - Connect DMM LO -> CH{ch} isolated GND1 (M1 pin 2 HGND / R23/R29 GND1)")
     print(f"      *** NEVER connect LO to TP6 (Vout-) or digital GND! ***")
-    print(f"    - About to drive CH{ch} up to {max(points_v_raw)/10:.1f} V.")
+    print(f"    - About to drive CH{ch} up to {max(points_v_raw) * v_lsb:.1f} V.")
     if not args.yes:
         resp = input_fn(f"  Type 'yes' to run CH{ch} Step 1 (meas-v), anything else skips CH{ch}: ")
         if resp.strip().lower() != "yes":
@@ -964,7 +1031,7 @@ def calibrate_channel(instr, dmm, ch, args, dry_run=False, input_fn=input):
         for v_raw, code, n in zip(points_v_raw, dac_codes, args.samples_per_point):
             write_holding(instr, CH_CAL_DAC_CODE(ch), code)
             visited_codes.append(code)
-            print(f"    [Step 1] -> ~{v_raw/10:.1f} V (DAC {code}), settling...")
+            print(f"    [Step 1] -> ~{v_raw * v_lsb:.1f} V (DAC {code}), settling...")
             settled_v, settled = wait_for_stable_voltage(
                 instr, ch, args.settle_timeout_s, args.settle_poll_s,
                 args.settle_tolerance_frac, args.settle_tolerance_floor,
@@ -984,7 +1051,7 @@ def calibrate_channel(instr, dmm, ch, args, dry_run=False, input_fn=input):
             step1_raw_v.append(mean_v)
             step1_dmm_v.append(mean_dmm)
             step1_points.append({
-                "nominal_v": v_raw / 10.0,
+                "nominal_v": v_raw * v_lsb,
                 "dac_code": code,
                 "settled": settled,
                 "n_samples": len(vs),
@@ -1002,7 +1069,10 @@ def calibrate_channel(instr, dmm, ch, args, dry_run=False, input_fn=input):
         print(f"  CH{ch}: insufficient Step 1 points — aborting channel.")
         return None
 
-    v_fit = fit_meas_v(step1_raw_v, step1_dmm_v, before_cal["v_k_exp"], args.max_residual_v)
+    v_fit = fit_meas_v(
+        step1_raw_v, step1_dmm_v, before_cal["v_k_exp"], args.max_residual_v,
+        voltage_unit_exp=v_exp,
+    )
     for pt, r_v in zip(step1_points, v_fit["residuals_v"]):
         pt["residual_v"] = r_v
     print(f"\n  CH{ch} Step 1 meas-v fit: k={v_fit['v_k']} exp={v_fit['v_k_exp']} "
@@ -1013,9 +1083,7 @@ def calibrate_channel(instr, dmm, ch, args, dry_run=False, input_fn=input):
         return None
 
     # Commit meas-v immediately (output is already disabled & zeroed by finally)
-    write_holding(instr, CH_MEASURED_V_CAL_K(ch), v_fit["v_k"])
-    write_holding(instr, CH_MEASURED_V_CAL_K_EXP(ch), v_fit["v_k_exp"], signed=True)
-    write_holding(instr, CH_MEASURED_V_CAL_B(ch), v_fit["v_b"], signed=True)
+    write_cal_axis(instr, CH_MEASURED_V_CAL_K_HI(ch), v_fit["v_k"], v_fit["v_k_exp"], v_fit["v_b"])
     write_holding(instr, CH_CAL_COMMIT_CMD(ch), 1)
     print(f"  CH{ch}: Step 1 meas-v committed to NVS.")
 
@@ -1065,7 +1133,7 @@ def calibrate_channel(instr, dmm, ch, args, dry_run=False, input_fn=input):
         for v_raw, code, n in zip(points_v_raw, dac_codes, args.samples_per_point):
             write_holding(instr, CH_CAL_DAC_CODE(ch), code)
             visited_codes.append(code)
-            print(f"    [Step 2] -> DAC {code} (nominal ~{v_raw/10:.1f} V unloaded), settling...")
+            print(f"    [Step 2] -> DAC {code} (nominal ~{v_raw * v_lsb:.1f} V unloaded), settling...")
             settled_v, settled = wait_for_stable_voltage(
                 instr, ch, args.settle_timeout_s, args.settle_poll_s,
                 args.settle_tolerance_frac, args.settle_tolerance_floor,
@@ -1086,15 +1154,15 @@ def calibrate_channel(instr, dmm, ch, args, dry_run=False, input_fn=input):
             step2_dac_codes.append(code)
             step2_raw_i.append(mean_i)
             step2_points.append({
-                "nominal_v": v_raw / 10.0,
+                "nominal_v": v_raw * v_lsb,
                 "dac_code": code,
                 "settled": settled,
                 "n_samples": len(vs),
                 "raw_v_mean": mean_v,
                 "raw_i_mean": mean_i,
-                "true_unloaded_v": true_v_raw / 10.0,
+                "true_unloaded_v": true_v_raw * v_lsb,
             })
-            print(f"       V_true(unloaded)={true_v_raw/10:8.2f} V  raw_v={mean_v:10.1f}  "
+            print(f"       V_true(unloaded)={true_v_raw * v_lsb:8.3f} V  raw_v={mean_v:10.1f}  "
                   f"raw_i={mean_i:8.1f}  (n={len(vs)})")
     finally:
         ramp_down_channel(instr, ch, visited_codes, args.ramp_down_step_s)
@@ -1106,7 +1174,8 @@ def calibrate_channel(instr, dmm, ch, args, dry_run=False, input_fn=input):
 
     if len(step2_true_v_raw) >= 2:
         out_fit = fit_out_cal(
-            step2_true_v_raw, step2_dac_codes, before_cal["out_k_exp"], args.max_residual_v
+            step2_true_v_raw, step2_dac_codes, before_cal["out_k_exp"], args.max_residual_v,
+            voltage_unit_exp=v_exp,
         )
         for pt, r_v in zip(step2_points, out_fit["residuals_v"]):
             pt["residual_v"] = r_v
@@ -1119,6 +1188,7 @@ def calibrate_channel(instr, dmm, ch, args, dry_run=False, input_fn=input):
         i_fit = evaluate_unloaded_i_offset(
             step2_raw_i, before_cal["i_k"], before_cal["i_k_exp"], before_cal["i_b"],
             load_suspect_fraction=args.load_suspect_fraction,
+            current_unit_exp=i_exp,
         )
         if i_fit["ok"]:
             print(f"  CH{ch} Step 2 unloaded i_cal_b={i_fit['i_b']}  (was {before_cal['i_b']}, "
@@ -1130,12 +1200,12 @@ def calibrate_channel(instr, dmm, ch, args, dry_run=False, input_fn=input):
 
         if (out_fit and out_fit["ok"]) or (i_fit and i_fit["ok"]):
             if out_fit and out_fit["ok"]:
-                write_holding(instr, CH_OUTPUT_CAL_K(ch), out_fit["out_k"])
-                write_holding(instr, CH_OUTPUT_CAL_K_EXP(ch), out_fit["out_k_exp"], signed=True)
-                write_holding(instr, CH_OUTPUT_CAL_B(ch), out_fit["out_b"], signed=True)
+                write_cal_axis(
+                    instr, CH_OUTPUT_CAL_K_HI(ch), out_fit["out_k"], out_fit["out_k_exp"], out_fit["out_b"]
+                )
                 committed_out = True
             if i_fit and i_fit["ok"]:
-                write_holding(instr, CH_MEASURED_I_CAL_B(ch), i_fit["i_b"], signed=True)
+                write_holding32(instr, CH_MEASURED_I_CAL_B_HI(ch), i_fit["i_b"], signed=True)
                 committed_i_b = True
             write_holding(instr, CH_CAL_COMMIT_CMD(ch), 1)
             print(f"  CH{ch}: Step 2 committed to NVS (out={committed_out}, i_cal_b={committed_i_b}).")
@@ -1159,21 +1229,22 @@ def calibrate_channel(instr, dmm, ch, args, dry_run=False, input_fn=input):
 # ---------------------------------------------------------------------------
 # Post-calibration verification & optional Step 3 current linearity check
 # ---------------------------------------------------------------------------
-def verify_post_cal(instr, plans, current_unit_exp, settle_s):
-    """After exiting Calibration Mode, read back all 9 calibration registers
+def verify_post_cal(instr, plans, current_unit_exp, settle_s, voltage_unit_exp=-3):
+    """After exiting Calibration Mode, read back all 30 calibration words (3x 5-word triples)
     and verify Normal-mode 0 V status & freshness."""
     if not plans:
         return
     if settle_s > 0:
         time.sleep(settle_s)
     print("\nPost-calibration Normal-mode verification (0.0 V OFF):")
+    v_lsb = 10.0 ** voltage_unit_exp
     i_scale_na = 10.0 ** (current_unit_exp + 9)
     for plan in plans:
         ch = plan["ch"]
         rb = read_channel_cal(instr, ch)
         status = read_input(instr, CH_STATUS(ch))
-        meas_v_raw = read_input(instr, CH_MEASURED_VOLTAGE(ch), signed=True)
-        meas_i_raw = read_input(instr, CH_MEASURED_CURRENT(ch), signed=True)
+        meas_v_raw = read_input32(instr, CH_MEASURED_VOLTAGE_HI(ch), signed=True)
+        meas_i_raw = read_input32(instr, CH_MEASURED_CURRENT_HI(ch), signed=True)
 
         readback_ok = True
         if plan["committed_meas_v"]:
@@ -1188,7 +1259,7 @@ def verify_post_cal(instr, plans, current_unit_exp, settle_s):
             readback_ok &= (rb["i_b"] == plan["step2_i_offset"]["i_b"])
 
         stale = bool(status & STATUS_MEASUREMENT_STALE)
-        meas_v = meas_v_raw / 10.0
+        meas_v = meas_v_raw * v_lsb
         meas_i_na = meas_i_raw * i_scale_na
 
         plan["post_cal"] = {
@@ -1205,7 +1276,7 @@ def verify_post_cal(instr, plans, current_unit_exp, settle_s):
         rb_tag = "OK" if readback_ok else "MISMATCH"
         stale_tag = "STALE!" if stale else "fresh"
         print(f"  CH{ch}: readback={rb_tag}  status=0x{status:04X} ({stale_tag})  "
-              f"V={meas_v:+.1f} V  I={meas_i_na:+.1f} nA")
+              f"V={meas_v:+.3f} V  I={meas_i_na:+.3f} nA")
 
 
 def parse_verify_current_map(spec: str, channels: list) -> dict:
@@ -1230,7 +1301,7 @@ def parse_verify_current_map(spec: str, channels: list) -> dict:
 
 def verify_current_load(instr, ch, load_ohms, fractions, max_voltage,
                         current_unit_exp, tol_pct=7.0, settle_s=4.0,
-                        yes=False, input_fn=input):
+                        yes=False, input_fn=input, voltage_unit_exp=-3):
     """Optional Step 3 (Normal mode, verify-only): sweep target voltages across
     a known HV load resistor (e.g. RI80 1 GOhm / 2 GOhm +/-5%) and check that
     Measured I tracks Measured V / R within tolerance. Never touches i_cal_k."""
@@ -1244,13 +1315,14 @@ def verify_current_load(instr, ch, load_ohms, fractions, max_voltage,
             print(f"  CH{ch}: Step 3 skipped.")
             return None
 
+    v_lsb = 10.0 ** voltage_unit_exp
     i_scale_a = 10.0 ** current_unit_exp
     points = []
     all_pass = True
     try:
         for frac in fractions:
-            target_v = round(frac * max_voltage, 1)
-            write_holding(instr, CH_TARGET_VOLTAGE(ch), round(target_v * 10))
+            target_v = round(frac * max_voltage, 3)
+            write_holding32(instr, CH_CFG_TARGET_VOLTAGE_HI(ch), round(target_v / v_lsb), signed=True)
             write_holding(instr, CH_OUTPUT_ACTION_CMD(ch), OUTPUT_ACTION_ENABLE)
             # Wait for ramp to finish (up to 60s) before settling
             for _ in range(120):
@@ -1259,8 +1331,8 @@ def verify_current_load(instr, ch, load_ohms, fractions, max_voltage,
                     break
                 time.sleep(0.5)
             time.sleep(settle_s)
-            meas_v = read_input(instr, CH_MEASURED_VOLTAGE(ch), signed=True) / 10.0
-            meas_i_a = read_input(instr, CH_MEASURED_CURRENT(ch), signed=True) * i_scale_a
+            meas_v = read_input32(instr, CH_MEASURED_VOLTAGE_HI(ch), signed=True) * v_lsb
+            meas_i_a = read_input32(instr, CH_MEASURED_CURRENT_HI(ch), signed=True) * i_scale_a
             expected_i_a = meas_v / load_ohms
             err_pct = ((meas_i_a - expected_i_a) / expected_i_a * 100.0) if expected_i_a > 0 else 0.0
             passed = abs(err_pct) <= tol_pct
@@ -1273,16 +1345,16 @@ def verify_current_load(instr, ch, load_ohms, fractions, max_voltage,
                 "err_pct": err_pct,
                 "pass": passed,
             })
-            print(f"    target={target_v:6.1f} V  V={meas_v:7.1f} V  "
-                  f"I={meas_i_a*1e9:7.1f} nA  exp={expected_i_a*1e9:7.1f} nA  "
+            print(f"    target={target_v:7.3f} V  V={meas_v:8.3f} V  "
+                  f"I={meas_i_a*1e9:8.3f} nA  exp={expected_i_a*1e9:8.3f} nA  "
                   f"err={err_pct:+5.2f}%  {'PASS' if passed else 'FAIL'}")
     finally:
         try:
             write_holding(instr, CH_OUTPUT_ACTION_CMD(ch), OUTPUT_ACTION_DISABLE_GRACEFUL)
-            write_holding(instr, CH_TARGET_VOLTAGE(ch), 0)
+            write_holding32(instr, CH_CFG_TARGET_VOLTAGE_HI(ch), 0, signed=True)
             for _ in range(360):
                 st = read_input(instr, CH_STATUS(ch))
-                mv = read_input(instr, CH_MEASURED_VOLTAGE(ch), signed=True) / 10.0
+                mv = read_input32(instr, CH_MEASURED_VOLTAGE_HI(ch), signed=True) * v_lsb
                 if st is not None and not (st & STATUS_OUTPUT_ENABLED) and abs(mv) < 10.0:
                     break
                 time.sleep(0.5)
@@ -1654,7 +1726,7 @@ def build_parser():
     parser.add_argument("--samples-per-point",
                         default=",".join(str(n) for n in DEFAULT_SAMPLES_PER_POINT),
                         help="Comma-separated sample count per point")
-    parser.add_argument("--max-voltage", type=float, default=JW_HVB_MAX_TARGET_VOLTAGE_RAW / 10,
+    parser.add_argument("--max-voltage", type=float, default=JW_HVB_MAX_VOLTAGE_V,
                         help="Rated max output voltage in V (default 2000)")
     parser.add_argument("--settle-timeout-s", type=float, default=8.0)
     parser.add_argument("--settle-poll-s", type=float, default=0.3)
@@ -1701,7 +1773,9 @@ def main(argv=None):
     fractions, samples = zip(*sorted(zip(fractions, samples)))
     args.fractions = list(fractions)
     args.samples_per_point = list(samples)
-    args.max_voltage_raw = args.max_voltage * 10
+    args.voltage_unit_exp = -3
+    args.current_unit_exp = -12
+    args.max_voltage_raw = round(args.max_voltage / (10.0 ** args.voltage_unit_exp))
 
     if args.verify_current_only and not args.verify_current:
         print("ERROR: --verify-current-only requires --verify-current (e.g. --verify-current 0:1e9,1:2e9)")
@@ -1718,6 +1792,9 @@ def main(argv=None):
             if not isinstance(dmm, ManualDmm):
                 dmm.configure_dcv(range_v=args.dmm_range_v, nplc=args.dmm_nplc)
         board_info = check_board_is_jw_hvb(instr)
+        args.voltage_unit_exp = board_info["voltage_unit_exp"]
+        args.current_unit_exp = board_info["current_unit_exp"]
+        args.max_voltage_raw = round(args.max_voltage / (10.0 ** args.voltage_unit_exp))
 
         channels = (
             [int(c) for c in args.channels.split(",")]
@@ -1743,7 +1820,7 @@ def main(argv=None):
                 cv = verify_current_load(
                     instr, ch, verify_map[ch], args.fractions, args.max_voltage,
                     board_info["current_unit_exp"], tol_pct=args.verify_current_tol_pct,
-                    yes=args.yes,
+                    yes=args.yes, voltage_unit_exp=board_info["voltage_unit_exp"],
                 )
                 if cv is not None:
                     plans.append({
@@ -1784,14 +1861,17 @@ def main(argv=None):
             print("\nExited Calibration Mode.")
 
         if plans:
-            verify_post_cal(instr, plans, board_info["current_unit_exp"], args.post_cal_settle_s)
+            verify_post_cal(
+                instr, plans, board_info["current_unit_exp"], args.post_cal_settle_s,
+                voltage_unit_exp=board_info["voltage_unit_exp"],
+            )
             for plan in plans:
                 ch = plan["ch"]
                 if ch in verify_map:
                     plan["current_verify"] = verify_current_load(
                         instr, ch, verify_map[ch], args.fractions, args.max_voltage,
                         board_info["current_unit_exp"], tol_pct=args.verify_current_tol_pct,
-                        yes=args.yes,
+                        yes=args.yes, voltage_unit_exp=board_info["voltage_unit_exp"],
                     )
             if not args.no_report:
                 write_reports(args.report_dir, board_info, dmm_idn, args, plans)

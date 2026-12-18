@@ -13,13 +13,16 @@ import {
   exportChannelCsv,
   exportSqliteArchive,
   health,
+  influxConfig,
   normalWriteBlockReason,
   openMetricsView,
   pruneStorageNow,
+  refreshInfluxConfig,
   selectBoardScope,
   seriesData,
   snapshot,
   sseConnected,
+  updateInfluxConfig,
   updateStorageRetention,
   windowFromMs,
   windowToMs,
@@ -63,6 +66,84 @@ export function DebugDrawer() {
   const [retentionDirty, setRetentionDirty] = useState<boolean>(false);
   const [retentionBusy, setRetentionBusy] = useState<boolean>(false);
   const [pruneBusy, setPruneBusy] = useState<boolean>(false);
+
+  const iCfg = influxConfig.value;
+  const [influxEnabledDraft, setInfluxEnabledDraft] = useState<boolean>(iCfg?.enabled ?? false);
+  const [influxUrlDraft, setInfluxUrlDraft] = useState<string>(iCfg?.url ?? '');
+  const [influxOrgDraft, setInfluxOrgDraft] = useState<string>(iCfg?.org ?? 'jianwei');
+  const [influxBucketDraft, setInfluxBucketDraft] = useState<string>(iCfg?.bucket ?? 'psb_test');
+  const [influxTokenDraft, setInfluxTokenDraft] = useState<string>('');
+  const [influxClearToken, setInfluxClearToken] = useState<boolean>(false);
+  const [influxBatchDraft, setInfluxBatchDraft] = useState<string>(String(iCfg?.batchSize ?? 500));
+  const [influxIntervalDraft, setInfluxIntervalDraft] = useState<string>(
+    String(iCfg?.intervalMs ?? 2000),
+  );
+  const [influxTimeoutDraft, setInfluxTimeoutDraft] = useState<string>(
+    String(iCfg?.requestTimeoutSec ?? 5),
+  );
+  const [influxDirty, setInfluxDirty] = useState<boolean>(false);
+  const [influxBusy, setInfluxBusy] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (tab === 'databases') {
+      void refreshInfluxConfig();
+    }
+  }, [tab]);
+
+  useEffect(() => {
+    if (!influxDirty && iCfg) {
+      setInfluxEnabledDraft(iCfg.enabled);
+      setInfluxUrlDraft(iCfg.url);
+      setInfluxOrgDraft(iCfg.org || 'jianwei');
+      setInfluxBucketDraft(iCfg.bucket || 'psb_test');
+      setInfluxTokenDraft('');
+      setInfluxClearToken(false);
+      setInfluxBatchDraft(String(iCfg.batchSize || 500));
+      setInfluxIntervalDraft(String(iCfg.intervalMs || 2000));
+      setInfluxTimeoutDraft(String(iCfg.requestTimeoutSec || 5));
+    }
+  }, [
+    iCfg?.enabled,
+    iCfg?.url,
+    iCfg?.org,
+    iCfg?.bucket,
+    iCfg?.hasToken,
+    iCfg?.batchSize,
+    iCfg?.intervalMs,
+    iCfg?.requestTimeoutSec,
+    influxDirty,
+  ]);
+
+  const handleSaveInflux = async () => {
+    const batchVal = Math.max(1, Math.min(10000, Math.round(Number.parseInt(influxBatchDraft, 10) || 500)));
+    const intervalVal = Math.max(50, Math.min(300000, Math.round(Number.parseInt(influxIntervalDraft, 10) || 2000)));
+    const timeoutVal = Math.max(1, Math.min(60, Number.parseFloat(influxTimeoutDraft) || 5));
+    setInfluxBusy(true);
+    try {
+      const ok = await updateInfluxConfig({
+        enabled: influxEnabledDraft,
+        url: influxUrlDraft.trim(),
+        org: influxOrgDraft.trim(),
+        bucket: influxBucketDraft.trim(),
+        token: influxTokenDraft,
+        clearToken: influxClearToken,
+        batchSize: batchVal,
+        intervalMs: intervalVal,
+        requestTimeoutSec: timeoutVal,
+        persist: true,
+      });
+      if (ok) {
+        setInfluxTokenDraft('');
+        setInfluxClearToken(false);
+        setInfluxBatchDraft(String(batchVal));
+        setInfluxIntervalDraft(String(intervalVal));
+        setInfluxTimeoutDraft(String(timeoutVal));
+        setInfluxDirty(false);
+      }
+    } finally {
+      setInfluxBusy(false);
+    }
+  };
 
   useEffect(() => {
     if (!retentionDirty && h?.retention) {
@@ -462,6 +543,176 @@ export function DebugDrawer() {
                 <div><dt>Last Push</dt><dd class="telemetry-num">{influx?.lastPushMs ? formatDateTimeShort(influx.lastPushMs) : '—'}</dd></div>
                 <div><dt>Last Sink Error</dt><dd class="telemetry-num">{influx?.lastError || 'none'}</dd></div>
               </dl>
+
+              {iCfg?.editable && (
+                <div class="influx-form">
+                  <label class="influx-toggle">
+                    <input
+                      type="checkbox"
+                      checked={influxEnabledDraft}
+                      disabled={influxBusy || !writeEnabled}
+                      onChange={(e) => {
+                        setInfluxEnabledDraft((e.currentTarget as HTMLInputElement).checked);
+                        setInfluxDirty(true);
+                      }}
+                    />
+                    <span>Enable InfluxDB v2 telemetry push</span>
+                  </label>
+
+                  <label class="influx-field">
+                    <span>URL</span>
+                    <input
+                      type="url"
+                      class="influx-input telemetry-num"
+                      placeholder="http://127.0.0.1:8086"
+                      value={influxUrlDraft}
+                      disabled={influxBusy || !writeEnabled}
+                      onInput={(e) => {
+                        setInfluxUrlDraft((e.currentTarget as HTMLInputElement).value);
+                        setInfluxDirty(true);
+                      }}
+                    />
+                  </label>
+
+                  <div class="influx-row-2">
+                    <label class="influx-field">
+                      <span>Org</span>
+                      <input
+                        type="text"
+                        class="influx-input"
+                        placeholder="jianwei"
+                        value={influxOrgDraft}
+                        disabled={influxBusy || !writeEnabled}
+                        onInput={(e) => {
+                          setInfluxOrgDraft((e.currentTarget as HTMLInputElement).value);
+                          setInfluxDirty(true);
+                        }}
+                      />
+                    </label>
+                    <label class="influx-field">
+                      <span>Bucket</span>
+                      <input
+                        type="text"
+                        class="influx-input"
+                        placeholder="psb_test"
+                        value={influxBucketDraft}
+                        disabled={influxBusy || !writeEnabled}
+                        onInput={(e) => {
+                          setInfluxBucketDraft((e.currentTarget as HTMLInputElement).value);
+                          setInfluxDirty(true);
+                        }}
+                      />
+                    </label>
+                  </div>
+
+                  <div class="influx-token-row">
+                    <label class="influx-field influx-field--grow">
+                      <span>Token</span>
+                      <input
+                        type="password"
+                        class="influx-input"
+                        autocomplete="off"
+                        placeholder={
+                          iCfg.hasToken && !influxClearToken
+                            ? 'Saved (leave blank to keep)'
+                            : 'InfluxDB API token'
+                        }
+                        value={influxTokenDraft}
+                        disabled={influxBusy || !writeEnabled}
+                        onInput={(e) => {
+                          setInfluxTokenDraft((e.currentTarget as HTMLInputElement).value);
+                          setInfluxClearToken(false);
+                          setInfluxDirty(true);
+                        }}
+                      />
+                    </label>
+                    {iCfg.hasToken && !influxClearToken && (
+                      <button
+                        type="button"
+                        class="btn-mini"
+                        disabled={influxBusy || !writeEnabled}
+                        title="Clear saved InfluxDB token on next save"
+                        onClick={() => {
+                          setInfluxTokenDraft('');
+                          setInfluxClearToken(true);
+                          setInfluxDirty(true);
+                        }}
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
+
+                  <div class="influx-row-3">
+                    <label class="influx-field">
+                      <span>Batch</span>
+                      <input
+                        type="number"
+                        min={1}
+                        max={10000}
+                        step={50}
+                        class="influx-input influx-input--num telemetry-num"
+                        value={influxBatchDraft}
+                        disabled={influxBusy || !writeEnabled}
+                        onInput={(e) => {
+                          setInfluxBatchDraft((e.currentTarget as HTMLInputElement).value);
+                          setInfluxDirty(true);
+                        }}
+                      />
+                    </label>
+                    <label class="influx-field">
+                      <span>Interval ms</span>
+                      <input
+                        type="number"
+                        min={50}
+                        max={300000}
+                        step={250}
+                        class="influx-input influx-input--num telemetry-num"
+                        value={influxIntervalDraft}
+                        disabled={influxBusy || !writeEnabled}
+                        onInput={(e) => {
+                          setInfluxIntervalDraft((e.currentTarget as HTMLInputElement).value);
+                          setInfluxDirty(true);
+                        }}
+                      />
+                    </label>
+                    <label class="influx-field">
+                      <span>Timeout s</span>
+                      <input
+                        type="number"
+                        min={1}
+                        max={60}
+                        step={1}
+                        class="influx-input influx-input--num telemetry-num"
+                        value={influxTimeoutDraft}
+                        disabled={influxBusy || !writeEnabled}
+                        onInput={(e) => {
+                          setInfluxTimeoutDraft((e.currentTarget as HTMLInputElement).value);
+                          setInfluxDirty(true);
+                        }}
+                      />
+                    </label>
+                  </div>
+
+                  {iCfg.configPath && (
+                    <div class="retention-meta telemetry-num" title={iCfg.configPath}>
+                      Config: {iCfg.configPath}
+                    </div>
+                  )}
+
+                  <div class="debug-btn-row">
+                    <button
+                      type="button"
+                      class={`btn-apply${influxDirty ? ' is-primary' : ''}`}
+                      disabled={influxBusy || !writeEnabled}
+                      title={!writeEnabled ? writeBlockReason : undefined}
+                      onClick={() => void handleSaveInflux()}
+                    >
+                      {influxBusy ? 'Saving…' : 'Save & Apply'}
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
 
             <div class="debug-pane">

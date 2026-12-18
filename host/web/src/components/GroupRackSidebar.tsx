@@ -342,7 +342,7 @@ function RackChannelRow({
       <div class={`rack-ch-line2${isStaleOrOffline ? ' is-dimmed' : ''}`}>
         <div class="rack-ch-vals telemetry-num">
           <span class={`rack-val-v${ch.isOn ? ' is-live' : ''}`}>
-            {formatSignedVoltage(ch.voltageV, 1)}&nbsp;V
+            {formatSignedVoltage(ch.voltageV)}&nbsp;V
           </span>
           <span class={`rack-val-i${ch.isOn ? ' is-live' : ''}`}>
             {curParts.value}&nbsp;{curParts.unit}

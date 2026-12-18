@@ -133,7 +133,7 @@ The firmware-wide static catalog that describes Semantic Registers and routes re
 _Avoid_: A copied Modbus holding/input array
 
 **Register View**:
-An adapter-specific mapping from external addresses or controls to Semantic Registers, such as the Modbus v3 map.
+An adapter-specific mapping from external addresses or controls to Semantic Registers, such as the Modbus v4 map.
 _Avoid_: Canonical product state
 
 **Register Handle**:

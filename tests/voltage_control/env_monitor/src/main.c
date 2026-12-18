@@ -149,8 +149,8 @@ ZTEST(env_monitor, test_02_catalog_sorted_and_capability_flags)
 	zassert_not_null(reg_describe(REG_ENV_MONITOR_ID(
 		REG_ENV_MONITOR_FIELD_EXT_ENV_POLL_INTERVAL)));
 
-	zassert_equal(mb_read_sys_in(SYS_PROTOCOL_MAJOR), 3U);
-	zassert_equal(mb_read_sys_in(SYS_PROTOCOL_MINOR), 4U);
+	zassert_equal(mb_read_sys_in(SYS_PROTOCOL_MAJOR), VC_PROTOCOL_MAJOR);
+	zassert_equal(mb_read_sys_in(SYS_PROTOCOL_MINOR), VC_PROTOCOL_MINOR);
 	zassert_not_equal(mb_read_sys_in(SYS_CAPABILITY_FLAGS) & SYS_CAP_EXT_ENV_SENSOR,
 			  0U);
 }

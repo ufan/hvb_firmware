@@ -41,7 +41,7 @@ struct lvb_vc_config {
 	struct gpio_dt_spec enable;
 	struct adc_dt_spec voltage_ch;
 	struct adc_dt_spec current_ch;
-	int16_t calib_current_b;
+	int32_t calib_current_b;
 	uint16_t capabilities;
 	uint8_t channel_index;
 	uint8_t inst_index;
@@ -274,7 +274,7 @@ static int lvb_vc_init(const struct device *dev)
 		.enable = GPIO_DT_SPEC_INST_GET(n, enable_gpios), \
 		.voltage_ch = ADC_DT_SPEC_INST_GET_BY_NAME(n, voltage), \
 		.current_ch = ADC_DT_SPEC_INST_GET_BY_NAME(n, current), \
-		.calib_current_b = (int16_t)DT_INST_PROP(n, calib_current_b), \
+		.calib_current_b = (int32_t)DT_INST_PROP(n, calib_current_b), \
 		.capabilities = DT_INST_PROP(n, capabilities), \
 		.channel_index = DT_REG_ADDR(DT_INST(n, jianwei_lvb_vc_channel)), \
 		.inst_index = (uint8_t)(n), \

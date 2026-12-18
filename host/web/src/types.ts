@@ -10,6 +10,38 @@ export interface InfluxStatus {
   lastError: string;
 }
 
+export interface InfluxConfig {
+  editable: boolean;
+  enabled: boolean;
+  url: string;
+  org: string;
+  bucket: string;
+  hasToken: boolean;
+  batchSize: number;
+  intervalMs: number;
+  requestTimeoutSec: number;
+  configPath: string;
+}
+
+export interface InfluxConfigResponse {
+  ok: boolean;
+  config: InfluxConfig;
+  status: InfluxStatus;
+}
+
+export interface InfluxConfigUpdateRequest {
+  enabled: boolean;
+  url: string;
+  org: string;
+  bucket: string;
+  token?: string;
+  clearToken?: boolean;
+  batchSize: number;
+  intervalMs: number;
+  requestTimeoutSec: number;
+  persist?: boolean;
+}
+
 export interface RetentionStatus {
   rawRetentionDays: number;
   rollupRetentionDays: number;
@@ -48,6 +80,7 @@ export interface BoardSystemInfo {
   activeOpMode: string;
   sysStatus: number;
   faultCause: number;
+  voltageUnitExp?: number;
   currentUnitExp: number;
 }
 
@@ -77,8 +110,10 @@ export interface ChannelConfigInfo {
   configuredTargetVRaw: number;
   outputEnabledCfg: number;
   rampUpStepRaw: number;
+  rampUpStepV?: number;
   rampUpInterval: number;
   rampDownStepRaw: number;
+  rampDownStepV?: number;
   rampDownInterval: number;
   recoveryPolicy: string;
   autoRetryDelay: number;
@@ -90,6 +125,7 @@ export interface ChannelConfigInfo {
   iLimitThresholdRaw: number;
   iLimitThresholdA: number;
   derateStepRaw: number;
+  derateStepV?: number;
 }
 
 export interface ChannelCalibrationInfo {

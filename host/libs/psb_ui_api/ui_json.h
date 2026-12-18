@@ -32,6 +32,7 @@ Json::Value commandResultToJsonValue(const psb::svc::ServiceCommandResult& res);
 std::string commandResultToJson(const psb::svc::ServiceCommandResult& res);
 
 Json::Value influxStatusToJsonValue(const psb::store::InfluxSinkStatus& s);
+Json::Value influxConfigToJsonValue(const UiInfluxConfig& cfg);
 Json::Value retentionStatusToJsonValue(const psb::store::RetentionConfig& cfg,
                                        const psb::store::PruneResult& lastPrune);
 Json::Value pruneResultToJsonValue(const psb::store::PruneResult& res,

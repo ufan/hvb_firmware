@@ -95,9 +95,9 @@ inline std::vector<Element> monitorRowCells(Element identityCell, const ScannedD
         cells.push_back(text(unsupportedMonitorCellLabel()) | center);
     cells.push_back((hasOut || hasDrive) ? row.statusBtn->Render() | center
                                           : text(unsupportedMonitorCellLabel()) | center);
-    cells.push_back(hasDrive ? text(fmtVoltage(ci.operationalTargetVoltageRaw)) | center
+    cells.push_back(hasDrive ? text(fmtVoltage(ci.operationalTargetVoltageRaw, data.sysInfo.voltageUnitExp)) | center
                              : text(unsupportedMonitorCellLabel()) | center);
-    cells.push_back(hasVolt ? text(fmtVoltageBare(ci.voltageRaw)) | center
+    cells.push_back(hasVolt ? text(fmtVoltageBare(ci.voltageRaw, data.sysInfo.voltageUnitExp)) | center
                             : text(unsupportedMonitorCellLabel()) | center);
     cells.push_back(hasCurr ? text(fmtCurrentBare(ci.currentRaw, data.sysInfo.currentUnitExp)) | center
                             : text(unsupportedMonitorCellLabel()) | center);
@@ -164,7 +164,7 @@ inline MonitorRow makeMonitorRow(AppState& s, ConfigInputs& inputs, int ch) {
     // ---- Vset Input (DAC channels — CH_CAP_RAW_OUTPUT_DRIVE) ----
     auto vsetInp = CommitInput(&inputs.targetV[ch], "+0.0", [&s, &inputs, ch, refreshOutput] {
         try {
-            auto raw = reg::voltageFromV(std::stod(inputs.targetV[ch]));
+            auto raw = reg::voltageFromV(std::stod(inputs.targetV[ch]), s.data.sysInfo.voltageUnitExp);
             postWrite(s, inputs, "Target V",
                 [&s, ch, raw] { return s.client.writeConfiguredTargetVoltage(ch, raw); },
                 refreshOutput);
@@ -231,7 +231,8 @@ inline MonitorRow makeMonitorRow(AppState& s, ConfigInputs& inputs, int ch) {
     // ---- Ramp Up Input ----
     auto rampUpInp = CommitInput(&inputs.ruStep[ch], "0.0", [&s, &inputs, ch, refreshOutput] {
         try {
-            auto stepRaw = reg::voltageFromV(std::stod(inputs.ruStep[ch]));
+            auto stepRaw = static_cast<uint32_t>(std::max<int32_t>(
+                0, reg::voltageFromV(std::stod(inputs.ruStep[ch]), s.data.sysInfo.voltageUnitExp)));
             postWrite(s, inputs, "Ramp Up",
                 [&s, ch, stepRaw] { return s.client.writeRampUp(ch, stepRaw, s.data.chCfg[ch].rampUpInterval); },
                 refreshOutput);
@@ -241,7 +242,8 @@ inline MonitorRow makeMonitorRow(AppState& s, ConfigInputs& inputs, int ch) {
     // ---- Ramp Down Input ----
     auto rampDownInp = CommitInput(&inputs.rdStep[ch], "0.0", [&s, &inputs, ch, refreshOutput] {
         try {
-            auto stepRaw = reg::voltageFromV(std::stod(inputs.rdStep[ch]));
+            auto stepRaw = static_cast<uint32_t>(std::max<int32_t>(
+                0, reg::voltageFromV(std::stod(inputs.rdStep[ch]), s.data.sysInfo.voltageUnitExp)));
             postWrite(s, inputs, "Ramp Down",
                 [&s, ch, stepRaw] { return s.client.writeRampDown(ch, stepRaw, s.data.chCfg[ch].rampDownInterval); },
                 refreshOutput);

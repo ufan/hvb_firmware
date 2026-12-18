@@ -18,19 +18,20 @@ audiences:
 | Default operating mode | `CONFIG_VC_DEFAULT_OPERATING_MODE` | 0 (`NORMAL`) | enum | 0–2 |
 | Board variant ID | `CONFIG_VC_VARIANT_ID` | 1 (`jw_hvb`) | id | 1–255 |
 | Board HW revision index | `CONFIG_VC_BOARD_HW_REVISION` | 0 (`revA`) | index | 0–65535 |
-| Current register unit exponent | `CONFIG_VC_CURRENT_UNIT_EXP` | -10 (`0.1 nA/LSB`) | decimal exponent | -15..0 |
-| Max target voltage (validation bound) | `CONFIG_VC_MAX_TARGET_VOLTAGE` | 20000 (`2000.0 V`) | ×100 mV | 1–32767 |
+| Voltage register unit exponent | `CONFIG_VC_VOLTAGE_UNIT_EXP` | -3 (`1 mV/LSB`) | decimal exponent | -9..0 |
+| Current register unit exponent | `CONFIG_VC_CURRENT_UNIT_EXP` | -12 (`1 pA/LSB`) | decimal exponent | -15..0 |
+| Max target voltage (validation bound) | `CONFIG_VC_MAX_TARGET_VOLTAGE` | 2000000 (`2000.000 V`) | `10^VOLTAGE_UNIT_EXP V` | 1–2147483647 |
 | Default fixed-ch output enabled | `CONFIG_VC_DEFAULT_OUTPUT_ENABLED` | `n` (`false`) | bool | `y`/`n` |
 | Cal DAC ceiling (build-time) | `CONFIG_VC_CAL_MAX_RAW_DAC` | 65535 | raw DAC count | 1–65535 |
 | Cal sample freshness timeout | `CONFIG_VC_CAL_SAMPLE_TIMEOUT_MS` | 1000 | ms | 1–60000 |
-| Output cal gain mantissa | `CONFIG_VC_DEFAULT_OUTPUT_CAL_K` | 32768 | mantissa | 1–65535 |
-| Output cal gain exponent | `CONFIG_VC_DEFAULT_OUTPUT_CAL_K_EXP` | -4 | decimal exponent | -9..4 |
-| Voltage measurement cal gain mantissa | `CONFIG_VC_DEFAULT_MEASURED_V_CAL_K` | 1 | mantissa | 1–65535 |
-| Voltage measurement cal gain exponent | `CONFIG_VC_DEFAULT_MEASURED_V_CAL_K_EXP` | -6 | decimal exponent | -9..4 |
-| Current measurement cal gain mantissa | `CONFIG_VC_DEFAULT_MEASURED_I_CAL_K` | 1 | mantissa | 1–65535 |
-| Current measurement cal gain exponent | `CONFIG_VC_DEFAULT_MEASURED_I_CAL_K_EXP` | -6 | decimal exponent | -9..4 |
-| Current limit threshold | `CONFIG_VC_DEFAULT_CURRENT_LIMIT` | 10000 | `10^CURRENT_UNIT_EXP A` | 1–32767 |
-| Ramp step | `CONFIG_VC_DEFAULT_RAMP_STEP` | 150 (`15.0 V`) | ×100 mV | 1–65535 |
+| Output cal gain mantissa | `CONFIG_VC_DEFAULT_OUTPUT_CAL_K` | 32768000 | 9-digit mantissa | 1–999999999 |
+| Output cal gain exponent | `CONFIG_VC_DEFAULT_OUTPUT_CAL_K_EXP` | -9 | decimal exponent | -12..4 |
+| Voltage measurement cal gain mantissa | `CONFIG_VC_DEFAULT_MEASURED_V_CAL_K` | 1 | 9-digit mantissa | 1–999999999 |
+| Voltage measurement cal gain exponent | `CONFIG_VC_DEFAULT_MEASURED_V_CAL_K_EXP` | -9 | decimal exponent | -12..4 |
+| Current measurement cal gain mantissa | `CONFIG_VC_DEFAULT_MEASURED_I_CAL_K` | 1 | 9-digit mantissa | 1–999999999 |
+| Current measurement cal gain exponent | `CONFIG_VC_DEFAULT_MEASURED_I_CAL_K_EXP` | -8 | decimal exponent | -12..4 |
+| Current limit threshold | `CONFIG_VC_DEFAULT_CURRENT_LIMIT` | 1000000 | `10^CURRENT_UNIT_EXP A` | 1–2147483647 |
+| Ramp step | `CONFIG_VC_DEFAULT_RAMP_STEP` | 15000 (`15.000 V`) | `10^VOLTAGE_UNIT_EXP V` | 1–2147483647 |
 | Ramp interval | — (hardcoded) | 1 | seconds | 0–65535 |
 | Current safe-band | `CONFIG_VC_DEFAULT_CURRENT_SAFE_BAND_PCT` | 10 | % | 0–100 |
 | Max retry history ceiling | `CONFIG_VC_MAX_RETRY_HISTORY` | 8 | attempts | 1–32 |
@@ -43,97 +44,63 @@ audiences:
 | `CONFIG_VC_VARIANT_ID` | `1` | `2` |
 | `CONFIG_VC_DEFAULT_OPERATING_MODE` | `0` (`NORMAL`) | `1` (`AUTOMATIC`) |
 | `CONFIG_VC_DEFAULT_OUTPUT_ENABLED` | `n` *(unused on DAC ch)* | `y` *(CH1–CH9 start ON; CH0 locked always-on)* |
-| `CONFIG_VC_CURRENT_UNIT_EXP` | `-10` (`0.1 nA/LSB`) | `-3` (`1 mA/LSB`) |
-| `CONFIG_VC_DEFAULT_CURRENT_LIMIT` | `10000` (`1000.0 nA` = `1 µA`) | `6000` (`6000 mA` = `6.000 A`) |
-| `CONFIG_VC_DEFAULT_MEASURED_V_CAL_K` / `_EXP` | `2387` / `-6` | `45177` / `-6` |
-| `CONFIG_VC_DEFAULT_MEASURED_I_CAL_K` / `_EXP` | `14901` / `-6` | `16113` / `-3` |
-| Calibration `b` offsets | `0` (set during factory calibration) | `v_cal_b = 0`; `i_cal_b` seeded per-channel from `jw_lvb.dts` `calib-current-b` (`~-27000..-27950` for ACS712 zero-current bias), superseded by NVS calibration |
+| `CONFIG_VC_VOLTAGE_UNIT_EXP` | `-3` (`1 mV/LSB`) | `-3` (`1 mV/LSB`) |
+| `CONFIG_VC_CURRENT_UNIT_EXP` | `-12` (`1 pA/LSB`) | `-6` (`1 µA/LSB`) |
+| `CONFIG_VC_DEFAULT_CURRENT_LIMIT` | `1000000` (`1.000 µA`) | `6000000` (`6.000 A`) |
+| `CONFIG_VC_DEFAULT_MEASURED_V_CAL_K` / `_EXP` | `238700000` / `-9` | `45177000` / `-7` |
+| `CONFIG_VC_DEFAULT_MEASURED_I_CAL_K` / `_EXP` | `149011612` / `-8` | `161134000` / `-4` |
+| Calibration `b` offsets | `0` (set during factory calibration) | `v_cal_b = 0`; `i_cal_b` seeded per-channel (`µA`) from `jw_lvb.dts` `calib-current-b`, superseded by NVS calibration |
 
 ---
 
 ## Unit Conventions
 
-All voltage quantities in the firmware use a fixed-point encoding of
-**×100 mV per count** (100 mV resolution, universal across all variants):
+In Protocol v4.0+, voltage quantities use a configurable decimal scale of
+**`10^CONFIG_VC_VOLTAGE_UNIT_EXP` volts per LSB** (reported in System Input
+offset 21, `VOLTAGE_UNIT_EXP`), defaulting to **`-3` = `1 mV/LSB`**:
 
-| Value | Encoding | Physical meaning |
+| Value (`1 mV/LSB`) | Encoding | Physical meaning |
 |-------|----------|-----------------|
-| 100 | 100 | 10 V |
-| 1000 | 1000 | 100 V |
-| 20000 | 20000 | 2000 V |
+| `10000` | `int32` | `10.000 V` |
+| `100000` | `int32` | `100.000 V` |
+| `2000000` | `int32` | `2000.000 V` |
 
 Current values (`measured_current`, `current_limit_threshold`, and `i_cal_b`)
-use a board-specific decimal scale of **`10^CONFIG_VC_CURRENT_UNIT_EXP` amperes
-per LSB** (reported over Modbus in System Input offset 15, `CURRENT_UNIT_EXP`):
-- **`jw_hvb`**: `CONFIG_VC_CURRENT_UNIT_EXP = -10` → **`0.1 nA/LSB`** (`10000` = `1000.0 nA` = `1 µA`).
-- **`jw_lvb`**: `CONFIG_VC_CURRENT_UNIT_EXP = -3` → **`1 mA/LSB`** (`6000` = `6000 mA` = `6.000 A`).
+use a board-specific 32-bit decimal scale of **`10^CONFIG_VC_CURRENT_UNIT_EXP`
+amperes per LSB** (reported over Modbus in System Input offset 15, `CURRENT_UNIT_EXP`):
+- **`jw_hvb`**: `CONFIG_VC_CURRENT_UNIT_EXP = -12` → **`1 pA/LSB`** (`1000000` = `1.000 µA`).
+- **`jw_lvb`**: `CONFIG_VC_CURRENT_UNIT_EXP = -6` → **`1 µA/LSB`** (`6000000` = `6.000 A`).
 
 Calibration gain is a decimal floating-point value, `gain = k × 10^k_exp` —
-a `uint16_t` mantissa (`k`, 1–65535) paired with an `int16_t` decimal
-exponent (`k_exp`, range -9..4), not a single fixed divisor. This replaced a
-pre-v3.1 format where each axis had a hardcoded divisor baked into the C
-formula (`÷10000` for output, `÷1000000` for both measurement axes) — that
-older format is still exactly what you get if you never touch `k_exp`, since
-each axis's default `k_exp` reproduces the old divisor precisely
-(`k_exp=-4` ⟺ `÷10000`, `k_exp=-6` ⟺ `÷1000000`). The reason a variable
-exponent exists at all: a single fixed divisor per axis can't cover both a
-sub-unity attenuating front-end *and* a super-unity amplifying one (or an
-output stage needing far more DAC-code resolution per volt than a 2000 V
-board does) in a 16-bit mantissa — see "Why a variable exponent" below.
+a 9-digit `uint32_t` mantissa (`k`, `1–999,999,999`) paired with an `int16_t`
+decimal exponent (`k_exp`, range `-12..4`). Upgrading `k` from Protocol v3's
+`uint16_t` (`1–65535`) to 9-digit `uint32_t` eliminates gain quantization error
+(`< 0.01 ppm`) while preserving arbitrary scaling across attenuating and
+amplifying front-ends:
 
-- **Output** (`output_calib_k` / `output_calib_k_exp`) defaults to `k_exp =
-  -4` (÷10000 equivalent). This axis operates near unity (mapping ~100 mV
-  target units to ~1 DAC count), so a 1-in-10000 step size gives fine
-  relative resolution at the default exponent, and `k = 10000` is an exact,
-  representable identity gain there.
+- **Output** (`output_calib_k` / `output_calib_k_exp`) defaults to `k = 32768000`,
+  `k_exp = -9` (`0.032768` DAC counts per `mV`). At `target = 2000000` (`2000.000 V`),
+  `raw_dac = 2000000 × 32768000 × 10^-9 = 65536 ≈ 65535`.
+- **Measurement** (`measured_voltage_calib_k`/`_k_exp`, `measured_current_calib_k`/`_k_exp`)
+  defaults to `k_exp = -9` (voltage) / `-8` (current) on `jw_hvb` and `-7` / `-4` on
+  `jw_lvb`.
 
-  | Stored k (at default k_exp=-4) | Effective multiplier |
-  |-------------|---------------------|
-  | 10000 | 1.0000× (unity, no scaling) |
-  | 32768 | 3.2768× |
-  | 5000 | 0.5000× |
-
-- **Measurement** (`measured_voltage_calib_k`/`_k_exp`,
-  `measured_current_calib_k`/`_k_exp`) defaults to `k_exp = -6` (÷1000000
-  equivalent). These axes typically convert an attenuated raw ADC reading
-  (a gain around 0.001–0.01, per the HVB sense network) into physical units,
-  so they need much finer resolution than the output axis at a much smaller
-  magnitude at that default. Unlike the pre-v3.1 format, unity gain (or a
-  super-unity gain, for a front-end with no attenuating divider) **is**
-  representable here — raise `k_exp` instead of trying to push `k` past
-  65535. See "Measurement Calibration" below for the derivation.
-
-Offset (b) terms are unaffected by this change — output axis in raw DAC
-counts, measurement axes in the same units as the calibrated output (`×100 mV`
-for voltage, `10^CONFIG_VC_CURRENT_UNIT_EXP A/LSB` for current).
-
-### Why a variable exponent
-
-A single fixed divisor per axis (the pre-v3.1 design) has a hard ceiling: the
-maximum representable gain is `65535 / D`. For the measurement axes at
-`D = 1000000`, that's ≈0.0655 — fine for jw_hvb's attenuating sense network,
-but it means **no board with an amplifying (super-unity) front-end could ever
-be calibrated correctly**, regardless of `k`. Widening `k` itself to 32-bit
-was considered and rejected — this repo's register-write plumbing has no
-existing support for atomic multi-register writes (every current 32-bit
-register is read-only), and building that from scratch is disproportionate
-to the problem. A second, independently-writable 16-bit exponent register
-solves the same range problem without that risk: `k` and `k_exp` are two
-independently meaningful values, exactly like `k` and `b` already are today,
-so there's no atomicity concern in writing them separately.
+Offset (`b`) terms are signed `int32_t` integers (`±2,147,483,647`) — output axis
+in raw DAC counts, measurement axes in `10^CONFIG_VC_VOLTAGE_UNIT_EXP V/LSB` (`1 mV`)
+and `10^CONFIG_VC_CURRENT_UNIT_EXP A/LSB` (`1 pA` / `1 µA`).
 
 ---
 
 ## Signal Chain
 
 ```
-Operator sets target voltage (×100 mV)
+Operator sets target voltage (int32, 1 mV/LSB)
         │
         ▼
   [ramp controller]  applies step/interval limits to reach target gradually
         │
         ▼
-  operational_target_voltage  (×100 mV, int16)
+  operational_target_voltage  (int32, 1 mV/LSB)
         │
         ▼
   output_calib formula:  raw_dac = target × out_cal_k × 10^out_cal_k_exp + out_cal_b
@@ -152,11 +119,11 @@ Operator sets target voltage (×100 mV)
   current_calib formula:  measured_current = raw_i × i_cal_k × 10^i_cal_k_exp + i_cal_b
         │
         ▼
-  [current protection, snapshots, Modbus reporting]
+  [current protection, snapshots, Modbus reporting (32-bit int32)]
 ```
 
-All arithmetic is performed in `int64_t` before clamping to `int16_t` to prevent
-overflow at intermediate values.
+All arithmetic is performed in `int64_t` with tie-away-from-zero rounding before
+clamping to `int32_t` (or `[0, 65535]` DAC counts on output).
 
 ---
 
@@ -165,28 +132,27 @@ overflow at intermediate values.
 ### DAC Drive Formula
 
 ```
-raw_dac = (int64_t)(target_voltage × out_cal_k) × 10^out_cal_k_exp + out_cal_b
+raw_dac = round_i64_pow10(target_voltage × out_cal_k, out_cal_k_exp) + out_cal_b
 ```
 
-Result is clamped to [0, 65535] before being sent to the DAC driver.
+Result is clamped to `[0, 65535]` before being sent to the DAC driver.
 
 | Field | Type | Default | Notes |
 |-------|------|---------|------|
-| `out_cal_k` | `uint16_t` | 32768 | mantissa |
-| `out_cal_k_exp` | `int16_t` | -4 | decimal exponent; -4 ⟺ pre-v3.1 ÷10000 |
-| `out_cal_b` | `int16_t` | 0 | raw DAC counts |
+| `out_cal_k` | `uint32_t` | 32768000 | 9-digit mantissa |
+| `out_cal_k_exp` | `int16_t` | -9 | decimal exponent |
+| `out_cal_b` | `int32_t` | 0 | raw DAC counts |
 
-**Why k = 32768, k_exp = -4 by default:** at the HVB design point of 2000 V
-full scale (`target = 20000`) with a 16-bit DAC:
+**Why k = 32768000, k_exp = -9 by default:** at the HVB design point of 2000 V
+full scale (`target = 2000000` mV) with a 16-bit DAC:
 
 ```
-raw = 20000 × 32768 × 10^-4 = 65536 ≈ 65535  (full DAC range)
+raw = 2000000 × 32768000 × 10^-9 = 65536 ≈ 65535  (full DAC range)
 ```
 
-This gives approximately 1 DAC count per 100 mV = 1 DAC count per 1 target unit,
-mapping the full voltage range to the full DAC range without calibration.
-After factory calibration, `k` is adjusted to remove hardware gain error and
-`b` is set to remove the zero-offset.
+This maps the 0–2000.000 V target range linearly across the 16-bit DAC without
+calibration. After factory calibration, `k` and `b` remove hardware gain and
+zero-offset error.
 
 ### Cal Mode DAC Ceiling
 
@@ -200,34 +166,25 @@ maximum.
 
 ## Measurement Calibration
 
-Both voltage and current measurement use the same linear formula, defaulting
-to a **finer decimal exponent than the output axis** (`k_exp = -6`, versus
-the output axis's `-4`):
+Both voltage and current measurement use the same linear formula with 9-digit
+mantissas (`uint32_t`, `< 0.01 ppm` gain step) and decimal exponents (`k_exp = -9`
+/ `-8` on `jw_hvb`, `-7` / `-4` on `jw_lvb`):
 
 ```
-measured = (int64_t)(raw_adc × cal_k) × 10^cal_k_exp + cal_b
+measured = round_i64_pow10(raw_adc × cal_k, cal_k_exp) + cal_b
 ```
 
-At the default exponent, this axis converts a raw, attenuated ADC reading
-(e.g. HVB's sense network produces roughly 129 raw counts per DAC code, or a
-gain on the order of 0.001–0.01 once referred to physical units) into
-physical units. The output axis's coarser default exponent (`-4`) only gives
-`k` about two significant digits of resolution at this magnitude, which was
-measured to produce ~0.5–0.7% systematic gain error on jw_hvb hardware;
-`-6` pushes that down to roughly 0.01%. Unlike the pre-v3.1 fixed-÷1000000
-format, unity gain (or higher — a super-unity front-end with no attenuating
-divider) **is** representable on this axis: raise `k_exp` rather than trying
-to push `k` past 65535. The Kconfig default (`k = 1`, `k_exp = -6`)
-intentionally yields a near-zero reading until real per-unit calibration is
-loaded.
+Protocol v4.0's native 32-bit units (`1 mV/LSB` voltage; `1 pA/LSB` on `jw_hvb`,
+`1 µA/LSB` on `jw_lvb`) preserve the full 24-bit `ADS1232` resolution in
+firmware without overflow or host-side reconstruction.
 
 ### Voltage Measurement
 
-| Field | Type | Default | Notes |
-|-------|------|---------|------|
-| `v_cal_k` | `uint16_t` | 1 | mantissa |
-| `v_cal_k_exp` | `int16_t` | -6 | decimal exponent; -6 ⟺ pre-v3.1 ÷1000000 |
-| `v_cal_b` | `int16_t` | 0 | ×100 mV |
+| Field | Type | Generic Default | Board Nominal Overrides | Notes |
+|-------|------|-----------------|-------------------------|------|
+| `v_cal_k` | `uint32_t` | 1 | `238700000` (`jw_hvb`), `45177000` (`jw_lvb`) | 9-digit mantissa |
+| `v_cal_k_exp` | `int16_t` | -9 | `-9` (`jw_hvb`), `-7` (`jw_lvb`) | decimal exponent |
+| `v_cal_b` | `int32_t` | 0 | 0 | `10^CONFIG_VC_VOLTAGE_UNIT_EXP V/LSB` (`1 mV`) |
 
 Factory calibration derives k and b from a DAC sweep against a reference
 voltmeter (see `tools/factory/05_sweep_test/`), accounting for the ADC input divider
@@ -237,14 +194,14 @@ ratio and offset.
 
 | Field | Type | Generic Default | Board Nominal Overrides | Notes |
 |-------|------|-----------------|-------------------------|------|
-| `i_cal_k` | `uint16_t` | 1 | `14901` (`jw_hvb`), `16113` (`jw_lvb`) | mantissa |
-| `i_cal_k_exp` | `int16_t` | -6 | `-6` (`jw_hvb`), `-3` (`jw_lvb`) | decimal exponent; `-6` ⟺ pre-v3.1 `÷1000000` |
-| `i_cal_b` | `int16_t` | 0 | `0` (`jw_hvb`), per-ch DTS `calib-current-b` (`jw_lvb`) | `10^CONFIG_VC_CURRENT_UNIT_EXP A/LSB` |
+| `i_cal_k` | `uint32_t` | 1 | `149011612` (`jw_hvb`), `161134000` (`jw_lvb`) | 9-digit mantissa |
+| `i_cal_k_exp` | `int16_t` | -8 | `-8` (`jw_hvb`), `-4` (`jw_lvb`) | decimal exponent |
+| `i_cal_b` | `int32_t` | 0 | `0` (`jw_hvb`), per-ch DTS `calib-current-b` (`jw_lvb`) | `10^CONFIG_VC_CURRENT_UNIT_EXP A/LSB` |
 
 Factory calibration adjusts `k` and `b` to match the sense network and ADC
 scaling. The physical unit of `measured_current` (and therefore
 `current_limit_threshold` and `i_cal_b`) is **`10^CONFIG_VC_CURRENT_UNIT_EXP`
-amperes per LSB** (`0.1 nA/LSB` on `jw_hvb`, `1 mA/LSB` on `jw_lvb`). Board
+amperes per LSB** (`1 pA/LSB` on `jw_hvb`, `1 µA/LSB` on `jw_lvb`). Board
 `Kconfig.defconfig` and DTS provide schematic-nominal defaults so uncalibrated
 boards report plausible ballpark telemetry, superseded once per-unit factory
 calibration is committed to `vc/chN/cal`.
@@ -275,15 +232,15 @@ as a complete, consistent set before the next evaluation.
 
 | Parameter | Kconfig | Default | Unit | Notes |
 |-----------|---------|---------|------|-------|
-| `current_limit_threshold` | `CONFIG_VC_DEFAULT_CURRENT_LIMIT` | 10000 (`jw_hvb`), 6000 (`jw_lvb`) | `10^CONFIG_VC_CURRENT_UNIT_EXP A/LSB` | `1000 nA` (`1 µA`) on `jw_hvb`; `6000 mA` (`6 A`) on `jw_lvb` |
+| `current_limit_threshold` | `CONFIG_VC_DEFAULT_CURRENT_LIMIT` | `1000000` (`jw_hvb`), `6000000` (`jw_lvb`) | `10^CONFIG_VC_CURRENT_UNIT_EXP A/LSB` | `1.000 µA` on `jw_hvb`; `6.000 A` on `jw_lvb` |
 | `current_safe_band_pct` | `CONFIG_VC_DEFAULT_CURRENT_SAFE_BAND_PCT` | 10 | % | Hysteresis band below limit, for re-clearing only |
 | `current_protection_mode` | — | `DISABLED` | enum | Set to `FLAG_ONLY` or `APPLY_OUTPUT_ACTION` to activate |
 | `current_protection_output_action` | — | `DISABLE_IMMEDIATE` | enum | Action taken when protection fires |
 
 **Default behavior:** `current_protection_mode` defaults to `DISABLED`. Set
 `current_protection_mode` to `FLAG_ONLY` or `APPLY_OUTPUT_ACTION` via Modbus or
-shell to activate protection at `current_limit_threshold` (`1 µA` default on
-`jw_hvb`, `6 A` default on `jw_lvb`).
+shell to activate protection at `current_limit_threshold` (`1.000 µA` default on
+`jw_hvb`, `6.000 A` default on `jw_lvb`).
 
 ---
 
@@ -329,15 +286,15 @@ The ramp controller steps `operational_target_voltage` toward
 
 | Parameter | Kconfig | Default | Unit | Notes |
 |-----------|---------|---------|------|-------|
-| `ramp_up_step` | `CONFIG_VC_DEFAULT_RAMP_STEP` | 150 | ×100 mV | `15.0 V` per interval |
+| `ramp_up_step` | `CONFIG_VC_DEFAULT_RAMP_STEP` | 15000 | `10^VOLTAGE_UNIT_EXP V` | `15.000 V` per interval |
 | `ramp_up_interval` | — (hardcoded) | 1 | seconds | Whole seconds (`1 s/LSB`) |
-| `ramp_down_step` | `CONFIG_VC_DEFAULT_RAMP_STEP` | 150 | ×100 mV | `15.0 V` per interval |
+| `ramp_down_step` | `CONFIG_VC_DEFAULT_RAMP_STEP` | 15000 | `10^VOLTAGE_UNIT_EXP V` | `15.000 V` per interval |
 | `ramp_down_interval` | — (hardcoded) | 1 | seconds | Whole seconds (`1 s/LSB`) |
 
-**Default behavior:** `ramp_up_step` and `ramp_down_step` default to **`150`
-(`15.0 V`)** per **`1 s`** interval (`15.0 V/s`), so ramping from `0 V` to the
+**Default behavior:** `ramp_up_step` and `ramp_down_step` default to **`15000`
+(`15.000 V`)** per **`1 s`** interval (`15.0 V/s`), so ramping from `0 V` to the
 `2000 V` HVB full-scale ceiling takes `~134 seconds`. Adjust `ramp_*_step` and
-`ramp_*_interval` to tune slew rate — for example, `ramp_up_step = 200` (`20.0 V`)
+`ramp_*_interval` to tune slew rate — for example, `ramp_up_step = 20000` (`20.000 V`)
 with `ramp_up_interval = 1` (`1 s`) ramps from `0` to `2000 V` in `100 seconds`,
 while setting `step = 0` or `interval = 0` bypasses ramping and jumps directly
 to target.
@@ -349,7 +306,7 @@ The policy tick interval is `CONFIG_VC_RUNTIME_TICK_INTERVAL_MS` (default
 
 ## Target Voltage Validation
 
-`CONFIG_VC_MAX_TARGET_VOLTAGE` (default 20000, ×100 mV = 2000 V) is the
+`CONFIG_VC_MAX_TARGET_VOLTAGE` (default `2000000`, `1 mV/LSB` = `2000.000 V`) is the
 firmware's upper bound check on `configured_target_voltage` writes in normal
 and automatic mode. A write exceeding this value is rejected with
 `REG_INVALID_VALUE`. The lower bound is always 0 (no negative targets).
@@ -372,19 +329,18 @@ vc ch <ch> status        # print measured voltage and current
 
 ```
 vc cal <ch> set out_cal_k <value>       # output gain mantissa
-vc cal <ch> set out_cal_k_exp <value>   # output gain decimal exponent (-9..4)
+vc cal <ch> set out_cal_k_exp <value>   # output gain decimal exponent (-12..4)
 vc cal <ch> set out_cal_b <value>       # output offset (DAC counts)
 vc cal <ch> set v_cal_k <value>         # voltage measurement gain mantissa
-vc cal <ch> set v_cal_k_exp <value>     # voltage measurement decimal exponent (-9..4)
+vc cal <ch> set v_cal_k_exp <value>     # voltage measurement decimal exponent (-12..4)
 vc cal <ch> set v_cal_b <value>         # voltage measurement offset
 vc cal <ch> set i_cal_k <value>         # current measurement gain mantissa
-vc cal <ch> set i_cal_k_exp <value>     # current measurement decimal exponent (-9..4)
+vc cal <ch> set i_cal_k_exp <value>     # current measurement decimal exponent (-12..4)
 vc cal <ch> set i_cal_b <value>         # current measurement offset
 ```
 
-Leave `*_k_exp` untouched (at its factory default, -4 for output, -6 for both
-measurement axes) unless the fitted `k` below doesn't fit in `uint16_t` at
-that exponent.
+Leave `*_k_exp` at its axis default unless fitted `k` falls outside
+`1..999,999,999` (`[-12..4]` exponent range).
 
 Then commit and exit:
 
@@ -403,24 +359,14 @@ k = (ref₂ − ref₁) × D / (raw₂ − raw₁)
 b = ref₁ − (raw₁ × k) / D
 ```
 
-where `D = 10^(-k_exp)`, using the channel's *current* `k_exp` — normally its
-factory default (**-4** ⟹ `D=10000` for output, **-6** ⟹ `D=1000000` for
-voltage/current measurement; see "Measurement Calibration" above for why the
-two axes differ by default). This is exactly the pre-v3.1 formula with `D`
-now derived from `k_exp` rather than hardcoded — if you're using each axis's
-default `k_exp`, the arithmetic is unchanged from before.
-
-`k` must be stored as an integer (round to nearest) and fit in `uint16_t`
-(1–65535). **If it doesn't fit at the current `k_exp`**, adjust `k_exp` (a
-few steps in either direction is usually enough — see "Why a variable
-exponent" above) and recompute `k` with the new `D`; this is the case a fixed
-divisor couldn't handle before v3.1 (a super-unity measurement front-end, or
-an output stage needing far more DAC-code resolution per volt than a 2000 V
-board does). `b` must fit in `int16_t` (−32768 to 32767) — unaffected by
-`k_exp`. For output calibration, ref is in `×100 mV` and raw is the DAC code;
-for measurement calibration, ref is in `10^CONFIG_VC_CURRENT_UNIT_EXP A/LSB`
-(`0.1 nA` on `jw_hvb`, `1 mA` on `jw_lvb`) or `×100 mV` depending on axis,
-and raw is the ADC reading.
+where `D = 10^(-k_exp)`, using the channel's *current* `k_exp` (e.g. `-9` for
+`jw_hvb` output & voltage, `-8` for `jw_hvb` current; `-7` / `-4` on `jw_lvb`).
+`k` is stored as a 9-digit `uint32_t` (`1–999,999,999`), and `b` as a signed
+`int32_t` (`±2,147,483,647`). For output calibration, ref is the raw DAC code
+and raw is target voltage in `10^CONFIG_VC_VOLTAGE_UNIT_EXP V/LSB` (`1 mV`);
+for measurement calibration, ref is in `10^CONFIG_VC_VOLTAGE_UNIT_EXP V/LSB`
+(`1 mV`) or `10^CONFIG_VC_CURRENT_UNIT_EXP A/LSB` (`1 pA` on `jw_hvb`, `1 µA`
+on `jw_lvb`), and raw is the signed 32-bit ADC code.
 
 ---
 
@@ -433,12 +379,13 @@ and raw is the ADC reading.
   `default_cal_config()` in `lib/voltage_control/vc_channel.c`, followed by
   optional per-channel devicetree overrides via `api->get_dt_defaults()`.
 - The `b`-offsets default to `0` unless a channel driver overrides them from
-  devicetree (`jw_lvb` seeds `measured_current_calib_b` from `calib-current-b`
-  in `jw_lvb.dts`); only the `k` mantissas and `k_exp` exponents have Kconfig
-  options.
+  devicetree (`jw_lvb` seeds `measured_current_calib_b` in `µA` from
+  `calib-current-b` in `jw_lvb.dts`); only `k` mantissas and `k_exp` exponents
+  have Kconfig options.
 - `CONFIG_VC_CAL_MAX_RAW_DAC` is enforced in `vc_channel_cal_set_raw_dac()`
   and is not a runtime field — there is no register for it.
-- The `vc_types.h` comments on `configured_target_voltage` and related fields say
-  "mV" in legacy shorthand, but the actual unit is `×100 mV` (`0.1 V` per count).
-  Always treat stored voltage integers as `×100 mV` counts and stored current
-  integers as `10^CONFIG_VC_CURRENT_UNIT_EXP A/LSB` counts.
+- In Protocol v4.0+, internal and wire voltage integers are both signed 32-bit
+  counts scaled by `10^CONFIG_VC_VOLTAGE_UNIT_EXP V/LSB` (`1 mV/LSB` default),
+  and current integers are signed 32-bit counts scaled by
+  `10^CONFIG_VC_CURRENT_UNIT_EXP A/LSB` (`1 pA/LSB` on `jw_hvb`, `1 µA/LSB`
+  on `jw_lvb`).

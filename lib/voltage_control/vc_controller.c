@@ -130,7 +130,7 @@ enum vc_status vc_controller_channel_fault_command(
 
 enum vc_status vc_controller_channel_set_field(
 	struct vc_controller *ctrl, uint8_t ch,
-	enum vc_config_field field, uint16_t value)
+	enum vc_config_field field, uint32_t value)
 {
 	if (!channel_valid(ctrl, ch)) {
 		return VC_ERR_UNSUPPORTED_CHANNEL;
@@ -142,7 +142,7 @@ enum vc_status vc_controller_channel_set_field(
 	if (st == VC_OK &&
 	    field == VC_FIELD_CONFIGURED_TARGET_VOLTAGE &&
 	    ctrl->operating_mode == VC_OPERATING_MODE_AUTOMATIC &&
-	    (int16_t)value != 0 &&
+	    (int32_t)value != 0 &&
 	    ctrl->channels[ch].active_fault_cause == 0) {
 		(void)vc_channel_output_action(&ctrl->channels[ch],
 					       VC_OUTPUT_ACTION_ENABLE);
@@ -395,7 +395,7 @@ enum vc_status vc_controller_get_channel_cal_config(
 
 enum vc_status vc_controller_channel_set_cal_field(
 	struct vc_controller *ctrl, uint8_t ch,
-	enum vc_cal_field field, uint16_t value)
+	enum vc_cal_field field, uint32_t value)
 {
 	if (!channel_valid(ctrl, ch)) {
 		return VC_ERR_UNSUPPORTED_CHANNEL;

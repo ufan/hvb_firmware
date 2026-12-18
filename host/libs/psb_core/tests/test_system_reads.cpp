@@ -10,16 +10,18 @@
 #include <catch2/catch_test_macros.hpp>
 
 static void fillDefaultInputRegs(uint16_t* regs) {
-    regs[0] = 3;    // Protocol Major
-    regs[1] = 0;    // Protocol Minor
-    regs[2] = 1;    // Variant ID
-    regs[16] = 0;   // Board HW revision
+    regs[0] = VC_PROTOCOL_MAJOR;    // Protocol Major
+    regs[1] = VC_PROTOCOL_MINOR;    // Protocol Minor
+    regs[2] = 1;                    // Variant ID
+    regs[16] = 0;                   // Board HW revision
     regs[3] = SYS_CAP_AUTOMATIC_MODE | SYS_CAP_ENV_SENSOR; // Capability flags (Auto + Env)
-    regs[4] = 2;    // Supported channels
-    regs[5] = 0x0003; // Active channel mask
-    regs[6] = 254;  // Board temp (25.4C)
-    regs[7] = 452;  // Board humidity (45.2%)
-    regs[12] = 0;   // Operating mode = Normal
+    regs[4] = 2;                    // Supported channels
+    regs[5] = 0x0003;               // Active channel mask
+    regs[6] = 254;                  // Board temp (25.4C)
+    regs[7] = 452;                  // Board humidity (45.2%)
+    regs[12] = 0;                   // Operating mode = Normal
+    regs[15] = static_cast<uint16_t>(static_cast<int16_t>(-12)); // SYS_CURRENT_UNIT_EXP
+    regs[21] = static_cast<uint16_t>(static_cast<int16_t>(-3));  // SYS_VOLTAGE_UNIT_EXP
 }
 
 static void fillDefaultHoldingRegs(uint16_t* regs) {
@@ -29,25 +31,32 @@ static void fillDefaultHoldingRegs(uint16_t* regs) {
     regs[3] = 0;    // BaudRateCode = 0
 
     for (int ch = 0; ch < 2; ++ch) {
-        uint16_t base = 40 + ch * 40;
-        regs[base + 15] = 32767; // I limit threshold (CH_CURRENT_LIMIT_THRESHOLD)
-        regs[base + 20] = 10000; // Out cal K (CH_OUTPUT_CAL_K)
-        regs[base + 22] = 10000; // Meas V cal K (CH_MEASURED_V_CAL_K)
-        regs[base + 24] = 10000; // Meas I cal K (CH_MEASURED_I_CAL_K)
+        uint16_t base = psb::reg::chAddr(ch, 0);
+        psb::reg::int32ToRegs(3276700, regs[base + CH_CURRENT_LIMIT_THRESHOLD_HI],
+                              regs[base + CH_CURRENT_LIMIT_THRESHOLD_LO]);
+        psb::reg::uint32ToRegs(100000000U, regs[base + CH_OUTPUT_CAL_K_HI],
+                               regs[base + CH_OUTPUT_CAL_K_LO]);
+        regs[base + CH_OUTPUT_CAL_K_EXP] = static_cast<uint16_t>(static_cast<int16_t>(-8));
+        psb::reg::uint32ToRegs(100000000U, regs[base + CH_MEASURED_V_CAL_K_HI],
+                               regs[base + CH_MEASURED_V_CAL_K_LO]);
+        regs[base + CH_MEASURED_V_CAL_K_EXP] = static_cast<uint16_t>(static_cast<int16_t>(-8));
+        psb::reg::uint32ToRegs(100000000U, regs[base + CH_MEASURED_I_CAL_K_HI],
+                               regs[base + CH_MEASURED_I_CAL_K_LO]);
+        regs[base + CH_MEASURED_I_CAL_K_EXP] = static_cast<uint16_t>(static_cast<int16_t>(-8));
     }
 }
 
 TEST_CASE("SystemInfo — defaults", "[system-reads]") {
-    uint16_t inputRegs[280] = {};
-    uint16_t holdingRegs[280] = {};
+    uint16_t inputRegs[1200] = {};
+    uint16_t holdingRegs[1200] = {};
     fillDefaultInputRegs(inputRegs);
 
     psb::PsbModbusClient client;
-    client.attachTestArrays(inputRegs, holdingRegs, 280);
+    client.attachTestArrays(inputRegs, holdingRegs, 1200);
 
     auto info = client.readSystemInfo();
-    CHECK(info.protoMajor == 3);
-    CHECK(info.protoMinor == 0);
+    CHECK(info.protoMajor == VC_PROTOCOL_MAJOR);
+    CHECK(info.protoMinor == VC_PROTOCOL_MINOR);
     CHECK(info.variantId == 1);
     CHECK(info.boardHwRevision == 0);
     CHECK(info.supportedChannels == 2);
@@ -57,40 +66,42 @@ TEST_CASE("SystemInfo — defaults", "[system-reads]") {
     CHECK(info.activeOpMode == psb::OpMode::Normal);
     CHECK(info.sysStatus == 0);
     CHECK(info.faultCause == 0);
+    CHECK(info.currentUnitExp == -12);
+    CHECK(info.voltageUnitExp == -3);
 }
 
 TEST_CASE("readSystemInfo merge-on-success — failed read preserves prior value", "[system-reads][merge]") {
-    uint16_t inputRegs[280] = {};
-    uint16_t holdingRegs[280] = {};
+    uint16_t inputRegs[1200] = {};
+    uint16_t holdingRegs[1200] = {};
     fillDefaultInputRegs(inputRegs);
 
     psb::PsbModbusClient client;
-    client.attachTestArrays(inputRegs, holdingRegs, 280);
+    client.attachTestArrays(inputRegs, holdingRegs, 1200);
 
     psb::SystemInfo info;
-    client.readSystemInfo(info);
-    REQUIRE(info.protoMajor == 3);
+    REQUIRE(client.readSystemInfo(info));
+    REQUIRE(info.protoMajor == VC_PROTOCOL_MAJOR);
     REQUIRE(info.supportedChannels == 2);
 
-    // Shrink the addressable window below the 17-register system info batch
+    // Shrink the addressable window below the 22-register system info batch
     // so the read fails outright.
     client.attachTestArrays(inputRegs, holdingRegs, 10);
-    client.readSystemInfo(info);
+    CHECK_FALSE(client.readSystemInfo(info));
 
     // Read failed this time — merge-on-success must retain the previous
     // good values instead of resetting to the zero default a fresh struct
     // (or the old value-returning readSystemInfo()) would have.
-    CHECK(info.protoMajor == 3);
+    CHECK(info.protoMajor == VC_PROTOCOL_MAJOR);
     CHECK(info.supportedChannels == 2);
 }
 
 TEST_CASE("SystemConfig — defaults", "[system-reads]") {
-    uint16_t inputRegs[280] = {};
-    uint16_t holdingRegs[280] = {};
+    uint16_t inputRegs[1200] = {};
+    uint16_t holdingRegs[1200] = {};
     fillDefaultHoldingRegs(holdingRegs);
 
     psb::PsbModbusClient client;
-    client.attachTestArrays(inputRegs, holdingRegs, 280);
+    client.attachTestArrays(inputRegs, holdingRegs, 1200);
 
     auto cfg = client.readSystemConfig();
     CHECK(cfg.operatingMode == psb::OpMode::Normal);
@@ -100,12 +111,12 @@ TEST_CASE("SystemConfig — defaults", "[system-reads]") {
 }
 
 TEST_CASE("SystemInfo — capability flags decoded", "[system-reads]") {
-    uint16_t inputRegs[280] = {};
-    uint16_t holdingRegs[280] = {};
+    uint16_t inputRegs[1200] = {};
+    uint16_t holdingRegs[1200] = {};
     fillDefaultInputRegs(inputRegs);
 
     psb::PsbModbusClient client;
-    client.attachTestArrays(inputRegs, holdingRegs, 280);
+    client.attachTestArrays(inputRegs, holdingRegs, 1200);
 
     auto info = client.readSystemInfo();
     CHECK((info.sysCapFlags & psb::SysCap::AUTOMATIC_MODE) != 0);
@@ -113,14 +124,13 @@ TEST_CASE("SystemInfo — capability flags decoded", "[system-reads]") {
 }
 
 TEST_CASE("SystemInfo — board hardware revision decoded", "[system-reads]") {
-    uint16_t inputRegs[280] = {};
-    uint16_t holdingRegs[280] = {};
+    uint16_t inputRegs[1200] = {};
+    uint16_t holdingRegs[1200] = {};
     fillDefaultInputRegs(inputRegs);
-    inputRegs[SYS_PROTOCOL_MINOR] = 3; // BOARD_HW_REVISION introduced in v3.3
     inputRegs[16] = 2;  // Board HW revision (offset 16, "rev C")
 
     psb::PsbModbusClient client;
-    client.attachTestArrays(inputRegs, holdingRegs, 280);
+    client.attachTestArrays(inputRegs, holdingRegs, 1200);
 
     auto info = client.readSystemInfo();
     CHECK(info.boardHwRevision == 2);
@@ -150,10 +160,10 @@ TEST_CASE("reg::protocolCompatible — exact major match, any non-negative minor
     // Higher-minor host tools support all lower-minor firmwares in the same
     // major series (additive minor bumps) as well as future minor versions.
     CHECK(psb::reg::protocolCompatible(VC_PROTOCOL_MAJOR, 0));
-    CHECK(psb::reg::protocolCompatible(VC_PROTOCOL_MAJOR, VC_PROTOCOL_MINOR - 1));
     CHECK(psb::reg::protocolCompatible(VC_PROTOCOL_MAJOR, VC_PROTOCOL_MINOR));
     CHECK(psb::reg::protocolCompatible(VC_PROTOCOL_MAJOR, VC_PROTOCOL_MINOR + 1));
     CHECK_FALSE(psb::reg::protocolCompatible(VC_PROTOCOL_MAJOR, -1));
+    CHECK_FALSE(psb::reg::protocolCompatible(VC_PROTOCOL_MAJOR - 1, 0));
     CHECK_FALSE(psb::reg::protocolCompatible(VC_PROTOCOL_MAJOR + 1, VC_PROTOCOL_MINOR));
     CHECK_FALSE(psb::reg::protocolCompatible(VC_PROTOCOL_MAJOR - 1, 99));
 
@@ -164,9 +174,9 @@ TEST_CASE("reg::protocolCompatible — exact major match, any non-negative minor
     CHECK_FALSE(psb::reg::protocolAtLeast(2, 99, 3, 0));
 }
 
-TEST_CASE("SystemInfo v3.4 — external environment sensor telemetry, status, and poll interval", "[system-reads][ext-env]") {
-    uint16_t inputRegs[280] = {};
-    uint16_t holdingRegs[280] = {};
+TEST_CASE("SystemInfo v4.0 — external environment sensor telemetry, status, and poll interval", "[system-reads][ext-env]") {
+    uint16_t inputRegs[1200] = {};
+    uint16_t holdingRegs[1200] = {};
     fillDefaultInputRegs(inputRegs);
     fillDefaultHoldingRegs(holdingRegs);
 
@@ -181,7 +191,7 @@ TEST_CASE("SystemInfo v3.4 — external environment sensor telemetry, status, an
     holdingRegs[SYS_EXT_ENV_POLL_INTERVAL] = 5;
 
     psb::PsbModbusClient client;
-    client.attachTestArrays(inputRegs, holdingRegs, 280);
+    client.attachTestArrays(inputRegs, holdingRegs, 1200);
 
     auto info = client.readSystemInfo();
     REQUIRE(info.hasExtEnvSensor());
@@ -242,14 +252,14 @@ TEST_CASE("SystemInfo v3.4 — external environment sensor telemetry, status, an
     CHECK(client.lastError().find("0..3600") != std::string::npos);
 }
 
-TEST_CASE("SystemInfo backward compatibility — v3.3 or v3.4 without SYS_CAP_EXT_ENV_SENSOR", "[system-reads][ext-env]") {
-    uint16_t inputRegs[280] = {};
-    uint16_t holdingRegs[280] = {};
+TEST_CASE("SystemInfo v4.0 without SYS_CAP_EXT_ENV_SENSOR ignores ext_env fields", "[system-reads][ext-env]") {
+    uint16_t inputRegs[1200] = {};
+    uint16_t holdingRegs[1200] = {};
     fillDefaultInputRegs(inputRegs);
     fillDefaultHoldingRegs(holdingRegs);
-    inputRegs[SYS_PROTOCOL_MAJOR] = 3;
-    inputRegs[SYS_PROTOCOL_MINOR] = 3;
-    // Reserved offsets 17..20 read 0 on v3.3 boards (must NOT be mistaken for 0.0 C / 0.0 %RH / 0.0 hPa)
+    inputRegs[SYS_PROTOCOL_MAJOR] = VC_PROTOCOL_MAJOR;
+    inputRegs[SYS_PROTOCOL_MINOR] = VC_PROTOCOL_MINOR;
+    inputRegs[SYS_CAPABILITY_FLAGS] &= static_cast<uint16_t>(~SYS_CAP_EXT_ENV_SENSOR);
     inputRegs[SYS_EXT_ENV_TEMPERATURE] = 0;
     inputRegs[SYS_EXT_ENV_HUMIDITY] = 0;
     inputRegs[SYS_EXT_ENV_PRESSURE] = 0;
@@ -257,7 +267,7 @@ TEST_CASE("SystemInfo backward compatibility — v3.3 or v3.4 without SYS_CAP_EX
     holdingRegs[SYS_EXT_ENV_POLL_INTERVAL] = 99;
 
     psb::PsbModbusClient client;
-    client.attachTestArrays(inputRegs, holdingRegs, 280);
+    client.attachTestArrays(inputRegs, holdingRegs, 1200);
 
     auto info = client.readSystemInfo();
     CHECK_FALSE(info.hasExtEnvSensor());
@@ -275,127 +285,98 @@ TEST_CASE("SystemInfo backward compatibility — v3.3 or v3.4 without SYS_CAP_EX
     auto cfg = client.readSystemConfig();
     CHECK(cfg.extEnvPollIntervalSec == 0);
 
-    // Writing poll interval is refused on pre-v3.4 firmware
     CHECK_FALSE(client.setExtEnvPollInterval(5));
-    CHECK(client.lastError().find("v3.4+") != std::string::npos);
+    CHECK(client.lastError().find("not supported") != std::string::npos);
 
-    // Realtime status poll only reads offsets 6..14 and leaves invalid sentinels intact
+    // Realtime status poll preserves invalid sentinels intact
     inputRegs[SYS_BOARD_TEMPERATURE] = 268;
     REQUIRE(client.readSystemStatus(info));
     CHECK(info.boardTempRaw == 268);
     CHECK(info.extEnvTempRaw == ENV_TEMP_INVALID_RAW);
 }
 
-TEST_CASE("Protocol v3.0..v3.5 additive compatibility — higher minor host supports lower minor firmware", "[system-reads][compat]") {
-    uint16_t inputRegs[280] = {};
-    uint16_t holdingRegs[280] = {};
+TEST_CASE("Protocol v4.0+ compatibility — rejects v3.x and accepts v4.x minor versions", "[system-reads][compat]") {
+    uint16_t inputRegs[1200] = {};
+    uint16_t holdingRegs[1200] = {};
     fillDefaultInputRegs(inputRegs);
     fillDefaultHoldingRegs(holdingRegs);
 
     const uint16_t ch0Caps = CH_CAP_OUTPUT_ENABLE | CH_CAP_RAW_OUTPUT_DRIVE |
                              CH_CAP_VOLTAGE_MEASUREMENT | CH_CAP_CURRENT_MEASUREMENT;
     inputRegs[psb::reg::chAddr(0, CH_CAPABILITY_FLAGS)] = ch0Caps;
-    holdingRegs[psb::reg::chAddr(0, CH_OUTPUT_CAL_K)]     = 32768;
-    holdingRegs[psb::reg::chAddr(0, CH_OUTPUT_CAL_B)]     = 0;
-    holdingRegs[psb::reg::chAddr(0, CH_MEASURED_V_CAL_K)] = 2387;
-    holdingRegs[psb::reg::chAddr(0, CH_MEASURED_V_CAL_B)] = 0;
-    holdingRegs[psb::reg::chAddr(0, CH_MEASURED_I_CAL_K)] = 14901;
-    holdingRegs[psb::reg::chAddr(0, CH_MEASURED_I_CAL_B)] = 0;
+    psb::reg::uint32ToRegs(32441010U, holdingRegs[psb::reg::chAddr(0, CH_OUTPUT_CAL_K_HI)],
+                           holdingRegs[psb::reg::chAddr(0, CH_OUTPUT_CAL_K_LO)]);
+    psb::reg::int32ToRegs(-2, holdingRegs[psb::reg::chAddr(0, CH_OUTPUT_CAL_B_HI)],
+                          holdingRegs[psb::reg::chAddr(0, CH_OUTPUT_CAL_B_LO)]);
+    holdingRegs[psb::reg::chAddr(0, CH_OUTPUT_CAL_K_EXP)] = static_cast<uint16_t>(static_cast<int16_t>(-9));
 
-    SECTION("v3.0 firmware: connects, falls back to legacy cal divisors (-4/-6/-6) and -10 current exp") {
+    psb::reg::uint32ToRegs(239869926U, holdingRegs[psb::reg::chAddr(0, CH_MEASURED_V_CAL_K_HI)],
+                           holdingRegs[psb::reg::chAddr(0, CH_MEASURED_V_CAL_K_LO)]);
+    psb::reg::int32ToRegs(-241, holdingRegs[psb::reg::chAddr(0, CH_MEASURED_V_CAL_B_HI)],
+                          holdingRegs[psb::reg::chAddr(0, CH_MEASURED_V_CAL_B_LO)]);
+    holdingRegs[psb::reg::chAddr(0, CH_MEASURED_V_CAL_K_EXP)] = static_cast<uint16_t>(static_cast<int16_t>(-9));
+
+    psb::reg::uint32ToRegs(149086155U, holdingRegs[psb::reg::chAddr(0, CH_MEASURED_I_CAL_K_HI)],
+                           holdingRegs[psb::reg::chAddr(0, CH_MEASURED_I_CAL_K_LO)]);
+    psb::reg::int32ToRegs(-2302, holdingRegs[psb::reg::chAddr(0, CH_MEASURED_I_CAL_B_HI)],
+                          holdingRegs[psb::reg::chAddr(0, CH_MEASURED_I_CAL_B_LO)]);
+    holdingRegs[psb::reg::chAddr(0, CH_MEASURED_I_CAL_K_EXP)] = static_cast<uint16_t>(static_cast<int16_t>(-8));
+
+    SECTION("v3.x firmware is rejected cleanly on connect") {
         inputRegs[SYS_PROTOCOL_MAJOR] = 3;
+        inputRegs[SYS_PROTOCOL_MINOR] = 5;
+
+        auto bus = std::make_shared<psb::PsbSerialBus>();
+        bus->attachTestArrays(1, inputRegs, holdingRegs, 1200);
+        psb::PsbBoardSession session(bus, 1);
+        CHECK_FALSE(session.verifyProtocol());
+        CHECK(session.lastError().find("incompatible") != std::string::npos);
+    }
+
+    SECTION("v4.0 firmware connects, reads 32-bit K/B/EXP and -12/-3 unit exponents") {
+        inputRegs[SYS_PROTOCOL_MAJOR] = 4;
         inputRegs[SYS_PROTOCOL_MINOR] = 0;
-        inputRegs[SYS_CURRENT_UNIT_EXP] = 0;   // reserved on v3.0
-        inputRegs[SYS_BOARD_HW_REVISION] = 7;  // reserved on v3.0
-        // Reserved K_EXP offsets read 0 on v3.0 — must NOT overwrite legacy divisors
-        holdingRegs[psb::reg::chAddr(0, CH_OUTPUT_CAL_K_EXP)]     = 0;
-        holdingRegs[psb::reg::chAddr(0, CH_MEASURED_V_CAL_K_EXP)] = 0;
-        holdingRegs[psb::reg::chAddr(0, CH_MEASURED_I_CAL_K_EXP)] = 0;
 
         auto bus = std::make_shared<psb::PsbSerialBus>();
-        bus->attachTestArrays(1, inputRegs, holdingRegs, 280);
+        bus->attachTestArrays(1, inputRegs, holdingRegs, 1200);
         psb::PsbBoardSession session(bus, 1);
         REQUIRE(session.verifyProtocol());
 
         auto info = session.readSystemInfo();
-        CHECK(info.protoMajor == 3);
+        CHECK(info.protoMajor == 4);
         CHECK(info.protoMinor == 0);
-        CHECK(info.currentUnitExp == -10);
-        CHECK(info.boardHwRevision == 0);
-        CHECK(info.extEnvTempRaw == ENV_TEMP_INVALID_RAW);
+        CHECK(info.currentUnitExp == -12);
+        CHECK(info.voltageUnitExp == -3);
 
         auto cal = session.readChannelCalConfig(0, ch0Caps);
-        CHECK(cal.outCalK == 32768);
-        CHECK(cal.outCalKExp == -4);
-        CHECK(cal.measVCalK == 2387);
-        CHECK(cal.measVCalKExp == -6);
-        CHECK(cal.measICalK == 14901);
-        CHECK(cal.measICalKExp == -6);
-
-        // v3.1+ and v3.4+ writes are rejected cleanly on v3.0
-        CHECK_FALSE(session.writeCalibrationOutputExp(0, -4));
-        CHECK(session.lastError().find("v3.1+") != std::string::npos);
-        CHECK_FALSE(session.writeCalibrationMeasVExp(0, -6));
-        CHECK_FALSE(session.writeCalibrationMeasIExp(0, -6));
-        CHECK_FALSE(session.setExtEnvPollInterval(5));
-        CHECK(session.lastError().find("v3.4+") != std::string::npos);
+        CHECK(cal.outCalK == 32441010U);
+        CHECK(cal.outCalB == -2);
+        CHECK(cal.outCalKExp == -9);
+        CHECK(cal.measVCalK == 239869926U);
+        CHECK(cal.measVCalB == -241);
+        CHECK(cal.measVCalKExp == -9);
+        CHECK(cal.measICalK == 149086155U);
+        CHECK(cal.measICalB == -2302);
+        CHECK(cal.measICalKExp == -8);
+        CHECK(session.writeCalibrationOutputExp(0, -9));
     }
 
-    SECTION("v3.1 firmware: reads K_EXP registers, keeps v3.0/v3.1 -10 current unit exp") {
-        inputRegs[SYS_PROTOCOL_MAJOR] = 3;
-        inputRegs[SYS_PROTOCOL_MINOR] = 1;
-        inputRegs[SYS_CURRENT_UNIT_EXP] = 0;   // reserved on v3.1
-        holdingRegs[psb::reg::chAddr(0, CH_OUTPUT_CAL_K_EXP)]     = static_cast<uint16_t>(static_cast<int16_t>(-3));
-        holdingRegs[psb::reg::chAddr(0, CH_MEASURED_V_CAL_K_EXP)] = static_cast<uint16_t>(static_cast<int16_t>(-5));
-        holdingRegs[psb::reg::chAddr(0, CH_MEASURED_I_CAL_K_EXP)] = static_cast<uint16_t>(static_cast<int16_t>(-7));
+    SECTION("v4.2 / jw_lvb exponents and future v4.5 firmware connect seamlessly") {
+        inputRegs[SYS_PROTOCOL_MAJOR] = 4;
+        inputRegs[SYS_PROTOCOL_MINOR] = 2;
+        inputRegs[SYS_CURRENT_UNIT_EXP] = static_cast<uint16_t>(static_cast<int16_t>(-3));
+        inputRegs[SYS_VOLTAGE_UNIT_EXP] = static_cast<uint16_t>(static_cast<int16_t>(-3));
 
         auto bus = std::make_shared<psb::PsbSerialBus>();
-        bus->attachTestArrays(1, inputRegs, holdingRegs, 280);
+        bus->attachTestArrays(1, inputRegs, holdingRegs, 1200);
         psb::PsbBoardSession session(bus, 1);
         REQUIRE(session.verifyProtocol());
 
         auto info = session.readSystemInfo();
-        CHECK(info.currentUnitExp == -10);
-        CHECK(info.boardHwRevision == 0);
+        CHECK(info.currentUnitExp == -3);
+        CHECK(info.voltageUnitExp == -3);
 
-        auto cal = session.readChannelCalConfig(0, ch0Caps);
-        CHECK(cal.outCalKExp == -3);
-        CHECK(cal.measVCalKExp == -5);
-        CHECK(cal.measICalKExp == -7);
-        CHECK(session.writeCalibrationOutputExp(0, -4));
-    }
-
-    SECTION("v3.3 firmware: connects cleanly to v3.4 host, reads hw rev, ignores ext_env") {
-        inputRegs[SYS_PROTOCOL_MAJOR] = 3;
-        inputRegs[SYS_PROTOCOL_MINOR] = 3;
-        inputRegs[SYS_CURRENT_UNIT_EXP] = static_cast<uint16_t>(static_cast<int16_t>(-1));
-        inputRegs[SYS_BOARD_HW_REVISION] = 0;
-
-        auto bus = std::make_shared<psb::PsbSerialBus>();
-        bus->attachTestArrays(1, inputRegs, holdingRegs, 280);
-        psb::PsbBoardSession session(bus, 1);
-        REQUIRE(session.verifyProtocol());
-
-        auto info = session.readSystemInfo();
-        CHECK(info.currentUnitExp == -1);
-        CHECK(info.boardHwRevision == 0);
-        CHECK_FALSE(info.hasExtEnvSensor());
-    }
-
-    SECTION("v3.4 without EXT_ENV_SENSOR and future v3.5 firmware: both compatible") {
-        inputRegs[SYS_PROTOCOL_MAJOR] = 3;
-        inputRegs[SYS_PROTOCOL_MINOR] = 4;
-        inputRegs[SYS_CAPABILITY_FLAGS] &= static_cast<uint16_t>(~SYS_CAP_EXT_ENV_SENSOR);
-
-        auto bus = std::make_shared<psb::PsbSerialBus>();
-        bus->attachTestArrays(1, inputRegs, holdingRegs, 280);
-        psb::PsbBoardSession session(bus, 1);
-        REQUIRE(session.verifyProtocol());
-        (void)session.readSystemInfo();
-        CHECK_FALSE(session.setExtEnvPollInterval(5));
-        CHECK(session.lastError().find("not supported") != std::string::npos);
-
-        // Future v3.5 board connects seamlessly
+        // Future v4.5 board connects seamlessly
         inputRegs[SYS_PROTOCOL_MINOR] = 5;
         session.rebind(1);
         REQUIRE(session.verifyProtocol());

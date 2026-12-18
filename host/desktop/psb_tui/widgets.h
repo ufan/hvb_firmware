@@ -95,23 +95,24 @@ inline void syncDataToInputs(const ScannedData& data, ConfigInputs& cfg) {
         const auto& cc = data.chCfg[ch];
 
         // Monitor editable
+        const int vDec = (data.sysInfo.voltageUnitExp <= -3) ? 3 : 1;
         {
-            double v = reg::voltageToV(cc.configuredTargetVRaw);
-            char buf[16];
-            snprintf(buf, sizeof(buf), "%+.1f", v);
+            double v = reg::voltageToV(cc.configuredTargetVRaw, data.sysInfo.voltageUnitExp);
+            char buf[24];
+            snprintf(buf, sizeof(buf), "%+.*f", vDec, v);
             cfg.targetV[ch] = buf;
         }
         cfg.outputEnabledIdx[ch] = cc.outputEnabledCfg ? 1 : 0;
         {
-            double v = reg::voltageToV(cc.rampUpStepRaw);
-            char buf[16];
-            snprintf(buf, sizeof(buf), "%.1f", v);
+            double v = reg::voltageToV(static_cast<int32_t>(cc.rampUpStepRaw), data.sysInfo.voltageUnitExp);
+            char buf[24];
+            snprintf(buf, sizeof(buf), "%.*f", vDec, v);
             cfg.ruStep[ch] = buf;
         }
         {
-            double v = reg::voltageToV(cc.rampDownStepRaw);
-            char buf[16];
-            snprintf(buf, sizeof(buf), "%.1f", v);
+            double v = reg::voltageToV(static_cast<int32_t>(cc.rampDownStepRaw), data.sysInfo.voltageUnitExp);
+            char buf[24];
+            snprintf(buf, sizeof(buf), "%.*f", vDec, v);
             cfg.rdStep[ch] = buf;
         }
         {

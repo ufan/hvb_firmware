@@ -1,4 +1,5 @@
 #include "virtual_board.h"
+#include "channel_policy.h"
 #include "register_map.h"
 
 #include <ModbusServerPort.h>
@@ -25,9 +26,9 @@ void VirtualBoard::setVariantDefaults() {
     memset(inputRegs, 0, sizeof(inputRegs));
     memset(holdingRegs, 0, sizeof(holdingRegs));
 
-    // System input (v3 protocol)
-    inputRegs[reg::sysAddr(0) + SYS_PROTOCOL_MAJOR] = 3;
-    inputRegs[reg::sysAddr(0) + SYS_PROTOCOL_MINOR] = 0;
+    // System input (v4 protocol)
+    inputRegs[reg::sysAddr(0) + SYS_PROTOCOL_MAJOR] = VC_PROTOCOL_MAJOR;
+    inputRegs[reg::sysAddr(0) + SYS_PROTOCOL_MINOR] = VC_PROTOCOL_MINOR;
     inputRegs[reg::sysAddr(0) + SYS_VARIANT_ID] = 1;
     inputRegs[reg::sysAddr(0) + SYS_BOARD_HW_REVISION] = 0;
     inputRegs[reg::sysAddr(0) + SYS_CAPABILITY_FLAGS] = SYS_CAP_AUTOMATIC_MODE | SYS_CAP_ENV_SENSOR | SYS_CAP_CALIBRATION_MODE;
@@ -43,19 +44,25 @@ void VirtualBoard::setVariantDefaults() {
     holdingRegs[reg::sysAddr(SYS_SLAVE_ADDRESS)] = 1;
     /* v3: recovery policy / safe-band fields moved to per-channel holding registers */
 
+    inputRegs[reg::sysAddr(0) + SYS_CURRENT_UNIT_EXP] = static_cast<uint16_t>(static_cast<int16_t>(-12));
+    inputRegs[reg::sysAddr(0) + SYS_VOLTAGE_UNIT_EXP] = static_cast<uint16_t>(static_cast<int16_t>(-3));
+
     // Channel defaults (CH0 and CH1)
     for (int ch = 0; ch < 2; ++ch) {
         uint16_t base = reg::chAddr(ch, 0);
-        holdingRegs[base + CH_CFG_TARGET_VOLTAGE] = 0;
+        reg::int32ToRegs(0, holdingRegs[base + CH_CFG_TARGET_VOLTAGE_HI], holdingRegs[base + CH_CFG_TARGET_VOLTAGE_LO]);
         holdingRegs[base + CH_OUTPUT_ACTION] = 0;
         holdingRegs[base + CH_FAULT_CMD] = 0;
-        holdingRegs[base + CH_CURRENT_LIMIT_THRESHOLD] = 32767;
-        holdingRegs[base + CH_OUTPUT_CAL_K] = 10000;
-        holdingRegs[base + CH_OUTPUT_CAL_B] = 0;
-        holdingRegs[base + CH_MEASURED_V_CAL_K] = 10000;
-        holdingRegs[base + CH_MEASURED_V_CAL_B] = 0;
-        holdingRegs[base + CH_MEASURED_I_CAL_K] = 10000;
-        holdingRegs[base + CH_MEASURED_I_CAL_B] = 0;
+        reg::int32ToRegs(3276700, holdingRegs[base + CH_CURRENT_LIMIT_THRESHOLD_HI], holdingRegs[base + CH_CURRENT_LIMIT_THRESHOLD_LO]);
+        reg::uint32ToRegs(100000000U, holdingRegs[base + CH_OUTPUT_CAL_K_HI], holdingRegs[base + CH_OUTPUT_CAL_K_LO]);
+        reg::int32ToRegs(0, holdingRegs[base + CH_OUTPUT_CAL_B_HI], holdingRegs[base + CH_OUTPUT_CAL_B_LO]);
+        holdingRegs[base + CH_OUTPUT_CAL_K_EXP] = static_cast<uint16_t>(static_cast<int16_t>(-8));
+        reg::uint32ToRegs(100000000U, holdingRegs[base + CH_MEASURED_V_CAL_K_HI], holdingRegs[base + CH_MEASURED_V_CAL_K_LO]);
+        reg::int32ToRegs(0, holdingRegs[base + CH_MEASURED_V_CAL_B_HI], holdingRegs[base + CH_MEASURED_V_CAL_B_LO]);
+        holdingRegs[base + CH_MEASURED_V_CAL_K_EXP] = static_cast<uint16_t>(static_cast<int16_t>(-8));
+        reg::uint32ToRegs(100000000U, holdingRegs[base + CH_MEASURED_I_CAL_K_HI], holdingRegs[base + CH_MEASURED_I_CAL_K_LO]);
+        reg::int32ToRegs(0, holdingRegs[base + CH_MEASURED_I_CAL_B_HI], holdingRegs[base + CH_MEASURED_I_CAL_B_LO]);
+        holdingRegs[base + CH_MEASURED_I_CAL_K_EXP] = static_cast<uint16_t>(static_cast<int16_t>(-8));
 
         inputRegs[base + CH_CAPABILITY_FLAGS] = CH_CAP_OUTPUT_ENABLE | CH_CAP_RAW_OUTPUT_DRIVE | CH_CAP_VOLTAGE_MEASUREMENT;
     }
@@ -64,14 +71,14 @@ void VirtualBoard::setVariantDefaults() {
 void VirtualBoard::setChannelEnabled(int ch, bool enabled) {
     uint16_t base = reg::chAddr(ch, 0);
     if (enabled) {
-        inputRegs[base + CH_MEASURED_VOLTAGE] = static_cast<int16_t>(5000);
-        inputRegs[base + CH_MEASURED_CURRENT] = static_cast<int16_t>(1234);
-        inputRegs[base + CH_OPER_TARGET_VOLTAGE] = static_cast<int16_t>(5000);
+        reg::int32ToRegs(500000, inputRegs[base + CH_MEASURED_VOLTAGE_HI], inputRegs[base + CH_MEASURED_VOLTAGE_LO]);
+        reg::int32ToRegs(123400, inputRegs[base + CH_MEASURED_CURRENT_HI], inputRegs[base + CH_MEASURED_CURRENT_LO]);
+        reg::int32ToRegs(500000, inputRegs[base + CH_OPER_TARGET_VOLTAGE_HI], inputRegs[base + CH_OPER_TARGET_VOLTAGE_LO]);
         inputRegs[base + CH_STATUS_BITS] = 0x0003; // OutputDrive + OutputEnable
     } else {
-        inputRegs[base + CH_MEASURED_VOLTAGE] = 0;
-        inputRegs[base + CH_MEASURED_CURRENT] = 0;
-        inputRegs[base + CH_OPER_TARGET_VOLTAGE] = 0;
+        reg::int32ToRegs(0, inputRegs[base + CH_MEASURED_VOLTAGE_HI], inputRegs[base + CH_MEASURED_VOLTAGE_LO]);
+        reg::int32ToRegs(0, inputRegs[base + CH_MEASURED_CURRENT_HI], inputRegs[base + CH_MEASURED_CURRENT_LO]);
+        reg::int32ToRegs(0, inputRegs[base + CH_OPER_TARGET_VOLTAGE_HI], inputRegs[base + CH_OPER_TARGET_VOLTAGE_LO]);
         inputRegs[base + CH_STATUS_BITS] = 0;
     }
 }
@@ -113,7 +120,7 @@ void VirtualBoard::setExtEnvValues(int16_t tempRaw,
 }
 
 bool VirtualBoard::simulateWriteHolding(uint16_t offset, uint16_t value) {
-    if (offset >= 280) return false;
+    if (offset >= 1200) return false;
     if (offset == reg::sysAddr(SYS_EXT_ENV_POLL_INTERVAL)) {
         if ((inputRegs[reg::sysAddr(SYS_CAPABILITY_FLAGS)] & SYS_CAP_EXT_ENV_SENSOR) == 0) {
             return false;
@@ -144,23 +151,48 @@ public:
     BoardDevice(VirtualBoard* b) : board(b) {}
 
     Modbus::StatusCode readInputRegisters(uint8_t /*unit*/, uint16_t offset, uint16_t count, uint16_t* values) override {
-        if (offset + count > 280) return Modbus::Status_BadIllegalDataAddress;
-        for (uint16_t i = 0; i < count; ++i)
-            values[i] = board->inputRegs[offset + i];
+        if (offset + count > 1200) return Modbus::Status_BadIllegalDataAddress;
+        for (uint16_t i = 0; i < count; ++i) {
+            const uint16_t addr = static_cast<uint16_t>(offset + i);
+            if (addr >= CH_BLOCK_BASE(0) && addr < EXT_BLOCK_BASE) {
+                const uint16_t ch = (addr - CH_BLOCK_BASE(0)) / CH_BLOCK_SIZE;
+                const uint16_t chOff = (addr - CH_BLOCK_BASE(0)) % CH_BLOCK_SIZE;
+                if (ch >= board->inputRegs[reg::sysAddr(SYS_SUPPORTED_CHANNELS)]) {
+                    return Modbus::Status_BadIllegalDataAddress;
+                }
+                const uint16_t caps = board->inputRegs[reg::chAddr(ch, CH_CAPABILITY_FLAGS)];
+                if (!psb::ChannelPolicy::supportsInputOffset(chOff, caps)) {
+                    return Modbus::Status_BadIllegalDataAddress;
+                }
+            }
+            values[i] = board->inputRegs[addr];
+        }
         return Modbus::Status_Good;
     }
 
     Modbus::StatusCode readHoldingRegisters(uint8_t /*unit*/, uint16_t offset, uint16_t count, uint16_t* values) override {
-        if (offset + count > 280) return Modbus::Status_BadIllegalDataAddress;
-        // Emulate 12-reg read limit
-        if (count > 12) return Modbus::Status_BadIllegalDataAddress;
-        for (uint16_t i = 0; i < count; ++i)
-            values[i] = board->holdingRegs[offset + i];
+        if (offset + count > 1200) return Modbus::Status_BadIllegalDataAddress;
+        if (count > 64) return Modbus::Status_BadIllegalDataAddress;
+        for (uint16_t i = 0; i < count; ++i) {
+            const uint16_t addr = static_cast<uint16_t>(offset + i);
+            if (addr >= CH_BLOCK_BASE(0) && addr < EXT_BLOCK_BASE) {
+                const uint16_t ch = (addr - CH_BLOCK_BASE(0)) / CH_BLOCK_SIZE;
+                const uint16_t chOff = (addr - CH_BLOCK_BASE(0)) % CH_BLOCK_SIZE;
+                if (ch >= board->inputRegs[reg::sysAddr(SYS_SUPPORTED_CHANNELS)]) {
+                    return Modbus::Status_BadIllegalDataAddress;
+                }
+                const uint16_t caps = board->inputRegs[reg::chAddr(ch, CH_CAPABILITY_FLAGS)];
+                if (!psb::ChannelPolicy::supportsHoldingOffset(chOff, caps)) {
+                    return Modbus::Status_BadIllegalDataAddress;
+                }
+            }
+            values[i] = board->holdingRegs[addr];
+        }
         return Modbus::Status_Good;
     }
 
     Modbus::StatusCode writeSingleRegister(uint8_t /*unit*/, uint16_t offset, uint16_t value) override {
-        if (offset >= 280) return Modbus::Status_BadIllegalDataAddress;
+        if (offset >= 1200) return Modbus::Status_BadIllegalDataAddress;
         if (offset == reg::sysAddr(SYS_EXT_ENV_POLL_INTERVAL)) {
             if ((board->inputRegs[reg::sysAddr(SYS_CAPABILITY_FLAGS)] & SYS_CAP_EXT_ENV_SENSOR) == 0) {
                 return Modbus::Status_BadIllegalDataAddress;
@@ -178,8 +210,8 @@ public:
     }
 
     Modbus::StatusCode writeMultipleRegisters(uint8_t /*unit*/, uint16_t offset, uint16_t count, const uint16_t* values) override {
-        if (offset + count > 280) return Modbus::Status_BadIllegalDataAddress;
-        if (count > 12) return Modbus::Status_BadIllegalDataAddress;
+        if (offset + count > 1200) return Modbus::Status_BadIllegalDataAddress;
+        if (count > 64) return Modbus::Status_BadIllegalDataAddress;
         for (uint16_t i = 0; i < count; ++i) {
             if (!board->simulateWriteHolding(static_cast<uint16_t>(offset + i), values[i])) {
                 return Modbus::Status_BadIllegalDataValue;
@@ -233,17 +265,17 @@ bool VirtualBoard::isRunning() const {
 }
 
 uint16_t VirtualBoard::readInputReg(uint16_t addr) {
-    if (addr >= 280) return 0;
+    if (addr >= 1200) return 0;
     return inputRegs[addr];
 }
 
 uint16_t VirtualBoard::readHoldingReg(uint16_t addr) {
-    if (addr >= 280) return 0;
+    if (addr >= 1200) return 0;
     return holdingRegs[addr];
 }
 
 void VirtualBoard::writeHoldingReg(uint16_t addr, uint16_t value) {
-    if (addr >= 280) return;
+    if (addr >= 1200) return;
     holdingRegs[addr] = value;
 }
 

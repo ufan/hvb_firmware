@@ -162,8 +162,9 @@ inline void doFullScan(PsbBoardSession& client, std::atomic<bool>& abortConnect,
     data.scanProgress = 0;
     if (running) screen.PostEvent(ftxui::Event::Custom);
 
-    psb::ChannelInfo   chInfoStaging[MAX_CHANNELS];
-    psb::ChannelConfig chCfgStaging[MAX_CHANNELS];
+    psb::ChannelInfo      chInfoStaging[MAX_CHANNELS];
+    psb::ChannelConfig    chCfgStaging[MAX_CHANNELS];
+    psb::ChannelCalConfig chCalStaging[MAX_CHANNELS];
 
     for (int ch = 0; ch < n; ++ch) {
         chInfoStaging[ch] = readWithRetry(client, [&] { return client.readChannelInfo(ch); });
@@ -180,6 +181,7 @@ inline void doFullScan(PsbBoardSession& client, std::atomic<bool>& abortConnect,
         client.readChannelOutputBlock(ch, caps, chCfgStaging[ch]);
         client.readChannelProtectionBlock(ch, caps, chCfgStaging[ch]);
         client.readChannelOutputEnabledBlock(ch, caps, chCfgStaging[ch]);
+        client.readChannelCalConfig(ch, caps, chCalStaging[ch]);
 
         data.scanProgress = ch + 1;
         client.readSystemStatus(data.sysInfo);
@@ -189,6 +191,7 @@ inline void doFullScan(PsbBoardSession& client, std::atomic<bool>& abortConnect,
     for (int ch = 0; ch < n; ++ch) {
         data.chInfo[ch]   = chInfoStaging[ch];
         data.chCfg[ch]    = chCfgStaging[ch];
+        data.chCal[ch]    = chCalStaging[ch];
         data.chLoaded[ch] = true;
     }
     if (running) screen.PostEvent(ftxui::Event::Custom);

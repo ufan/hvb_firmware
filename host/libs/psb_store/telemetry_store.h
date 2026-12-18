@@ -46,7 +46,8 @@ struct SeriesResult {
     std::string boardId;
     int ch = 0;
     std::string tier; // "raw" or "rollup_1m"
-    int currentUnitExp = -10;
+    int voltageUnitExp = -3;
+    int currentUnitExp = -12;
     std::vector<SeriesPoint> points;
     std::vector<EnvSeriesPoint> env;
 };
@@ -70,7 +71,8 @@ struct AxisHistogram {
 struct HistogramResult {
     std::string boardId;
     int ch = 0;
-    int currentUnitExp = -10;
+    int voltageUnitExp = -3;
+    int currentUnitExp = -12;
     AxisHistogram voltage;
     AxisHistogram current;
 };
@@ -105,7 +107,8 @@ struct UnpushedChannelRow {
     std::string boardId;
     int ch = 0;
     int64_t tsMs = 0;
-    int currentUnitExp = -10;
+    int voltageUnitExp = -3;
+    int currentUnitExp = -12;
     int online = 0;
     int vRaw = 0;
     int iRaw = 0;
@@ -232,7 +235,8 @@ public:
 private:
     struct BoardMeta {
         int64_t boardPk = 0;
-        int currentUnitExp = -10;
+        int currentUnitExp = -12;
+        int voltageUnitExp = -3;
     };
 
     struct ReaderScope {

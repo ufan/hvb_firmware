@@ -316,7 +316,7 @@ std::unique_ptr<cli::Menu> buildRootMenu(FactorySession& session, const std::str
                         << "use 'enable-cfg <0|1>' for a fixed-voltage channel instead\n";
                     return;
                 }
-                const auto raw = reg::voltageFromV(v);
+                const auto raw = reg::voltageFromV(v, session.session().voltageUnitExp());
                 if (session.session().writeConfiguredTargetVoltage(ch, raw))
                     out << "CH" << ch << " target = " << v << " V  (raw=" << raw << ")\n";
                 else out << "Error: " << session.lastError() << "\n";
@@ -389,13 +389,26 @@ std::unique_ptr<cli::Menu> buildRootMenu(FactorySession& session, const std::str
             requireCalChannel(session, out, [&] {
                 const int ch = session.activeChannel();
                 const auto ci = session.session().readChannelInfo(ch);
+                const int16_t vExp = session.session().voltageUnitExp();
+                const int16_t iExp = session.session().currentUnitExp();
+                const double vMeas = reg::voltageToV(ci.voltageRaw, vExp);
+                const double iMeas = reg::currentToA(ci.currentRaw, iExp);
+                const int vDec = (vExp <= -3) ? 3 : 1;
                 out << "CH" << ch << ":\n"
-                    << "  Vmeas:  " << std::fixed << std::setprecision(1)
-                    << reg::voltageToV(ci.voltageRaw) << " V  (raw=" << ci.voltageRaw << ")\n"
-                    << "  Imeas:  " << reg::formatAmpsAuto(
-                          reg::currentToA(ci.currentRaw, session.session().currentUnitExp()))
-                    << "  (raw=" << ci.currentRaw << ")\n"
-                    << "  Target: " << reg::voltageToV(ci.operationalTargetVoltageRaw) << " V\n"
+                    << "  Vmeas:  " << std::fixed << std::setprecision(vDec)
+                    << vMeas << " V  (raw=" << ci.voltageRaw;
+                if (ci.hasRawAdcVoltage) {
+                    out << ", 24-bit=" << ci.rawAdcVoltage;
+                }
+                out << ")\n"
+                    << "  Imeas:  " << reg::formatAmpsAuto(iMeas)
+                    << "  (raw=" << ci.currentRaw;
+                if (ci.hasRawAdcCurrent) {
+                    out << ", 24-bit=" << ci.rawAdcCurrent;
+                }
+                out << ")\n"
+                    << "  Target: " << std::fixed << std::setprecision(vDec)
+                    << reg::voltageToV(ci.operationalTargetVoltageRaw, vExp) << " V\n"
                     << "  Status: 0x" << std::hex << ci.status << std::dec
                     << ((ci.status & 0x0002) ? " [ON]" : " [OFF]")
                     << (ci.activeFault ? " FAULT" : "") << "\n";
@@ -413,14 +426,17 @@ std::unique_ptr<cli::Menu> buildRootMenu(FactorySession& session, const std::str
                 out << "Mode: " << opModeName(si.activeOpMode)
                     << "  Channels: " << si.supportedChannels
                     << "  Uptime: " << si.uptimeSec << " s\n";
+                const int vDec = (si.voltageUnitExp <= -3) ? 3 : 1;
                 for (int ch = 0; ch < si.supportedChannels; ++ch) {
                     const auto ci = session.session().readChannelInfo(ch);
+                    const double vMeas = reg::voltageToV(ci.voltageRaw, si.voltageUnitExp);
+                    const double iMeas = reg::currentToA(ci.currentRaw, si.currentUnitExp);
                     out << "  CH" << ch
-                        << "  V=" << std::fixed << std::setprecision(1)
-                        << reg::voltageToV(ci.voltageRaw) << "V"
-                        << "  I=" << reg::formatAmpsAuto(
-                              reg::currentToA(ci.currentRaw, session.session().currentUnitExp()))
-                        << "  tgt=" << reg::voltageToV(ci.operationalTargetVoltageRaw) << "V"
+                        << "  V=" << std::fixed << std::setprecision(vDec)
+                        << vMeas << "V"
+                        << "  I=" << reg::formatAmpsAuto(iMeas)
+                        << "  tgt=" << std::fixed << std::setprecision(vDec)
+                        << reg::voltageToV(ci.operationalTargetVoltageRaw, si.voltageUnitExp) << "V"
                         << "  status=0x" << std::hex << ci.status << std::dec
                         << (ci.activeFault ? " FAULT" : "") << "\n";
                 }
@@ -732,12 +748,14 @@ std::unique_ptr<cli::Menu> buildRootMenu(FactorySession& session, const std::str
     calMenu->Insert("coeff",
         [&session](std::ostream& out, const std::string& type, double k, double b) {
             requireCalChannel(session, out, [&] {
-                if (k < 0 || k > 65535) { out << "Error: k must be 0-65535\n"; return; }
-                if (b < -32768 || b > 32767) { out << "Error: b must be -32768..32767\n"; return; }
+                if (k < 1 || k > 999999999.0) { out << "Error: k must be 1..999999999\n"; return; }
+                if (b < static_cast<double>(INT32_MIN) || b > static_cast<double>(INT32_MAX)) {
+                    out << "Error: b must fit int32\n"; return;
+                }
                 const int ch = session.activeChannel();
                 const uint16_t caps = session.session().readChannelInfo(ch).chCapFlags;
-                const auto kRaw = static_cast<uint16_t>(k);
-                const auto bRaw = static_cast<int16_t>(b);
+                const auto kRaw = static_cast<uint32_t>(std::llround(k));
+                const auto bRaw = static_cast<int32_t>(std::llround(b));
                 bool ok = false;
                 if (type == "out") {
                     if (!(caps & CH_CAP_RAW_OUTPUT_DRIVE)) {
@@ -764,13 +782,15 @@ std::unique_ptr<cli::Menu> buildRootMenu(FactorySession& session, const std::str
     calMenu->Insert("coeff",
         [&session](std::ostream& out, const std::string& type, double k, double b, int exp) {
             requireCalChannel(session, out, [&] {
-                if (k < 0 || k > 65535) { out << "Error: k must be 0-65535\n"; return; }
-                if (b < -32768 || b > 32767) { out << "Error: b must be -32768..32767\n"; return; }
-                if (exp < -9 || exp > 4) { out << "Error: exp must be -9..4\n"; return; }
+                if (k < 1 || k > 999999999.0) { out << "Error: k must be 1..999999999\n"; return; }
+                if (b < static_cast<double>(INT32_MIN) || b > static_cast<double>(INT32_MAX)) {
+                    out << "Error: b must fit int32\n"; return;
+                }
+                if (exp < -12 || exp > 4) { out << "Error: exp must be -12..4\n"; return; }
                 const int ch = session.activeChannel();
                 const uint16_t caps = session.session().readChannelInfo(ch).chCapFlags;
-                const auto kRaw = static_cast<uint16_t>(k);
-                const auto bRaw = static_cast<int16_t>(b);
+                const auto kRaw = static_cast<uint32_t>(std::llround(k));
+                const auto bRaw = static_cast<int32_t>(std::llround(b));
                 const auto expRaw = static_cast<int16_t>(exp);
                 bool ok = false;
                 if (type == "out") {

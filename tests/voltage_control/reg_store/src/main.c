@@ -182,21 +182,22 @@ ZTEST(reg_store, test_vc_capability_gates_agree_between_field_and_ordinal)
 	}
 }
 
-ZTEST(reg_store, test_modbus_v3_view_keeps_fixed_wire_layout)
+ZTEST(reg_store, test_modbus_v4_view_keeps_fixed_wire_layout)
 {
-	zassert_equal(VC_PROTOCOL_MAJOR, 3U);
-	zassert_equal(VC_PROTOCOL_MINOR, 4U);
+	zassert_equal(VC_PROTOCOL_MAJOR, 4U);
+	zassert_equal(VC_PROTOCOL_MINOR, 0U);
 	zassert_equal(SYS_PROTOCOL_MAJOR, 0U);
 	zassert_equal(SYS_OPERATING_MODE, 0U);
 	zassert_equal(SYS_EXT_ENV_TEMPERATURE, 17U);
 	zassert_equal(SYS_EXT_ENV_HUMIDITY, 18U);
 	zassert_equal(SYS_EXT_ENV_PRESSURE, 19U);
 	zassert_equal(SYS_EXT_ENV_STATUS, 20U);
+	zassert_equal(SYS_VOLTAGE_UNIT_EXP, 21U);
 	zassert_equal(SYS_EXT_ENV_POLL_INTERVAL, 4U);
-	zassert_equal(CH_BLOCK_BASE(15), 640U);
-	zassert_equal(CH_MEASURED_VOLTAGE, 10U);
-	zassert_equal(CH_CFG_TARGET_VOLTAGE, 3U);
-	zassert_equal(EXT_BLOCK_BASE, 680U);
+	zassert_equal(CH_BLOCK_BASE(15), 1000U);
+	zassert_equal(CH_MEASURED_VOLTAGE_HI, 12U);
+	zassert_equal(CH_CFG_TARGET_VOLTAGE_HI, 4U);
+	zassert_equal(EXT_BLOCK_BASE, 1064U);
 }
 
 ZTEST(reg_store, test_sys_input_wire_offsets_are_unique)
@@ -224,6 +225,7 @@ ZTEST(reg_store, test_sys_input_wire_offsets_are_unique)
 	zassert_equal(used[SYS_EXT_ENV_HUMIDITY]++,      0, "offset %u reused", SYS_EXT_ENV_HUMIDITY);
 	zassert_equal(used[SYS_EXT_ENV_PRESSURE]++,      0, "offset %u reused", SYS_EXT_ENV_PRESSURE);
 	zassert_equal(used[SYS_EXT_ENV_STATUS]++,        0, "offset %u reused", SYS_EXT_ENV_STATUS);
+	zassert_equal(used[SYS_VOLTAGE_UNIT_EXP]++,      0, "offset %u reused", SYS_VOLTAGE_UNIT_EXP);
 }
 
 ZTEST(reg_store, test_sys_holding_wire_offsets_are_unique)
@@ -240,7 +242,7 @@ ZTEST(reg_store, test_sys_holding_wire_offsets_are_unique)
 
 ZTEST(reg_store, test_channel_input_wire_offsets_are_unique)
 {
-	uint8_t used[40] = {0};
+	uint8_t used[CH_BLOCK_SIZE] = {0};
 
 	zassert_equal(used[CH_STATUS_BITS]++,              0, "offset %u reused", CH_STATUS_BITS);
 	zassert_equal(used[CH_ACTIVE_FAULT_CAUSE]++,       0, "offset %u reused", CH_ACTIVE_FAULT_CAUSE);
@@ -250,28 +252,35 @@ ZTEST(reg_store, test_channel_input_wire_offsets_are_unique)
 	zassert_equal(used[CH_AUTO_COOLDOWN_REMAINING]++,  0, "offset %u reused", CH_AUTO_COOLDOWN_REMAINING);
 	zassert_equal(used[CH_LAST_FAULT_TIMESTAMP_HI]++,  0, "offset %u reused", CH_LAST_FAULT_TIMESTAMP_HI);
 	zassert_equal(used[CH_LAST_FAULT_TIMESTAMP_LO]++,  0, "offset %u reused", CH_LAST_FAULT_TIMESTAMP_LO);
-	zassert_equal(used[CH_OPER_TARGET_VOLTAGE]++,      0, "offset %u reused", CH_OPER_TARGET_VOLTAGE);
+	zassert_equal(used[CH_OPER_TARGET_VOLTAGE_HI]++,   0, "offset %u reused", CH_OPER_TARGET_VOLTAGE_HI);
+	zassert_equal(used[CH_OPER_TARGET_VOLTAGE_LO]++,   0, "offset %u reused", CH_OPER_TARGET_VOLTAGE_LO);
 	zassert_equal(used[CH_CAPABILITY_FLAGS]++,         0, "offset %u reused", CH_CAPABILITY_FLAGS);
-	zassert_equal(used[CH_MEASURED_VOLTAGE]++,         0, "offset %u reused", CH_MEASURED_VOLTAGE);
-	zassert_equal(used[CH_MEASURED_CURRENT]++,         0, "offset %u reused", CH_MEASURED_CURRENT);
+	zassert_equal(used[CH_MEASURED_VOLTAGE_HI]++,      0, "offset %u reused", CH_MEASURED_VOLTAGE_HI);
+	zassert_equal(used[CH_MEASURED_VOLTAGE_LO]++,      0, "offset %u reused", CH_MEASURED_VOLTAGE_LO);
 	zassert_equal(used[CH_RAW_ADC_VOLTAGE_HI]++,       0, "offset %u reused", CH_RAW_ADC_VOLTAGE_HI);
 	zassert_equal(used[CH_RAW_ADC_VOLTAGE_LO]++,       0, "offset %u reused", CH_RAW_ADC_VOLTAGE_LO);
+	zassert_equal(used[CH_MEASURED_CURRENT_HI]++,      0, "offset %u reused", CH_MEASURED_CURRENT_HI);
+	zassert_equal(used[CH_MEASURED_CURRENT_LO]++,      0, "offset %u reused", CH_MEASURED_CURRENT_LO);
 	zassert_equal(used[CH_RAW_ADC_CURRENT_HI]++,       0, "offset %u reused", CH_RAW_ADC_CURRENT_HI);
 	zassert_equal(used[CH_RAW_ADC_CURRENT_LO]++,       0, "offset %u reused", CH_RAW_ADC_CURRENT_LO);
 }
 
 ZTEST(reg_store, test_channel_holding_wire_offsets_are_unique)
 {
-	uint8_t used[40] = {0};
+	uint8_t used[CH_BLOCK_SIZE] = {0};
 
 	zassert_equal(used[CH_OUTPUT_ACTION]++,            0, "offset %u reused", CH_OUTPUT_ACTION);
 	zassert_equal(used[CH_FAULT_CMD]++,                0, "offset %u reused", CH_FAULT_CMD);
 	zassert_equal(used[CH_PARAM_ACTION]++,             0, "offset %u reused", CH_PARAM_ACTION);
-	zassert_equal(used[CH_CFG_TARGET_VOLTAGE]++,       0, "offset %u reused", CH_CFG_TARGET_VOLTAGE);
-	zassert_equal(used[CH_RAMP_UP_STEP]++,             0, "offset %u reused", CH_RAMP_UP_STEP);
+	zassert_equal(used[CH_CFG_OUTPUT_ENABLED]++,       0, "offset %u reused", CH_CFG_OUTPUT_ENABLED);
+	zassert_equal(used[CH_CFG_TARGET_VOLTAGE_HI]++,    0, "offset %u reused", CH_CFG_TARGET_VOLTAGE_HI);
+	zassert_equal(used[CH_CFG_TARGET_VOLTAGE_LO]++,    0, "offset %u reused", CH_CFG_TARGET_VOLTAGE_LO);
+	zassert_equal(used[CH_RAMP_UP_STEP_HI]++,          0, "offset %u reused", CH_RAMP_UP_STEP_HI);
+	zassert_equal(used[CH_RAMP_UP_STEP_LO]++,          0, "offset %u reused", CH_RAMP_UP_STEP_LO);
 	zassert_equal(used[CH_RAMP_UP_INTERVAL]++,         0, "offset %u reused", CH_RAMP_UP_INTERVAL);
-	zassert_equal(used[CH_RAMP_DOWN_STEP]++,           0, "offset %u reused", CH_RAMP_DOWN_STEP);
 	zassert_equal(used[CH_RAMP_DOWN_INTERVAL]++,       0, "offset %u reused", CH_RAMP_DOWN_INTERVAL);
+	zassert_equal(used[CH_RAMP_DOWN_STEP_HI]++,        0, "offset %u reused", CH_RAMP_DOWN_STEP_HI);
+	zassert_equal(used[CH_RAMP_DOWN_STEP_LO]++,        0, "offset %u reused", CH_RAMP_DOWN_STEP_LO);
 	zassert_equal(used[CH_RECOVERY_POLICY_MODE]++,     0, "offset %u reused", CH_RECOVERY_POLICY_MODE);
 	zassert_equal(used[CH_AUTO_RETRY_DELAY]++,         0, "offset %u reused", CH_AUTO_RETRY_DELAY);
 	zassert_equal(used[CH_AUTO_RETRY_MAX_COUNT]++,     0, "offset %u reused", CH_AUTO_RETRY_MAX_COUNT);
@@ -279,14 +288,25 @@ ZTEST(reg_store, test_channel_holding_wire_offsets_are_unique)
 	zassert_equal(used[CH_CURRENT_SAFE_BAND_PCT]++,    0, "offset %u reused", CH_CURRENT_SAFE_BAND_PCT);
 	zassert_equal(used[CH_CURRENT_PROTECTION_MODE]++,  0, "offset %u reused", CH_CURRENT_PROTECTION_MODE);
 	zassert_equal(used[CH_CURRENT_PROT_OUT_ACTION]++,  0, "offset %u reused", CH_CURRENT_PROT_OUT_ACTION);
-	zassert_equal(used[CH_CURRENT_LIMIT_THRESHOLD]++,  0, "offset %u reused", CH_CURRENT_LIMIT_THRESHOLD);
-	zassert_equal(used[CH_AUTO_DERATE_STEP]++,         0, "offset %u reused", CH_AUTO_DERATE_STEP);
-	zassert_equal(used[CH_OUTPUT_CAL_K]++,             0, "offset %u reused", CH_OUTPUT_CAL_K);
-	zassert_equal(used[CH_OUTPUT_CAL_B]++,             0, "offset %u reused", CH_OUTPUT_CAL_B);
-	zassert_equal(used[CH_MEASURED_V_CAL_K]++,         0, "offset %u reused", CH_MEASURED_V_CAL_K);
-	zassert_equal(used[CH_MEASURED_V_CAL_B]++,         0, "offset %u reused", CH_MEASURED_V_CAL_B);
-	zassert_equal(used[CH_MEASURED_I_CAL_K]++,         0, "offset %u reused", CH_MEASURED_I_CAL_K);
-	zassert_equal(used[CH_MEASURED_I_CAL_B]++,         0, "offset %u reused", CH_MEASURED_I_CAL_B);
+	zassert_equal(used[CH_CURRENT_LIMIT_THRESHOLD_HI]++, 0, "offset %u reused", CH_CURRENT_LIMIT_THRESHOLD_HI);
+	zassert_equal(used[CH_CURRENT_LIMIT_THRESHOLD_LO]++, 0, "offset %u reused", CH_CURRENT_LIMIT_THRESHOLD_LO);
+	zassert_equal(used[CH_AUTO_DERATE_STEP_HI]++,      0, "offset %u reused", CH_AUTO_DERATE_STEP_HI);
+	zassert_equal(used[CH_AUTO_DERATE_STEP_LO]++,      0, "offset %u reused", CH_AUTO_DERATE_STEP_LO);
+	zassert_equal(used[CH_OUTPUT_CAL_K_HI]++,          0, "offset %u reused", CH_OUTPUT_CAL_K_HI);
+	zassert_equal(used[CH_OUTPUT_CAL_K_LO]++,          0, "offset %u reused", CH_OUTPUT_CAL_K_LO);
+	zassert_equal(used[CH_OUTPUT_CAL_B_HI]++,          0, "offset %u reused", CH_OUTPUT_CAL_B_HI);
+	zassert_equal(used[CH_OUTPUT_CAL_B_LO]++,          0, "offset %u reused", CH_OUTPUT_CAL_B_LO);
+	zassert_equal(used[CH_OUTPUT_CAL_K_EXP]++,         0, "offset %u reused", CH_OUTPUT_CAL_K_EXP);
+	zassert_equal(used[CH_MEASURED_V_CAL_K_HI]++,      0, "offset %u reused", CH_MEASURED_V_CAL_K_HI);
+	zassert_equal(used[CH_MEASURED_V_CAL_K_LO]++,      0, "offset %u reused", CH_MEASURED_V_CAL_K_LO);
+	zassert_equal(used[CH_MEASURED_V_CAL_B_HI]++,      0, "offset %u reused", CH_MEASURED_V_CAL_B_HI);
+	zassert_equal(used[CH_MEASURED_V_CAL_B_LO]++,      0, "offset %u reused", CH_MEASURED_V_CAL_B_LO);
+	zassert_equal(used[CH_MEASURED_V_CAL_K_EXP]++,     0, "offset %u reused", CH_MEASURED_V_CAL_K_EXP);
+	zassert_equal(used[CH_MEASURED_I_CAL_K_HI]++,      0, "offset %u reused", CH_MEASURED_I_CAL_K_HI);
+	zassert_equal(used[CH_MEASURED_I_CAL_K_LO]++,      0, "offset %u reused", CH_MEASURED_I_CAL_K_LO);
+	zassert_equal(used[CH_MEASURED_I_CAL_B_HI]++,      0, "offset %u reused", CH_MEASURED_I_CAL_B_HI);
+	zassert_equal(used[CH_MEASURED_I_CAL_B_LO]++,      0, "offset %u reused", CH_MEASURED_I_CAL_B_LO);
+	zassert_equal(used[CH_MEASURED_I_CAL_K_EXP]++,     0, "offset %u reused", CH_MEASURED_I_CAL_K_EXP);
 	zassert_equal(used[CH_CAL_OUTPUT_ENABLE]++,        0, "offset %u reused", CH_CAL_OUTPUT_ENABLE);
 	zassert_equal(used[CH_CAL_DAC_CODE]++,             0, "offset %u reused", CH_CAL_DAC_CODE);
 	zassert_equal(used[CH_CAL_SAMPLE_CMD]++,           0, "offset %u reused", CH_CAL_SAMPLE_CMD);
@@ -426,14 +446,20 @@ ZTEST(reg_store, test_sixteen_channel_catalog_is_statically_composed)
 			       REG_VC_GLOBAL_FIELD_SUPPORTED_CHANNELS),
 			       &value), REG_OK);
 	zassert_equal(value.u16, 16U);
+	uint16_t hi, lo;
+
 	zassert_equal(vc_mb_input_rd(mb,
 		CH_BLOCK_BASE(15) + CH_CAPABILITY_FLAGS, &word), VC_MB_OK);
 	zassert_not_equal(word, 0U);
 	zassert_equal(vc_mb_holding_wr(mb,
-		CH_BLOCK_BASE(15) + CH_CFG_TARGET_VOLTAGE, 1234U), VC_MB_OK);
+		CH_BLOCK_BASE(15) + CH_CFG_TARGET_VOLTAGE_HI, 0x0001U), VC_MB_OK);
+	zassert_equal(vc_mb_holding_wr(mb,
+		CH_BLOCK_BASE(15) + CH_CFG_TARGET_VOLTAGE_LO, 0x86A0U), VC_MB_OK);
 	zassert_equal(vc_mb_holding_rd(mb,
-		CH_BLOCK_BASE(15) + CH_CFG_TARGET_VOLTAGE, &word), VC_MB_OK);
-	zassert_equal(word, 1234U);
+		CH_BLOCK_BASE(15) + CH_CFG_TARGET_VOLTAGE_HI, &hi), VC_MB_OK);
+	zassert_equal(vc_mb_holding_rd(mb,
+		CH_BLOCK_BASE(15) + CH_CFG_TARGET_VOLTAGE_LO, &lo), VC_MB_OK);
+	zassert_equal(((uint32_t)hi << 16) | lo, 100000U);
 	vc_destroy(ctx);
 }
 #endif

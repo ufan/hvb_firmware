@@ -81,6 +81,10 @@ std::string defaultTopologyPath() {
     return modern.string();
 }
 
+std::string defaultTelemetryPushPath() {
+    return (std::filesystem::path(defaultPsbConfigDir()) / "telemetry_push.toml").string();
+}
+
 std::string defaultTelemetryDbPath() {
     return (std::filesystem::path(defaultPsbDataDir()) / "telemetry.sqlite").string();
 }

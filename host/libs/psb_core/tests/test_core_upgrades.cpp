@@ -36,21 +36,26 @@ std::string tempPath(const std::string& name) {
 }
 
 void initCompatibleBoardArrays(uint16_t* input, uint16_t* holding, int supportedChannels = 2) {
-    std::fill(input, input + 280, uint16_t{0});
-    std::fill(holding, holding + 280, uint16_t{0});
+    std::fill(input, input + 1200, uint16_t{0});
+    std::fill(holding, holding + 1200, uint16_t{0});
     input[SYS_PROTOCOL_MAJOR] = VC_PROTOCOL_MAJOR;
     input[SYS_PROTOCOL_MINOR] = VC_PROTOCOL_MINOR;
     input[SYS_VARIANT_ID] = 1;
     input[SYS_SUPPORTED_CHANNELS] = static_cast<uint16_t>(supportedChannels);
     input[SYS_ACTIVE_CHANNEL_MASK] = static_cast<uint16_t>((1u << supportedChannels) - 1u);
+    input[SYS_CURRENT_UNIT_EXP] = static_cast<uint16_t>(static_cast<int16_t>(-12));
+    input[SYS_VOLTAGE_UNIT_EXP] = static_cast<uint16_t>(static_cast<int16_t>(-3));
     holding[psb::reg::sysAddr(SYS_SLAVE_ADDRESS)] = 1;
     for (int ch = 0; ch < supportedChannels; ++ch) {
         const uint16_t base = psb::reg::chAddr(ch, 0);
         input[base + CH_CAPABILITY_FLAGS] =
             CH_CAP_OUTPUT_ENABLE | CH_CAP_RAW_OUTPUT_DRIVE | CH_CAP_VOLTAGE_MEASUREMENT;
-        holding[base + CH_OUTPUT_CAL_K] = 10000;
-        holding[base + CH_MEASURED_V_CAL_K] = 10000;
-        holding[base + CH_MEASURED_I_CAL_K] = 10000;
+        psb::reg::uint32ToRegs(100000000U, holding[base + CH_OUTPUT_CAL_K_HI], holding[base + CH_OUTPUT_CAL_K_LO]);
+        holding[base + CH_OUTPUT_CAL_K_EXP] = static_cast<uint16_t>(static_cast<int16_t>(-8));
+        psb::reg::uint32ToRegs(100000000U, holding[base + CH_MEASURED_V_CAL_K_HI], holding[base + CH_MEASURED_V_CAL_K_LO]);
+        holding[base + CH_MEASURED_V_CAL_K_EXP] = static_cast<uint16_t>(static_cast<int16_t>(-8));
+        psb::reg::uint32ToRegs(100000000U, holding[base + CH_MEASURED_I_CAL_K_HI], holding[base + CH_MEASURED_I_CAL_K_LO]);
+        holding[base + CH_MEASURED_I_CAL_K_EXP] = static_cast<uint16_t>(static_cast<int16_t>(-8));
     }
 }
 
@@ -308,7 +313,8 @@ TEST_CASE("Core upgrades - read*Checked failure propagation and ModbusBoardRunti
     partialIn[SYS_SUPPORTED_CHANNELS] = 1;
     partialIn[psb::reg::chAddr(0, CH_CAPABILITY_FLAGS)] =
         CH_CAP_OUTPUT_ENABLE | CH_CAP_RAW_OUTPUT_DRIVE | CH_CAP_VOLTAGE_MEASUREMENT;
-    partialHold[psb::reg::chAddr(0, CH_CFG_TARGET_VOLTAGE)] = 1234;
+    psb::reg::int32ToRegs(1234, partialHold[psb::reg::chAddr(0, CH_CFG_TARGET_VOLTAGE_HI)],
+                          partialHold[psb::reg::chAddr(0, CH_CFG_TARGET_VOLTAGE_LO)]);
     shared->bus->attachTestArrays(1, partialIn, partialHold, 60);
 
     psb::svc::BoardRuntime runtime(makeBoardTopo("hvb-partial", shared->port, 1), shared);
@@ -376,7 +382,7 @@ TEST_CASE("Core upgrades - non-blocking BoardRuntime::snapshot() while poll() bl
 
         bool writeOperatingMode(psb::OpMode, std::string&) override { return true; }
         bool setExtEnvPollInterval(uint16_t, std::string&) override { return true; }
-        bool writeConfiguredTargetVoltage(int, int16_t, std::string&) override { return true; }
+        bool writeConfiguredTargetVoltage(int, int32_t, std::string&) override { return true; }
         bool sendOutputAction(int, psb::OutputAction, std::string&) override { return true; }
         bool sendChannelFaultCommand(int, psb::ChannelFaultCommand, std::string&) override { return true; }
         bool sendParamAction(int, psb::ParamAction, std::string&) override { return true; }
@@ -475,7 +481,7 @@ TEST_CASE("Core upgrades - BusScheduler P0 Emergency preemption and exponential-
             bool poll(psb::svc::BoardSnapshot&, std::string&, int) override { return true; }
             bool writeOperatingMode(psb::OpMode, std::string&) override { return true; }
             bool setExtEnvPollInterval(uint16_t, std::string&) override { return true; }
-            bool writeConfiguredTargetVoltage(int, int16_t raw, std::string&) override {
+            bool writeConfiguredTargetVoltage(int, int32_t raw, std::string&) override {
                 std::lock_guard<std::mutex> lk(mtx);
                 ops.push_back("target:" + std::to_string(raw));
                 return true;
@@ -566,7 +572,7 @@ TEST_CASE("Core upgrades - BusScheduler P0 Emergency preemption and exponential-
             }
             bool writeOperatingMode(psb::OpMode, std::string&) override { return true; }
             bool setExtEnvPollInterval(uint16_t, std::string&) override { return true; }
-            bool writeConfiguredTargetVoltage(int, int16_t, std::string&) override { return true; }
+            bool writeConfiguredTargetVoltage(int, int32_t, std::string&) override { return true; }
             bool sendOutputAction(int, psb::OutputAction, std::string&) override { return true; }
             bool sendChannelFaultCommand(int, psb::ChannelFaultCommand, std::string&) override { return true; }
             bool sendParamAction(int, psb::ParamAction, std::string&) override { return true; }
@@ -651,7 +657,7 @@ TEST_CASE("Core upgrades - ParamAction::Load and FactoryReset invoke refreshConf
             }
             bool writeOperatingMode(psb::OpMode, std::string&) override { return true; }
             bool setExtEnvPollInterval(uint16_t, std::string&) override { return true; }
-            bool writeConfiguredTargetVoltage(int, int16_t, std::string&) override { return true; }
+            bool writeConfiguredTargetVoltage(int, int32_t, std::string&) override { return true; }
             bool sendOutputAction(int, psb::OutputAction, std::string&) override { return true; }
             bool sendChannelFaultCommand(int, psb::ChannelFaultCommand, std::string&) override { return true; }
             bool sendParamAction(int, psb::ParamAction, std::string&) override { return true; }
@@ -688,12 +694,14 @@ TEST_CASE("Core upgrades - ParamAction::Load and FactoryReset invoke refreshConf
         shared->port = "/dev/test-refresh";
         shared->baudRate = 115200;
 
-        uint16_t input[280] = {}, holding[280] = {};
+        uint16_t input[1200] = {}, holding[1200] = {};
         initCompatibleBoardArrays(input, holding, 1);
         holding[psb::reg::sysAddr(SYS_OPERATING_MODE)] = static_cast<uint16_t>(psb::OpMode::Normal);
-        holding[psb::reg::chAddr(0, CH_CFG_TARGET_VOLTAGE)] = 500;
-        holding[psb::reg::chAddr(0, CH_OUTPUT_CAL_K)] = 10000;
-        shared->bus->attachTestArrays(1, input, holding, 280);
+        psb::reg::int32ToRegs(500, holding[psb::reg::chAddr(0, CH_CFG_TARGET_VOLTAGE_HI)],
+                              holding[psb::reg::chAddr(0, CH_CFG_TARGET_VOLTAGE_LO)]);
+        psb::reg::uint32ToRegs(10000, holding[psb::reg::chAddr(0, CH_OUTPUT_CAL_K_HI)],
+                               holding[psb::reg::chAddr(0, CH_OUTPUT_CAL_K_LO)]);
+        shared->bus->attachTestArrays(1, input, holding, 1200);
 
         psb::svc::BoardRuntime runtime(makeBoardTopo("hvb-modbus-refresh", shared->port, 1), shared);
         REQUIRE(runtime.connect(100));
@@ -701,8 +709,10 @@ TEST_CASE("Core upgrades - ParamAction::Load and FactoryReset invoke refreshConf
 
         // Simulate firmware Load changing NVS-restored holding registers
         holding[psb::reg::sysAddr(SYS_OPERATING_MODE)] = static_cast<uint16_t>(psb::OpMode::Automatic);
-        holding[psb::reg::chAddr(0, CH_CFG_TARGET_VOLTAGE)] = 1750;
-        holding[psb::reg::chAddr(0, CH_OUTPUT_CAL_K)] = 10500;
+        psb::reg::int32ToRegs(1750, holding[psb::reg::chAddr(0, CH_CFG_TARGET_VOLTAGE_HI)],
+                              holding[psb::reg::chAddr(0, CH_CFG_TARGET_VOLTAGE_LO)]);
+        psb::reg::uint32ToRegs(10500, holding[psb::reg::chAddr(0, CH_OUTPUT_CAL_K_HI)],
+                               holding[psb::reg::chAddr(0, CH_OUTPUT_CAL_K_LO)]);
 
         std::string err;
         REQUIRE(runtime.sendParamAction(std::nullopt, psb::ParamAction::Load, err));
@@ -713,8 +723,10 @@ TEST_CASE("Core upgrades - ParamAction::Load and FactoryReset invoke refreshConf
 
         // Simulate firmware FactoryReset resetting defaults
         holding[psb::reg::sysAddr(SYS_OPERATING_MODE)] = static_cast<uint16_t>(psb::OpMode::Normal);
-        holding[psb::reg::chAddr(0, CH_CFG_TARGET_VOLTAGE)] = 0;
-        holding[psb::reg::chAddr(0, CH_OUTPUT_CAL_K)] = 10000;
+        psb::reg::int32ToRegs(0, holding[psb::reg::chAddr(0, CH_CFG_TARGET_VOLTAGE_HI)],
+                              holding[psb::reg::chAddr(0, CH_CFG_TARGET_VOLTAGE_LO)]);
+        psb::reg::uint32ToRegs(10000, holding[psb::reg::chAddr(0, CH_OUTPUT_CAL_K_HI)],
+                               holding[psb::reg::chAddr(0, CH_OUTPUT_CAL_K_LO)]);
 
         REQUIRE(runtime.sendParamAction(0, psb::ParamAction::FactoryReset, err));
         snap = runtime.snapshot();
@@ -783,8 +795,8 @@ TEST_CASE("Core upgrades - lease-exempt allOutputsOff, observer notifications, P
     auto observer = std::make_shared<RecordingObserver>();
     runtime.addObserver(observer);
 
-    uint16_t in1[280] = {}, hold1[280] = {};
-    uint16_t in2[280] = {}, hold2[280] = {};
+    uint16_t in1[1200] = {}, hold1[1200] = {};
+    uint16_t in2[1200] = {}, hold2[1200] = {};
     initCompatibleBoardArrays(in1, hold1, 2);
     initCompatibleBoardArrays(in2, hold2, 1);
 
@@ -794,7 +806,7 @@ TEST_CASE("Core upgrades - lease-exempt allOutputsOff, observer notifications, P
     REQUIRE(shared2 != nullptr);
 
     // Leave shared2 detached initially to test BusScheduler auto-recovery on ServiceRuntime
-    shared1->bus->attachTestArrays(1, in1, hold1, 280);
+    shared1->bus->attachTestArrays(1, in1, hold1, 1200);
 
     runtime.start();
 
@@ -804,7 +816,7 @@ TEST_CASE("Core upgrades - lease-exempt allOutputsOff, observer notifications, P
     CHECK(snap.boards[1].state == psb::svc::BoardConnectionState::Offline);
 
     // Attach shared2 test arrays after start() and verify BusScheduler brings b2 Online automatically
-    shared2->bus->attachTestArrays(2, in2, hold2, 280);
+    shared2->bus->attachTestArrays(2, in2, hold2, 1200);
     REQUIRE(waitUntil([&]() {
         const auto s = runtime.snapshot();
         return s.boards.size() == 2 && s.boards[1].state == psb::svc::BoardConnectionState::Online;

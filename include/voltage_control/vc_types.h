@@ -80,13 +80,13 @@ struct vc_system_config {
 
 /* Channel operational config — no cal coefficients (moved to vc_channel_cal_config) */
 struct vc_channel_config {
-	int16_t configured_target_voltage;                    /* mV; DAC channels only (CH_CAP_RAW_OUTPUT_DRIVE) */
+	int32_t configured_target_voltage;                    /* 10^VOLTAGE_UNIT_EXP V/LSB (default 1 mV); DAC channels only */
 	bool configured_output_enabled;                        /* fixed-voltage channels only (no CH_CAP_RAW_OUTPUT_DRIVE);
 								 * startup/AUTOMATIC-mode desired on/off state, since
 								 * such channels have no target to gate on instead */
-	uint16_t ramp_up_step;                                 /* mV per interval */
+	uint32_t ramp_up_step;                                 /* 10^VOLTAGE_UNIT_EXP V per interval */
 	uint16_t ramp_up_interval;                             /* seconds */
-	uint16_t ramp_down_step;                               /* mV per interval */
+	uint32_t ramp_down_step;                               /* 10^VOLTAGE_UNIT_EXP V per interval */
 	uint16_t ramp_down_interval;                           /* seconds */
 	enum vc_recovery_policy_mode recovery_policy_mode;
 	uint16_t auto_retry_delay;                             /* seconds */
@@ -95,34 +95,30 @@ struct vc_channel_config {
 	uint16_t current_safe_band_pct;                        /* percent (0–100) */
 	enum vc_protection_mode current_protection_mode;
 	enum vc_output_action current_protection_output_action;
-	int16_t current_limit_threshold;                       /* raw ADC counts */
-	uint16_t auto_derate_step;                             /* mV per derate */
+	int32_t current_limit_threshold;                       /* 10^CURRENT_UNIT_EXP A/LSB */
+	uint32_t auto_derate_step;                             /* 10^VOLTAGE_UNIT_EXP V per derate */
 };
 
 /* Calibration coefficients — separate from operational config.
  *
  * Gain is mantissa x 10^exp (decimal floating-point), not a fixed divisor:
- * calibrated = raw * k * 10^k_exp + b. This lets one field span both
- * sub-unity (attenuated ADC front-end) and super-unity (amplifying front-end,
- * or a low-voltage-max output stage) gains. k_exp defaults reproduce the
- * legacy fixed-divisor formulas exactly (output: -4 = /10000, measurement:
- * -6 = /1000000) — see lib/voltage_control/Kconfig.
- *
- * New _k_exp fields are appended at the end: this struct is persisted as a
- * raw fixed-size blob (see vc_storage_settings.c) with no version/migration
- * mechanism, so reordering existing fields would silently misread old
- * records under the new layout. Appending only means old (smaller) records
- * just fail the size check and fall back to defaults instead. */
+ * calibrated = raw * k * 10^k_exp + b. k is a 9-digit uint32 mantissa
+ * [1 .. VC_CAL_MAX_K] and k_exp is in [VC_CAL_K_EXP_MIN, VC_CAL_K_EXP_MAX].
+ * Persisted inside a versioned settings envelope (see vc_storage_settings.c). */
+#define VC_CAL_MAX_K      999999999U
+#define VC_CAL_K_EXP_MIN  (-12)
+#define VC_CAL_K_EXP_MAX  4
+
 struct vc_channel_cal_config {
-	uint16_t output_calib_k;                               /* mantissa, unity = 10000 at k_exp=-4 */
-	int16_t  output_calib_b;                               /* DAC counts offset */
-	uint16_t measured_voltage_calib_k;                     /* mantissa, unity = 1000000 at k_exp=-6 */
-	int16_t  measured_voltage_calib_b;                     /* mV offset */
-	uint16_t measured_current_calib_k;                     /* mantissa, unity = 1000000 at k_exp=-6 */
-	int16_t  measured_current_calib_b;                     /* post-gain current offset */
-	int16_t  output_calib_k_exp;                           /* decimal exponent, valid range [-9, 4] */
-	int16_t  measured_voltage_calib_k_exp;                 /* decimal exponent, valid range [-9, 4] */
-	int16_t  measured_current_calib_k_exp;                 /* decimal exponent, valid range [-9, 4] */
+	uint32_t output_calib_k;                               /* 9-digit mantissa */
+	int32_t  output_calib_b;                               /* DAC counts offset */
+	uint32_t measured_voltage_calib_k;                     /* 9-digit mantissa */
+	int32_t  measured_voltage_calib_b;                     /* 10^VOLTAGE_UNIT_EXP V offset */
+	uint32_t measured_current_calib_k;                     /* 9-digit mantissa */
+	int32_t  measured_current_calib_b;                     /* 10^CURRENT_UNIT_EXP A offset */
+	int16_t  output_calib_k_exp;                           /* decimal exponent, valid range [-12, 4] */
+	int16_t  measured_voltage_calib_k_exp;                 /* decimal exponent, valid range [-12, 4] */
+	int16_t  measured_current_calib_k_exp;                 /* decimal exponent, valid range [-12, 4] */
 };
 
 /* Cal field selector for SET_CHANNEL_CAL_FIELD command */
@@ -139,9 +135,9 @@ enum vc_cal_field {
 };
 
 struct vc_channel_snapshot {
-	int16_t measured_voltage;
-	int16_t measured_current;
-	int16_t operational_target_voltage;
+	int32_t measured_voltage;
+	int32_t measured_current;
+	int32_t operational_target_voltage;
 	uint16_t status_bits;
 	uint16_t active_fault_cause;
 	uint16_t fault_history_cause;
@@ -198,7 +194,7 @@ enum vc_config_field {
 
 struct vc_field_write {
 	enum vc_config_field field;
-	uint16_t value;
+	uint32_t value;
 };
 
 #endif

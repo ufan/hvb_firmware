@@ -524,12 +524,12 @@ ChannelSnapshot fromProto(const psb::service::v1::ChannelSnapshot& snapshot) {
     out.capabilityFlags = clampUint16(snapshot.capability_flags());
     out.online = snapshot.online();
 
-    out.live.voltageRaw = clampInt16(snapshot.measured_voltage_raw());
-    out.live.currentRaw = clampInt16(snapshot.measured_current_raw());
+    out.live.voltageRaw = snapshot.measured_voltage_raw();
+    out.live.currentRaw = snapshot.measured_current_raw();
     out.live.operationalTargetVoltageRaw =
         snapshot.operational_target_voltage_raw() != 0
-            ? clampInt16(snapshot.operational_target_voltage_raw())
-            : clampInt16(snapshot.target_voltage_raw());
+            ? snapshot.operational_target_voltage_raw()
+            : snapshot.target_voltage_raw();
     out.live.status = clampUint16(snapshot.status_flags());
     out.live.activeFault = clampUint16(snapshot.active_fault());
     out.live.faultHistory = clampUint16(snapshot.fault_history());
@@ -545,13 +545,13 @@ ChannelSnapshot fromProto(const psb::service::v1::ChannelSnapshot& snapshot) {
                               ? clampUint16(snapshot.live_ch_cap_flags())
                               : out.capabilityFlags;
 
-    out.config.configuredTargetVRaw = clampInt16(snapshot.configured_target_v_raw());
+    out.config.configuredTargetVRaw = snapshot.configured_target_v_raw();
     out.config.outputEnabledCfg = snapshot.output_enabled_cfg();
     out.config.outputAction = fromProtoConfig(snapshot.output_action_cfg());
     out.config.faultCommand = fromProto(snapshot.fault_command_cfg());
-    out.config.rampUpStepRaw = clampUint16(snapshot.ramp_up_step_raw());
+    out.config.rampUpStepRaw = snapshot.ramp_up_step_raw();
     out.config.rampUpInterval = clampUint16(snapshot.ramp_up_interval());
-    out.config.rampDownStepRaw = clampUint16(snapshot.ramp_down_step_raw());
+    out.config.rampDownStepRaw = snapshot.ramp_down_step_raw();
     out.config.rampDownInterval = clampUint16(snapshot.ramp_down_interval());
     out.config.recoveryPolicyMode = fromProto(snapshot.recovery_policy());
     out.config.autoRetryDelay = clampUint16(snapshot.auto_retry_delay());
@@ -560,18 +560,18 @@ ChannelSnapshot fromProto(const psb::service::v1::ChannelSnapshot& snapshot) {
     out.config.currentSafeBandPct = clampUint16(snapshot.current_safe_band_pct());
     out.config.iProtMode = fromProto(snapshot.i_prot_mode());
     out.config.iProtOutputAction = fromProtoConfig(snapshot.i_prot_output_action());
-    out.config.iLimitThresholdRaw = clampInt16(snapshot.i_limit_threshold_raw());
-    out.config.derateStepRaw = clampUint16(snapshot.derate_step_raw());
+    out.config.iLimitThresholdRaw = snapshot.i_limit_threshold_raw();
+    out.config.derateStepRaw = snapshot.derate_step_raw();
 
-    out.calibration.outCalK = clampUint16(snapshot.out_cal_k());
+    out.calibration.outCalK = snapshot.out_cal_k();
     out.calibration.outCalKExp = clampInt16(snapshot.out_cal_k_exp());
-    out.calibration.outCalB = clampInt16(snapshot.out_cal_b());
-    out.calibration.measVCalK = clampUint16(snapshot.meas_v_cal_k());
+    out.calibration.outCalB = snapshot.out_cal_b();
+    out.calibration.measVCalK = snapshot.meas_v_cal_k();
     out.calibration.measVCalKExp = clampInt16(snapshot.meas_v_cal_k_exp());
-    out.calibration.measVCalB = clampInt16(snapshot.meas_v_cal_b());
-    out.calibration.measICalK = clampUint16(snapshot.meas_i_cal_k());
+    out.calibration.measVCalB = snapshot.meas_v_cal_b();
+    out.calibration.measICalK = snapshot.meas_i_cal_k();
     out.calibration.measICalKExp = clampInt16(snapshot.meas_i_cal_k_exp());
-    out.calibration.measICalB = clampInt16(snapshot.meas_i_cal_b());
+    out.calibration.measICalB = snapshot.meas_i_cal_b();
 
     out.updatedAt = unixMsToTimePoint(snapshot.updated_at_unix_ms());
     return out;
@@ -600,6 +600,8 @@ psb::service::v1::BoardSnapshot toProto(const BoardSnapshot& snapshot) {
     out.set_system_status_flags(snapshot.systemInfo.sysStatus);
     out.set_fault_cause_flags(snapshot.systemInfo.faultCause);
     out.set_current_unit_exponent(snapshot.systemInfo.currentUnitExp);
+    out.set_has_voltage_unit_exponent(true);
+    out.set_voltage_unit_exponent(snapshot.systemInfo.voltageUnitExp);
     const auto extEnv = snapshot.extEnv();
     out.set_ext_env_supported(extEnv.supported);
     out.set_ext_env_temperature_raw(extEnv.temperatureRaw);
@@ -647,6 +649,13 @@ BoardSnapshot fromProto(const psb::service::v1::BoardSnapshot& snapshot) {
     out.systemInfo.sysStatus = clampUint16(snapshot.system_status_flags());
     out.systemInfo.faultCause = clampUint16(snapshot.fault_cause_flags());
     out.systemInfo.currentUnitExp = clampInt16(snapshot.current_unit_exponent());
+    if (snapshot.has_voltage_unit_exponent()) {
+        out.systemInfo.voltageUnitExp = clampInt16(snapshot.voltage_unit_exponent());
+    } else if (snapshot.protocol_major() > 0 && snapshot.protocol_major() < 4) {
+        out.systemInfo.voltageUnitExp = -1;
+    } else {
+        out.systemInfo.voltageUnitExp = -3;
+    }
 
     if (snapshot.ext_env_supported()) {
         out.systemInfo.sysCapFlags |= SysCap::EXT_ENV_SENSOR;
@@ -897,6 +906,8 @@ psb::service::v1::QuerySeriesResponse toProto(const psb::store::SeriesResult& se
     out.set_ch(series.ch);
     out.set_tier(series.tier);
     out.set_current_unit_exp(series.currentUnitExp);
+    out.set_has_voltage_unit_exp(true);
+    out.set_voltage_unit_exp(series.voltageUnitExp);
     for (const auto& pt : series.points) {
         auto* p = out.add_points();
         p->set_ts_ms(pt.tsMs);
@@ -939,6 +950,7 @@ psb::store::SeriesResult fromProto(const psb::service::v1::QuerySeriesResponse& 
     out.ch = series.ch();
     out.tier = series.tier();
     out.currentUnitExp = series.current_unit_exp();
+    out.voltageUnitExp = series.has_voltage_unit_exp() ? series.voltage_unit_exp() : -3;
     out.points.reserve(static_cast<size_t>(series.points_size()));
     for (const auto& pt : series.points()) {
         psb::store::SeriesPoint p;
@@ -981,6 +993,8 @@ psb::service::v1::QueryHistogramResponse toProto(const psb::store::HistogramResu
     out.set_board_id(hist.boardId);
     out.set_ch(hist.ch);
     out.set_current_unit_exp(hist.currentUnitExp);
+    out.set_has_voltage_unit_exp(true);
+    out.set_voltage_unit_exp(hist.voltageUnitExp);
     toProtoAxisHistogram(hist.voltage, out.mutable_voltage());
     toProtoAxisHistogram(hist.current, out.mutable_current());
     return out;
@@ -991,6 +1005,7 @@ psb::store::HistogramResult fromProto(const psb::service::v1::QueryHistogramResp
     out.boardId = hist.board_id();
     out.ch = hist.ch();
     out.currentUnitExp = hist.current_unit_exp();
+    out.voltageUnitExp = hist.has_voltage_unit_exp() ? hist.voltage_unit_exp() : -3;
     out.voltage = fromProtoAxisHistogram(hist.voltage());
     out.current = fromProtoAxisHistogram(hist.current());
     return out;

@@ -23,6 +23,7 @@ struct ScannedData {
     psb::ChannelInfo      chInfo[MAX_CHANNELS]{};
     psb::SystemConfig     sysCfg{};
     psb::ChannelConfig    chCfg[MAX_CHANNELS]{};
+    psb::ChannelCalConfig chCal[MAX_CHANNELS]{};
     // Per-channel connect-scan progress. Publishing is atomic — all flip
     // from false to true together once the whole sweep finishes (see
     // doFullScan() in tui/main.cpp) — Monitor shows a single "Scanning..."
@@ -83,18 +84,20 @@ struct ScannedData {
     }
 };
 
-inline std::string fmtVoltage(int16_t raw) {
-    char buf[24];
-    snprintf(buf, sizeof(buf), "%+.1f V", psb::reg::voltageToV(raw));
+inline std::string fmtVoltage(int32_t raw, int16_t unitExp = -3) {
+    char buf[32];
+    const int decimals = (unitExp <= -3) ? 3 : 1;
+    snprintf(buf, sizeof(buf), "%+.*f V", decimals, psb::reg::voltageToV(raw, unitExp));
     return buf;
 }
 
 // Same value as fmtVoltage(), no unit suffix — for columns whose header
 // already carries the unit (Monitor's "V (V)"), so it isn't repeated in
 // every cell.
-inline std::string fmtVoltageBare(int16_t raw) {
-    char buf[24];
-    snprintf(buf, sizeof(buf), "%+.1f", psb::reg::voltageToV(raw));
+inline std::string fmtVoltageBare(int32_t raw, int16_t unitExp = -3) {
+    char buf[32];
+    const int decimals = (unitExp <= -3) ? 3 : 1;
+    snprintf(buf, sizeof(buf), "%+.*f", decimals, psb::reg::voltageToV(raw, unitExp));
     return buf;
 }
 
@@ -102,7 +105,7 @@ inline std::string fmtVoltageBare(int16_t raw) {
 // / PsbModbusClient::currentUnitExp()) — a hardcoded "uA"/"nA" label is wrong
 // for any board that isn't jw_hvb-style nA-scale (e.g. jw_lvb's real load
 // currents are amp-scale), so this auto-selects nA/uA/mA/A per formatAmpsAuto().
-inline std::string fmtCurrentAuto(int16_t raw, int16_t unitExp) {
+inline std::string fmtCurrentAuto(int32_t raw, int16_t unitExp) {
     return psb::reg::formatAmpsAuto(psb::reg::currentToA(raw, unitExp));
 }
 
@@ -125,11 +128,12 @@ inline CurrentUnit currentUnitFor(int16_t unitExp) {
 
 // Current value in the board's fixed unit (see currentUnitFor), number only
 // — for columns whose header already carries the unit label.
-inline std::string fmtCurrentBare(int16_t raw, int16_t unitExp) {
+inline std::string fmtCurrentBare(int32_t raw, int16_t unitExp) {
     CurrentUnit u = currentUnitFor(unitExp);
     double amps = psb::reg::currentToA(raw, unitExp);
-    char buf[24];
-    snprintf(buf, sizeof(buf), "%+.1f", amps * u.scale);
+    char buf[32];
+    const int decimals = (unitExp <= -12) ? 3 : 1;
+    snprintf(buf, sizeof(buf), "%+.*f", decimals, amps * u.scale);
     return buf;
 }
 

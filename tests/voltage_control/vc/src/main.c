@@ -13,6 +13,21 @@
 
 static struct vc_ctx *ctx;
 
+static void write_s32(reg_id_t id, int32_t input)
+{
+	union reg_value value = { .s32 = input };
+
+	zassert_equal(reg_write(id, value, K_SECONDS(1)), REG_OK);
+}
+
+static int32_t read_s32(reg_id_t id)
+{
+	union reg_value value = {};
+
+	zassert_equal(reg_read(id, &value), REG_OK);
+	return value.s32;
+}
+
 static void write_u16(reg_id_t id, uint16_t input)
 {
 	union reg_value value = { .u16 = input };
@@ -75,11 +90,11 @@ ZTEST(vc_api, test_catalog_dispatches_output_action)
 
 ZTEST(vc_api, test_catalog_sets_channel_field)
 {
-	write_u16(REG_VC_ID(0, REG_VC_FIELD_CFG_TARGET_VOLTAGE), 5000);
+	write_s32(REG_VC_ID(0, REG_VC_FIELD_CFG_TARGET_VOLTAGE), 50000);
 
 	k_msleep(50);
-	zassert_equal(read_u16(REG_VC_ID(0, REG_VC_FIELD_CFG_TARGET_VOLTAGE)),
-		5000);
+	zassert_equal(read_s32(REG_VC_ID(0, REG_VC_FIELD_CFG_TARGET_VOLTAGE)),
+		50000);
 }
 
 ZTEST(vc_api, test_catalog_sets_system_field)
@@ -95,7 +110,7 @@ ZTEST(vc_api, test_catalog_sets_system_field)
 ZTEST(vc_api, test_catalog_reads_vc_fixed_and_config_state)
 {
 	union reg_value value = {};
-	write_u16(REG_VC_ID(0, REG_VC_FIELD_CFG_TARGET_VOLTAGE), 5000);
+	write_s32(REG_VC_ID(0, REG_VC_FIELD_CFG_TARGET_VOLTAGE), 50000);
 
 	zassert_equal(reg_read(REG_MODBUS_ID(REG_MODBUS_FIELD_PROTOCOL_MAJOR), &value),
 		      REG_OK);
@@ -106,25 +121,25 @@ ZTEST(vc_api, test_catalog_reads_vc_fixed_and_config_state)
 	zassert_equal(value.u16, 2U);
 	zassert_equal(reg_read(REG_VC_ID(0, REG_VC_FIELD_CFG_TARGET_VOLTAGE),
 			       &value), REG_OK);
-	zassert_equal(value.s16, 5000);
+	zassert_equal(value.s32, 50000);
 }
 
 ZTEST(vc_api, test_catalog_write_is_validated_and_committed_by_vc_owner)
 {
-	union reg_value value = { .s16 = 3200 };
+	union reg_value value = { .s32 = 32000 };
 
 	zassert_equal(reg_write(REG_VC_ID(0, REG_VC_FIELD_CFG_TARGET_VOLTAGE),
 				value, K_SECONDS(1)), REG_OK);
 	zassert_equal(reg_read(REG_VC_ID(0, REG_VC_FIELD_CFG_TARGET_VOLTAGE),
 			       &value), REG_OK);
-	zassert_equal(value.s16, 3200);
+	zassert_equal(value.s32, 32000);
 
-	value.s16 = 21000;
+	value.s32 = 2000001;
 	zassert_equal(reg_write(REG_VC_ID(0, REG_VC_FIELD_CFG_TARGET_VOLTAGE),
 				value, K_SECONDS(1)), REG_INVALID_VALUE);
 	zassert_equal(reg_read(REG_VC_ID(0, REG_VC_FIELD_CFG_TARGET_VOLTAGE),
 			       &value), REG_OK);
-	zassert_equal(value.s16, 3200);
+	zassert_equal(value.s32, 32000);
 }
 
 ZTEST(vc_api, test_plain_scalars_are_bound_to_canonical_storage)
@@ -142,9 +157,9 @@ ZTEST(vc_api, test_plain_scalars_are_bound_to_canonical_storage)
 
 ZTEST(vc_api, test_read_observes_state_after_command_completion)
 {
-	write_u16(REG_VC_ID(1, REG_VC_FIELD_CFG_TARGET_VOLTAGE), 4100);
-	zassert_equal(read_u16(REG_VC_ID(1, REG_VC_FIELD_CFG_TARGET_VOLTAGE)),
-		4100);
+	write_s32(REG_VC_ID(1, REG_VC_FIELD_CFG_TARGET_VOLTAGE), 41000);
+	zassert_equal(read_s32(REG_VC_ID(1, REG_VC_FIELD_CFG_TARGET_VOLTAGE)),
+		41000);
 }
 
 ZTEST(vc_api, test_catalog_command_routes_through_runtime)

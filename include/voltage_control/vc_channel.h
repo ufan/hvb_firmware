@@ -44,17 +44,17 @@ struct vc_channel {
 	bool output_enabled;
 	bool ramping;
 	bool ramp_to_disable;
-	int16_t graceful_ramp_dest;   /* runtime-only, not a register */
+	int32_t graceful_ramp_dest;   /* runtime-only, not a register */
 	uint32_t ramp_accum_ms;
 	uint32_t cooldown_remaining_ms;
 	bool recovering;                                             /* auto-retry ramp in progress */
-	int16_t recovery_target;                                     /* ramp target while recovering */
+	int32_t recovery_target;                                     /* ramp target while recovering */
 	uint32_t retry_timestamps_ms[CONFIG_VC_MAX_RETRY_HISTORY];    /* sliding-window retry log */
 	uint8_t retry_timestamp_count;
-	int16_t operational_target_voltage;
+	int32_t operational_target_voltage;
 
-	int16_t measured_voltage;
-	int16_t measured_current;
+	int32_t measured_voltage;
+	int32_t measured_current;
 
 	uint16_t active_fault_cause;
 	uint16_t fault_history_cause;
@@ -99,13 +99,13 @@ enum vc_status vc_channel_output_action(struct vc_channel *ch,
 enum vc_status vc_channel_fault_command(struct vc_channel *ch,
 					enum vc_channel_fault_command cmd);
 enum vc_status vc_channel_set_field(struct vc_channel *ch,
-				    enum vc_config_field field, uint16_t value);
+				    enum vc_config_field field, uint32_t value);
 
 /* Calibration config API */
 enum vc_status vc_channel_get_cal_config(const struct vc_channel *ch,
 					  struct vc_channel_cal_config *cal);
 enum vc_status vc_channel_set_cal_field(struct vc_channel *ch,
-					 enum vc_cal_field field, uint16_t value);
+					 enum vc_cal_field field, uint32_t value);
 void vc_channel_load_cal(struct vc_channel *ch,
 			  const struct vc_channel_cal_config *cal);
 

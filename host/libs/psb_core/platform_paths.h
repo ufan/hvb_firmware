@@ -11,6 +11,7 @@ std::string defaultPsbConfigDir();
 std::string defaultPsbDataDir();
 std::string legacyTopologyPath();
 std::string defaultTopologyPath();
+std::string defaultTelemetryPushPath();
 std::string defaultTelemetryDbPath();
 std::string executableDir();
 

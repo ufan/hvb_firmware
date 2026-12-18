@@ -46,25 +46,53 @@ static struct vc_channel_cal_config default_cal_config(void)
 }
 
 /* Calibration gain is mantissa x 10^exp (decimal floating-point), not a fixed
- * divisor - this is what lets the same field represent both jw_hvb's
- * sub-unity attenuated-ADC gains and a future variant's super-unity gains
- * (e.g. jw_lvb's ~5.6x/~16x) without widening the wire register. exp is
- * range-checked to [-9, 4] at the write site (vc_channel_set_cal_field) -
- * that range is what keeps this multiply/divide inside int64_t even at
- * worst-case type extremes; see docs/guide/channel-capability-model.md
- * calibration section for the derivation. */
+ * divisor. exp is range-checked to [-12, 4] at the write site
+ * (vc_channel_set_cal_field) and k to [1, VC_CAL_MAX_K = 999999999].
+ * With 32-bit raw values (<= 2.15e9) or 24-bit ADC samples (<= 8.39e6),
+ * raw * k <= 2.15e18 < INT64_MAX (9.22e18). */
 static const int64_t vc_pow10_table[] = {
-	1, 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000, 1000000000,
+	1LL,
+	10LL,
+	100LL,
+	1000LL,
+	10000LL,
+	100000LL,
+	1000000LL,
+	10000000LL,
+	100000000LL,
+	1000000000LL,
+	10000000000LL,
+	100000000000LL,
+	1000000000000LL,
 };
 
-static int64_t apply_gain(int64_t raw, uint16_t mantissa, int16_t exp)
+static int64_t apply_gain(int64_t raw, uint32_t mantissa, int16_t exp)
 {
 	int64_t scaled = raw * (int64_t)mantissa;
 
 	if (exp > 0) {
-		scaled *= vc_pow10_table[exp];
+		int64_t mult = vc_pow10_table[exp];
+
+		if (scaled > INT64_MAX / mult) {
+			return INT64_MAX;
+		}
+		if (scaled < INT64_MIN / mult) {
+			return INT64_MIN;
+		}
+		scaled *= mult;
 	} else if (exp < 0) {
-		scaled /= vc_pow10_table[-exp];
+		int64_t div = vc_pow10_table[-exp];
+		int64_t half = div / 2;
+
+		if (scaled >= 0) {
+			scaled = (scaled > INT64_MAX - half)
+				 ? (scaled / div)
+				 : ((scaled + half) / div);
+		} else {
+			scaled = (scaled < INT64_MIN + half)
+				 ? (scaled / div)
+				 : ((scaled - half) / div);
+		}
 	}
 	return scaled;
 }
@@ -84,22 +112,22 @@ static bool has_hard_safety_fault(const struct vc_channel *ch)
 	return (ch->active_fault_cause & (VC_FAULT_HARDWARE | VC_FAULT_INTERLOCK)) != 0;
 }
 
-static int16_t clamp_int16(int64_t value)
+static int32_t clamp_int32(int64_t value)
 {
-	if (value > INT16_MAX) {
-		return INT16_MAX;
+	if (value > INT32_MAX) {
+		return INT32_MAX;
 	}
-	if (value < INT16_MIN) {
-		return INT16_MIN;
+	if (value < INT32_MIN) {
+		return INT32_MIN;
 	}
-	return (int16_t)value;
+	return (int32_t)value;
 }
 
 static uint16_t raw_drive_from_target(const struct vc_channel *ch, int32_t target)
 {
 	int64_t raw = apply_gain(target, ch->cal_config.output_calib_k,
 				  ch->cal_config.output_calib_k_exp) +
-		      ch->cal_config.output_calib_b;
+		      (int64_t)ch->cal_config.output_calib_b;
 
 	if (raw <= 0) {
 		return 0;
@@ -360,12 +388,12 @@ static void force_safe_state(struct vc_channel *ch)
 static bool is_safe_to_clear_active(const struct vc_channel *ch)
 {
 	const struct vc_channel_config *cfg = &ch->config;
-	int32_t safe_limit;
+	int64_t safe_limit;
 
 	if (ch->active_fault_cause & VC_FAULT_CURRENT) {
-		safe_limit = (int32_t)cfg->current_limit_threshold *
-			     (100 - (int32_t)cfg->current_safe_band_pct) / 100;
-		if (ch->measured_current > safe_limit) {
+		safe_limit = ((int64_t)cfg->current_limit_threshold *
+			      (100 - (int64_t)cfg->current_safe_band_pct)) / 100;
+		if ((int64_t)ch->measured_current > safe_limit) {
 			return false;
 		}
 	}
@@ -445,10 +473,10 @@ static void tick_recovery(struct vc_channel *ch, const struct vc_system_config *
 		return;
 	}
 
-	int32_t target = cfg->configured_target_voltage;
+	int64_t target = cfg->configured_target_voltage;
 
 	if (cfg->recovery_policy_mode == VC_RECOVERY_AUTO_DERATE_RETRY) {
-		target -= (int32_t)(retry_count + 1) * cfg->auto_derate_step;
+		target -= (int64_t)(retry_count + 1) * (int64_t)cfg->auto_derate_step;
 		if (target <= 0) {
 			ch->active_fault_cause |= VC_FAULT_RETRY_EXHAUST;
 			set_smf_state(ch, VC_CHANNEL_SMF_FAULT_LATCHED);
@@ -460,7 +488,7 @@ static void tick_recovery(struct vc_channel *ch, const struct vc_system_config *
 	record_retry_attempt(ch);
 	ch->active_fault_cause = 0;
 	ch->recovering = true;
-	ch->recovery_target = (int16_t)target;
+	ch->recovery_target = (int32_t)target;
 	ch->output_enabled = true;
 	apply_hw(ch);
 	update_status_bits(ch);
@@ -604,18 +632,18 @@ enum vc_status vc_channel_set_config(struct vc_channel *ch,
 }
 
 enum vc_status vc_channel_set_field(struct vc_channel *ch,
-				    enum vc_config_field field, uint16_t value)
+				    enum vc_config_field field, uint32_t value)
 {
 	switch (field) {
 	case VC_FIELD_CONFIGURED_TARGET_VOLTAGE:
 		if (!channel_has_cap(ch, CH_CAP_RAW_OUTPUT_DRIVE)) {
 			return VC_ERR_UNSUPPORTED_CAPABILITY;
 		}
-		if ((int16_t)value > CONFIG_VC_MAX_TARGET_VOLTAGE ||
-		    (int16_t)value < 0) {
+		if ((int32_t)value > CONFIG_VC_MAX_TARGET_VOLTAGE ||
+		    (int32_t)value < 0) {
 			return VC_ERR_INVALID_VALUE;
 		}
-		ch->config.configured_target_voltage = (int16_t)value;
+		ch->config.configured_target_voltage = (int32_t)value;
 		break;
 	case VC_FIELD_CONFIGURED_OUTPUT_ENABLED:
 		/* Fixed-voltage channels only (no target to gate the AUTOMATIC-mode
@@ -639,7 +667,10 @@ enum vc_status vc_channel_set_field(struct vc_channel *ch,
 		if (!channel_has_cap(ch, CH_CAP_RAW_OUTPUT_DRIVE)) {
 			return VC_ERR_UNSUPPORTED_CAPABILITY;
 		}
-		ch->config.ramp_up_interval = value;
+		if (value > UINT16_MAX) {
+			return VC_ERR_INVALID_VALUE;
+		}
+		ch->config.ramp_up_interval = (uint16_t)value;
 		break;
 	case VC_FIELD_RAMP_DOWN_STEP:
 		if (!channel_has_cap(ch, CH_CAP_RAW_OUTPUT_DRIVE)) {
@@ -651,26 +682,41 @@ enum vc_status vc_channel_set_field(struct vc_channel *ch,
 		if (!channel_has_cap(ch, CH_CAP_RAW_OUTPUT_DRIVE)) {
 			return VC_ERR_UNSUPPORTED_CAPABILITY;
 		}
-		ch->config.ramp_down_interval = value;
+		if (value > UINT16_MAX) {
+			return VC_ERR_INVALID_VALUE;
+		}
+		ch->config.ramp_down_interval = (uint16_t)value;
 		break;
 	case VC_FIELD_RECOVERY_POLICY_MODE:
+		if (value > UINT16_MAX) {
+			return VC_ERR_INVALID_VALUE;
+		}
 		ch->config.recovery_policy_mode =
 			(enum vc_recovery_policy_mode)value;
 		break;
 	case VC_FIELD_AUTO_RETRY_DELAY:
-		ch->config.auto_retry_delay = value;
+		if (value > UINT16_MAX) {
+			return VC_ERR_INVALID_VALUE;
+		}
+		ch->config.auto_retry_delay = (uint16_t)value;
 		break;
 	case VC_FIELD_AUTO_RETRY_MAX_COUNT:
 		if (value > CONFIG_VC_MAX_RETRY_HISTORY) {
 			return VC_ERR_INVALID_VALUE;
 		}
-		ch->config.auto_retry_max_count = value;
+		ch->config.auto_retry_max_count = (uint16_t)value;
 		break;
 	case VC_FIELD_AUTO_RETRY_WINDOW:
-		ch->config.auto_retry_window = value;
+		if (value > UINT16_MAX) {
+			return VC_ERR_INVALID_VALUE;
+		}
+		ch->config.auto_retry_window = (uint16_t)value;
 		break;
 	case VC_FIELD_CURRENT_SAFE_BAND_PCT:
-		ch->config.current_safe_band_pct = value;
+		if (value > UINT16_MAX) {
+			return VC_ERR_INVALID_VALUE;
+		}
+		ch->config.current_safe_band_pct = (uint16_t)value;
 		break;
 	case VC_FIELD_CURRENT_PROTECTION_MODE:
 		if (!channel_has_cap(ch, CH_CAP_CURRENT_MEASUREMENT)) {
@@ -697,10 +743,10 @@ enum vc_status vc_channel_set_field(struct vc_channel *ch,
 		if (!channel_has_cap(ch, CH_CAP_CURRENT_MEASUREMENT)) {
 			return VC_ERR_UNSUPPORTED_CAPABILITY;
 		}
-		if ((int16_t)value < 0) {
+		if ((int32_t)value < 0) {
 			return VC_ERR_INVALID_VALUE;
 		}
-		ch->config.current_limit_threshold = (int16_t)value;
+		ch->config.current_limit_threshold = (int32_t)value;
 		break;
 	case VC_FIELD_AUTO_DERATE_STEP:
 		if (!channel_has_cap(ch, CH_CAP_RAW_OUTPUT_DRIVE) ||
@@ -835,10 +881,10 @@ enum vc_status vc_channel_fault_command(struct vc_channel *ch,
 void vc_channel_consume_voltage(struct vc_channel *ch, int32_t raw_voltage)
 {
 	ch->raw_adc_voltage = raw_voltage;
-	ch->measured_voltage = clamp_int16(
+	ch->measured_voltage = clamp_int32(
 		apply_gain(raw_voltage, ch->cal_config.measured_voltage_calib_k,
 			   ch->cal_config.measured_voltage_calib_k_exp) +
-		ch->cal_config.measured_voltage_calib_b);
+		(int64_t)ch->cal_config.measured_voltage_calib_b);
 	ch->has_voltage_sample = true;
 	ch->last_voltage_sample_ms = ch->uptime_ms;
 
@@ -848,10 +894,10 @@ void vc_channel_consume_voltage(struct vc_channel *ch, int32_t raw_voltage)
 void vc_channel_consume_current(struct vc_channel *ch, int32_t raw_current)
 {
 	ch->raw_adc_current = raw_current;
-	ch->measured_current = clamp_int16(
+	ch->measured_current = clamp_int32(
 		apply_gain(raw_current, ch->cal_config.measured_current_calib_k,
 			   ch->cal_config.measured_current_calib_k_exp) +
-		ch->cal_config.measured_current_calib_b);
+		(int64_t)ch->cal_config.measured_current_calib_b);
 	ch->has_current_sample = true;
 	ch->last_current_sample_ms = ch->uptime_ms;
 
@@ -873,8 +919,9 @@ void vc_channel_tick_ramp(struct vc_channel *ch, uint32_t dt_ms,
 			  const struct vc_system_config *sys_cfg)
 {
 	const struct vc_channel_config *cfg = &ch->config;
-	int16_t target, current;
-	uint16_t step, interval;
+	int32_t target, current;
+	uint32_t step;
+	uint16_t interval;
 	uint32_t interval_ms;
 
 	ARG_UNUSED(sys_cfg);
@@ -940,15 +987,13 @@ void vc_channel_tick_ramp(struct vc_channel *ch, uint32_t dt_ms,
 	while (ch->ramp_accum_ms >= interval_ms && current != target) {
 		ch->ramp_accum_ms -= interval_ms;
 		if (current < target) {
-			current += (int16_t)step;
-			if (current > target) {
-				current = target;
-			}
+			int64_t next = (int64_t)current + (int64_t)step;
+
+			current = (next > target) ? target : (int32_t)next;
 		} else {
-			current -= (int16_t)step;
-			if (current < target) {
-				current = target;
-			}
+			int64_t next = (int64_t)current - (int64_t)step;
+
+			current = (next < target) ? target : (int32_t)next;
 		}
 	}
 
@@ -1078,28 +1123,23 @@ enum vc_status vc_channel_get_cal_config(const struct vc_channel *ch,
 	return VC_OK;
 }
 
-/* Bounds the apply_gain() multiply/divide to stay inside int64_t even at
- * worst-case raw/mantissa type extremes - see the comment on vc_pow10_table
- * above. Every identified real-world need (jw_hvb, jw_lvb, a hypothetical
- * 3.3V-2000V output variant) fits with several decades of margin inside this
- * range. */
-#define VC_CAL_K_EXP_MIN (-9)
-#define VC_CAL_K_EXP_MAX (4)
-
 static bool cal_k_exp_in_range(int16_t exp)
 {
 	return exp >= VC_CAL_K_EXP_MIN && exp <= VC_CAL_K_EXP_MAX;
 }
 
 enum vc_status vc_channel_set_cal_field(struct vc_channel *ch,
-					 enum vc_cal_field field, uint16_t value)
+					 enum vc_cal_field field, uint32_t value)
 {
 	switch (field) {
 	case VC_CAL_FIELD_OUTPUT_K:
+		if (value == 0U || value > VC_CAL_MAX_K) {
+			return VC_ERR_INVALID_VALUE;
+		}
 		ch->cal_config.output_calib_k = value;
 		break;
 	case VC_CAL_FIELD_OUTPUT_B:
-		ch->cal_config.output_calib_b = (int16_t)value;
+		ch->cal_config.output_calib_b = (int32_t)value;
 		break;
 	case VC_CAL_FIELD_OUTPUT_K_EXP:
 		if (!cal_k_exp_in_range((int16_t)value)) {
@@ -1108,10 +1148,13 @@ enum vc_status vc_channel_set_cal_field(struct vc_channel *ch,
 		ch->cal_config.output_calib_k_exp = (int16_t)value;
 		break;
 	case VC_CAL_FIELD_MEASURED_V_K:
+		if (value == 0U || value > VC_CAL_MAX_K) {
+			return VC_ERR_INVALID_VALUE;
+		}
 		ch->cal_config.measured_voltage_calib_k = value;
 		break;
 	case VC_CAL_FIELD_MEASURED_V_B:
-		ch->cal_config.measured_voltage_calib_b = (int16_t)value;
+		ch->cal_config.measured_voltage_calib_b = (int32_t)value;
 		break;
 	case VC_CAL_FIELD_MEASURED_V_K_EXP:
 		if (!cal_k_exp_in_range((int16_t)value)) {
@@ -1120,10 +1163,13 @@ enum vc_status vc_channel_set_cal_field(struct vc_channel *ch,
 		ch->cal_config.measured_voltage_calib_k_exp = (int16_t)value;
 		break;
 	case VC_CAL_FIELD_MEASURED_I_K:
+		if (value == 0U || value > VC_CAL_MAX_K) {
+			return VC_ERR_INVALID_VALUE;
+		}
 		ch->cal_config.measured_current_calib_k = value;
 		break;
 	case VC_CAL_FIELD_MEASURED_I_B:
-		ch->cal_config.measured_current_calib_b = (int16_t)value;
+		ch->cal_config.measured_current_calib_b = (int32_t)value;
 		break;
 	case VC_CAL_FIELD_MEASURED_I_K_EXP:
 		if (!cal_k_exp_in_range((int16_t)value)) {

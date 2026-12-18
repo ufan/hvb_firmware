@@ -154,3 +154,35 @@ TEST_CASE("ServiceConfig - loads [listen], [storage], and [influx] sections", "[
     CHECK(loaded->influx.intervalMs == 500);
     CHECK(loaded->influx.requestTimeoutSec == 9);
 }
+
+TEST_CASE("ServiceInfluxConfig - save and load round-trip with [influx] section", "[service_config]") {
+    const std::string path = psb::test::tempPath("psb_telemetry_push_roundtrip.toml");
+    std::filesystem::remove(path);
+
+    psb::svc::ServiceInfluxConfig cfg;
+    cfg.enabled = true;
+    cfg.url = "http://127.0.0.1:8086";
+    cfg.org = "muon-lab";
+    cfg.bucket = "hvb-bench";
+    cfg.token = "secret-tok-xyz";
+    cfg.batchSize = 250;
+    cfg.intervalMs = 1500;
+    cfg.requestTimeoutSec = 8;
+
+    std::string err;
+    REQUIRE(cfg.save(path, &err));
+    CHECK(err.empty());
+
+    const auto loaded = psb::svc::ServiceInfluxConfig::load(path, &err);
+    REQUIRE(loaded.has_value());
+    CHECK(loaded->enabled == true);
+    CHECK(loaded->url == "http://127.0.0.1:8086");
+    CHECK(loaded->org == "muon-lab");
+    CHECK(loaded->bucket == "hvb-bench");
+    CHECK(loaded->token == "secret-tok-xyz");
+    CHECK(loaded->batchSize == 250);
+    CHECK(loaded->intervalMs == 1500);
+    CHECK(loaded->requestTimeoutSec == 8);
+
+    std::filesystem::remove(path);
+}

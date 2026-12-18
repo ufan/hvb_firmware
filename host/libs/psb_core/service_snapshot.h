@@ -1,5 +1,6 @@
 #pragma once
 
+#include "register_map.h"
 #include "topology_config.h"
 #include "types.h"
 
@@ -56,6 +57,13 @@ struct ChannelSnapshot {
     ChannelCalConfig calibration;
     bool online = false;
     std::chrono::system_clock::time_point updatedAt{};
+
+    double measuredVoltageV(int16_t voltageUnitExp) const {
+        return psb::reg::voltageToV(live.voltageRaw, voltageUnitExp);
+    }
+    double measuredCurrentA(int16_t currentUnitExp) const {
+        return psb::reg::currentToA(live.currentRaw, currentUnitExp);
+    }
 };
 
 struct ExtEnvState {

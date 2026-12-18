@@ -67,6 +67,7 @@ static const uint16_t vc_active_channel_mask =
 	(uint16_t)((1UL << VC_MAX_CHANNELS) - 1UL);
 static const int16_t vc_current_unit_exp = CONFIG_VC_CURRENT_UNIT_EXP;
 static const uint16_t vc_board_hw_revision = CONFIG_VC_BOARD_HW_REVISION;
+static const int16_t vc_voltage_unit_exp = CONFIG_VC_VOLTAGE_UNIT_EXP;
 
 static void vc_catalog_release(void)
 {
@@ -211,10 +212,10 @@ static enum reg_status vc_catalog_read(const struct reg_descriptor *desc,
 		value->u16 = (uint16_t)(ch->cooldown_remaining_ms / 1000U); break;
 	case REG_VC_FIELD_LAST_FAULT_TIMESTAMP: value->u32 = ch->last_fault_timestamp; break;
 	case REG_VC_FIELD_OPER_TARGET_VOLTAGE:
-		value->s16 = ch->operational_target_voltage; break;
+		value->s32 = ch->operational_target_voltage; break;
 	case REG_VC_FIELD_CAPABILITY_FLAGS: value->u16 = ch->capabilities; break;
-	case REG_VC_FIELD_MEASURED_VOLTAGE: value->s16 = ch->measured_voltage; break;
-	case REG_VC_FIELD_MEASURED_CURRENT: value->s16 = ch->measured_current; break;
+	case REG_VC_FIELD_MEASURED_VOLTAGE: value->s32 = ch->measured_voltage; break;
+	case REG_VC_FIELD_MEASURED_CURRENT: value->s32 = ch->measured_current; break;
 	case REG_VC_FIELD_RAW_ADC_VOLTAGE:
 	case REG_VC_FIELD_RAW_ADC_CURRENT:
 		if (ch->meas != NULL) {
@@ -237,12 +238,12 @@ static enum reg_status vc_catalog_read(const struct reg_descriptor *desc,
 		}
 		break;
 	case REG_VC_FIELD_CFG_TARGET_VOLTAGE:
-		value->s16 = ch->config.configured_target_voltage; break;
+		value->s32 = ch->config.configured_target_voltage; break;
 	case REG_VC_FIELD_CFG_OUTPUT_ENABLED:
 		value->u16 = ch->config.configured_output_enabled ? 1U : 0U; break;
-	case REG_VC_FIELD_RAMP_UP_STEP: value->u16 = ch->config.ramp_up_step; break;
+	case REG_VC_FIELD_RAMP_UP_STEP: value->u32 = ch->config.ramp_up_step; break;
 	case REG_VC_FIELD_RAMP_UP_INTERVAL: value->u16 = ch->config.ramp_up_interval; break;
-	case REG_VC_FIELD_RAMP_DOWN_STEP: value->u16 = ch->config.ramp_down_step; break;
+	case REG_VC_FIELD_RAMP_DOWN_STEP: value->u32 = ch->config.ramp_down_step; break;
 	case REG_VC_FIELD_RAMP_DOWN_INTERVAL: value->u16 = ch->config.ramp_down_interval; break;
 	case REG_VC_FIELD_RECOVERY_POLICY_MODE:
 		value->u16 = (uint16_t)ch->config.recovery_policy_mode; break;
@@ -257,18 +258,18 @@ static enum reg_status vc_catalog_read(const struct reg_descriptor *desc,
 	case REG_VC_FIELD_CURRENT_PROT_OUT_ACTION:
 		value->u16 = (uint16_t)ch->config.current_protection_output_action; break;
 	case REG_VC_FIELD_CURRENT_LIMIT_THRESHOLD:
-		value->s16 = ch->config.current_limit_threshold; break;
-	case REG_VC_FIELD_AUTO_DERATE_STEP: value->u16 = ch->config.auto_derate_step; break;
-	case REG_VC_FIELD_OUTPUT_CAL_K: value->u16 = ch->cal_config.output_calib_k; break;
-	case REG_VC_FIELD_OUTPUT_CAL_B: value->s16 = ch->cal_config.output_calib_b; break;
+		value->s32 = ch->config.current_limit_threshold; break;
+	case REG_VC_FIELD_AUTO_DERATE_STEP: value->u32 = ch->config.auto_derate_step; break;
+	case REG_VC_FIELD_OUTPUT_CAL_K: value->u32 = ch->cal_config.output_calib_k; break;
+	case REG_VC_FIELD_OUTPUT_CAL_B: value->s32 = ch->cal_config.output_calib_b; break;
 	case REG_VC_FIELD_MEASURED_V_CAL_K:
-		value->u16 = ch->cal_config.measured_voltage_calib_k; break;
+		value->u32 = ch->cal_config.measured_voltage_calib_k; break;
 	case REG_VC_FIELD_MEASURED_V_CAL_B:
-		value->s16 = ch->cal_config.measured_voltage_calib_b; break;
+		value->s32 = ch->cal_config.measured_voltage_calib_b; break;
 	case REG_VC_FIELD_MEASURED_I_CAL_K:
-		value->u16 = ch->cal_config.measured_current_calib_k; break;
+		value->u32 = ch->cal_config.measured_current_calib_k; break;
 	case REG_VC_FIELD_MEASURED_I_CAL_B:
-		value->s16 = ch->cal_config.measured_current_calib_b; break;
+		value->s32 = ch->cal_config.measured_current_calib_b; break;
 	case REG_VC_FIELD_OUTPUT_CAL_K_EXP:
 		value->s16 = ch->cal_config.output_calib_k_exp; break;
 	case REG_VC_FIELD_MEASURED_V_CAL_K_EXP:
@@ -326,6 +327,17 @@ static bool vc_catalog_cal_field(uint16_t field, enum vc_cal_field *out)
 	default: return false;
 	}
 	return true;
+}
+
+static uint32_t reg_value_to_u32(const struct reg_descriptor *desc,
+				 union reg_value value)
+{
+	switch (desc->type) {
+	case REG_S32: return (uint32_t)value.s32;
+	case REG_U32: return value.u32;
+	case REG_S16: return (uint32_t)(int32_t)value.s16;
+	default:      return (uint32_t)value.u16;
+	}
 }
 
 static enum reg_status vc_catalog_write(const struct reg_descriptor *desc,
@@ -404,12 +416,12 @@ static enum reg_status vc_catalog_write(const struct reg_descriptor *desc,
 	if (vc_catalog_field(field, &config_field)) {
 		VC_CATALOG_WRITE_RETURN(vc_status_to_reg(
 			vc_runtime_set_channel_field(runtime, channel, config_field,
-				value.u16, timeout)));
+				reg_value_to_u32(desc, value), timeout)));
 	}
 	if (vc_catalog_cal_field(field, &cal_field)) {
 		VC_CATALOG_WRITE_RETURN(vc_status_to_reg(
 			vc_runtime_set_channel_cal_field(runtime, channel, cal_field,
-				value.u16, timeout)));
+				reg_value_to_u32(desc, value), timeout)));
 	}
 
 	switch (field) {
@@ -578,6 +590,7 @@ static const reg_handle_t vc_catalog_channel_handles[
 #define VC_GLOBAL_VALUE_ACTIVE_CHANNEL_MASK (&vc_active_channel_mask)
 #define VC_GLOBAL_VALUE_CURRENT_UNIT_EXP (&vc_current_unit_exp)
 #define VC_GLOBAL_VALUE_BOARD_HW_REVISION (&vc_board_hw_revision)
+#define VC_GLOBAL_VALUE_VOLTAGE_UNIT_EXP (&vc_voltage_unit_exp)
 #define VC_GLOBAL_VALUE_ACTIVE_OPERATING_MODE NULL
 #define VC_GLOBAL_VALUE_STATUS NULL
 #define VC_GLOBAL_VALUE_FAULT_CAUSE NULL
@@ -965,7 +978,7 @@ enum vc_status vc_runtime_set_system_field(struct vc_runtime *runtime,
 enum vc_status vc_runtime_set_channel_field(struct vc_runtime *runtime,
 					    uint8_t channel,
 					    enum vc_config_field field,
-					    uint16_t value,
+					    uint32_t value,
 					    k_timeout_t timeout)
 {
 	struct vc_runtime_command cmd = {
@@ -989,7 +1002,7 @@ enum vc_status vc_runtime_start_sampling(struct vc_runtime *runtime)
 enum vc_status vc_runtime_set_channel_cal_field(struct vc_runtime *runtime,
 						uint8_t channel,
 						enum vc_cal_field field,
-						uint16_t value,
+						uint32_t value,
 						k_timeout_t timeout)
 {
 	struct vc_runtime_command cmd = {

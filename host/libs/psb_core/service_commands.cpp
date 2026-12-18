@@ -143,7 +143,7 @@ ServiceCommandResult executeSetExtEnvPollInterval(BoardRuntime& board,
 ServiceCommandResult executeSetConfiguredTargetVoltage(BoardRuntime& board,
                                                        const std::string& boardId,
                                                        int channelIndex,
-                                                       int16_t raw,
+                                                       int32_t raw,
                                                        const ServiceCommandResult& acceptedAuth,
                                                        EventRing& events) {
     return executeBoardAction(boardId,

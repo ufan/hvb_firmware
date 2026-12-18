@@ -44,7 +44,7 @@ struct vc_runtime_command {
 		uint16_t calibration_max_raw_dac;
 		enum vc_param_action param_action;
 		struct vc_field_write field_write;
-		struct { enum vc_cal_field field; uint16_t value; } cal_field_write;
+		struct { enum vc_cal_field field; uint32_t value; } cal_field_write;
 	} payload;
 	struct k_sem *result_sem;
 	enum vc_status *result;
@@ -77,14 +77,14 @@ enum vc_status vc_runtime_set_system_field(struct vc_runtime *runtime,
 enum vc_status vc_runtime_set_channel_field(struct vc_runtime *runtime,
 					    uint8_t channel,
 					    enum vc_config_field field,
-					    uint16_t value,
+					    uint32_t value,
 					    k_timeout_t timeout);
 
 /* Convenience: submit a set-channel-cal-field command. */
 enum vc_status vc_runtime_set_channel_cal_field(struct vc_runtime *runtime,
 						uint8_t channel,
 						enum vc_cal_field field,
-						uint16_t value,
+						uint32_t value,
 						k_timeout_t timeout);
 
 #endif

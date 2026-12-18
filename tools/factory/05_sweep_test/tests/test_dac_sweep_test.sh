@@ -40,13 +40,13 @@ run_success_case() {
     grep -Fq '![CH1 DAC sweep plot](success_ch1.png)' "$report" || fail "CH1 plot link"
     assert_png "$TMP/success_ch0.png"
     assert_png "$TMP/success_ch1.png"
-    grep -q 'raw fc06 71 60000' "$state/commands.log" || fail "CH0 upper DAC write"
-    grep -q 'raw fc06 111 60000' "$state/commands.log" || fail "CH1 upper DAC write"
-    grep -q 'raw fc06 71 0' "$state/commands.log" || fail "CH0 DAC cleanup"
-    grep -q 'raw fc06 70 0' "$state/commands.log" || fail "CH0 output cleanup"
-    grep -q 'raw fc06 111 0' "$state/commands.log" || fail "CH1 DAC cleanup"
-    grep -q 'raw fc06 110 0' "$state/commands.log" || fail "CH1 output cleanup"
-    grep -q 'raw fc06 681 1' "$state/commands.log" || fail "calibration exit"
+    grep -q 'raw fc06 91 60000' "$state/commands.log" || fail "CH0 upper DAC write"
+    grep -q 'raw fc06 155 60000' "$state/commands.log" || fail "CH1 upper DAC write"
+    grep -q 'raw fc06 91 0' "$state/commands.log" || fail "CH0 DAC cleanup"
+    grep -q 'raw fc06 90 0' "$state/commands.log" || fail "CH0 output cleanup"
+    grep -q 'raw fc06 155 0' "$state/commands.log" || fail "CH1 DAC cleanup"
+    grep -q 'raw fc06 154 0' "$state/commands.log" || fail "CH1 output cleanup"
+    grep -q 'raw fc06 1065 1' "$state/commands.log" || fail "calibration exit"
 }
 
 run_failure_case() {
@@ -61,9 +61,9 @@ run_failure_case() {
 
     (( rc != 0 )) || fail "injected failure returned success"
     grep -q '^# DAC Sweep Test Report — FAIL$' "$report" || fail "failure heading"
-    grep -q 'raw fc06 71 0' "$state/commands.log" || fail "failure DAC cleanup"
-    grep -q 'raw fc06 70 0' "$state/commands.log" || fail "failure output cleanup"
-    grep -q 'raw fc06 681 1' "$state/commands.log" || fail "failure calibration exit"
+    grep -q 'raw fc06 91 0' "$state/commands.log" || fail "failure DAC cleanup"
+    grep -q 'raw fc06 90 0' "$state/commands.log" || fail "failure output cleanup"
+    grep -q 'raw fc06 1065 1' "$state/commands.log" || fail "failure calibration exit"
 }
 
 run_constant_series_case() {

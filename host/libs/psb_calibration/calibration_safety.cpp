@@ -199,6 +199,10 @@ FuncVerifyResult runFunctionalVerification(
         return result;
     }
 
+    SystemInfo sysInfo;
+    const int16_t voltageUnitExp = session.readSystemInfo(sysInfo)
+        ? sysInfo.voltageUnitExp
+        : session.voltageUnitExp();
     const int maxRetries = std::max(0, cfg.retriesOnFault);
 
     for (int ch : cfg.channels) {
@@ -237,7 +241,7 @@ FuncVerifyResult runFunctionalVerification(
                     break;
                 }
 
-                const int16_t rawTarget = psb::reg::voltageFromV(target);
+                const int32_t rawTarget = psb::reg::voltageFromV(target, voltageUnitExp);
                 if (!session.writeConfiguredTargetVoltage(ch, rawTarget) ||
                     !session.sendOutputAction(ch, OutputAction::Enable)) {
                     detail = "attempt " + std::to_string(attempt + 1) + ": write/enable failed";
@@ -285,7 +289,7 @@ FuncVerifyResult runFunctionalVerification(
                     continue;
                 }
 
-                measured = psb::reg::voltageToV(ci.voltageRaw);
+                measured = psb::reg::voltageToV(ci.voltageRaw, voltageUnitExp);
                 errPct = (std::abs(target) > 0.001)
                     ? ((measured - target) / target * 100.0)
                     : ((std::abs(measured) <= 0.001) ? 0.0 : 100.0);

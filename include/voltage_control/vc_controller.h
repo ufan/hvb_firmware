@@ -38,7 +38,7 @@ void vc_controller_cal_heartbeat(struct vc_controller *ctrl);
 
 enum vc_status vc_controller_channel_set_field(
 	struct vc_controller *ctrl, uint8_t ch,
-	enum vc_config_field field, uint16_t value);
+	enum vc_config_field field, uint32_t value);
 enum vc_status vc_controller_channel_output_action(
 	struct vc_controller *ctrl, uint8_t ch, enum vc_output_action action);
 enum vc_status vc_controller_channel_fault_command(
@@ -69,7 +69,7 @@ enum vc_status vc_controller_get_channel_cal_config(
 
 enum vc_status vc_controller_channel_set_cal_field(
 	struct vc_controller *ctrl, uint8_t ch,
-	enum vc_cal_field field, uint16_t value);
+	enum vc_cal_field field, uint32_t value);
 
 enum vc_status vc_controller_set_system_field(
 	struct vc_controller *ctrl, enum vc_config_field field, uint16_t value);

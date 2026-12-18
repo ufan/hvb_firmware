@@ -33,15 +33,16 @@ namespace {
 //  Output helpers — raw LSB + estimated physical
 // ============================================================================
 
-std::string formatVRaw(uint16_t raw) {
-    const auto v = psb::reg::voltageToV(raw);
+std::string formatVRaw(int64_t raw, int16_t voltageUnitExp = -3) {
+    const auto v = psb::reg::voltageToV(static_cast<int32_t>(raw), voltageUnitExp);
     std::ostringstream ss;
-    ss << raw << " LSB ≈ " << std::showpos << std::fixed << std::setprecision(1) << v << " V";
+    const int decimals = (voltageUnitExp <= -3) ? 3 : 1;
+    ss << raw << " LSB ≈ " << std::showpos << std::fixed << std::setprecision(decimals) << v << " V";
     return ss.str();
 }
 
-std::string formatIRaw(uint16_t raw, int16_t currentUnitExp) {
-    const auto a = psb::reg::currentToA(static_cast<int16_t>(raw), currentUnitExp);
+std::string formatIRaw(int32_t raw, int16_t currentUnitExp) {
+    const auto a = psb::reg::currentToA(raw, currentUnitExp);
     std::ostringstream ss;
     ss << raw << " LSB ≈ " << psb::reg::formatAmpsAuto(a);
     return ss.str();
@@ -205,9 +206,17 @@ int cmdStatus(psb::PsbModbusClient& client) {
             return 1;
         }
         std::cout << "=== Channel " << ch << " ===\n";
-        printSep("Measured Voltage:", formatVRaw(ci.voltageRaw));
-        printSep("Measured Current:", formatIRaw(ci.currentRaw, sysInfo.currentUnitExp));
-        printSep("Operational Target:", formatVRaw(ci.operationalTargetVoltageRaw));
+        std::string vStr = formatVRaw(ci.voltageRaw, sysInfo.voltageUnitExp);
+        if (ci.hasRawAdcVoltage) {
+            vStr += " (24-bit raw=" + std::to_string(ci.rawAdcVoltage) + ")";
+        }
+        printSep("Measured Voltage:", vStr);
+        std::string iStr = formatIRaw(ci.currentRaw, sysInfo.currentUnitExp);
+        if (ci.hasRawAdcCurrent) {
+            iStr += " (24-bit raw=" + std::to_string(ci.rawAdcCurrent) + ")";
+        }
+        printSep("Measured Current:", iStr);
+        printSep("Operational Target:", formatVRaw(ci.operationalTargetVoltageRaw, sysInfo.voltageUnitExp));
         printSep("Status:", formatHex(ci.status));
         printStatusBits(ci.status);
         printFaultCause(ci.activeFault, "Active Fault:");
@@ -268,10 +277,12 @@ int cmdChannelConfig(psb::PsbModbusClient& client, int ch) {
     uint16_t caps = client.readChannelInfo(ch).chCapFlags;
     auto cfg = client.readChannelConfig(ch, caps);
     if (!client.isConnected()) return 1;
-    int16_t currentUnitExp = client.readSystemInfo().currentUnitExp;
+    auto sysInfo = client.readSystemInfo();
+    int16_t voltageUnitExp = sysInfo.voltageUnitExp;
+    int16_t currentUnitExp = sysInfo.currentUnitExp;
     std::cout << "=== Channel " << ch << " Configuration ===\n";
     if (psb::ChannelPolicy::supportsTargetVoltageConfig(caps)) {
-        printSep("Configured Target:", formatVRaw(cfg.configuredTargetVRaw));
+        printSep("Configured Target:", formatVRaw(cfg.configuredTargetVRaw, voltageUnitExp));
     } else if (psb::ChannelPolicy::supportsOutputEnabledConfig(caps)) {
         printSep("Output Enabled (cfg):", cfg.outputEnabledCfg ? "1 (on)" : "0 (off)");
     } else {
@@ -296,7 +307,7 @@ int cmdChannelConfig(psb::PsbModbusClient& client, int ch) {
         printSep("I Protection:", "n/a — no current measurement");
     }
     if (psb::ChannelPolicy::supportsAutoDerate(caps)) {
-        printSep("Derate Step:", formatVRaw(cfg.derateStepRaw));
+        printSep("Derate Step:", formatVRaw(cfg.derateStepRaw, voltageUnitExp));
     } else {
         printSep("Derate Step:", "n/a — needs DAC + voltage measurement");
     }
@@ -311,11 +322,11 @@ int cmdChannelCal(psb::PsbModbusClient& client, int ch) {
         return " (x10^" + std::to_string(exp) + ")";
     };
     printSep("Output:", "K=" + std::to_string(cal.outCalK) + expTag(cal.outCalKExp)
-             + "  B=" + std::to_string(cal.outCalB) + " (x1000)");
+             + "  B=" + std::to_string(cal.outCalB) + " (DAC counts)");
     printSep("Meas V:", "K=" + std::to_string(cal.measVCalK) + expTag(cal.measVCalKExp)
-             + "  B=" + std::to_string(cal.measVCalB) + " (x1000)");
+             + "  B=" + std::to_string(cal.measVCalB) + " (raw LSB)");
     printSep("Meas I:", "K=" + std::to_string(cal.measICalK) + expTag(cal.measICalKExp)
-             + "  B=" + std::to_string(cal.measICalB) + " (x1000)");
+             + "  B=" + std::to_string(cal.measICalB) + " (raw LSB)");
     return 0;
 }
 
@@ -390,19 +401,21 @@ int runCliVerbs(int argc,
     int on_ch = 0;
     int off_ch = 0;
     int set_v_ch = 0;
-    uint16_t set_v_raw = 0;
+    int32_t set_v_raw = 0;
     std::string ch_output_action;
     std::string ch_fault_cmd;
-    uint16_t ch_voltage_raw = 0;
+    int32_t ch_voltage_raw = 0;
     uint16_t ch_enable_cfg = 0;
-    uint16_t ch_ramp_up_step = 0, ch_ramp_up_interval = 0;
-    uint16_t ch_ramp_dn_step = 0, ch_ramp_dn_interval = 0;
+    uint32_t ch_ramp_up_step = 0;
+    uint16_t ch_ramp_up_interval = 0;
+    uint32_t ch_ramp_dn_step = 0;
+    uint16_t ch_ramp_dn_interval = 0;
     std::string ch_recovery_policy;
     int ch_recovery_d = 0, ch_recovery_mx = 0, ch_recovery_w = 0;
     uint16_t ch_safe_band_pct = 10;
     std::string ch_prot_i_mode, ch_prot_i_action;
-    uint16_t ch_prot_i_thresh = 0;
-    uint16_t ch_derate_step = 0;
+    int32_t ch_prot_i_thresh = 0;
+    uint32_t ch_derate_step = 0;
 
     // Raw subcommand option variables
     uint16_t raw_fc04_addr = 0, raw_fc04_count = 16;
@@ -435,7 +448,7 @@ int runCliVerbs(int argc,
                       << "use 'channel " << set_v_ch << " enable-cfg' for a fixed-voltage channel instead\n";
             return;
         }
-        std::cout << (clientPtr->writeConfiguredTargetVoltage(set_v_ch, static_cast<int16_t>(set_v_raw))
+        std::cout << (clientPtr->writeConfiguredTargetVoltage(set_v_ch, set_v_raw)
                           ? "OK\n"
                           : clientPtr->lastError() + "\n");
     });
@@ -534,11 +547,21 @@ int runCliVerbs(int argc,
     chCmd->add_subcommand("info", "Measurements")->callback([&]() {
         auto ci = clientPtr->readChannelInfo(ch);
         if (!clientPtr->isConnected()) return;
-        int16_t currentUnitExp = clientPtr->readSystemInfo().currentUnitExp;
+        const auto sysInfo = clientPtr->readSystemInfo();
+        const int16_t voltageUnitExp = sysInfo.voltageUnitExp;
+        const int16_t currentUnitExp = sysInfo.currentUnitExp;
         std::cout << "=== Channel " << ch << " ===\n";
-        printSep("Measured V:", formatVRaw(ci.voltageRaw));
-        printSep("Measured I:", formatIRaw(ci.currentRaw, currentUnitExp));
-        printSep("Operational Target:", formatVRaw(ci.operationalTargetVoltageRaw));
+        std::string vStr = formatVRaw(ci.voltageRaw, voltageUnitExp);
+        if (ci.hasRawAdcVoltage) {
+            vStr += " (24-bit raw=" + std::to_string(ci.rawAdcVoltage) + ")";
+        }
+        printSep("Measured V:", vStr);
+        std::string iStr = formatIRaw(ci.currentRaw, currentUnitExp);
+        if (ci.hasRawAdcCurrent) {
+            iStr += " (24-bit raw=" + std::to_string(ci.rawAdcCurrent) + ")";
+        }
+        printSep("Measured I:", iStr);
+        printSep("Operational Target:", formatVRaw(ci.operationalTargetVoltageRaw, voltageUnitExp));
         printSep("Status:", formatHex(ci.status));
         printStatusBits(ci.status);
         printFaultCause(ci.activeFault, "Active Fault:");
@@ -586,7 +609,7 @@ int runCliVerbs(int argc,
                       << "use 'channel " << ch << " enable-cfg' for a fixed-voltage channel instead\n";
             return;
         }
-        std::cout << (clientPtr->writeConfiguredTargetVoltage(ch, static_cast<int16_t>(ch_voltage_raw))
+        std::cout << (clientPtr->writeConfiguredTargetVoltage(ch, ch_voltage_raw)
                           ? "OK\n"
                           : clientPtr->lastError() + "\n");
     });
@@ -648,7 +671,7 @@ int runCliVerbs(int argc,
         if (ch_prot_i_action == "DISABLE-GRACEFUL") oa = psb::OutputAction::DisableGraceful;
         else if (ch_prot_i_action == "DISABLE-IMMEDIATE") oa = psb::OutputAction::DisableImmediate;
         else if (ch_prot_i_action == "FORCE-ZERO") oa = psb::OutputAction::ForceOutputZero;
-        std::cout << (clientPtr->writeCurrentProtection(ch, pm, oa, static_cast<int16_t>(ch_prot_i_thresh))
+        std::cout << (clientPtr->writeCurrentProtection(ch, pm, oa, ch_prot_i_thresh)
                           ? "OK\n"
                           : clientPtr->lastError() + "\n");
     });

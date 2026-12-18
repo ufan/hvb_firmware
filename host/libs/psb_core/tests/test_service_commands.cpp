@@ -59,7 +59,7 @@ public:
         return true;
     }
 
-    bool writeConfiguredTargetVoltage(int, int16_t, std::string& error) override {
+    bool writeConfiguredTargetVoltage(int, int32_t, std::string& error) override {
         if (!opOk) {
             error = opError;
             return false;

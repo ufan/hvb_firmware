@@ -131,7 +131,7 @@ public:
     psb::svc::ServiceCommandResult setConfiguredTargetVoltage(
         const std::string& boardId,
         int channelIndex,
-        int16_t raw,
+        int32_t raw,
         const psb::ui::UiMutationRequest& req = {}) override;
     psb::svc::ServiceCommandResult sendOutputAction(
         const std::string& boardId,
@@ -146,9 +146,9 @@ public:
     psb::svc::ServiceCommandResult setChannelRampConfig(
         const std::string& boardId,
         int channelIndex,
-        uint16_t upStepRaw,
+        uint32_t upStepRaw,
         uint16_t upInterval,
-        uint16_t downStepRaw,
+        uint32_t downStepRaw,
         uint16_t downInterval,
         const psb::ui::UiMutationRequest& req = {}) override;
     psb::svc::ServiceCommandResult setChannelCurrentProtection(
@@ -156,9 +156,9 @@ public:
         int channelIndex,
         psb::ProtectionMode mode,
         psb::OutputAction action,
-        int16_t thresholdRaw,
+        int32_t thresholdRaw,
         uint16_t safeBandPct,
-        uint16_t derateStepRaw,
+        uint32_t derateStepRaw,
         const psb::ui::UiMutationRequest& req = {}) override;
     psb::svc::ServiceCommandResult setChannelRecovery(
         const std::string& boardId,

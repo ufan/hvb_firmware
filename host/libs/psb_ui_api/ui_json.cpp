@@ -5,6 +5,7 @@
 
 #include "board_catalog.h"
 #include "channel_policy.h"
+#include "register_map.h"
 
 #include <algorithm>
 #include <cctype>
@@ -353,6 +354,21 @@ Json::Value influxStatusToJsonValue(const psb::store::InfluxSinkStatus& s) {
     return v;
 }
 
+Json::Value influxConfigToJsonValue(const UiInfluxConfig& cfg) {
+    Json::Value v(Json::objectValue);
+    v["editable"] = cfg.editable;
+    v["enabled"] = cfg.enabled;
+    v["url"] = cfg.url;
+    v["org"] = cfg.org;
+    v["bucket"] = cfg.bucket;
+    v["hasToken"] = cfg.hasToken;
+    v["batchSize"] = cfg.batchSize;
+    v["intervalMs"] = cfg.intervalMs;
+    v["requestTimeoutSec"] = cfg.requestTimeoutSec;
+    v["configPath"] = cfg.configPath;
+    return v;
+}
+
 Json::Value retentionStatusToJsonValue(const psb::store::RetentionConfig& cfg,
                                        const psb::store::PruneResult& lastPrune) {
     Json::Value v(Json::objectValue);
@@ -664,6 +680,7 @@ Json::Value snapshotToJsonValue(const psb::svc::ServiceSnapshot& snap,
         sys["activeOpMode"] = psb::opModeName(si.activeOpMode);
         sys["sysStatus"] = si.sysStatus;
         sys["faultCause"] = si.faultCause;
+        sys["voltageUnitExp"] = si.voltageUnitExp;
         sys["currentUnitExp"] = si.currentUnitExp;
         bv["system"] = std::move(sys);
 
@@ -705,13 +722,13 @@ Json::Value snapshotToJsonValue(const psb::svc::ServiceSnapshot& snap,
             cv["online"] = ch.online;
             cv["capabilityFlags"] = caps;
             cv["isOn"] = isOn;
-            cv["voltageV"] = static_cast<double>(ch.live.voltageRaw) * 0.1;
+            cv["voltageV"] = ch.measuredVoltageV(si.voltageUnitExp);
             cv["voltageRaw"] = ch.live.voltageRaw;
-            cv["currentA"] = static_cast<double>(ch.live.currentRaw) * iScale;
+            cv["currentA"] = ch.measuredCurrentA(si.currentUnitExp);
             cv["currentRaw"] = ch.live.currentRaw;
-            cv["targetVoltageV"] = static_cast<double>(ch.config.configuredTargetVRaw) * 0.1;
+            cv["targetVoltageV"] = psb::reg::voltageToV(ch.config.configuredTargetVRaw, si.voltageUnitExp);
             cv["targetVoltageRaw"] = ch.config.configuredTargetVRaw;
-            cv["opTargetVoltageV"] = static_cast<double>(ch.live.operationalTargetVoltageRaw) * 0.1;
+            cv["opTargetVoltageV"] = psb::reg::voltageToV(ch.live.operationalTargetVoltageRaw, si.voltageUnitExp);
             cv["opTargetVoltageRaw"] = ch.live.operationalTargetVoltageRaw;
             cv["status"] = ch.live.status;
             cv["activeFault"] = ch.live.activeFault;
@@ -727,8 +744,10 @@ Json::Value snapshotToJsonValue(const psb::svc::ServiceSnapshot& snap,
             cfg["configuredTargetVRaw"] = ch.config.configuredTargetVRaw;
             cfg["outputEnabledCfg"] = ch.config.outputEnabledCfg;
             cfg["rampUpStepRaw"] = ch.config.rampUpStepRaw;
+            cfg["rampUpStepV"] = psb::reg::voltageToV(static_cast<int32_t>(ch.config.rampUpStepRaw), si.voltageUnitExp);
             cfg["rampUpInterval"] = ch.config.rampUpInterval;
             cfg["rampDownStepRaw"] = ch.config.rampDownStepRaw;
+            cfg["rampDownStepV"] = psb::reg::voltageToV(static_cast<int32_t>(ch.config.rampDownStepRaw), si.voltageUnitExp);
             cfg["rampDownInterval"] = ch.config.rampDownInterval;
             cfg["recoveryPolicy"] = psb::recoveryPolicyName(ch.config.recoveryPolicyMode);
             cfg["autoRetryDelay"] = ch.config.autoRetryDelay;
@@ -740,6 +759,7 @@ Json::Value snapshotToJsonValue(const psb::svc::ServiceSnapshot& snap,
             cfg["iLimitThresholdRaw"] = ch.config.iLimitThresholdRaw;
             cfg["iLimitThresholdA"] = static_cast<double>(ch.config.iLimitThresholdRaw) * iScale;
             cfg["derateStepRaw"] = ch.config.derateStepRaw;
+            cfg["derateStepV"] = psb::reg::voltageToV(static_cast<int32_t>(ch.config.derateStepRaw), si.voltageUnitExp);
             cv["config"] = std::move(cfg);
 
             Json::Value cal(Json::objectValue);
@@ -854,6 +874,7 @@ Json::Value seriesToJsonValue(const psb::store::SeriesResult& series) {
     v["boardId"] = series.boardId;
     v["ch"] = series.ch;
     v["tier"] = series.tier;
+    v["voltageUnitExp"] = series.voltageUnitExp;
     v["currentUnitExp"] = series.currentUnitExp;
 
     Json::Value pts(Json::arrayValue);
@@ -895,6 +916,7 @@ Json::Value histogramToJsonValue(const psb::store::HistogramResult& h) {
     v["ok"] = true;
     v["boardId"] = h.boardId;
     v["ch"] = h.ch;
+    v["voltageUnitExp"] = h.voltageUnitExp;
     v["currentUnitExp"] = h.currentUnitExp;
     v["voltage"] = axisHistogramToJsonValue(h.voltage);
     v["current"] = axisHistogramToJsonValue(h.current);

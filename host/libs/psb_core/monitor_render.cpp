@@ -25,16 +25,19 @@ std::string renderMonitorTable(const psb::SystemInfo& sys,
     for (size_t i = 0; i < channels.size(); ++i) {
         const auto& ci = channels[i];
 
-        auto v = psb::reg::voltageToV(ci.voltageRaw);
-        auto a = psb::reg::currentToA(ci.currentRaw);
-        auto tv = psb::reg::voltageToV(ci.operationalTargetVoltageRaw);
+        auto v = psb::reg::voltageToV(ci.voltageRaw, sys.voltageUnitExp);
+        auto a = psb::reg::currentToA(ci.currentRaw, sys.currentUnitExp);
+        auto tv = psb::reg::voltageToV(ci.operationalTargetVoltageRaw, sys.voltageUnitExp);
         bool fault = ci.activeFault != 0;
         bool outDrive = ci.status & psb::ChStatus::OUTPUT_DRIVE_NONZERO;
 
         ss << " CH" << i << " │ "
-           << std::showpos << std::fixed << std::setprecision(1) << std::setw(8) << v << " V │ "
-           << std::showpos << std::fixed << std::setprecision(1) << std::setw(8) << (a * 1e6) << " uA │ "
-           << std::showpos << std::fixed << std::setprecision(1) << std::setw(8) << tv << "  │ "
+           << std::showpos << std::fixed << std::setprecision(sys.voltageUnitExp <= -3 ? 3 : 1)
+           << std::setw(10) << v << " V │ "
+           << std::showpos << std::fixed << std::setprecision(sys.currentUnitExp <= -12 ? 4 : 1)
+           << std::setw(10) << (a * 1e6) << " uA │ "
+           << std::showpos << std::fixed << std::setprecision(sys.voltageUnitExp <= -3 ? 3 : 1)
+           << std::setw(10) << tv << "  │ "
            << (outDrive ? " ON " : " OFF") << " │ "
            << (fault ? " YES " : "  -- ") << " │ "
            << std::setw(4) << ci.retryCount << "\n";

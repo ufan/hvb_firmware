@@ -641,7 +641,11 @@ function CompareChannelPane({
           grid: { stroke: cGrid, width: 1 },
           ticks: { show: false },
           size: 56,
-          values: (_u, vals) => vals.map((v) => v.toFixed(1)),
+          values: (_u, vals) => {
+            const span = vals.length >= 2 ? Math.abs(vals[vals.length - 1] - vals[0]) : 10;
+            const dec = span < 0.5 ? 3 : span < 5 ? 2 : 1;
+            return vals.map((v) => v.toFixed(dec));
+          },
         },
         {
           side: 1,
@@ -734,7 +738,7 @@ function CompareChannelPane({
           <h2 class="plot-heading">{titleText}</h2>
           {chSnap && (
             <span class="compare-live-vals telemetry-num">
-              <span class="legend-v-val">{formatSignedVoltage(chSnap.voltageV, 1)}&nbsp;V</span>
+              <span class="legend-v-val">{formatSignedVoltage(chSnap.voltageV, 2)}&nbsp;V</span>
               <span class="compare-val-sep">·</span>
               <span class="legend-i-val">
                 {curParts?.value}&nbsp;{curParts?.unit}
@@ -1852,7 +1856,11 @@ export function TelemetryCharts() {
           grid: { stroke: cGrid, width: 1 },
           ticks: { show: false },
           size: singleAxisLayout.leftAxisSize,
-          values: (_u, vals) => vals.map((v) => v.toFixed(1)),
+          values: (_u, vals) => {
+            const span = vals.length >= 2 ? Math.abs(vals[vals.length - 1] - vals[0]) : 10;
+            const dec = span < 0.5 ? 3 : span < 5 ? 2 : 1;
+            return vals.map((v) => v.toFixed(dec));
+          },
         },
       ],
       bands: [{ series: [1, 2], fill: cVBand }],
@@ -2016,7 +2024,11 @@ export function TelemetryCharts() {
             grid: { stroke: cGrid, width: 1 },
             ticks: { show: false },
             size: singleAxisLayout.leftAxisSize,
-            values: (_u, vals) => vals.map((v) => v.toFixed(1)),
+            values: (_u, vals) => {
+            const span = vals.length >= 2 ? Math.abs(vals[vals.length - 1] - vals[0]) : 10;
+            const dec = span < 0.5 ? 3 : span < 5 ? 2 : 1;
+            return vals.map((v) => v.toFixed(dec));
+          },
           },
         ],
         series: [
@@ -2388,7 +2400,7 @@ export function TelemetryCharts() {
     );
   }
   if ((timelineTrace === 'v' || timelineTrace === 'both') && Number.isFinite(ovVMin)) {
-    ovRangeParts.push(`V: ${ovVMin.toFixed(1)}–${ovVMax.toFixed(1)}\u00A0V`);
+    ovRangeParts.push(`V: ${ovVMin.toFixed(2)}–${ovVMax.toFixed(2)}\u00A0V`);
   }
   const ovRangeText = ovRangeParts.join('  ·  ');
 

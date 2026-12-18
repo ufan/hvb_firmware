@@ -553,7 +553,7 @@ ServiceCommandResult ServiceRuntime::setConfiguredTargetVoltage(const ServiceAcc
                                                                 ServiceRequestContext request,
                                                                 const std::string& boardId,
                                                                 int channelIndex,
-                                                                int16_t raw) {
+                                                                int32_t raw) {
     return runBoardCommand("set-channel-target", policy, request, boardId, "set channel target accepted",
                            [&](BoardRuntime& board, const ServiceCommandResult& auth, bool) {
                                return executeSetConfiguredTargetVoltage(board, boardId, channelIndex,
@@ -774,9 +774,9 @@ ServiceCommandResult ServiceRuntime::setChannelRampConfig(const ServiceAccessPol
                                                           ServiceRequestContext request,
                                                           const std::string& boardId,
                                                           int channelIndex,
-                                                          uint16_t upStepRaw,
+                                                          uint32_t upStepRaw,
                                                           uint16_t upInterval,
-                                                          uint16_t downStepRaw,
+                                                          uint32_t downStepRaw,
                                                           uint16_t downInterval) {
     return runBoardCommand("set-channel-ramp", policy, request, boardId,
                            "set channel ramp accepted",
@@ -802,9 +802,9 @@ ServiceCommandResult ServiceRuntime::setChannelCurrentProtection(const ServiceAc
                                                                  int channelIndex,
                                                                  psb::ProtectionMode mode,
                                                                  psb::OutputAction action,
-                                                                 int16_t thresholdRaw,
+                                                                 int32_t thresholdRaw,
                                                                  uint16_t safeBandPct,
-                                                                 uint16_t derateStepRaw) {
+                                                                 uint32_t derateStepRaw) {
     return runBoardCommand("set-channel-protection", policy, request, boardId,
                            "set channel protection accepted",
                            [&](BoardRuntime& board, const ServiceCommandResult& auth, bool) {

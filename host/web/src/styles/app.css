@@ -1063,6 +1063,30 @@ body.is-resizing-rows * {
   font-weight: 600;
 }
 
+.persist-influx-btn {
+  padding: 2px 6px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  cursor: pointer;
+  transition: background-color 120ms ease-out, border-color 120ms ease-out;
+}
+
+.persist-influx-btn:hover {
+  background: var(--bg-panel-hover);
+  border-color: var(--border-subtle);
+}
+
+.persist-influx-btn.is-active {
+  background: var(--bg-panel-subtle);
+  border-color: var(--border-strong);
+}
+
+.persist-influx-btn:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 1px;
+}
+
 .persist-influx--ok {
   color: var(--ink-secondary);
 }
@@ -5209,6 +5233,81 @@ body.is-resizing-rows * {
 .retention-meta {
   font-size: 10.5px;
   color: var(--ink-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.influx-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.influx-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-primary);
+  cursor: pointer;
+}
+
+.influx-field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  font-size: 10.5px;
+  color: var(--ink-secondary);
+}
+
+.influx-field--grow {
+  flex: 1 1 auto;
+}
+
+.influx-input {
+  width: 100%;
+  min-width: 0;
+  height: 24px;
+  padding: 0 6px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-input);
+  color: var(--ink-primary);
+  font-size: 11px;
+  box-sizing: border-box;
+}
+
+.influx-input--num {
+  text-align: right;
+}
+
+.influx-input:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 1px;
+}
+
+.influx-row-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.influx-row-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.influx-token-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
 }
 
 /* ==========================================================================

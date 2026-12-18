@@ -162,14 +162,14 @@ enum reg_status {
 union reg_value val;
 enum reg_status st = reg_read(REG_VC_ID(0, REG_VC_FIELD_MEASURED_VOLTAGE), &val);
 if (st == REG_OK) {
-    int16_t voltage_100mV = val.s16;  // ×100 mV (0.1 V/LSB)
+    int32_t voltage_mV = val.s32;  // 10^VOLTAGE_UNIT_EXP V/LSB (1 mV/LSB default)
 }
 ```
 
 ### Example: Set Channel Target
 
 ```c
-union reg_value val = { .u16 = 5000 };  // 500.0 V (5000 × 100 mV)
+union reg_value val = { .s32 = 500000 };  // 500.000 V (500000 × 1 mV)
 enum reg_status st = reg_write(
     REG_VC_ID(0, REG_VC_FIELD_CFG_TARGET_VOLTAGE),
     val, K_SECONDS(1));
@@ -534,9 +534,9 @@ struct vc_system_snapshot {
 
 ```c
 struct vc_channel_snapshot {
-    int16_t measured_voltage;              /* Calibrated voltage (×100 mV) */
-    int16_t measured_current;              /* Calibrated current (10^CURRENT_UNIT_EXP A/LSB) */
-    int16_t operational_target_voltage;    /* Current ramp target (×100 mV) */
+    int32_t measured_voltage;              /* Calibrated voltage (10^VOLTAGE_UNIT_EXP V/LSB) */
+    int32_t measured_current;              /* Calibrated current (10^CURRENT_UNIT_EXP A/LSB) */
+    int32_t operational_target_voltage;    /* Current ramp target (10^VOLTAGE_UNIT_EXP V/LSB) */
     uint16_t status_bits;                  /* Status bitmask */
     uint16_t active_fault_cause;           /* Active blocking faults */
     uint16_t fault_history_cause;          /* Recorded fault history */
@@ -565,11 +565,11 @@ struct vc_system_config {
 
 ```c
 struct vc_channel_config {
-    int16_t configured_target_voltage;            /* ×100 mV (CH_CAP_RAW_OUTPUT_DRIVE) */
+    int32_t configured_target_voltage;            /* 10^VOLTAGE_UNIT_EXP V/LSB (CH_CAP_RAW_OUTPUT_DRIVE) */
     bool configured_output_enabled;               /* startup/AUTO on/off (fixed-voltage ch) */
-    uint16_t ramp_up_step;                        /* ×100 mV per interval */
+    uint32_t ramp_up_step;                        /* 10^VOLTAGE_UNIT_EXP V/LSB per interval */
     uint16_t ramp_up_interval;                    /* seconds (1 s/LSB) */
-    uint16_t ramp_down_step;                      /* ×100 mV per interval */
+    uint32_t ramp_down_step;                      /* 10^VOLTAGE_UNIT_EXP V/LSB per interval */
     uint16_t ramp_down_interval;                  /* seconds (1 s/LSB) */
     enum vc_recovery_policy_mode recovery_policy_mode;
     uint16_t auto_retry_delay;                    /* seconds */
@@ -578,8 +578,8 @@ struct vc_channel_config {
     uint16_t current_safe_band_pct;               /* 0–100 % */
     enum vc_protection_mode current_protection_mode;
     enum vc_output_action current_protection_output_action;
-    int16_t current_limit_threshold;              /* 10^CURRENT_UNIT_EXP A/LSB */
-    uint16_t auto_derate_step;                    /* ×100 mV per derate */
+    int32_t current_limit_threshold;              /* 10^CURRENT_UNIT_EXP A/LSB */
+    uint32_t auto_derate_step;                    /* 10^VOLTAGE_UNIT_EXP V/LSB per derate */
 };
 ```
 
@@ -587,15 +587,15 @@ struct vc_channel_config {
 
 ```c
 struct vc_channel_cal_config {
-    uint16_t output_calib_k;                  /* DAC gain mantissa (default 32768) */
-    int16_t  output_calib_b;                  /* DAC offset (default 0) */
-    uint16_t measured_voltage_calib_k;        /* Voltage meas gain mantissa */
-    int16_t  measured_voltage_calib_b;        /* Voltage meas offset */
-    uint16_t measured_current_calib_k;        /* Current meas gain mantissa */
-    int16_t  measured_current_calib_b;        /* Current meas offset */
-    int16_t  output_calib_k_exp;              /* Decimal exponent, default -4, valid [-9,4] */
-    int16_t  measured_voltage_calib_k_exp;    /* Decimal exponent, default -6, valid [-9,4] */
-    int16_t  measured_current_calib_k_exp;    /* Decimal exponent, default -6, valid [-9,4] */
+    uint32_t output_calib_k;                  /* DAC 9-digit gain mantissa (default 32768000) */
+    int32_t  output_calib_b;                  /* DAC offset (default 0) */
+    uint32_t measured_voltage_calib_k;        /* Voltage meas 9-digit gain mantissa */
+    int32_t  measured_voltage_calib_b;        /* Voltage meas offset */
+    uint32_t measured_current_calib_k;        /* Current meas 9-digit gain mantissa */
+    int32_t  measured_current_calib_b;        /* Current meas offset */
+    int16_t  output_calib_k_exp;              /* Decimal exponent, default -9, valid [-12,4] */
+    int16_t  measured_voltage_calib_k_exp;    /* Decimal exponent, default -9, valid [-12,4] */
+    int16_t  measured_current_calib_k_exp;    /* Decimal exponent, default -8, valid [-12,4] */
 };
 ```
 
@@ -605,21 +605,13 @@ struct vc_channel_cal_config {
 calibrated = raw × k × 10^k_exp + b
 ```
 
-Three independent axes, each with its own mantissa/exponent pair (gain is a
-decimal floating-point value, not a fixed divisor — added v3.1, see
-`docs/guide/channel-capability-model.md` for why):
+Three independent axes, each with its own 9-digit `uint32_t` mantissa and
+`int16_t` decimal exponent (`[-12, 4]`, upgraded in Protocol v4.0 to eliminate
+quantization error):
 - **Output**: `raw_dac = target_voltage × output_calib_k × 10^output_calib_k_exp + output_calib_b`.
-  Default: `k = 32768`, `k_exp = -4` (equivalent to the pre-v3.1 `÷10000`).
+  Default (`jw_hvb`): `k = 32768000`, `k_exp = -9` (`0.032768` DAC counts/mV).
 - **Voltage measurement**: `measured_v = raw_adc_voltage × measured_voltage_calib_k × 10^measured_voltage_calib_k_exp + measured_voltage_calib_b`
 - **Current measurement**: `measured_i = raw_adc_current × measured_current_calib_k × 10^measured_current_calib_k_exp + measured_current_calib_b`
-
-The measurement axes default to a finer exponent (`k_exp = -6`, vs. output's
-`-4`) because they typically convert a small, attenuated raw ADC gain
-(~0.001–0.01) rather than a near-unity output gain; see
-`docs/guide/parameter-reference.md` for the derivation. Unlike the pre-v3.1
-fixed-divisor format, unity (or super-unity) gain **is** representable on
-the measurement axes — raise `k_exp` instead of trying to push `k` past
-65535.
 
 ## Channel Capability Bitmask
 
@@ -751,7 +743,7 @@ VC_SYS_PARAM_HOOK_DEFINE(env_monitor_param_hook, env_monitor_on_sys_param_action
 
 - **VC Runtime & Channel Execution**: `docs/guide/vc-runtime-execution.md` — worker thread, SMF state machine, mode logic, writing HW drivers
 - **Shell Reference**: `docs/guide/shell-reference.md` — complete `vc`, `mb`, `ss` command tree
-- **Modbus Register Map**: `docs/guide/modbus-reference.md` — protocol v3.4 register layout
+- **Modbus Register Map**: `docs/guide/modbus-reference.md` — protocol v4.0 register layout
 - **Calibration Docs**: `docs/guide/psb-cal-guide.md` (factory operator SOP), `docs/guide/calibration-theory.md` (math & circuit physics), `docs/guide/psb-factory-reference.md` (expert CLI/REPL)
 - **PSB TUI Guide**: `docs/guide/psb-tui-guide.md` — interactive monitoring/control dashboard user guide
 - **Operating Mode Guide**: `docs/guide/operating-mode-guide.md` — Normal vs. Automatic mode, protection and recovery policy

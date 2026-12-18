@@ -593,6 +593,63 @@ class TestEndToEndIntegration(unittest.TestCase):
             self.assertAlmostEqual(ch0["voltage_steady_pw"]["coefs"]["T_ext"]["estimate"], -20.0, delta=3.0)
             self.assertAlmostEqual(ch0["conductance_steady_pw"]["coefs"]["T_ext"]["estimate"], 35.0, delta=3.0)
 
+    def test_v4_native_unit_exponents_bypass_raw_adc_reconstruction(self) -> None:
+        """Verify v4.0 boards (voltage_unit_exp=-3, current_unit_exp=-12) scale directly without raw_adc."""
+        from tools.analysis.drift_analysis.ingest import load_telemetry
+
+        rng = np.random.default_rng(7)
+        n_sec = 30
+        ts_ms = (1_700_050_000 + np.arange(n_sec)) * 1000
+        v_mv = np.full(n_sec, 800_037) + rng.integers(-2, 3, size=n_sec)
+        i_pa = np.full(n_sec, 814_246) + rng.integers(-15, 16, size=n_sec)
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "v4_bench.sqlite"
+            conn = sqlite3.connect(db_path)
+            cur = conn.cursor()
+            cur.executescript(
+                """
+                CREATE TABLE boards (
+                    board_pk INTEGER PRIMARY KEY, board_id TEXT, variant_id INTEGER,
+                    hw_revision INTEGER, current_unit_exp INTEGER, supported_channels INTEGER,
+                    voltage_unit_exp INTEGER
+                );
+                CREATE TABLE board_samples (
+                    board_pk INTEGER, ts_ms INTEGER, state INTEGER,
+                    board_temp_raw INTEGER, board_rh_raw INTEGER,
+                    ext_temp_raw INTEGER, ext_rh_raw INTEGER, ext_press_raw INTEGER,
+                    ext_status INTEGER, uptime_s INTEGER, sys_status INTEGER, fault_cause INTEGER
+                );
+                CREATE TABLE channel_samples (
+                    board_pk INTEGER, ch INTEGER, ts_ms INTEGER, online INTEGER,
+                    v_raw INTEGER, i_raw INTEGER, target_v_raw INTEGER, op_target_v_raw INTEGER,
+                    status_flags INTEGER, active_fault INTEGER, fault_history INTEGER,
+                    raw_adc_v INTEGER, raw_adc_i INTEGER
+                );
+                """
+            )
+            cur.execute("INSERT INTO boards VALUES (1, 'jw_hvb', 1, 1, -12, 2, -3)")
+            cur.executemany(
+                "INSERT INTO board_samples VALUES (1, ?, 2, 240, 450, 230, 440, 10120, 3, ?, 0, 0)",
+                [(int(ts_ms[k]), int(k)) for k in range(n_sec)],
+            )
+            cur.executemany(
+                "INSERT INTO channel_samples VALUES (1, 0, ?, 1, ?, ?, 800000, 800000, 2, 0, 0, 9999999, 8888888)",
+                [(int(ts_ms[k]), int(v_mv[k]), int(i_pa[k])) for k in range(n_sec)],
+            )
+            conn.commit()
+            conn.close()
+
+            ds = load_telemetry(db_path, board_id="jw_hvb", channels=[0])
+            self.assertEqual(ds.board.voltage_unit_exp, -3)
+            self.assertEqual(ds.board.current_unit_exp, -12)
+            ch0 = ds.channels[0]
+            self.assertFalse(ch0.using_24bit_v)
+            self.assertFalse(ch0.using_24bit_i)
+            self.assertAlmostEqual(float(ch0.v_v[0]), float(v_mv[0]) * 1e-3, places=6)
+            self.assertAlmostEqual(float(ch0.i_a[0]), float(i_pa[0]) * 1e-12, places=15)
+            self.assertAlmostEqual(ch0.v_lsb_v, 1e-3, places=9)
+            self.assertAlmostEqual(ch0.i_lsb_a, 1e-12, places=18)
+
 
 if __name__ == "__main__":
     unittest.main()

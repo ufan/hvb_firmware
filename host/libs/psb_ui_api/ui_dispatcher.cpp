@@ -5,6 +5,7 @@
 
 #include "asset_decompress.h"
 #include "embedded_assets.h"
+#include "register_map.h"
 #include "ui_json.h"
 
 #include <algorithm>
@@ -556,6 +557,14 @@ UiResponse PsbUiDispatcher::dispatch(const UiRequest& rawReq) const {
             return jsonResp(200, healthToJsonValue(m_backend.health()));
         }
 
+        if (path == "/api/storage/influx") {
+            Json::Value v(Json::objectValue);
+            v["ok"] = true;
+            v["config"] = influxConfigToJsonValue(m_backend.getInfluxConfig());
+            v["status"] = influxStatusToJsonValue(m_backend.influxStatus());
+            return jsonResp(200, v);
+        }
+
         if (path == "/api/snapshot") {
             const auto snap = m_backend.snapshot();
             const auto topo = m_backend.topologyConfig();
@@ -979,6 +988,102 @@ UiResponse PsbUiDispatcher::dispatch(const UiRequest& rawReq) const {
         const auto res = m_backend.pruneStorageNow(mutReq);
         const auto h = m_backend.health();
         return jsonResp(200, pruneResultToJsonValue(res, h.dbSizeBytes, h.sampleCount));
+    }
+
+    if (req.method == "POST" && path == "/api/storage/influx") {
+        const UiInfluxConfig cur = m_backend.getInfluxConfig();
+        UiInfluxConfigUpdate nextCfg;
+        nextCfg.enabled = cur.enabled;
+        nextCfg.url = cur.url;
+        nextCfg.org = cur.org;
+        nextCfg.bucket = cur.bucket;
+        nextCfg.batchSize = cur.batchSize;
+        nextCfg.intervalMs = cur.intervalMs;
+        nextCfg.requestTimeoutSec = cur.requestTimeoutSec;
+        nextCfg.persist = true;
+
+        if (jsonBody.isMember("enabled")) {
+            if (!jsonBody["enabled"].isBool()) {
+                return errorResp(400, "enabled must be a boolean");
+            }
+            nextCfg.enabled = jsonBody["enabled"].asBool();
+        }
+        if (jsonBody.isMember("url")) {
+            if (!jsonBody["url"].isString()) {
+                return errorResp(400, "url must be a string");
+            }
+            nextCfg.url = jsonBody["url"].asString();
+        }
+        if (jsonBody.isMember("org")) {
+            if (!jsonBody["org"].isString()) {
+                return errorResp(400, "org must be a string");
+            }
+            nextCfg.org = jsonBody["org"].asString();
+        }
+        if (jsonBody.isMember("bucket")) {
+            if (!jsonBody["bucket"].isString()) {
+                return errorResp(400, "bucket must be a string");
+            }
+            nextCfg.bucket = jsonBody["bucket"].asString();
+        }
+        if (jsonBody.isMember("clearToken")) {
+            if (!jsonBody["clearToken"].isBool()) {
+                return errorResp(400, "clearToken must be a boolean");
+            }
+            if (jsonBody["clearToken"].asBool()) {
+                nextCfg.updateToken = true;
+                nextCfg.token.clear();
+            }
+        }
+        if (jsonBody.isMember("token")) {
+            if (!jsonBody["token"].isString()) {
+                return errorResp(400, "token must be a string");
+            }
+            const std::string tok = jsonBody["token"].asString();
+            if (!tok.empty()) {
+                nextCfg.updateToken = true;
+                nextCfg.token = tok;
+            }
+        }
+        if (jsonBody.isMember("batchSize")) {
+            if (!isJsonIntegral(jsonBody["batchSize"])) {
+                return errorResp(400, "batchSize must be an integer");
+            }
+            nextCfg.batchSize = static_cast<int>(jsonBody["batchSize"].asInt64());
+        }
+        if (jsonBody.isMember("intervalMs")) {
+            if (!isJsonIntegral(jsonBody["intervalMs"])) {
+                return errorResp(400, "intervalMs must be an integer");
+            }
+            nextCfg.intervalMs = static_cast<int>(jsonBody["intervalMs"].asInt64());
+        }
+        if (jsonBody.isMember("requestTimeoutSec")) {
+            if (!isJsonNumeric(jsonBody["requestTimeoutSec"])) {
+                return errorResp(400, "requestTimeoutSec must be a number");
+            }
+            nextCfg.requestTimeoutSec = jsonBody["requestTimeoutSec"].asDouble();
+        }
+        if (jsonBody.isMember("persist")) {
+            if (!jsonBody["persist"].isBool()) {
+                return errorResp(400, "persist must be a boolean");
+            }
+            nextCfg.persist = jsonBody["persist"].asBool();
+        }
+
+        UiMutationRequest mutReq;
+        UiResponse leaseErr;
+        if (!ensureWriteLease(mutReq, leaseErr)) {
+            return leaseErr;
+        }
+        std::string err;
+        if (!m_backend.setInfluxConfig(nextCfg, mutReq, err)) {
+            return errorResp(400, err);
+        }
+        Json::Value v(Json::objectValue);
+        v["ok"] = true;
+        v["config"] = influxConfigToJsonValue(m_backend.getInfluxConfig());
+        v["status"] = influxStatusToJsonValue(m_backend.influxStatus());
+        return jsonResp(200, v);
     }
 
     // 4. Serial scan
@@ -1412,6 +1517,16 @@ UiResponse PsbUiDispatcher::dispatch(const UiRequest& rawReq) const {
                 return errorResp(400, "invalid channel index");
             }
 
+            auto resolveVoltageUnitExp = [&]() -> int16_t {
+                const auto snap = m_backend.snapshot();
+                for (const auto& b : snap.boards) {
+                    if (b.boardId == board) {
+                        return b.systemInfo.voltageUnitExp;
+                    }
+                }
+                return -3;
+            };
+
             if (segs.size() == 6) {
                 const std::string& sub = segs[5];
                 if (sub == "target-voltage") {
@@ -1421,20 +1536,20 @@ UiResponse PsbUiDispatcher::dispatch(const UiRequest& rawReq) const {
                         rawVal = jsonBody["targetVoltageRaw"].asInt64();
                     } else if (jsonBody.isMember("targetVoltageV") &&
                                isJsonNumeric(jsonBody["targetVoltageV"])) {
-                        rawVal = static_cast<int64_t>(
-                            std::llround(jsonBody["targetVoltageV"].asDouble() * 10.0));
+                        rawVal = static_cast<int64_t>(psb::reg::voltageFromV(
+                            jsonBody["targetVoltageV"].asDouble(), resolveVoltageUnitExp()));
                     } else {
                         return errorResp(400, "targetVoltageRaw or targetVoltageV is required");
                     }
-                    if (rawVal < std::numeric_limits<int16_t>::min() ||
-                        rawVal > std::numeric_limits<int16_t>::max()) {
-                        return errorResp(400, "target voltage out of int16 range");
+                    if (rawVal < std::numeric_limits<int32_t>::min() ||
+                        rawVal > std::numeric_limits<int32_t>::max()) {
+                        return errorResp(400, "target voltage out of int32 range");
                     }
                     UiMutationRequest mutReq;
                     UiResponse leaseErr;
                     if (!ensureWriteLease(mutReq, leaseErr)) return leaseErr;
                     const auto r = m_backend.setConfiguredTargetVoltage(
-                        board, ch, static_cast<int16_t>(rawVal), mutReq);
+                        board, ch, static_cast<int32_t>(rawVal), mutReq);
                     return jsonResp(commandStatusToHttp(r), commandResultToJsonValue(r));
                 }
 
@@ -1455,9 +1570,13 @@ UiResponse PsbUiDispatcher::dispatch(const UiRequest& rawReq) const {
                     const auto upInt = jsonBody["rampUpInterval"].asInt64();
                     const auto downStep = jsonBody["rampDownStepRaw"].asInt64();
                     const auto downInt = jsonBody["rampDownInterval"].asInt64();
-                    if (upStep < 0 || upStep > 65535 || upInt < 0 || upInt > 65535 ||
-                        downStep < 0 || downStep > 65535 || downInt < 0 || downInt > 65535) {
-                        return errorResp(400, "ramp parameters out of uint16 range");
+                    if (upStep < 0 ||
+                        upStep > static_cast<int64_t>(std::numeric_limits<uint32_t>::max()) ||
+                        upInt < 0 || upInt > 65535 ||
+                        downStep < 0 ||
+                        downStep > static_cast<int64_t>(std::numeric_limits<uint32_t>::max()) ||
+                        downInt < 0 || downInt > 65535) {
+                        return errorResp(400, "ramp parameters out of range");
                     }
                     UiMutationRequest mutReq;
                     UiResponse leaseErr;
@@ -1465,9 +1584,9 @@ UiResponse PsbUiDispatcher::dispatch(const UiRequest& rawReq) const {
                     const auto r = m_backend.setChannelRampConfig(
                         board,
                         ch,
-                        static_cast<uint16_t>(upStep),
+                        static_cast<uint32_t>(upStep),
                         static_cast<uint16_t>(upInt),
-                        static_cast<uint16_t>(downStep),
+                        static_cast<uint32_t>(downStep),
                         static_cast<uint16_t>(downInt),
                         mutReq);
                     return jsonResp(commandStatusToHttp(r), commandResultToJsonValue(r));
@@ -1516,9 +1635,11 @@ UiResponse PsbUiDispatcher::dispatch(const UiRequest& rawReq) const {
                     const auto thresh = jsonBody["iLimitThresholdRaw"].asInt64();
                     const auto safeBand = jsonBody["currentSafeBandPct"].asInt64();
                     const auto derate = jsonBody["derateStepRaw"].asInt64();
-                    if (thresh < std::numeric_limits<int16_t>::min() ||
-                        thresh > std::numeric_limits<int16_t>::max() ||
-                        safeBand < 0 || safeBand > 100 || derate < 0 || derate > 65535) {
+                    if (thresh < std::numeric_limits<int32_t>::min() ||
+                        thresh > std::numeric_limits<int32_t>::max() ||
+                        safeBand < 0 || safeBand > 100 ||
+                        derate < 0 ||
+                        derate > static_cast<int64_t>(std::numeric_limits<uint32_t>::max())) {
                         return errorResp(400, "protection parameter out of range");
                     }
 
@@ -1530,9 +1651,9 @@ UiResponse PsbUiDispatcher::dispatch(const UiRequest& rawReq) const {
                         ch,
                         mode,
                         act,
-                        static_cast<int16_t>(thresh),
+                        static_cast<int32_t>(thresh),
                         static_cast<uint16_t>(safeBand),
-                        static_cast<uint16_t>(derate),
+                        static_cast<uint32_t>(derate),
                         mutReq);
                     return jsonResp(commandStatusToHttp(r), commandResultToJsonValue(r));
                 }

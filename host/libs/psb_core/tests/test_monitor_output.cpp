@@ -9,30 +9,34 @@ extern std::string renderMonitorTable(const psb::SystemInfo& sys,
 
 TEST_CASE("Monitor — table includes protocol version and uptime", "[monitor]") {
     psb::SystemInfo sys;
-    sys.protoMajor = 3;
+    sys.protoMajor = 4;
     sys.protoMinor = 0;
+    sys.voltageUnitExp = -3;
+    sys.currentUnitExp = -12;
     sys.uptimeSec = 3600;
     sys.activeOpMode = psb::OpMode::Normal;
 
     std::vector<psb::ChannelInfo> channels(2);
-    channels[0].voltageRaw = 5000;
+    channels[0].voltageRaw = 500000;
     channels[0].status = 0x0003;
 
     auto output = renderMonitorTable(sys, channels);
-    CHECK(output.find("3.0") != std::string::npos);
+    CHECK(output.find("4.0") != std::string::npos);
     CHECK(output.find("3600s") != std::string::npos);
 }
 
 TEST_CASE("Monitor — table includes channel data", "[monitor]") {
     psb::SystemInfo sys;
-    sys.protoMajor = 3;
+    sys.protoMajor = 4;
+    sys.voltageUnitExp = -3;
+    sys.currentUnitExp = -12;
     sys.uptimeSec = 100;
     sys.activeOpMode = psb::OpMode::Normal;
 
     std::vector<psb::ChannelInfo> channels(2);
-    channels[0].voltageRaw = 5000;   // 500.0 V
-    channels[0].currentRaw = 1234;   // 1.234 uA
-    channels[0].operationalTargetVoltageRaw = 5000;
+    channels[0].voltageRaw = 500000;   // 500.000 V
+    channels[0].currentRaw = 123400;   // 123.400 nA
+    channels[0].operationalTargetVoltageRaw = 500000;
     channels[0].status = 0x0003;
     channels[0].activeFault = 0;
 
@@ -46,12 +50,14 @@ TEST_CASE("Monitor — table includes channel data", "[monitor]") {
 
 TEST_CASE("Monitor — shows fault status", "[monitor]") {
     psb::SystemInfo sys;
-    sys.protoMajor = 3;
+    sys.protoMajor = 4;
+    sys.voltageUnitExp = -3;
+    sys.currentUnitExp = -12;
     sys.uptimeSec = 60;
     sys.activeOpMode = psb::OpMode::Automatic;
 
     std::vector<psb::ChannelInfo> channels(1);
-    channels[0].voltageRaw = 6000;
+    channels[0].voltageRaw = 600000;
     channels[0].activeFault = psb::FaultCause::CURRENT;
     channels[0].status = 0x000B; // OutputDrive + ActiveFault
 

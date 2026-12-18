@@ -21,6 +21,32 @@
 
 namespace psb::ui {
 
+struct UiInfluxConfig {
+    bool editable = false;
+    bool enabled = false;
+    std::string url;
+    std::string org = "jianwei";
+    std::string bucket = "psb_test";
+    bool hasToken = false;
+    int batchSize = 500;
+    int intervalMs = 2000;
+    double requestTimeoutSec = 5.0;
+    std::string configPath;
+};
+
+struct UiInfluxConfigUpdate {
+    bool enabled = false;
+    std::string url;
+    std::string org;
+    std::string bucket;
+    bool updateToken = false;
+    std::string token;
+    int batchSize = 500;
+    int intervalMs = 2000;
+    double requestTimeoutSec = 5.0;
+    bool persist = true;
+};
+
 struct UiHealthInfo {
     bool ok = true;
     std::string status = "ok";
@@ -169,7 +195,7 @@ public:
     virtual psb::svc::ServiceCommandResult setConfiguredTargetVoltage(
         const std::string& boardId,
         int channelIndex,
-        int16_t raw,
+        int32_t raw,
         const UiMutationRequest& req = {}) = 0;
     virtual psb::svc::ServiceCommandResult sendOutputAction(const std::string& boardId,
                                                             int channelIndex,
@@ -183,9 +209,9 @@ public:
     virtual psb::svc::ServiceCommandResult setChannelRampConfig(
         const std::string& boardId,
         int channelIndex,
-        uint16_t upStepRaw,
+        uint32_t upStepRaw,
         uint16_t upInterval,
-        uint16_t downStepRaw,
+        uint32_t downStepRaw,
         uint16_t downInterval,
         const UiMutationRequest& req = {}) = 0;
     virtual psb::svc::ServiceCommandResult setChannelCurrentProtection(
@@ -193,9 +219,9 @@ public:
         int channelIndex,
         psb::ProtectionMode mode,
         psb::OutputAction action,
-        int16_t thresholdRaw,
+        int32_t thresholdRaw,
         uint16_t safeBandPct,
-        uint16_t derateStepRaw,
+        uint32_t derateStepRaw,
         const UiMutationRequest& req = {}) = 0;
     virtual psb::svc::ServiceCommandResult setChannelRecovery(
         const std::string& boardId,
@@ -241,6 +267,13 @@ public:
                                     const UiMutationRequest& req,
                                     std::string& errorOut) = 0;
     virtual psb::store::PruneResult pruneStorageNow(const UiMutationRequest& req = {}) = 0;
+    virtual UiInfluxConfig getInfluxConfig() const { return {}; }
+    virtual bool setInfluxConfig(const UiInfluxConfigUpdate& /*cfg*/,
+                                 const UiMutationRequest& /*req*/,
+                                 std::string& errorOut) {
+        errorOut = "InfluxDB push configuration is read-only on this backend";
+        return false;
+    }
     virtual std::string exportCsv(const std::string& boardId,
                                   int ch,
                                   int64_t fromMs,

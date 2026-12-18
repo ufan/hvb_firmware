@@ -75,15 +75,18 @@ export function ExpertPortal() {
     board?.extEnv.pollIntervalSec,
   ]);
 
-  const unit = currentInputUnit(board?.system.currentUnitExp ?? -10);
-  const lsbA = Math.pow(10, board?.system.currentUnitExp ?? -10);
+  const unit = currentInputUnit(board?.system.currentUnitExp ?? -12);
+  const lsbA = Math.pow(10, board?.system.currentUnitExp ?? -12);
+  const vExp = board?.system.voltageUnitExp ?? -3;
+  const lsbV = Math.pow(10, vExp);
+  const vDec = vExp <= -3 ? 3 : 1;
 
   // Sync channel form fields when selected board/channel or its config changes
   useEffect(() => {
     if (!ch || !board) return;
-    setRampUpStepV((ch.config.rampUpStepRaw * 0.1).toFixed(1));
+    setRampUpStepV((ch.config.rampUpStepRaw * lsbV).toFixed(vDec));
     setRampUpIntS(String(ch.config.rampUpInterval));
-    setRampDownStepV((ch.config.rampDownStepRaw * 0.1).toFixed(1));
+    setRampDownStepV((ch.config.rampDownStepRaw * lsbV).toFixed(vDec));
     setRampDownIntS(String(ch.config.rampDownInterval));
 
     setIProtMode(ch.config.iProtMode || 'Disabled');
@@ -91,7 +94,7 @@ export function ExpertPortal() {
     const physLimit = ch.config.iLimitThresholdA * unit.scaleFromA;
     setILimitPhys(Number.isFinite(physLimit) ? physLimit.toFixed(1) : '0.0');
     setSafeBandPct(String(ch.config.currentSafeBandPct));
-    setDerateStepV((ch.config.derateStepRaw * 0.1).toFixed(1));
+    setDerateStepV((ch.config.derateStepRaw * lsbV).toFixed(vDec));
 
     setRecPolicy(ch.config.recoveryPolicy || 'ManualLatch');
     setRetryDelayS(String(ch.config.autoRetryDelay));
@@ -410,7 +413,7 @@ export function ExpertPortal() {
                   <span>Ramp Up Step (V)</span>
                   <input
                     type="number"
-                    step="0.1"
+                    step="0.001"
                     min="0"
                     class="expert-input telemetry-num"
                     value={rampUpStepV}
@@ -433,7 +436,7 @@ export function ExpertPortal() {
                   <span>Ramp Down Step (V)</span>
                   <input
                     type="number"
-                    step="0.1"
+                    step="0.001"
                     min="0"
                     class="expert-input telemetry-num"
                     value={rampDownStepV}
@@ -463,9 +466,9 @@ export function ExpertPortal() {
                   class="btn-expert-apply"
                   disabled={!canMutate}
                   onClick={() => {
-                    const upStepRaw = Math.max(0, Math.round(Number.parseFloat(rampUpStepV) * 10));
+                    const upStepRaw = Math.max(0, Math.round(Number.parseFloat(rampUpStepV) / lsbV));
                     const upInt = Math.max(0, Number.parseInt(rampUpIntS, 10));
-                    const downStepRaw = Math.max(0, Math.round(Number.parseFloat(rampDownStepV) * 10));
+                    const downStepRaw = Math.max(0, Math.round(Number.parseFloat(rampDownStepV) / lsbV));
                     const downInt = Math.max(0, Number.parseInt(rampDownIntS, 10));
                     if (
                       Number.isFinite(upStepRaw) &&
@@ -567,9 +570,9 @@ export function ExpertPortal() {
                   class="btn-expert-apply"
                   disabled={!canMutate}
                   onClick={() => {
-                    const threshRaw = Math.max(-32768, Math.min(32767, iLimitRawPreview));
+                    const threshRaw = Math.max(-2147483648, Math.min(2147483647, iLimitRawPreview));
                     const band = Math.max(0, Math.min(100, Number.parseInt(safeBandPct, 10)));
-                    const derateRaw = Math.max(0, Math.round(Number.parseFloat(derateStepV) * 10));
+                    const derateRaw = Math.max(0, Math.round(Number.parseFloat(derateStepV) / lsbV));
                     if (Number.isFinite(threshRaw) && Number.isFinite(band) && Number.isFinite(derateRaw)) {
                       void runBusy('ocp', () =>
                         dispatchChannelConfigPost(board.boardId, ch.ch, 'protection', 'Current protection', {

@@ -39,6 +39,7 @@ public:
     bool isConnected() const;
     std::string lastError() const;
     int slaveId() const;
+    int16_t voltageUnitExp() const;
     int16_t currentUnitExp() const;
 
     // Changes which slave ID this session addresses on its bus, in place —
@@ -95,19 +96,19 @@ public:
     bool sendParamAction(int chScope, ParamAction action);
 
     // High-level writes — channel
-    bool writeConfiguredTargetVoltage(int ch, int16_t raw);
+    bool writeConfiguredTargetVoltage(int ch, int32_t raw);
     bool writeOutputEnabled(int ch, bool enabled);
     bool sendOutputAction(int ch, OutputAction action);
     bool sendChannelFaultCommand(int ch, ChannelFaultCommand cmd);
-    bool writeRampUp(int ch, uint16_t stepRaw, uint16_t interval);
-    bool writeRampDown(int ch, uint16_t stepRaw, uint16_t interval);
+    bool writeRampUp(int ch, uint32_t stepRaw, uint16_t interval);
+    bool writeRampDown(int ch, uint32_t stepRaw, uint16_t interval);
     bool writeChannelRecovery(int ch, RecoveryPolicy policy, int delay, int max, int window);
     bool writeChannelSafeBand(int ch, uint16_t pct);
-    bool writeCurrentProtection(int ch, ProtectionMode mode, OutputAction action, int16_t thresholdRaw);
-    bool writeDerateStep(int ch, uint16_t stepRaw);
-    bool writeCalibrationOutput(int ch, uint16_t k, int16_t b);
-    bool writeCalibrationMeasV(int ch, uint16_t k, int16_t b);
-    bool writeCalibrationMeasI(int ch, uint16_t k, int16_t b);
+    bool writeCurrentProtection(int ch, ProtectionMode mode, OutputAction action, int32_t thresholdRaw);
+    bool writeDerateStep(int ch, uint32_t stepRaw);
+    bool writeCalibrationOutput(int ch, uint32_t k, int32_t b);
+    bool writeCalibrationMeasV(int ch, uint32_t k, int32_t b);
+    bool writeCalibrationMeasI(int ch, uint32_t k, int32_t b);
     bool writeCalibrationOutputExp(int ch, int16_t exp);
     bool writeCalibrationMeasVExp(int ch, int16_t exp);
     bool writeCalibrationMeasIExp(int ch, int16_t exp);

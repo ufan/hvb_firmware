@@ -10,8 +10,8 @@
 #
 # Register map (absolute Modbus addresses, 0-based):
 #   SYS_BLOCK_BASE     = 0
-#   CH_BLOCK_BASE(c)   = 40 + c * 40
-#   EXT_BLOCK_BASE     = 680
+#   CH_BLOCK_BASE(c)   = 40 + c * 64
+#   EXT_BLOCK_BASE     = 1064
 #
 # Compared to stress_test.py (minimalmodbus, persistent connection):
 #   This script spawns a process per transaction, adding ~50ms overhead.
@@ -224,27 +224,31 @@ test_config_write() {
     local outfile
     outfile=$(new_temp)
     local errors=0
-    local test_values=(0 1000 2000 5000 10000 0)
 
-    echo "TEST 3: CONFIG WRITE (FC06, CFG_TARGET_VOLTAGE addr=43)" >&2
+    echo "TEST 3: CONFIG WRITE (FC16, CFG_TARGET_VOLTAGE addr=44..45)" >&2
     echo "------------------------------------------------------------" >&2
 
     # Read initial value
     local initial
-    initial=$(cli channel 0 config 2>/dev/null | grep "Configured Target:" | grep -oP '\d+(?= LSB)' || echo "0")
+    initial=$(cli channel 0 config 2>/dev/null | grep "Configured Target:" | grep -oP '[-+]?\d+(?= LSB)' || echo "0")
     initial=$((initial))
+    local test_values=(0 1000 2000 5000 10000 "$initial")
     echo "  Initial value: ${initial} mV" >&2
 
     for val in "${test_values[@]}"; do
         local elapsed
-        elapsed=$(timed_cli raw fc06 43 "$val")
+        if (( val < 0 )); then
+            elapsed=$(timed_cli channel 0 voltage -- "$val")
+        else
+            elapsed=$(timed_cli channel 0 voltage "$val")
+        fi
         echo "$elapsed" >> "$outfile"
 
         sleep 0.02
 
         # Readback verify
         local rb
-        rb=$(cli channel 0 config 2>/dev/null | grep "Configured Target:" | grep -oP '\d+(?= LSB)' || echo "0")
+        rb=$(cli channel 0 config 2>/dev/null | grep "Configured Target:" | grep -oP '[-+]?\d+(?= LSB)' || echo "0")
         rb=$((rb))
         if [[ "$rb" != "$val" ]]; then
             echo "  VERIFY FAIL: wrote $val, read $rb"
@@ -407,19 +411,19 @@ Rounds: $ROUNDS, errors: $sr_err
 
 ### Test 2 — Block Polling Read
 
-#### ch0 input (10 reg, addr=40-49)
+#### ch0 input (20 reg, addr=40-59)
 | Metric | Value |
 |---|---|
 | Blocking time (avg) | $(file_avg "$br_ch0_file") us |
 | Throughput | ${br_ch0_hz} Hz |
 
-#### sys input (15 reg, addr=0-14)
+#### sys input (22 reg, addr=0-21)
 | Metric | Value |
 |---|---|
 | Blocking time (avg) | $(file_avg "$br_sys_file") us |
 | Throughput | ${br_sys_hz} Hz |
 
-### Test 3 — Config Write (FC06, CFG_TARGET_VOLTAGE)
+### Test 3 — Config Write (FC16, CFG_TARGET_VOLTAGE)
 Verify errors: $cw_err
 
 | Metric | Value |
@@ -461,8 +465,8 @@ main() {
     check_connect
 
     SR_RESULT=$(test_single_read "$ROUNDS")
-    BR_CH0_RESULT=$(test_block_read "$((ROUNDS / 2))" 40 10 "ch0 input addr=40-49" fc04)
-    BR_SYS_RESULT=$(test_block_read "$((ROUNDS / 2))" 0 15 "sys input addr=0-14" fc04)
+    BR_CH0_RESULT=$(test_block_read "$((ROUNDS / 2))" 40 20 "ch0 input addr=40-59" fc04)
+    BR_SYS_RESULT=$(test_block_read "$((ROUNDS / 2))" 0 22 "sys input addr=0-21" fc04)
     CW_RESULT=$(test_config_write)
     test_cmd_write
     SB_RESULT=$(test_sustained_burst "$BURST_DURATION")

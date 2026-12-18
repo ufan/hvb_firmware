@@ -49,7 +49,7 @@ public:
     }
     virtual bool writeOperatingMode(psb::OpMode mode, std::string& error) = 0;
     virtual bool setExtEnvPollInterval(uint16_t seconds, std::string& error) = 0;
-    virtual bool writeConfiguredTargetVoltage(int channelIndex, int16_t raw, std::string& error) = 0;
+    virtual bool writeConfiguredTargetVoltage(int channelIndex, int32_t raw, std::string& error) = 0;
     virtual bool sendOutputAction(int channelIndex, psb::OutputAction action, std::string& error) = 0;
     virtual bool sendChannelFaultCommand(int channelIndex, psb::ChannelFaultCommand command, std::string& error) = 0;
     virtual bool sendParamAction(int channelScope, psb::ParamAction action, std::string& error) = 0;
@@ -59,9 +59,9 @@ public:
         return false;
     }
     virtual bool writeRampConfig(int channelIndex,
-                                 uint16_t upStepRaw,
+                                 uint32_t upStepRaw,
                                  uint16_t upInterval,
-                                 uint16_t downStepRaw,
+                                 uint32_t downStepRaw,
                                  uint16_t downInterval,
                                  std::string& error) {
         (void)channelIndex;
@@ -75,9 +75,9 @@ public:
     virtual bool writeCurrentProtection(int channelIndex,
                                         psb::ProtectionMode mode,
                                         psb::OutputAction action,
-                                        int16_t thresholdRaw,
+                                        int32_t thresholdRaw,
                                         uint16_t safeBandPct,
-                                        uint16_t derateStepRaw,
+                                        uint32_t derateStepRaw,
                                         std::string& error) {
         (void)channelIndex;
         (void)mode;
@@ -140,24 +140,24 @@ public:
     void pollOnce();
     bool setOperatingMode(psb::OpMode mode, std::string& error);
     bool setExtEnvPollInterval(uint16_t seconds, std::string& error);
-    bool setConfiguredTargetVoltage(int channelIndex, int16_t raw, std::string& error);
+    bool setConfiguredTargetVoltage(int channelIndex, int32_t raw, std::string& error);
     bool sendOutputAction(int channelIndex, psb::OutputAction action, std::string& error);
     bool emergencyOutputOff(int channelIndex, bool immediate, std::string& error);
     bool sendChannelFaultCommand(int channelIndex, psb::ChannelFaultCommand command, std::string& error);
     bool sendParamAction(std::optional<int> channelIndex, psb::ParamAction action, std::string& error);
     bool setStartupChannelPolicy(uint16_t policy, std::string& error);
     bool setChannelRampConfig(int channelIndex,
-                              uint16_t upStepRaw,
+                              uint32_t upStepRaw,
                               uint16_t upInterval,
-                              uint16_t downStepRaw,
+                              uint32_t downStepRaw,
                               uint16_t downInterval,
                               std::string& error);
     bool setChannelCurrentProtection(int channelIndex,
                                      psb::ProtectionMode mode,
                                      psb::OutputAction action,
-                                     int16_t thresholdRaw,
+                                     int32_t thresholdRaw,
                                      uint16_t safeBandPct,
-                                     uint16_t derateStepRaw,
+                                     uint32_t derateStepRaw,
                                      std::string& error);
     bool setChannelRecovery(int channelIndex,
                             psb::RecoveryPolicy policy,

@@ -9,13 +9,11 @@ config LVB_VC_CHANNEL
 config VC_VARIANT_ID
 	default 2
 
-# LVB channels drive real loads at amp scale, not the nA-scale sense currents
-# jw_hvb measures — the default 0.1nA/LSB unit can only represent up to
-# 3.2768uA in an int16, nowhere near enough. 1mA/LSB (+-32.767A range) fits
-# this board's real currents (a few amps at most) with much finer
-# resolution than the coarser 0.1A/LSB (100mA/LSB) this used to default to.
+# LVB channels drive real loads at amp scale (up to several A). In Protocol
+# v4.0, 1 uA/LSB (int32_t max +-2147.48 A) replaces 1 mA/LSB, matching
+# multi-decimal current reporting natively in firmware.
 config VC_CURRENT_UNIT_EXP
-	default -3
+	default -6
 
 # All 10 channels are fixed-voltage (no DAC); the reference firmware drives
 # every channel active at boot, individually switchable afterward except
@@ -31,29 +29,24 @@ config VC_DEFAULT_OPERATING_MODE
 	default 1
 
 # Voltage sampling note in the schematic marks the channel divider/isolated
-# amplifier path as IN 12V -> OUT 2.14V. With a 12-bit STM32 ADC referenced to
-# VDDA ~= 3.3V, 2.14V is ~2656 counts. The voltage register unit is fixed at
-# 0.1V/LSB, so 12V must report 120 LSB: 120/2656 = 0.045177 LSB/count.
-# Real per-unit calibration supersedes this factory nominal once run.
+# amplifier path as IN 12V -> OUT 2.14V (~2656 counts on 12-bit 3.3V ADC).
+# In 1 mV/LSB (exp=-3), 12V = 12000 mV -> 12000/2656 = 4.5177 mV/count =
+# 45177000 * 10^-7.
 config VC_DEFAULT_MEASURED_V_CAL_K
-	default 45177
+	default 45177000
 
 config VC_DEFAULT_MEASURED_V_CAL_K_EXP
-	default -6
+	default -7
 
-# Current measurement uses ACS712-20A sensitivity (100mV/A), then the
-# schematic's equal 20K/20K R3/R2 network halves the signal before the
-# RS8412XK buffer. Effective ADC sensitivity is therefore ~50mV/A. One ADC
-# count is 3.3V/4096 = 0.8057mV, so one amp is ~62.06 counts. With
-# VC_CURRENT_UNIT_EXP=-3 (1mA/LSB), the register gain is
-# 1000/62.06 = 16.113 LSB/count — same mantissa as the old 0.1A/LSB gain
-# (0.16113 LSB/count), just moved two decades by K_EXP since only the
-# *declared* register unit changed, not the physical ADC calibration.
+# Current measurement uses ACS712-20A (100 mV/A -> 50 mV/A after 20K/20K
+# divider -> ~62.06 counts/A at 3.3V/4096). With VC_CURRENT_UNIT_EXP=-6
+# (1 uA/LSB), 1 A = 1,000,000 uA -> 1000000/62.06 = 16113.4 uA/count =
+# 161134000 * 10^-4.
 config VC_DEFAULT_MEASURED_I_CAL_K
-	default 16113
+	default 161134000
 
 config VC_DEFAULT_MEASURED_I_CAL_K_EXP
-	default -3
+	default -4
 
 # At the register gain above (16.113 mA/LSB), even modest ADC jitter reads
 # out as a large current swing — the generic driver default of 5 samples
@@ -74,11 +67,9 @@ config VC_DEFAULT_MEASURED_I_CAL_K_EXP
 config LVB_VC_OVERSAMPLE_COUNT
 	default 64
 
-# The generic VC_DEFAULT_CURRENT_LIMIT default (10000) is sized for
-# jw_hvb's nA-scale unit — reused as-is on jw_lvb's 1 mA/LSB unit it would
-# mean 10000 mA (10 A), not a sane per-channel limit for this board's real
-# loads. 6000 = 6000 mA (6 A).
+# The generic VC_DEFAULT_CURRENT_LIMIT default (1000000 = 1 uA) is sized for
+# jw_hvb's pA-scale unit — 6000000 = 6000000 uA (6.000 A) for jw_lvb.
 config VC_DEFAULT_CURRENT_LIMIT
-	default 6000
+	default 6000000
 
 endif # BOARD_JW_LVB

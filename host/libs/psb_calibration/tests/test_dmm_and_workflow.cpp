@@ -45,24 +45,25 @@ void initHvbArrays(uint16_t* input, uint16_t* holding, int numChannels = 2) {
     input[SYS_ACTIVE_CHANNEL_MASK] = static_cast<uint16_t>((1u << numChannels) - 1u);
     input[SYS_UPTIME_HI] = 0;
     input[SYS_UPTIME_LO] = 120;
-    input[SYS_CURRENT_UNIT_EXP] = static_cast<uint16_t>(static_cast<int16_t>(-10));
+    input[SYS_CURRENT_UNIT_EXP] = static_cast<uint16_t>(static_cast<int16_t>(-12));
+    input[SYS_VOLTAGE_UNIT_EXP] = static_cast<uint16_t>(static_cast<int16_t>(-3));
 
     for (int ch = 0; ch < numChannels; ++ch) {
         const uint16_t base = psb::reg::chAddr(ch, 0);
         input[base + CH_CAPABILITY_FLAGS] = CH_CAP_OUTPUT_ENABLE | CH_CAP_RAW_OUTPUT_DRIVE |
                                             CH_CAP_VOLTAGE_MEASUREMENT | CH_CAP_CURRENT_MEASUREMENT;
-        // Nominal prior coefficients: out ~ 32.42 DAC/(0.1V), v ~ 2.4e-6, i_k = 14901e-6 (0.1% shunt).
-        holding[base + CH_OUTPUT_CAL_K] = 32420;
-        holding[base + CH_OUTPUT_CAL_K_EXP] = static_cast<uint16_t>(static_cast<int16_t>(-4));
-        holding[base + CH_OUTPUT_CAL_B] = 0;
+        // Nominal prior coefficients in v4: out ~ 0.03242 DAC/mV, v ~ 0.2400 mV/count, i ~ 1.4901 pA/count.
+        psb::reg::uint32ToRegs(32420000U, holding[base + CH_OUTPUT_CAL_K_HI], holding[base + CH_OUTPUT_CAL_K_LO]);
+        holding[base + CH_OUTPUT_CAL_K_EXP] = static_cast<uint16_t>(static_cast<int16_t>(-9));
+        psb::reg::int32ToRegs(0, holding[base + CH_OUTPUT_CAL_B_HI], holding[base + CH_OUTPUT_CAL_B_LO]);
 
-        holding[base + CH_MEASURED_V_CAL_K] = 2400;
-        holding[base + CH_MEASURED_V_CAL_K_EXP] = static_cast<uint16_t>(static_cast<int16_t>(-6));
-        holding[base + CH_MEASURED_V_CAL_B] = 0;
+        psb::reg::uint32ToRegs(240000000U, holding[base + CH_MEASURED_V_CAL_K_HI], holding[base + CH_MEASURED_V_CAL_K_LO]);
+        holding[base + CH_MEASURED_V_CAL_K_EXP] = static_cast<uint16_t>(static_cast<int16_t>(-9));
+        psb::reg::int32ToRegs(0, holding[base + CH_MEASURED_V_CAL_B_HI], holding[base + CH_MEASURED_V_CAL_B_LO]);
 
-        holding[base + CH_MEASURED_I_CAL_K] = 14901;
-        holding[base + CH_MEASURED_I_CAL_K_EXP] = static_cast<uint16_t>(static_cast<int16_t>(-6));
-        holding[base + CH_MEASURED_I_CAL_B] = static_cast<uint16_t>(static_cast<int16_t>(-10));
+        psb::reg::uint32ToRegs(149010000U, holding[base + CH_MEASURED_I_CAL_K_HI], holding[base + CH_MEASURED_I_CAL_K_LO]);
+        holding[base + CH_MEASURED_I_CAL_K_EXP] = static_cast<uint16_t>(static_cast<int16_t>(-8));
+        psb::reg::int32ToRegs(-1000, holding[base + CH_MEASURED_I_CAL_B_HI], holding[base + CH_MEASURED_I_CAL_B_LO]);
     }
 }
 
@@ -79,14 +80,15 @@ void initLvbArrays(uint16_t* input, uint16_t* holding, int numChannels = 10) {
     input[SYS_UPTIME_HI] = 0;
     input[SYS_UPTIME_LO] = 80;
     input[SYS_CURRENT_UNIT_EXP] = static_cast<uint16_t>(static_cast<int16_t>(-3)); // 1 mA/LSB
+    input[SYS_VOLTAGE_UNIT_EXP] = static_cast<uint16_t>(static_cast<int16_t>(-3));
 
     for (int ch = 0; ch < numChannels; ++ch) {
         const uint16_t base = psb::reg::chAddr(ch, 0);
         input[base + CH_CAPABILITY_FLAGS] = CH_CAP_OUTPUT_ENABLE | CH_CAP_CURRENT_MEASUREMENT;
         input[base + CH_STATUS_BITS] = psb::ChStatus::OUTPUT_ENABLE_ACTIVE;
-        holding[base + CH_MEASURED_I_CAL_K] = 10000;
-        holding[base + CH_MEASURED_I_CAL_K_EXP] = static_cast<uint16_t>(static_cast<int16_t>(-4));
-        holding[base + CH_MEASURED_I_CAL_B] = static_cast<uint16_t>(static_cast<int16_t>(-5));
+        psb::reg::uint32ToRegs(100000000U, holding[base + CH_MEASURED_I_CAL_K_HI], holding[base + CH_MEASURED_I_CAL_K_LO]);
+        holding[base + CH_MEASURED_I_CAL_K_EXP] = static_cast<uint16_t>(static_cast<int16_t>(-8));
+        psb::reg::int32ToRegs(-5, holding[base + CH_MEASURED_I_CAL_B_HI], holding[base + CH_MEASURED_I_CAL_B_LO]);
     }
 }
 
@@ -385,8 +387,8 @@ TEST_CASE("jw_hvb 2-step instrumental workflow cancels 25.12 MOhm droop cleanly"
         const double vUnloaded = dacCode * 0.03084 + 0.2;
         const double vTp4 = dmmAttached ? (vUnloaded * kDmmDroop) : vUnloaded;
         const int32_t rawV = static_cast<int32_t>(std::llround((vTp4 - 0.0) / kTrueAdcSlopeVPerCount + kAdcOffset));
-        // Unloaded zero current offset gives calibrated +23 LSB before cal -> i_cal_b = -23.
-        const int32_t rawI = realLoadInStep2 ? 5000000 : static_cast<int32_t>(std::llround(23.0 / 0.014901));
+        // Unloaded zero current offset gives calibrated +2300 pA (+2.3 nA) -> i_cal_b = -2300.
+        const int32_t rawI = realLoadInStep2 ? 5000000 : static_cast<int32_t>(std::llround(2300.0 / 1.4901));
         setInputInt32(input, psb::reg::chAddr(ch, CH_RAW_ADC_VOLTAGE_HI), rawV);
         setInputInt32(input, psb::reg::chAddr(ch, CH_RAW_ADC_CURRENT_HI), rawI);
         dmm.nextVolts = vTp4;
@@ -428,15 +430,17 @@ TEST_CASE("jw_hvb 2-step instrumental workflow cancels 25.12 MOhm droop cleanly"
         REQUIRE(s2.committedOut);
         REQUIRE(s2.committedIB);
         CHECK(s2.outFit.maxResidualV < 0.05);
-        CHECK(s2.iFit.iB == -23);
-        // i_cal_k MUST remain untouched at 14901e-6!
-        CHECK(holding[psb::reg::chAddr(0, CH_MEASURED_I_CAL_K)] == 14901);
-        CHECK(static_cast<int16_t>(holding[psb::reg::chAddr(0, CH_MEASURED_I_CAL_K_EXP)]) == -6);
-        CHECK(static_cast<int16_t>(holding[psb::reg::chAddr(0, CH_MEASURED_I_CAL_B)]) == -23);
+        CHECK(s2.iFit.iB == -2301);
+        // i_cal_k MUST remain untouched at 149010000e-8!
+        CHECK(psb::reg::uint32FromRegs(holding[psb::reg::chAddr(0, CH_MEASURED_I_CAL_K_HI)],
+                                       holding[psb::reg::chAddr(0, CH_MEASURED_I_CAL_K_LO)]) == 149010000U);
+        CHECK(static_cast<int16_t>(holding[psb::reg::chAddr(0, CH_MEASURED_I_CAL_K_EXP)]) == -8);
+        CHECK(psb::reg::int32FromRegs(holding[psb::reg::chAddr(0, CH_MEASURED_I_CAL_B_HI)],
+                                      holding[psb::reg::chAddr(0, CH_MEASURED_I_CAL_B_LO)]) == -2301);
 
-        // Verify droop cancellation: new out_cal converts 1000.0 V unloaded without -1.57% error!
+        // Verify droop cancellation: new out_cal converts 1000.0 V (1000000 mV) unloaded without -1.57% error!
         const uint16_t code1000 = psb::cal::dacCodeForVoltageRaw(
-            10000.0, s2.outFit.coeffs.k, s2.outFit.coeffs.kExp, s2.outFit.coeffs.b);
+            1000000.0, s2.outFit.coeffs.k, s2.outFit.coeffs.kExp, s2.outFit.coeffs.b);
         const double vPredictedUnloaded = code1000 * 0.03084 + 0.2;
         CHECK(vPredictedUnloaded == Catch::Approx(1000.0).margin(0.5));
     }
@@ -447,8 +451,12 @@ TEST_CASE("jw_hvb 2-step instrumental workflow cancels 25.12 MOhm droop cleanly"
         INFO("s1Check.error=" << s1Check.error);
         REQUIRE(s1Check.ok);
 
-        const uint16_t prevOutK = holding[psb::reg::chAddr(0, CH_OUTPUT_CAL_K)];
-        const int16_t prevIB = static_cast<int16_t>(holding[psb::reg::chAddr(0, CH_MEASURED_I_CAL_B)]);
+        const uint32_t prevOutK = psb::reg::uint32FromRegs(
+            holding[psb::reg::chAddr(0, CH_OUTPUT_CAL_K_HI)],
+            holding[psb::reg::chAddr(0, CH_OUTPUT_CAL_K_LO)]);
+        const int32_t prevIB = psb::reg::int32FromRegs(
+            holding[psb::reg::chAddr(0, CH_MEASURED_I_CAL_B_HI)],
+            holding[psb::reg::chAddr(0, CH_MEASURED_I_CAL_B_LO)]);
 
         dmmAttached = false;
         realLoadInStep2 = true;
@@ -457,8 +465,10 @@ TEST_CASE("jw_hvb 2-step instrumental workflow cancels 25.12 MOhm droop cleanly"
         CHECK_FALSE(s2.committedOut);
         CHECK_FALSE(s2.committedIB);
         CHECK(s2.error.find("real load suspected") != std::string::npos);
-        CHECK(holding[psb::reg::chAddr(0, CH_OUTPUT_CAL_K)] == prevOutK);
-        CHECK(static_cast<int16_t>(holding[psb::reg::chAddr(0, CH_MEASURED_I_CAL_B)]) == prevIB);
+        CHECK(psb::reg::uint32FromRegs(holding[psb::reg::chAddr(0, CH_OUTPUT_CAL_K_HI)],
+                                       holding[psb::reg::chAddr(0, CH_OUTPUT_CAL_K_LO)]) == prevOutK);
+        CHECK(psb::reg::int32FromRegs(holding[psb::reg::chAddr(0, CH_MEASURED_I_CAL_B_HI)],
+                                      holding[psb::reg::chAddr(0, CH_MEASURED_I_CAL_B_LO)]) == prevIB);
     }
 
     SECTION("Mid-sweep abortFlag executes stepped reverse ramp-down to 0 V OFF") {
@@ -486,7 +496,9 @@ TEST_CASE("jw_hvb 2-step instrumental workflow cancels 25.12 MOhm droop cleanly"
     }
 
     SECTION("Unloaded jw_hvb fallback self-cal updates meas-v and i_cal_b while preserving out_cal and i_cal_k") {
-        const uint16_t origOutK = holding[psb::reg::chAddr(0, CH_OUTPUT_CAL_K)];
+        const uint32_t origOutK = psb::reg::uint32FromRegs(
+            holding[psb::reg::chAddr(0, CH_OUTPUT_CAL_K_HI)],
+            holding[psb::reg::chAddr(0, CH_OUTPUT_CAL_K_LO)]);
         dmmAttached = false;
         realLoadInStep2 = false;
         auto sc = psb::cal::runHvbSelfCalChannel(session, 0, cfg);
@@ -494,9 +506,11 @@ TEST_CASE("jw_hvb 2-step instrumental workflow cancels 25.12 MOhm droop cleanly"
         REQUIRE(sc.ok);
         CHECK(sc.committedMeasV);
         CHECK(sc.committedIB);
-        CHECK(sc.iFit.iB == -23);
-        CHECK(holding[psb::reg::chAddr(0, CH_OUTPUT_CAL_K)] == origOutK);
-        CHECK(holding[psb::reg::chAddr(0, CH_MEASURED_I_CAL_K)] == 14901);
+        CHECK(sc.iFit.iB == -2301);
+        CHECK(psb::reg::uint32FromRegs(holding[psb::reg::chAddr(0, CH_OUTPUT_CAL_K_HI)],
+                                       holding[psb::reg::chAddr(0, CH_OUTPUT_CAL_K_LO)]) == origOutK);
+        CHECK(psb::reg::uint32FromRegs(holding[psb::reg::chAddr(0, CH_MEASURED_I_CAL_K_HI)],
+                                       holding[psb::reg::chAddr(0, CH_MEASURED_I_CAL_K_LO)]) == 149010000U);
 
         realLoadInStep2 = true;
         auto scFail = psb::cal::runHvbSelfCalChannel(session, 0, cfg);
@@ -522,8 +536,8 @@ TEST_CASE("jw_lvb 10-channel relay-ON zero-offset workflow and real-load guard",
     SECTION("Happy path calibrates all 10 unloaded channels and exits Cal mode") {
         cfg.onBeforeSample = [&](int ch, int s) {
             // Simulate zero-load ACS712 offset of +(ch + 2) mA with +-1 mA noise
-            const int16_t sampleMa = static_cast<int16_t>((ch + 2) + ((s % 2 == 0) ? 1 : -1));
-            input[psb::reg::chAddr(ch, CH_MEASURED_CURRENT)] = static_cast<uint16_t>(sampleMa);
+            const int32_t sampleMa = static_cast<int32_t>((ch + 2) + ((s % 2 == 0) ? 1 : -1));
+            setInputInt32(input, psb::reg::chAddr(ch, CH_MEASURED_CURRENT_HI), sampleMa);
         };
         auto out = psb::cal::runLvbSelfCalWorkflow(session, cfg);
         REQUIRE(out.ok);
@@ -532,9 +546,10 @@ TEST_CASE("jw_lvb 10-channel relay-ON zero-offset workflow and real-load guard",
             CHECK_FALSE(out.channels[ch].skipped);
             CHECK(out.channels[ch].committed);
             // bOld = -5, mean = +(ch + 2) -> bNew = -5 - (ch + 2)
-            CHECK(out.channels[ch].bNew == static_cast<int16_t>(-5 - (ch + 2)));
-            CHECK(static_cast<int16_t>(holding[psb::reg::chAddr(ch, CH_MEASURED_I_CAL_B)]) ==
-                  static_cast<int16_t>(-5 - (ch + 2)));
+            CHECK(out.channels[ch].bNew == static_cast<int32_t>(-5 - (ch + 2)));
+            CHECK(psb::reg::int32FromRegs(holding[psb::reg::chAddr(ch, CH_MEASURED_I_CAL_B_HI)],
+                                          holding[psb::reg::chAddr(ch, CH_MEASURED_I_CAL_B_LO)]) ==
+                  static_cast<int32_t>(-5 - (ch + 2)));
         }
         CHECK(holding[EXT_BLOCK_BASE + EXT_CAL_EXIT] == 1);
     }
@@ -544,9 +559,9 @@ TEST_CASE("jw_lvb 10-channel relay-ON zero-offset workflow and real-load guard",
         cfg.onBeforeSample = [&](int ch, int s) {
             if (ch == 0) {
                 // Steady 280 mA real load (+-2 mA noise, relNoise < 0.01) -> SKIP!
-                input[psb::reg::chAddr(ch, CH_MEASURED_CURRENT)] = static_cast<uint16_t>(280 + (s % 3));
+                setInputInt32(input, psb::reg::chAddr(ch, CH_MEASURED_CURRENT_HI), 280 + (s % 3));
             } else {
-                input[psb::reg::chAddr(ch, CH_MEASURED_CURRENT)] = static_cast<uint16_t>(4);
+                setInputInt32(input, psb::reg::chAddr(ch, CH_MEASURED_CURRENT_HI), 4);
             }
         };
         auto out = psb::cal::runLvbSelfCalWorkflow(session, cfg);
@@ -555,7 +570,8 @@ TEST_CASE("jw_lvb 10-channel relay-ON zero-offset workflow and real-load guard",
         CHECK(out.channels[0].skipped);
         CHECK_FALSE(out.channels[0].committed);
         CHECK(out.channels[0].skipReason.find("real load") != std::string::npos);
-        CHECK(static_cast<int16_t>(holding[psb::reg::chAddr(0, CH_MEASURED_I_CAL_B)]) == -5);
+        CHECK(psb::reg::int32FromRegs(holding[psb::reg::chAddr(0, CH_MEASURED_I_CAL_B_HI)],
+                                      holding[psb::reg::chAddr(0, CH_MEASURED_I_CAL_B_LO)]) == -5);
         CHECK_FALSE(out.channels[1].skipped);
         CHECK(out.channels[1].committed);
     }
@@ -602,16 +618,16 @@ TEST_CASE("Closed-loop self-test verifies soft reboot, NVS readback, 1G/2G load,
             const double measV = targetV + ((ch == 0) ? 0.5 : -0.4);
             const double measIA = (measV / rLoad) * 1.02; // +2% within +-7%
             const uint16_t base = psb::reg::chAddr(ch, 0);
-            input[base + CH_MEASURED_VOLTAGE] = static_cast<uint16_t>(psb::reg::voltageFromV(measV));
-            input[base + CH_MEASURED_CURRENT] = static_cast<uint16_t>(psb::reg::currentFromA(measIA, -10));
+            setInputInt32(input, base + CH_MEASURED_VOLTAGE_HI, psb::reg::voltageFromV(measV, -3));
+            setInputInt32(input, base + CH_MEASURED_CURRENT_HI, psb::reg::currentFromA(measIA, -12));
             input[base + CH_STATUS_BITS] = psb::ChStatus::OUTPUT_ENABLE_ACTIVE;
         };
         cfg.onBeforeSafeDischargeCheck = [&]() {
             for (int ch : {0, 1}) {
                 const uint16_t base = psb::reg::chAddr(ch, 0);
                 input[base + CH_STATUS_BITS] = 0;
-                input[base + CH_MEASURED_VOLTAGE] = 0;
-                input[base + CH_MEASURED_CURRENT] = 0;
+                setInputInt32(input, base + CH_MEASURED_VOLTAGE_HI, 0);
+                setInputInt32(input, base + CH_MEASURED_CURRENT_HI, 0);
             }
         };
 
@@ -631,7 +647,7 @@ TEST_CASE("Closed-loop self-test verifies soft reboot, NVS readback, 1G/2G load,
         cfg.onTriggerReboot = [&](psb::PsbBoardSession&) {
             input[SYS_UPTIME_LO] = 2;
             input[SYS_ACTIVE_OPERATING_MODE] = static_cast<uint16_t>(psb::OpMode::Normal);
-            holding[psb::reg::chAddr(0, CH_OUTPUT_CAL_K)] += 7;
+            holding[psb::reg::chAddr(0, CH_OUTPUT_CAL_K_LO)] += 7;
             return true;
         };
         cfg.onNormalStep = [&](int ch, double targetV) {
@@ -639,15 +655,15 @@ TEST_CASE("Closed-loop self-test verifies soft reboot, NVS readback, 1G/2G load,
             const double factor = (ch == 1) ? 1.15 : 1.01;
             const double measIA = (targetV / rLoad) * factor;
             const uint16_t base = psb::reg::chAddr(ch, 0);
-            input[base + CH_MEASURED_VOLTAGE] = static_cast<uint16_t>(psb::reg::voltageFromV(targetV));
-            input[base + CH_MEASURED_CURRENT] = static_cast<uint16_t>(psb::reg::currentFromA(measIA, -10));
+            setInputInt32(input, base + CH_MEASURED_VOLTAGE_HI, psb::reg::voltageFromV(targetV, -3));
+            setInputInt32(input, base + CH_MEASURED_CURRENT_HI, psb::reg::currentFromA(measIA, -12));
             input[base + CH_STATUS_BITS] = psb::ChStatus::OUTPUT_ENABLE_ACTIVE;
         };
         cfg.onBeforeSafeDischargeCheck = [&]() {
             for (int ch : {0, 1}) {
                 const uint16_t base = psb::reg::chAddr(ch, 0);
                 input[base + CH_STATUS_BITS] = 0;
-                input[base + CH_MEASURED_VOLTAGE] = 0;
+                setInputInt32(input, base + CH_MEASURED_VOLTAGE_HI, 0);
             }
         };
 

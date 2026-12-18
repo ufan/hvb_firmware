@@ -88,7 +88,7 @@ Differential sense across HV output using a resistive divider:
   - Output: `HV1_V` / `HV2_V` → ADC AINP2 (AINN2 connected to GND1/GND2)
 
 ### 3.3 Output Current Measurement
-- Shunt: R26 = 200KΩ
+- Shunt: `R26` (`HV1` / `CH0`) and `R64` (`HV2` / `CH1`) = **`200 kΩ 0.1%` low-TCR thin-film (`SR1206`)**, schematic MPNs `PTFR1206B200KN9` (`10 ppm/°C`) or `TNPW1206200KBEEN` (`25 ppm/°C`). *(Critical for accuracy & drift: firmware default `i_cal_k = 14901 × 10⁻⁶` assumes genuine `0.1%` thin-film shunts; never substitute `1%`/`5%` thick-film parts.)*
 - Instrumentation amp: **U8 / U21 AD8220** (same configuration as voltage amp)
   - Rg not populated → gain depends on board configuration (unity by default)
   - Reference: HV_Vref_+5VA
@@ -386,7 +386,7 @@ Typical turnaround: assert DIR change after final stop bit + 1 bit-time guard
 | R20, R58              | 499KΩ  | 0.1% 25ppm    | SR1206      | Instrumentation amp gain   |
 | R12–R15, R50–R53      | 100KΩ  | 0.1% 10ppm    | SR1206      | HV divider series input    |
 | R21, R27, R59, R65    | 100KΩ  | 0.1%          | SR0402      | In-amp reference resistors |
-| R26, R64              | 200KΩ  | 0.1%          | SR1206      | In-amp reference resistors |
+| R26, R64              | 200KΩ  | 0.1% 10–25ppm | SR1206      | Current-sense shunts (`PTFR1206B200KN9` / `TNPW1206200KBEEN`) |
 | RT0402BRD07100KL (×2) | 100mΩ  | —             | 0402 4-term | Current sense shunt        |
 | R31, R69              | 60.4KΩ | 0.1%          | SR0402      | +6V LDO set resistor       |
 | R37, R75              | 49.9KΩ | 0.1%          | SR0402      | +5V LDO set resistor       |

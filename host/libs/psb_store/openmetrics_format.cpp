@@ -3,6 +3,7 @@
 
 #include "openmetrics_format.h"
 
+#include "register_map.h"
 #include "store_detail.h"
 
 #include <cmath>
@@ -95,11 +96,11 @@ std::string formatOpenMetrics(const psb::svc::ServiceSnapshot& snap,
             const std::string lbl =
                 "{board=\"" + bid + "\",ch=\"" + std::to_string(ch.channelIndex) + "\"}";
             out << "psb_channel_voltage_volts" << lbl << " "
-                << detail::formatFloat10g(static_cast<double>(ch.live.voltageRaw) * 0.1) << "\n";
+                << detail::formatFloat10g(ch.measuredVoltageV(b.systemInfo.voltageUnitExp)) << "\n";
             out << "psb_channel_target_voltage_volts" << lbl << " "
-                << detail::formatFloat10g(static_cast<double>(ch.config.configuredTargetVRaw) * 0.1) << "\n";
+                << detail::formatFloat10g(psb::reg::voltageToV(ch.config.configuredTargetVRaw, b.systemInfo.voltageUnitExp)) << "\n";
             out << "psb_channel_current_amperes" << lbl << " "
-                << detail::formatFloat10g(static_cast<double>(ch.live.currentRaw) * iScale) << "\n";
+                << detail::formatFloat10g(ch.measuredCurrentA(b.systemInfo.currentUnitExp)) << "\n";
             out << "psb_channel_status_flags" << lbl << " " << ch.live.status << "\n";
             out << "psb_channel_active_fault" << lbl << " " << ch.live.activeFault << "\n";
         }

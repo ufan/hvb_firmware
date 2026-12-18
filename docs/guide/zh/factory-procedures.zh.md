@@ -127,6 +127,8 @@ flowchart TD
 
 **产线向导工具（推荐大批量生产）：** 使用 **`host/bin/psb-cal`**（`psb-cal.exe`）配合专用校准板 `JW_HVB_CAL_FIXTURE`，引导完成 `CH0/CH1` 两步扫描、`< 5 V` 拔表防呆、软重启 NVS 回读、`1 GΩ`/`2 GΩ` 闭环自检、`合格`/`不合格` 判定与单页 A4 PDF 报告导出（详见 [`psb-cal-guide.zh.md`](psb-cal-guide.zh.md)）。
 
+> **校准前 PCBA 采样电阻必检门禁（`10 s`，整板断电）：** 阶段 7 保留默认增益 `i_cal_k = 14901 × 10⁻⁶`，而 `±5%` `RI80` 自检电阻（`±7%` 门限）无法拦截 `1%–2%` 的错贴厚膜采样电阻。上电校准前请在断电状态下直测 `TP6–GND1`（`R26`）与 `TP20–GND2`（`R64`），确认两路均 **`≤ 200.2 kΩ` 且通道间差值 `≤ 0.3%`**（`200 kΩ 0.1%` 薄膜 `PTFR1206B200KN9` / `TNPW1206200KBEEN`；详见 [`calibration-theory.zh.md`](calibration-theory.zh.md) 第 4 节）。
+
 **专家自动化脚本（`jw_hvb_cal.py`）：** `tools/factory/07_instrumental_cal/jw_hvb_cal.py` —— 自动完成 `jw_hvb` 的标准两步电压校准（`HI → TP4, LO → GND1` 拟合 `meas-v` → 交互式断开万用表屏障 → 空载拟合 `out` 与空载 `i_cal_b`，同时保留板载 `0.1%` 采样电阻 `R26` 的出厂 `i_cal_k = 14901 × 10⁻⁶`），支持 `HDM3065-2000V-50A` SCPI（LAN TCP / USB-TMC）或手动输入、可选的 Normal 模式电流线性度验证（`--verify-current` / `--verify-current-only`），并自动生成 JSON + Markdown + SVG 校准证书。高压接线禁忌（`LO → GND1`，严禁接 `TP6`）详见 [`../../../tools/factory/07_instrumental_cal/README.md`](../../../tools/factory/07_instrumental_cal/README.md) 与 [`calibration-theory.zh.md`](calibration-theory.zh.md) 第 3–5 节。
 
 ```bash

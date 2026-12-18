@@ -158,15 +158,15 @@ int main(void)
 			if (buffer != NULL &&
 			    reg_read(REG_VC_ID(ch, REG_VC_FIELD_OPER_TARGET_VOLTAGE),
 				     &value) == REG_OK) {
-				int32_t v = value.s16 +
-					    gen_noise(5);
-				int32_t i = value.s16 / 2 +
-					    gen_noise(20);
+				int32_t v = value.s32 +
+					    gen_noise(50);
+				int32_t i = value.s32 / 2 +
+					    gen_noise(200);
 				uint32_t now = k_uptime_get_32();
 
-				if (v > 20000) v = 20000;
+				if (v > 2000000) v = 2000000;
 				if (v < 0) v = 0;
-				if (i > 32767) i = 32767;
+				if (i > 2000000000) i = 2000000000;
 				if (i < 0) i = 0;
 				vc_channel_buffer_publish_voltage(buffer, v, now);
 				vc_channel_buffer_publish_current(buffer, i, now);

@@ -581,10 +581,11 @@ std::string InfluxPushSink::escapeTagValue(const std::string& val) {
 }
 
 std::string InfluxPushSink::formatChannelLine(const UnpushedChannelRow& row) {
-    const double vMeas = static_cast<double>(row.vRaw) * 0.1;
-    const double vTarget = static_cast<double>(row.targetVRaw) * 0.1;
-    const double iMeasA =
-        static_cast<double>(row.iRaw) * std::pow(10.0, static_cast<double>(row.currentUnitExp));
+    const double vScale = std::pow(10.0, static_cast<double>(row.voltageUnitExp));
+    const double iScale = std::pow(10.0, static_cast<double>(row.currentUnitExp));
+    const double vMeas = static_cast<double>(row.vRaw) * vScale;
+    const double vTarget = static_cast<double>(row.targetVRaw) * vScale;
+    const double iMeasA = static_cast<double>(row.iRaw) * iScale;
 
     std::string line;
     line.reserve(160);

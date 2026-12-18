@@ -21,7 +21,7 @@ static bool is_ch_cal_holding_reg(uint16_t off)
 
 static bool is_ch_calibration_coefficient_reg(uint16_t off)
 {
-	return off >= CH_OUTPUT_CAL_K && off <= CH_MEASURED_I_CAL_B;
+	return off >= CH_OUTPUT_CAL_K_HI && off <= CH_MEASURED_I_CAL_K_EXP;
 }
 
 /* ------------------------------------------------------------------ */
@@ -75,6 +75,12 @@ static struct {
 	bool valid;
 } word_latch;
 
+static struct {
+	reg_id_t id;
+	uint16_t hi;
+	bool valid;
+} write_latch;
+
 #define SYS_VIEW_HANDLE_PROTOCOL_MAJOR (&modbus_protocol_major_reg)
 #define SYS_VIEW_HANDLE_PROTOCOL_MINOR (&modbus_protocol_minor_reg)
 #define SYS_VIEW_HANDLE_VARIANT_ID VC_GLOBAL_HANDLE(VARIANT_ID)
@@ -83,6 +89,7 @@ static struct {
 #define SYS_VIEW_HANDLE_ACTIVE_CHANNEL_MASK VC_GLOBAL_HANDLE(ACTIVE_CHANNEL_MASK)
 #define SYS_VIEW_HANDLE_CURRENT_UNIT_EXP VC_GLOBAL_HANDLE(CURRENT_UNIT_EXP)
 #define SYS_VIEW_HANDLE_BOARD_HW_REVISION VC_GLOBAL_HANDLE(BOARD_HW_REVISION)
+#define SYS_VIEW_HANDLE_VOLTAGE_UNIT_EXP VC_GLOBAL_HANDLE(VOLTAGE_UNIT_EXP)
 #define SYS_VIEW_HANDLE_EXT_ENV_TEMPERATURE ENV_MONITOR_HANDLE(temperature)
 #define SYS_VIEW_HANDLE_EXT_ENV_HUMIDITY ENV_MONITOR_HANDLE(humidity)
 #define SYS_VIEW_HANDLE_EXT_ENV_PRESSURE ENV_MONITOR_HANDLE(pressure)
@@ -112,7 +119,7 @@ static struct {
 #define MODBUS_SYS32(name, bank, offset, poll_cat) SYS_##bank##_32(name, offset)
 #define MODBUS_VC16(name, bank, offset, poll_cat)
 #define MODBUS_VC32(name, bank, offset, poll_cat)
-static const struct wire_reg sys_input_view[CH_BLOCK_SIZE] = {
+static const struct wire_reg sys_input_view[SYS_BLOCK_SIZE] = {
 #include "reg_store/modbus_view.def"
 };
 #undef MODBUS_SYS16
@@ -135,7 +142,7 @@ static const struct wire_reg sys_input_view[CH_BLOCK_SIZE] = {
 #define MODBUS_SYS32(name, bank, offset, poll_cat) SYS_##bank##_32(name, offset)
 #define MODBUS_VC16(name, bank, offset, poll_cat)
 #define MODBUS_VC32(name, bank, offset, poll_cat)
-static const struct wire_reg sys_holding_view[CH_BLOCK_SIZE] = {
+static const struct wire_reg sys_holding_view[SYS_BLOCK_SIZE] = {
 #include "reg_store/modbus_view.def"
 };
 #undef MODBUS_SYS16
@@ -291,14 +298,40 @@ static enum reg_status write_wire(const struct wire_reg *wire, uint8_t ch,
 	union reg_value value = {};
 
 	if (!wire->mapped) {
+		write_latch.valid = false;
 		return REG_INVALID_VALUE;
 	}
 	desc = channel ? reg_vc_channel_handle(ch, wire->ordinal) : wire->handle;
 	if (desc == NULL) {
+		write_latch.valid = false;
 		return REG_UNSUPPORTED;
 	}
+	if (desc->type == REG_S32 || desc->type == REG_U32) {
+		if (wire->word == 0U) {
+			write_latch.id = desc->id;
+			write_latch.hi = reg;
+			write_latch.valid = true;
+			return REG_OK;
+		}
+		if (!write_latch.valid || write_latch.id != desc->id) {
+			write_latch.valid = false;
+			return REG_INVALID_ARGUMENT;
+		}
+		uint32_t raw32 = ((uint32_t)write_latch.hi << 16) | reg;
+
+		write_latch.valid = false;
+		if (desc->type == REG_S32) {
+			value.s32 = (int32_t)raw32;
+		} else {
+			value.u32 = raw32;
+		}
+		return reg_write_descriptor(desc, value, timeout);
+	}
+	write_latch.valid = false;
 	if (desc->type == REG_S16) {
 		value.s16 = (int16_t)reg;
+	} else if (desc->type == REG_BOOL) {
+		value.boolean = (reg != 0U);
 	} else {
 		value.u16 = reg;
 	}
@@ -311,7 +344,7 @@ static enum reg_status write_wire(const struct wire_reg *wire, uint8_t ch,
 
 enum reg_status vc_reg_read_sys_input(uint16_t off, uint16_t *reg)
 {
-	if (off >= CH_BLOCK_SIZE) {
+	if (off >= SYS_BLOCK_SIZE) {
 		return REG_INVALID_ARGUMENT;
 	}
 	return read_wire(&sys_input_view[off], 0, false, reg);
@@ -319,7 +352,7 @@ enum reg_status vc_reg_read_sys_input(uint16_t off, uint16_t *reg)
 
 enum reg_status vc_reg_read_sys_holding(uint16_t off, uint16_t *reg)
 {
-	if (off >= CH_BLOCK_SIZE) {
+	if (off >= SYS_BLOCK_SIZE) {
 		return REG_INVALID_ARGUMENT;
 	}
 	return read_wire(&sys_holding_view[off], 0, false, reg);
@@ -328,7 +361,8 @@ enum reg_status vc_reg_read_sys_holding(uint16_t off, uint16_t *reg)
 enum reg_status vc_reg_write_sys_holding(uint16_t off, uint16_t val,
 					k_timeout_t timeout)
 {
-	if (off >= CH_BLOCK_SIZE) {
+	if (off >= SYS_BLOCK_SIZE) {
+		write_latch.valid = false;
 		return REG_INVALID_ARGUMENT;
 	}
 	return write_wire(&sys_holding_view[off], 0, false, val, timeout);
@@ -385,10 +419,12 @@ enum reg_status vc_reg_write_ch_holding(uint8_t ch, uint16_t off, uint16_t val,
 
 	(void)read_wire(&sys_input_view[SYS_SUPPORTED_CHANNELS], 0, false, &count);
 	if (ch >= count) {
+		write_latch.valid = false;
 		return REG_UNSUPPORTED;
 	}
 	(void)read_wire(&ch_input_view[CH_CAPABILITY_FLAGS], ch, true, &caps);
 	if (!ch_holding_supported(caps, off)) {
+		write_latch.valid = false;
 		return REG_UNSUPPORTED;
 	}
 
@@ -411,11 +447,13 @@ enum reg_status vc_reg_write_ch_holding(uint8_t ch, uint16_t off, uint16_t val,
 
 	if (is_ch_cal_holding_reg(off)) {
 		if ((enum vc_operating_mode)mode != VC_OPERATING_MODE_CALIBRATION) {
+			write_latch.valid = false;
 			return REG_UNSUPPORTED;
 		}
 		switch (off) {
 		case CH_CAL_OUTPUT_ENABLE:
 			if (val > 1) {
+				write_latch.valid = false;
 				return REG_INVALID_VALUE;
 			}
 			return write_wire(&ch_holding_view[off], ch, true, val, timeout);
@@ -423,26 +461,32 @@ enum reg_status vc_reg_write_ch_holding(uint8_t ch, uint16_t off, uint16_t val,
 			return write_wire(&ch_holding_view[off], ch, true, val, timeout);
 		case CH_CAL_SAMPLE_CMD:
 			if (val == CAL_COMMAND_NONE) {
+				write_latch.valid = false;
 				return REG_OK;
 			}
 			if (val != CAL_COMMAND_EXECUTE) {
+				write_latch.valid = false;
 				return REG_INVALID_VALUE;
 			}
 			return write_wire(&ch_holding_view[off], ch, true, val, timeout);
 		case CH_CAL_COMMIT_CMD:
 			if (val == CAL_COMMAND_NONE) {
+				write_latch.valid = false;
 				return REG_OK;
 			}
 			if (val != CAL_COMMAND_EXECUTE) {
+				write_latch.valid = false;
 				return REG_INVALID_VALUE;
 			}
 			return write_wire(&ch_holding_view[off], ch, true, val, timeout);
 		default:
+			write_latch.valid = false;
 			return REG_UNSUPPORTED;
 		}
 	}
 
 	if (off >= ARRAY_SIZE(ch_holding_view)) {
+		write_latch.valid = false;
 		return REG_INVALID_ARGUMENT;
 	}
 	return write_wire(&ch_holding_view[off], ch, true, val, timeout);
@@ -458,6 +502,7 @@ enum reg_status vc_reg_write_ext(uint16_t off, uint16_t val,
 	union reg_value value = { .u16 = val };
 	enum reg_status status;
 
+	write_latch.valid = false;
 	if (off == EXT_CAL_UNLOCK) {
 		status = reg_write(REG_VC_GLOBAL_ID(
 			REG_VC_GLOBAL_FIELD_CAL_UNLOCK), value, timeout);

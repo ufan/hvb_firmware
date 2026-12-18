@@ -24,6 +24,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <utility>
 
 namespace psb::desktop {
@@ -102,6 +103,18 @@ void dispatchJsToUiThread(const std::shared_ptr<GtkShellState>& state, std::stri
     g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, runEvalJsIdle, task, nullptr);
 }
 
+std::string extractMimeType(std::string_view contentType) {
+    const size_t semi = contentType.find(';');
+    std::string_view mime = (semi == std::string_view::npos) ? contentType : contentType.substr(0, semi);
+    while (!mime.empty() && (mime.back() == ' ' || mime.back() == '\t')) {
+        mime.remove_suffix(1);
+    }
+    while (!mime.empty() && (mime.front() == ' ' || mime.front() == '\t')) {
+        mime.remove_prefix(1);
+    }
+    return std::string(mime);
+}
+
 void finishSchemeBytes(WebKitURISchemeRequest* request,
                        guint status,
                        const char* reason,
@@ -121,13 +134,15 @@ void finishSchemeBytes(WebKitURISchemeRequest* request,
         stream = g_memory_input_stream_new_from_data(data, static_cast<gssize>(size), nullptr);
     }
 
+    const std::string mimeOnly = extractMimeType(contentType);
     WebKitURISchemeResponse* resp =
         webkit_uri_scheme_response_new(stream, static_cast<gint64>(size));
     webkit_uri_scheme_response_set_status(resp, status, reason);
-    webkit_uri_scheme_response_set_content_type(resp, contentType.c_str());
+    webkit_uri_scheme_response_set_content_type(resp, mimeOnly.c_str());
 
     if (addSecurityHeaders) {
         SoupMessageHeaders* hdrs = soup_message_headers_new(SOUP_MESSAGE_HEADERS_RESPONSE);
+        soup_message_headers_append(hdrs, "Content-Type", contentType.c_str());
         soup_message_headers_append(
             hdrs, "Content-Security-Policy", buildDesktopCspHeader(kGtkAppOrigin).c_str());
         soup_message_headers_append(hdrs, "X-Content-Type-Options", "nosniff");
@@ -188,12 +203,14 @@ void onPsbUriScheme(WebKitURISchemeRequest* request, gpointer userData) {
     g_object_unref(gzStream);
     g_object_unref(decomp);
 
+    const std::string mimeOnly = extractMimeType(asset->contentType);
     WebKitURISchemeResponse* resp =
         webkit_uri_scheme_response_new(convStream, static_cast<gint64>(asset->rawSize));
     webkit_uri_scheme_response_set_status(resp, 200, "OK");
-    webkit_uri_scheme_response_set_content_type(resp, asset->contentType);
+    webkit_uri_scheme_response_set_content_type(resp, mimeOnly.c_str());
 
     SoupMessageHeaders* hdrs = soup_message_headers_new(SOUP_MESSAGE_HEADERS_RESPONSE);
+    soup_message_headers_append(hdrs, "Content-Type", asset->contentType);
     soup_message_headers_append(
         hdrs, "Content-Security-Policy", buildDesktopCspHeader(kGtkAppOrigin).c_str());
     soup_message_headers_append(hdrs, "X-Content-Type-Options", "nosniff");
@@ -539,7 +556,8 @@ std::unique_ptr<IPsbWebViewShell> createWebViewShell(const ShellConfig& config,
 
     WebKitSettings* settings = webkit_settings_new();
     webkit_settings_set_enable_developer_extras(settings, config.devtools ? TRUE : FALSE);
-    webkit_settings_set_enable_write_console_messages_to_stdout(settings, FALSE);
+    webkit_settings_set_enable_write_console_messages_to_stdout(
+        settings, config.devtools ? TRUE : FALSE);
 
     GtkWidget* webViewWidget = GTK_WIDGET(g_object_new(
         WEBKIT_TYPE_WEB_VIEW,

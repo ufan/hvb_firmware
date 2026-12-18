@@ -1,10 +1,15 @@
 #include "service_config.h"
 
+#include <algorithm>
 #include <cerrno>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <set>
 #include <toml++/toml.hpp>
+#if !defined(_WIN32)
+#include <sys/stat.h>
+#endif
 
 namespace psb::svc {
 
@@ -295,65 +300,58 @@ bool parseStorageConfig(const toml::table& root, ServiceStorageConfig& storage) 
     return true;
 }
 
-bool parseInfluxConfig(const toml::table& root, ServiceInfluxConfig& influx) {
-    if (!root.contains("influx")) {
-        return true;
-    }
-    const auto* tbl = root["influx"].as_table();
-    if (tbl == nullptr) {
-        return false;
-    }
-    if (tbl->contains("enabled")) {
-        const auto v = (*tbl)["enabled"].value<bool>();
+bool parseInfluxTable(const toml::table& tbl, ServiceInfluxConfig& influx) {
+    if (tbl.contains("enabled")) {
+        const auto v = tbl["enabled"].value<bool>();
         if (!v.has_value()) {
             return false;
         }
         influx.enabled = *v;
     }
-    if (tbl->contains("url")) {
-        const auto v = (*tbl)["url"].value<std::string>();
+    if (tbl.contains("url")) {
+        const auto v = tbl["url"].value<std::string>();
         if (!v.has_value()) {
             return false;
         }
         influx.url = *v;
     }
-    if (tbl->contains("org")) {
-        const auto v = (*tbl)["org"].value<std::string>();
+    if (tbl.contains("org")) {
+        const auto v = tbl["org"].value<std::string>();
         if (!v.has_value()) {
             return false;
         }
         influx.org = *v;
     }
-    if (tbl->contains("bucket")) {
-        const auto v = (*tbl)["bucket"].value<std::string>();
+    if (tbl.contains("bucket")) {
+        const auto v = tbl["bucket"].value<std::string>();
         if (!v.has_value()) {
             return false;
         }
         influx.bucket = *v;
     }
-    if (tbl->contains("token")) {
-        const auto v = (*tbl)["token"].value<std::string>();
+    if (tbl.contains("token")) {
+        const auto v = tbl["token"].value<std::string>();
         if (!v.has_value()) {
             return false;
         }
         influx.token = *v;
     }
-    if (tbl->contains("batch_size")) {
-        const auto v = (*tbl)["batch_size"].value<int64_t>();
+    if (tbl.contains("batch_size")) {
+        const auto v = tbl["batch_size"].value<int64_t>();
         if (!v.has_value()) {
             return false;
         }
         influx.batchSize = std::max(1, static_cast<int>(*v));
     }
-    if (tbl->contains("interval_ms")) {
-        const auto v = (*tbl)["interval_ms"].value<int64_t>();
+    if (tbl.contains("interval_ms")) {
+        const auto v = tbl["interval_ms"].value<int64_t>();
         if (!v.has_value()) {
             return false;
         }
         influx.intervalMs = std::max(50, static_cast<int>(*v));
     }
-    if (tbl->contains("request_timeout_sec")) {
-        const auto v = (*tbl)["request_timeout_sec"].value<int64_t>();
+    if (tbl.contains("request_timeout_sec")) {
+        const auto v = tbl["request_timeout_sec"].value<int64_t>();
         if (!v.has_value()) {
             return false;
         }
@@ -362,7 +360,109 @@ bool parseInfluxConfig(const toml::table& root, ServiceInfluxConfig& influx) {
     return true;
 }
 
+bool parseInfluxConfig(const toml::table& root, ServiceInfluxConfig& influx) {
+    if (!root.contains("influx")) {
+        return true;
+    }
+    const auto* tbl = root["influx"].as_table();
+    if (tbl == nullptr) {
+        return false;
+    }
+    return parseInfluxTable(*tbl, influx);
+}
+
 } // namespace
+
+std::optional<ServiceInfluxConfig> ServiceInfluxConfig::load(const std::string& path,
+                                                             std::string* errorOut) {
+    if (path.empty() || !std::filesystem::exists(path)) {
+        return std::nullopt;
+    }
+    try {
+        const toml::table root = toml::parse_file(path);
+        ServiceInfluxConfig cfg;
+        if (root.contains("influx")) {
+            const auto* tbl = root["influx"].as_table();
+            if (tbl == nullptr || !parseInfluxTable(*tbl, cfg)) {
+                if (errorOut) {
+                    *errorOut = "Invalid [influx] table in " + path;
+                }
+                return std::nullopt;
+            }
+        } else {
+            if (!parseInfluxTable(root, cfg)) {
+                if (errorOut) {
+                    *errorOut = "Invalid influx fields in " + path;
+                }
+                return std::nullopt;
+            }
+        }
+        return cfg;
+    } catch (const std::exception& ex) {
+        if (errorOut) {
+            *errorOut = ex.what();
+        }
+        return std::nullopt;
+    }
+}
+
+bool ServiceInfluxConfig::save(const std::string& path, std::string* errorOut) const {
+    if (path.empty()) {
+        if (errorOut) {
+            *errorOut = "Influx config path is empty";
+        }
+        return false;
+    }
+    try {
+        toml::table influxTbl;
+        influxTbl.insert_or_assign("enabled", enabled);
+        influxTbl.insert_or_assign("url", url);
+        influxTbl.insert_or_assign("org", org);
+        influxTbl.insert_or_assign("bucket", bucket);
+        influxTbl.insert_or_assign("token", token);
+        influxTbl.insert_or_assign("batch_size", std::max(1, batchSize));
+        influxTbl.insert_or_assign("interval_ms", std::max(50, intervalMs));
+        influxTbl.insert_or_assign("request_timeout_sec", std::max(1, requestTimeoutSec));
+
+        toml::table root;
+        root.insert_or_assign("influx", std::move(influxTbl));
+
+        std::filesystem::path fsPath(path);
+        if (fsPath.has_parent_path()) {
+            std::error_code ec;
+            std::filesystem::create_directories(fsPath.parent_path(), ec);
+        }
+
+        std::ofstream ofs(path, std::ios::binary | std::ios::trunc);
+        if (!ofs.is_open()) {
+            if (errorOut) {
+                *errorOut = "Failed to open " + path + " for writing";
+            }
+            return false;
+        }
+        ofs << "# PSB telemetry push configuration (InfluxDB v2)\n";
+        ofs << root << "\n";
+        ofs.flush();
+        if (!ofs.good()) {
+            if (errorOut) {
+                *errorOut = "Failed to write " + path;
+            }
+            return false;
+        }
+        ofs.close();
+
+#if !defined(_WIN32)
+        // Protect stored API token with owner-only read/write permissions.
+        (void)::chmod(path.c_str(), 0600);
+#endif
+        return true;
+    } catch (const std::exception& ex) {
+        if (errorOut) {
+            *errorOut = ex.what();
+        }
+        return false;
+    }
+}
 
 ServiceConfig ServiceConfig::defaults() {
     return {};

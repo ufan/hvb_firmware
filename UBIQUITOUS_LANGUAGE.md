@@ -23,7 +23,7 @@
 | **Measurement Snapshot** | Raw hardware evidence published by a Virtual Channel Provider, including publication generation and measurement timestamp concepts. It is already-published evidence, not a blocking request to acquire new hardware data. | Domain snapshot when the data has not yet been interpreted by product policy |
 | **Semantic Register** | A protocol-neutral, typed, externally meaningful value or operation identified by module, instance, and field. | A Modbus wire address or an arbitrary private field |
 | **Register Catalog** | The firmware-wide static catalog that describes Semantic Registers and routes reads and owner-mediated writes to canonical module state. | A copied Modbus holding/input array |
-| **Register View** | An adapter-specific mapping from external addresses or controls to Semantic Registers, such as the Modbus v3 map. | Canonical product state |
+| **Register View** | An adapter-specific mapping from external addresses or controls to Semantic Registers, such as the Modbus v4 map. | Canonical product state |
 | **Register Handle** | A static descriptor reference used by a Register View to access a known Semantic Register without repeating an ID lookup. | Runtime registration or a copied register value |
 | **Presentation Snapshot** | An aggregate assembled on demand for display or compatibility. It is not canonical storage and does not promise one generation across all fields. | A periodically copied read model |
 

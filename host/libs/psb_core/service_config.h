@@ -30,12 +30,16 @@ struct ServiceStorageConfig {
 struct ServiceInfluxConfig {
     bool enabled = false;
     std::string url;
-    std::string org;
-    std::string bucket;
+    std::string org = "jianwei";
+    std::string bucket = "psb_test";
     std::string token;
     int batchSize = 500;
-    int intervalMs = 1000;
+    int intervalMs = 2000;
     int requestTimeoutSec = 5;
+
+    static std::optional<ServiceInfluxConfig> load(const std::string& path,
+                                                   std::string* errorOut = nullptr);
+    bool save(const std::string& path, std::string* errorOut = nullptr) const;
 };
 
 struct ServiceConfig {

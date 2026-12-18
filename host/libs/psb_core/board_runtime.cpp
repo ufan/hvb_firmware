@@ -217,7 +217,7 @@ public:
         return true;
     }
 
-    bool writeConfiguredTargetVoltage(int channelIndex, int16_t raw, std::string& error) override {
+    bool writeConfiguredTargetVoltage(int channelIndex, int32_t raw, std::string& error) override {
         std::lock_guard<std::mutex> busLock(busMutex());
         if (!m_session) {
             error = "not connected";
@@ -285,9 +285,9 @@ public:
     }
 
     bool writeRampConfig(int channelIndex,
-                         uint16_t upStepRaw,
+                         uint32_t upStepRaw,
                          uint16_t upInterval,
-                         uint16_t downStepRaw,
+                         uint32_t downStepRaw,
                          uint16_t downInterval,
                          std::string& error) override {
         std::lock_guard<std::mutex> busLock(busMutex());
@@ -309,9 +309,9 @@ public:
     bool writeCurrentProtection(int channelIndex,
                                 psb::ProtectionMode mode,
                                 psb::OutputAction action,
-                                int16_t thresholdRaw,
+                                int32_t thresholdRaw,
                                 uint16_t safeBandPct,
-                                uint16_t derateStepRaw,
+                                uint32_t derateStepRaw,
                                 std::string& error) override {
         std::lock_guard<std::mutex> busLock(busMutex());
         if (!m_session) {
@@ -845,7 +845,7 @@ bool BoardRuntime::setExtEnvPollInterval(uint16_t seconds, std::string& error) {
         error);
 }
 
-bool BoardRuntime::setConfiguredTargetVoltage(int channelIndex, int16_t raw, std::string& error) {
+bool BoardRuntime::setConfiguredTargetVoltage(int channelIndex, int32_t raw, std::string& error) {
     return runOnBus(
         BusTaskPriority::Command,
         [&]() {
@@ -1101,9 +1101,9 @@ bool BoardRuntime::setStartupChannelPolicy(uint16_t policy, std::string& error) 
 }
 
 bool BoardRuntime::setChannelRampConfig(int channelIndex,
-                                        uint16_t upStepRaw,
+                                        uint32_t upStepRaw,
                                         uint16_t upInterval,
-                                        uint16_t downStepRaw,
+                                        uint32_t downStepRaw,
                                         uint16_t downInterval,
                                         std::string& error) {
     return runOnBus(
@@ -1146,9 +1146,9 @@ bool BoardRuntime::setChannelRampConfig(int channelIndex,
 bool BoardRuntime::setChannelCurrentProtection(int channelIndex,
                                                psb::ProtectionMode mode,
                                                psb::OutputAction action,
-                                               int16_t thresholdRaw,
+                                               int32_t thresholdRaw,
                                                uint16_t safeBandPct,
-                                               uint16_t derateStepRaw,
+                                               uint32_t derateStepRaw,
                                                std::string& error) {
     return runOnBus(
         BusTaskPriority::Command,

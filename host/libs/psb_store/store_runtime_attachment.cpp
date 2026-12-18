@@ -35,6 +35,13 @@ StoreRuntimeAttachment::~StoreRuntimeAttachment() {
     stopPruneTimer();
 }
 
+void StoreRuntimeAttachment::setSink(std::shared_ptr<InfluxPushSink> sink, std::string sinkName) {
+    std::lock_guard<std::mutex> lock(m_sinkMutex);
+    m_ownedSink = std::move(sink);
+    m_sink = m_ownedSink.get();
+    m_sinkName = sinkName.empty() ? std::string("influxdb_v2") : std::move(sinkName);
+}
+
 void StoreRuntimeAttachment::startPruneTimer(std::chrono::seconds interval) {
     std::lock_guard<std::mutex> lock(m_pruneMutex);
     if (m_pruneRunning) {
@@ -87,8 +94,17 @@ PruneResult StoreRuntimeAttachment::pruneNow() {
     const int64_t nowMs = detail::nowEpochMs();
     std::optional<int64_t> maxChId;
     std::optional<int64_t> maxBdId;
-    if (m_sink != nullptr && m_sink->status().enabled) {
-        const auto cur = m_store.getSinkCursor(m_sinkName);
+    std::shared_ptr<InfluxPushSink> ownedPin;
+    InfluxPushSink* sinkPtr = nullptr;
+    std::string sinkNameCopy;
+    {
+        std::lock_guard<std::mutex> lock(m_sinkMutex);
+        ownedPin = m_ownedSink;
+        sinkPtr = m_sink;
+        sinkNameCopy = m_sinkName;
+    }
+    if (sinkPtr != nullptr && sinkPtr->status().enabled) {
+        const auto cur = m_store.getSinkCursor(sinkNameCopy);
         maxChId = cur.lastSampleId;
         maxBdId = cur.lastBoardSampleId;
     }
@@ -100,8 +116,17 @@ void StoreRuntimeAttachment::onBoardSampled(const psb::svc::TopologyBoardSnapsho
     (void)topo;
     const int64_t tsMs = timePointToEpochMs(board.updatedAt);
     if (m_store.recordBoardSample(board, tsMs)) {
-        if (m_sink != nullptr && board.state == psb::svc::BoardConnectionState::Online) {
-            m_sink->triggerFlush();
+        if (board.state == psb::svc::BoardConnectionState::Online) {
+            std::shared_ptr<InfluxPushSink> ownedPin;
+            InfluxPushSink* sinkPtr = nullptr;
+            {
+                std::lock_guard<std::mutex> lock(m_sinkMutex);
+                ownedPin = m_ownedSink;
+                sinkPtr = m_sink;
+            }
+            if (sinkPtr != nullptr) {
+                sinkPtr->triggerFlush();
+            }
         }
     }
 }

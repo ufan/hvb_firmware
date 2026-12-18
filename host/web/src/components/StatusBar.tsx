@@ -119,13 +119,16 @@ export function StatusBar() {
 
         <span class="status-sep" aria-hidden="true" />
 
-        <span
-          class={`persist-influx persist-influx--${influxTone}`}
-          title={influx?.lastError ? `InfluxDB error: ${influx.lastError}` : influxLabel}
+        <button
+          type="button"
+          class={`persist-influx persist-influx-btn persist-influx--${influxTone}${panel === 'debug' && debugTab.value === 'databases' ? ' is-active' : ''}`}
+          aria-pressed={panel === 'debug' && debugTab.value === 'databases'}
+          title={`${influx?.lastError ? `InfluxDB error: ${influx.lastError}` : influxLabel} · Click to view or configure Telemetry Push`}
+          onClick={openDatabaseSettings}
         >
           <span class="persist-dot" aria-hidden="true" />
           <span>{influxLabel}</span>
-        </span>
+        </button>
 
         {board && hasAnyEnv && (
           <>

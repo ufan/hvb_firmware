@@ -16,21 +16,21 @@ Each channel converts between hardware codes and calibrated physical units via a
 
 | Axis | Register Fields | Equation | Units (`jw_hvb` / `jw_lvb`) |
 | --- | --- | --- | --- |
-| **Output** | `out_cal_k` / `out_cal_k_exp` / `out_cal_b` | `raw_dac = target × k × 10^exp + b` | `target`: `0.1 V/LSB`; `raw_dac`: `0–65535` (unused on `jw_lvb`) |
-| **Voltage measurement** | `v_cal_k` / `v_cal_k_exp` / `v_cal_b` | `measured_v = raw_adc_v × k × 10^exp + b` | `measured_v`: `0.1 V/LSB` (`raw_adc_v`: signed `int32_t`) |
-| **Current measurement** | `i_cal_k` / `i_cal_k_exp` / `i_cal_b` | `measured_i = raw_adc_i × k × 10^exp + b` | `jw_hvb`: `0.1 nA/LSB` (`Current Unit Exp = -10`); `jw_lvb`: `1 mA/LSB` (`-3`) |
+| **Output** | `out_cal_k` / `out_cal_k_exp` / `out_cal_b` | `raw_dac = target × k × 10^exp + b` | `target`: `1 mV/LSB` (`Voltage Unit Exp = -3`); `raw_dac`: `0–65535` (unused on `jw_lvb`) |
+| **Voltage measurement** | `v_cal_k` / `v_cal_k_exp` / `v_cal_b` | `measured_v = raw_adc_v × k × 10^exp + b` | `measured_v`: `1 mV/LSB` (`Voltage Unit Exp = -3`, `raw_adc_v`: signed `int32_t`) |
+| **Current measurement** | `i_cal_k` / `i_cal_k_exp` / `i_cal_b` | `measured_i = raw_adc_i × k × 10^exp + b` | `jw_hvb`: `1 pA/LSB` (`Current Unit Exp = -12`); `jw_lvb`: `1 µA/LSB` (`-6`) |
 
-- `k` is a `uint16_t` mantissa (`1–65535`), `exp` is an `int16_t` decimal exponent (`-9` to `4`), and `b` is a signed `int16_t` offset.
-- Encoding gain as `k × 10^exp` (Protocol v3.1+) handles both sub-unity attenuating dividers (`jw_hvb` `k × 10⁻⁶ ≈ 0.0024`) and super-unity stages without overflowing `uint16_t`. See [`parameter-reference.md`](parameter-reference.md) for the full derivation.
-- Each axis's default `exp` reproduces the pre-v3.1 fixed divisors: `-4` (`1/10000`) for output and `-6` (`1/1000000`) for measurement (`-3` on `jw_lvb` current).
+- `k` is a `uint32_t` 9-digit mantissa (`1–999,999,999`), `exp` is an `int16_t` decimal exponent (`-12` to `4`), and `b` is a signed `int32_t` offset (Protocol v4.0+ 32-bit triples `[K_HI, K_LO, B_HI, B_LO, K_EXP]`).
+- Encoding gain as `k × 10^exp` handles both sub-unity attenuating dividers (`jw_hvb` `k × 10⁻⁹ ≈ 0.2387` at `1 mV/LSB`) and super-unity stages with sub-ppm mantissa resolution (`uint32_t` vs Protocol v3's 16-bit `uint16_t` quantization). See [`parameter-reference.md`](parameter-reference.md) for the full derivation.
+- Each axis's default `exp` (`-9` for output and voltage measurement; `-8` on `jw_hvb` current, `-4` on `jw_lvb` current) centers nominal gain near ~`10^7–10^8` within `uint32_t`.
 
 ### Factory (Pre-Calibration) Kconfig / DTS Defaults
 
 | Field | Generic Kconfig default | `jw_hvb` default | `jw_lvb` default | Notes |
 | --- | --- | --- | --- | --- |
-| `out_cal_k / exp / b` | `32768 / -4 / 0` | `32768 / -4 / 0` | *(unused — no DAC)* | Nominal ~1:1 DAC gain |
-| `v_cal_k / exp / b` | `1 / -6 / 0` | `2387 / -6 / 0` | `45177 / -6 / 0` | Schematic divider nominal |
-| `i_cal_k / exp / b` | `1 / -6 / 0` | `14901 / -6 / 0` | `16113 / -3 / per-ch DTS` | `jw_hvb` uses `0.1%` `R26` shunt; `jw_lvb` uses per-ch `calib-current-b` in `jw_lvb.dts` |
+| `out_cal_k / exp / b` | `32768000 / -9 / 0` | `32768000 / -9 / 0` | *(unused — no DAC)* | Nominal ~`0.032768` counts/mV DAC gain |
+| `v_cal_k / exp / b` | `1 / -9 / 0` | `238700000 / -9 / 0` | `45177000 / -7 / 0` | Schematic divider nominal |
+| `i_cal_k / exp / b` | `1 / -8 / 0` | `149011612 / -8 / 0` | `161134000 / -4 / per-ch DTS` | `jw_hvb` uses `0.1%` `R26` shunt; `jw_lvb` uses per-ch `calib-current-b` (`µA`) in `jw_lvb.dts` |
 
 ---
 
@@ -43,35 +43,35 @@ k = D × (y2 − y1) / (x2 − x1)
 b = y1 − x1 × k / D
 ```
 
-If fitted `k` falls outside `1..65535`, update `exp` to keep `k` roughly inside `10000..65535`:
-`exp_new ≈ exp_old + floor(log10(k_old / 60000))`, recompute with `D_new = 10^(-exp_new)`, and write all three fields (`k`, `b`, `exp`). Automated tools (`psb-cal`, `jw_hvb_cal.py`) perform multi-point ordinary least squares (`OLS`) across 5 points `{10%, 30%, 50%, 70%, 90%}` with residual gates (`≤ ±5.0 V`).
+If fitted `k` falls outside `1..999,999,999`, update `exp` to keep `k` roughly inside `10,000,000..999,999,999`:
+`exp_new ≈ exp_old + floor(log10(k_old / 500_000_000))`, recompute with `D_new = 10^(-exp_new)`, and write all three fields (`k`, `b`, `exp`). Automated tools (`psb-cal`, `jw_hvb_cal.py`) perform multi-point ordinary least squares (`OLS`) across 5 points `{10%, 30%, 50%, 70%, 90%}` with residual gates (`≤ ±5.0 V`).
 
 ### Output Axis (`out_cal`)
-| Point | DAC code (`x`) | True unloaded DMM (`V`) | `target` raw (`0.1 V/LSB`, `x_t`) |
+| Point | DAC code (`x`) | True unloaded DMM (`V`) | `target` raw (`1 mV/LSB`, `x_t`) |
 | --- | --- | --- | --- |
-| 1 | `32768` | `995.0 V` | `9950` |
-| 2 | `49152` | `1490.0 V` | `14900` |
+| 1 | `32768` | `995.000 V` | `995000` |
+| 2 | `49152` | `1490.000 V` | `1490000` |
 
-`k = 10000 × (49152 − 32768) / (14900 − 9950) ≈ 33108`, `b = 32768 − 9950 × 33108 / 10000 ≈ −174` → `out (33108, -4, -174)`.
+`k = 10^9 × (49152 − 32768) / (1490000 − 995000) ≈ 33098990`, `b = 32768 − 995000 × 33098990 / 10^9 ≈ −165` → `out (33098990, -9, -165)`.
 
 ### Voltage Measurement Axis (`v_cal`)
-| Point | `adc_v` (`x`) | DMM reading (`V`) | `y` raw (`0.1 V/LSB`) |
+| Point | `adc_v` (`x`) | DMM reading (`V`) | `y` raw (`1 mV/LSB`) |
 | --- | --- | --- | --- |
-| 1 | `4,140,000` | `995.0 V` | `9950` |
-| 2 | `6,205,000` | `1490.0 V` | `14900` |
+| 1 | `4,140,000` | `995.000 V` | `995000` |
+| 2 | `6,205,000` | `1490.000 V` | `1490000` |
 
-`k = 1000000 × (14900 − 9950) / (6205000 − 4140000) ≈ 2397`, `b = 9950 − 4140000 × 2397 / 1000000 ≈ 26` → `meas-v (2397, -6, 26)`.
+`k = 10^9 × (1490000 − 995000) / (6205000 − 4140000) ≈ 239709443`, `b = 995000 − 4140000 × 239709443 / 10^9 ≈ 2603` → `meas-v (239709443, -9, 2603)`.
 
-*(Note: if a custom front-end without an attenuator yielded `k ≈ 2,397,000`, raise `exp` to `-3` so `D = 1000`, giving `k ≈ 2397` within `uint16_t`.)*
+*(Note: if a custom front-end without an attenuator yielded `k ≈ 2.4 × 10^9`, raise `exp` to `-8` so `k ≈ 2.4 × 10^8` fits comfortably inside the 9-digit `[1..999,999,999]` range.)*
 
-### Current Measurement Axis (`i_cal`, `jw_hvb` `0.1 nA/LSB`)
-| Point | `adc_i` (`x`) | True Current | `y` raw (`0.1 nA/LSB`) |
+### Current Measurement Axis (`i_cal`, `jw_hvb` `1 pA/LSB`)
+| Point | `adc_i` (`x`) | True Current | `y` raw (`1 pA/LSB`) |
 | --- | --- | --- | --- |
-| 1 | `335,000` | `500.0 nA` | `5000` |
-| 2 | `1,342,000` | `2000.0 nA` | `20000` |
+| 1 | `335,000` | `500.000 nA` | `500000` |
+| 2 | `1,342,000` | `2000.000 nA` | `2000000` |
 
-`k = 1000000 × (20000 − 5000) / (1342000 − 335000) ≈ 14896`, `b = 5000 − 335000 × 14896 / 1000000 ≈ 10` → `meas-i (14896, -6, 10)`.
-*(Always inspect `SYS_CURRENT_UNIT_EXP` before computing `y`: `jw_lvb` uses `-3` = `1 mA/LSB`, not `0.1 nA/LSB`.)*
+`k = 10^8 × (2000000 − 500000) / (1342000 − 335000) ≈ 148957299`, `b = 500000 − 335000 × 148957299 / 10^8 ≈ 993` → `meas-i (148957299, -8, 993)`.
+*(Always inspect both `SYS_VOLTAGE_UNIT_EXP` and `SYS_CURRENT_UNIT_EXP` before computing `y`: `jw_lvb` uses `SYS_CURRENT_UNIT_EXP = -6` = `1 µA/LSB`, not `1 pA/LSB`.)*
 
 ---
 
@@ -100,7 +100,7 @@ On `jw_hvb` (`HV1_HV_MOD` / `HV2_HV_MOD`, [`ref/jw_hvb/schematic_1v1_rev_b.pdf`]
                                          ● TP6 (Vout-)      ◄── NEVER CONNECT LO HERE
 ```
 
-- **What happens if `LO` touches `TP6`:** A DMM draws `I_DMM = 8–180 µA` at `200–1800 V` (`25.12 MΩ` on `HDM3065` `2000 V` jack, or `10 MΩ` on standard HV meters). Returning that current through `R26 (200 kΩ)` drives `V_R26 = 1.6–36 V`, turning on `D1` and clamping `TP6` at **`~3.3–5.5 V` above `GND1`**. Because the board's `400 MΩ` voltage divider references `GND1`, `LO → TP6` introduces a nonlinear `-3.3` to `-5.5 V` voltage error on every point AND saturates the current ADC (`int16` max `3.27 µA`).
+- **What happens if `LO` touches `TP6`:** A DMM draws `I_DMM = 8–180 µA` at `200–1800 V` (`25.12 MΩ` on `HDM3065` `2000 V` jack, or `10 MΩ` on standard HV meters). Returning that current through `R26 (200 kΩ)` drives `V_R26 = 1.6–36 V`, turning on `D1` and clamping `TP6` at **`~3.3–5.5 V` above `GND1`**. Because the board's `400 MΩ` voltage divider references `GND1`, `LO → TP6` introduces a nonlinear `-3.3` to `-5.5 V` voltage error on every point AND saturates the shunt clamp.
 - **Isolation:** `CH0` (`HV1`), `CH1` (`HV2`), and MCU digital `GND` are three galvanically isolated domains. Always tie `DMM LO` strictly to the **`GND1` of the channel being calibrated** (automated via pogo-pins on `JW_HVB_CAL_FIXTURE` jacks `J_GND0` / `J_GND1`).
 
 ### 3.3 Why Mandatory 2-Step Calibration Cancels `-1.57%` to `-3.85%` DMM Droop
@@ -117,14 +117,20 @@ Therefore:
 
 ## 4. `jw_hvb` Current Calibration (`i_cal_k` vs `i_cal_b` & Load Resistors)
 
-`jw_hvb`'s current-sense chain (`R26 = 200 kΩ 0.1%` → unity `AD8220` → `ADS1232` with `ADR4550BRZ 0.02%` reference, `0.1 nA/LSB`, `int16` full scale `±3.276 µA`) achieves **`~0.15–0.2%`** accuracy by design with factory `i_cal_k = 14901 × 10⁻⁶`.
+`jw_hvb`'s current-sense chain (`R26 = 200 kΩ 0.1%` → unity `AD8220` → `ADS1232` with `ADR4550BRZ 0.02%` reference, Protocol v4.0 `1 pA/LSB` with full 24-bit ADC headroom) achieves **`~0.15–0.2%`** accuracy by design with factory nominal `i_cal_k = 149011612 × 10⁻⁸`.
 
 | Method | Achieved Accuracy | Hardware Required | Verdict |
 | --- | --- | --- | --- |
-| **1. Keep factory `i_cal_k = 14901 × 10⁻⁶` + calibrate unloaded `i_cal_b`** *(Production Default)* | `~0.15–0.2%` gain; `< 1 nA` zero offset | Unloaded channel + `RI80 2 W 1 GΩ / 2 GΩ ±5%` (`1GJ`/`2GJ`) for verify-only | **Recommended.** Red `RI80` glass-glaze resistors handle `5–10 kV` safely (`2–4 mW` @ `2000 V`) and catch wiring/gain defects cleanly in `±7%` self-test, but **`±5%` must never overwrite `i_cal_k`**. |
+| **1. Keep factory `i_cal_k = 149011612 × 10⁻⁸` + calibrate unloaded `i_cal_b`** *(Production Default)* | `~0.15–0.2%` gain; `< 1 nA` zero offset | Unloaded channel + `RI80 2 W 1 GΩ / 2 GΩ ±5%` (`1GJ`/`2GJ`) for verify-only | **Recommended.** Red `RI80` glass-glaze resistors handle `5–10 kV` safely (`2–4 mW` @ `2000 V`) and catch wiring/gain defects cleanly in `±7%` self-test, but **`±5%` must never overwrite `i_cal_k`**. |
 | **2. Low-voltage `1 MΩ` injection into `TP6`–`GND1` (HV OFF)** *(Best `< 0.1%` `i_cal_k` method with 6½-digit DMM)* | `~0.02–0.05%` | Low-TCR `1 MΩ` foil/thin-film resistor + `0.5–3.6 V` PSU + `HDM3065` (`1 MΩ` `Ω`-range & `> 10 GΩ` `1 V` DCV) | `PSU(+) → R_ref (1 MΩ) → TP6 → R26 (200 kΩ) → GND1 ← PSU(-)`. Measure `R_ref` directly (`~0.015%`), keep `V_TP6 < 0.6 V` (far below `D1` turn-on), compute `I_true = (V_PSU − V_TP6) / R_ref`. |
 | **3. Precision `0.1%` HV `1 GΩ` resistor (HV ON)** | Nominal `0.1–1%` | Caddock `MG`/`TG`, Ohmite `Super-MOX`, Vishay `HPS` (`$15–$60+`) | Cannot be verified on a `100 MΩ`-max DMM; humidity/flux/VCR easily adds `0.1–0.5%`. |
 | **4. Picoammeter / SMU** | `0.05–0.2%` | Keithley `6485`/`6514` (series at `TP6`) or `6220`/`2450` SMU | Gold standard if already in lab; eliminates resistor tolerance. |
+
+> [!WARNING]
+> **Mandatory PCBA BOM / Ohmmeter Verification for Method 1 (`R26` / `R64` `200 kΩ 0.1%` Thin-Film):**
+> Method 1 relies on `R26` (`CH0`) and `R64` (`CH1`) actually being the schematic-specified **`200 kΩ ± 0.1%` low-TCR thin-film** parts (`Yageo PTFR1206B200KN9` `10 ppm/°C` or `Vishay TNPW1206200KBEEN` `25 ppm/°C`). Because the `RI80` verification loads carry a `±5%` tolerance (`±7%` pass gate), **Step 3 verify-only cannot catch a `1%–2%` wrong-reel thick-film substitution**:
+> - *Live bench case (`jw_hvb@B`, 2026-12-18):* `CH1` passed Step 3 (`2 GΩ` `RI80`) at `+3.85%..+4.13%` because a `-2.03%` `2 GΩ` load (`1.959 GΩ`) stacked with a wrong-reel `R64` measuring **`202.9 kΩ` (`+1.45%`, 14.5× outside `0.1%` spec)** vs. `R26 = 199.9 kΩ` (`-0.05%`), causing both a **`+2.02%` sense-gain offset** and **`+28.5 ± 4.5 ppm/°C` excess `dG/G` temperature drift** (`±100–200 ppm/°C` thick-film TCR).
+> - **Pre-calibration 10 s powered-off check:** Before running Method 1, measure `TP6–GND1` (`R26`) and `TP20–GND2` (`R64`) powered off with a 6½-digit DMM. Parallel paths (`D1`/`D2` `UDD32C03L01` TVS + powered-off `AD8220` inputs) can only slightly *lower* an in-circuit reading (`≤ 0.1–0.5%` at `V_test ≈ 0.5–1.0 V`), never *raise* it above `200.2 kΩ`. Any channel reading **`> 200.2 kΩ`** (or differing from its sibling by `> 0.3%`) indicates a wrong-reel resistor and **must be physically reworked** — trimming `i_cal_k` via Method 2 removes room-temperature gain error but **cannot fix thick-film TCR drift**.
 
 ---
 
@@ -144,7 +150,7 @@ Specs below were directly verified against lab unit `Hantek, HDM3065_2000V_50A, 
 
 ## 6. `jw_lvb` Relay-ON Zero-Offset Physics
 
-`jw_lvb` has no DAC (`CH_CAP_RAW_OUTPUT_DRIVE` absent): all 10 channels are fixed-voltage relay/switch channels, and its resistor-divider voltage gain (`45177 × 10⁻⁶`) is accurate at factory nominal. However, each channel uses an `ACS712` Hall-effect current sensor (`16113 × 10⁻³`, `1 mA/LSB`) whose quiescent `Vout(Q)` shifts both part-to-part and **between relay-open vs relay-closed states** (12 V rail energization, relay coil magnetic bias, and self-heating).
+`jw_lvb` has no DAC (`CH_CAP_RAW_OUTPUT_DRIVE` absent): all 10 channels are fixed-voltage relay/switch channels, and its resistor-divider voltage gain (`45177000 × 10⁻⁷`) is accurate at factory nominal. However, each channel uses an `ACS712` Hall-effect current sensor (`161134000 × 10⁻⁴`, `1 µA/LSB`) whose quiescent `Vout(Q)` shifts both part-to-part and **between relay-open vs relay-closed states** (12 V rail energization, relay coil magnetic bias, and self-heating).
 
 Therefore, **`jw_lvb` zero-offset calibration (`i_cal_b`) MUST sample live `Measured Current` while each channel is genuinely enabled (ON) and unloaded** in Normal mode (`Imeas_avg`), compute `b_new = b_old − round(Imeas_avg)`, and only enter Calibration Mode briefly to write and commit `b_new` to NVS. Both `psb-cal` and `jw_lvb_calibrate.py` enforce a **real-load guard** (`|mean| >= 150 mA` and `stdev / |mean| < 0.2`) to reject loaded channels.
 

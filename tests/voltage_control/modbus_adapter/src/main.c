@@ -119,7 +119,14 @@ ZTEST(modbus_adapter, test_sys_input_reads_protocol_version)
 	zassert_equal(vc_mb_input_rd(mb, SYS_PROTOCOL_MINOR, &minor), VC_MB_OK);
 	zassert_equal(major, VC_PROTOCOL_MAJOR);
 	zassert_equal(minor, VC_PROTOCOL_MINOR);
-	zassert_equal(minor, 4U);
+	zassert_equal(minor, 0U);
+
+	uint16_t vexp = 0U, iexp = 0U;
+
+	zassert_equal(vc_mb_input_rd(mb, SYS_VOLTAGE_UNIT_EXP, &vexp), VC_MB_OK);
+	zassert_equal(vc_mb_input_rd(mb, SYS_CURRENT_UNIT_EXP, &iexp), VC_MB_OK);
+	zassert_equal((int16_t)vexp, -3);
+	zassert_equal((int16_t)iexp, -12);
 
 	destroy_ctx(ctx);
 }
@@ -202,7 +209,8 @@ ZTEST(modbus_adapter, test_invalid_address_returns_illegal_address)
 	uint16_t reg;
 
 	zassert_not_null(ctx);
-	zassert_equal(vc_mb_input_rd(mb, 999, &reg), VC_MB_ILLEGAL_ADDRESS);
+	/* Block base(39) < out-of-range check beyond EXT_BLOCK_BASE */
+	zassert_equal(vc_mb_input_rd(mb, 2000, &reg), VC_MB_ILLEGAL_ADDRESS);
 
 	destroy_ctx(ctx);
 }
@@ -317,15 +325,43 @@ ZTEST(modbus_adapter, test_ch_holding_write_target_voltage)
 {
 	struct vc_ctx *ctx = make_ctx();
 	struct vc_mb_adapter *mb = vc_mb_adapter_create();
-	uint16_t reg;
+	uint16_t hi, lo;
 
 	zassert_not_null(ctx);
-	zassert_equal(vc_mb_holding_wr(mb, CH_BLOCK_BASE(0) + CH_CFG_TARGET_VOLTAGE,
-				       5000), VC_MB_OK);
+	/* Atomic 32-bit holding write via HI then LO: 150000 mV (0x000249F0) */
+	zassert_equal(vc_mb_holding_wr(mb, CH_BLOCK_BASE(0) + CH_CFG_TARGET_VOLTAGE_HI,
+				       0x0002U), VC_MB_OK);
+	zassert_equal(vc_mb_holding_rd(mb, CH_BLOCK_BASE(0) + CH_CFG_TARGET_VOLTAGE_LO,
+				       &lo), VC_MB_OK);
+	zassert_equal(lo, 0U, "HI write alone must not commit half-written target");
+
+	zassert_equal(vc_mb_holding_wr(mb, CH_BLOCK_BASE(0) + CH_CFG_TARGET_VOLTAGE_LO,
+				       0x49F0U), VC_MB_OK);
 	k_msleep(50);
-	zassert_equal(vc_mb_holding_rd(mb, CH_BLOCK_BASE(0) + CH_CFG_TARGET_VOLTAGE,
-				       &reg), VC_MB_OK);
-	zassert_equal(reg, 5000);
+	zassert_equal(vc_mb_holding_rd(mb, CH_BLOCK_BASE(0) + CH_CFG_TARGET_VOLTAGE_HI,
+				       &hi), VC_MB_OK);
+	zassert_equal(vc_mb_holding_rd(mb, CH_BLOCK_BASE(0) + CH_CFG_TARGET_VOLTAGE_LO,
+				       &lo), VC_MB_OK);
+	zassert_equal(((uint32_t)hi << 16) | lo, 150000U);
+
+	/* Solitary LO write without preceding HI must be rejected */
+	zassert_equal(vc_mb_holding_wr(mb, CH_BLOCK_BASE(0) + CH_CFG_TARGET_VOLTAGE_LO,
+				       0x1234U), VC_MB_ILLEGAL_VALUE);
+
+	/* Unrelated 16-bit write invalidates staged HI latch */
+	zassert_equal(vc_mb_holding_wr(mb, CH_BLOCK_BASE(0) + CH_CFG_TARGET_VOLTAGE_HI,
+				       0x0003U), VC_MB_OK);
+	zassert_equal(vc_mb_holding_wr(mb, CH_BLOCK_BASE(0) + CH_CURRENT_SAFE_BAND_PCT,
+				       15U), VC_MB_OK);
+	zassert_equal(vc_mb_holding_wr(mb, CH_BLOCK_BASE(0) + CH_CFG_TARGET_VOLTAGE_LO,
+				       0x0D40U), VC_MB_ILLEGAL_VALUE);
+
+	/* Target remains cleanly at 150000 mV */
+	zassert_equal(vc_mb_holding_rd(mb, CH_BLOCK_BASE(0) + CH_CFG_TARGET_VOLTAGE_HI,
+				       &hi), VC_MB_OK);
+	zassert_equal(vc_mb_holding_rd(mb, CH_BLOCK_BASE(0) + CH_CFG_TARGET_VOLTAGE_LO,
+				       &lo), VC_MB_OK);
+	zassert_equal(((uint32_t)hi << 16) | lo, 150000U);
 
 	destroy_ctx(ctx);
 }
@@ -635,6 +671,80 @@ ZTEST(modbus_adapter, test_modbus_config_is_persisted_for_next_boot)
 	zassert_true(stored.found);
 	zassert_equal(stored.cfg.slave_address, 1);
 
+	destroy_ctx(ctx);
+}
+
+ZTEST(modbus_adapter, test_nvs_envelope_rejects_legacy_unversioned_blob)
+{
+	/* Legacy v3 raw cal blob (unversioned, 18 bytes) must be cleanly rejected
+	 * without failing boot/load, then replaced with a versioned v4 envelope on save.
+	 */
+	uint8_t legacy_cal[18] = {
+		0x01, 0x00, 0xfe, 0xff, 0x00, 0x00,
+		0x02, 0x00, 0xfd, 0xff, 0x05, 0x00,
+		0x03, 0x00, 0xfc, 0xff, 0xf6, 0xff,
+	};
+	struct vc_ctx *ctx;
+	struct vc_mb_adapter *mb;
+	uint16_t k_hi = 0U, k_lo = 0U, def_hi = 0U, def_lo = 0U;
+
+	zassert_equal(settings_save_one("vc/ch0/cal", legacy_cal, sizeof(legacy_cal)), 0);
+
+	ctx = make_ctx();
+	zassert_not_null(ctx);
+	mb = vc_mb_adapter_create();
+	zassert_not_null(mb);
+
+	zassert_equal(vc_mb_holding_rd(mb, CH_BLOCK_BASE(0) + CH_OUTPUT_CAL_K_HI, &def_hi),
+		      VC_MB_OK);
+	zassert_equal(vc_mb_holding_rd(mb, CH_BLOCK_BASE(0) + CH_OUTPUT_CAL_K_LO, &def_lo),
+		      VC_MB_OK);
+
+	/* Explicit NVS load must ignore incompatible legacy blob cleanly */
+	zassert_equal(vc_mb_holding_wr(mb, CH_BLOCK_BASE(0) + CH_PARAM_ACTION,
+				       VC_PARAM_ACTION_LOAD), VC_MB_OK);
+	k_msleep(50);
+	zassert_equal(vc_mb_holding_rd(mb, CH_BLOCK_BASE(0) + CH_OUTPUT_CAL_K_HI, &k_hi),
+		      VC_MB_OK);
+	zassert_equal(vc_mb_holding_rd(mb, CH_BLOCK_BASE(0) + CH_OUTPUT_CAL_K_LO, &k_lo),
+		      VC_MB_OK);
+	zassert_equal((((uint32_t)k_hi << 16) | k_lo),
+		      (((uint32_t)def_hi << 16) | def_lo));
+
+	/* Enter cal mode, update 9-digit cal K = 123456789 (0x075BCD15), save & reload */
+	zassert_equal(vc_mb_holding_wr(mb, EXT_CAL_UNLOCK_ABS, CAL_UNLOCK_STEP1),
+		      VC_MB_OK);
+	zassert_equal(vc_mb_holding_wr(mb, EXT_CAL_UNLOCK_ABS, CAL_UNLOCK_STEP2),
+		      VC_MB_OK);
+	zassert_equal(vc_mb_holding_wr(mb, SYS_OPERATING_MODE,
+				       VC_OPERATING_MODE_CALIBRATION), VC_MB_OK);
+	k_msleep(50);
+
+	zassert_equal(vc_mb_holding_wr(mb, CH_BLOCK_BASE(0) + CH_OUTPUT_CAL_K_HI,
+				       0x075BU), VC_MB_OK);
+	zassert_equal(vc_mb_holding_wr(mb, CH_BLOCK_BASE(0) + CH_OUTPUT_CAL_K_LO,
+				       0xCD15U), VC_MB_OK);
+	k_msleep(50);
+	zassert_equal(vc_mb_holding_wr(mb, CH_BLOCK_BASE(0) + CH_CAL_COMMIT_CMD, 1U),
+		      VC_MB_OK);
+	k_msleep(50);
+
+	/* Overwrite RAM copy, then reload versioned envelope from NVS */
+	zassert_equal(vc_mb_holding_wr(mb, CH_BLOCK_BASE(0) + CH_OUTPUT_CAL_K_HI,
+				       0x0001U), VC_MB_OK);
+	zassert_equal(vc_mb_holding_wr(mb, CH_BLOCK_BASE(0) + CH_OUTPUT_CAL_K_LO,
+				       0x0002U), VC_MB_OK);
+	k_msleep(50);
+	zassert_equal(vc_mb_holding_wr(mb, CH_BLOCK_BASE(0) + CH_PARAM_ACTION,
+				       VC_PARAM_ACTION_LOAD), VC_MB_OK);
+	k_msleep(50);
+	zassert_equal(vc_mb_holding_rd(mb, CH_BLOCK_BASE(0) + CH_OUTPUT_CAL_K_HI, &k_hi),
+		      VC_MB_OK);
+	zassert_equal(vc_mb_holding_rd(mb, CH_BLOCK_BASE(0) + CH_OUTPUT_CAL_K_LO, &k_lo),
+		      VC_MB_OK);
+	zassert_equal((((uint32_t)k_hi << 16) | k_lo), 123456789U);
+
+	zassert_equal(settings_delete("vc/ch0/cal"), 0);
 	destroy_ctx(ctx);
 }
 #endif

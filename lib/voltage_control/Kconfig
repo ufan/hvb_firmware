@@ -35,23 +35,31 @@ config VC_BOARD_HW_REVISION
 	  §3. Defaults to 0 on every board today since no board in this tree
 	  declares board.yml revisions yet.
 
+config VC_VOLTAGE_UNIT_EXP
+	int "Decimal exponent for the voltage-register unit"
+	default -3
+	range -9 0
+	help
+	  MEASURED_VOLTAGE, OPER_TARGET_VOLTAGE, CFG_TARGET_VOLTAGE,
+	  RAMP_UP_STEP, RAMP_DOWN_STEP, AUTO_DERATE_STEP, and
+	  MEASURED_V_CAL_B are signed/unsigned 32-bit registers whose physical
+	  unit is 10^VC_VOLTAGE_UNIT_EXP volts per LSB. Reported in the
+	  VOLTAGE_UNIT_EXP Modbus register (Protocol v4.0+). Default -3
+	  (1 mV/LSB) spans +/-2,147,483.647 V while preserving full 24-bit ADC
+	  and 16-bit DAC resolution without host reconstruction.
+
 config VC_CURRENT_UNIT_EXP
 	int "Decimal exponent for the current-measurement register unit"
-	default -10
+	default -12
 	range -15 0
 	help
-	  MEASURED_CURRENT and CURRENT_LIMIT_THRESHOLD are raw int16 registers
-	  whose physical unit is 10^VC_CURRENT_UNIT_EXP amperes per LSB.
-	  Reported in the CURRENT_UNIT_EXP Modbus register so host tools know
-	  how to interpret them, instead of assuming a fixed unit for every
-	  variant. This is board-specific because a single fixed unit can't
-	  span both nA-scale sense currents and amp-scale load currents in an
-	  int16 (max representable magnitude is 32767 * 10^exp amperes) — the
-	  calibration gain (measured_current_calib_k/_exp) only controls the
-	  raw-ADC-to-register conversion, not what physical unit the resulting
-	  register value is declared to mean. Default -10 (0.1 nA/LSB)
-	  preserves the value every board used before this option existed.
-	  Voltage has no equivalent — every variant uses a fixed 0.1V/LSB.
+	  MEASURED_CURRENT, CURRENT_LIMIT_THRESHOLD, and MEASURED_I_CAL_B are
+	  signed 32-bit registers whose physical unit is
+	  10^VC_CURRENT_UNIT_EXP amperes per LSB. Reported in the
+	  CURRENT_UNIT_EXP Modbus register so host tools interpret them
+	  without board-specific hardcoding. Default -12 (1 pA/LSB) spans
+	  +/-2.147 mA with full 24-bit ADS1232 resolution on jw_hvb; amp-scale
+	  boards (e.g. jw_lvb) override this to -6 (1 uA/LSB, +/-2147 A).
 
 config VC_CHANNEL_CONTROLLER
 	bool "VC channel controller DTS aggregation"
@@ -137,101 +145,80 @@ config VC_CAL_MAX_RAW_DAC
 	  65535 = full 16-bit range.
 
 config VC_DEFAULT_OUTPUT_CAL_K
-	int "Default output calibration gain mantissa (unity = 10000 at exp=-4)"
-	default 32768
-	range 1 65535
+	int "Default output calibration gain mantissa"
+	default 32768000
+	range 1 999999999
 	help
-	  Factory default for output_calib_k. The DAC drive formula is
-	  raw = target * k * 10^k_exp + b (see VC_DEFAULT_OUTPUT_CAL_K_EXP).
-	  At k=32768, exp=-4 a target of 20000 (2000 V) maps to DAC code
-	  65536, filling the full 16-bit range — this is the legacy
-	  raw = (target × k) / 10000 + b formula, unchanged.
+	  Factory default 9-digit uint32 mantissa for output_calib_k. The DAC
+	  drive formula is raw = target * k * 10^k_exp + b (see
+	  VC_DEFAULT_OUTPUT_CAL_K_EXP). At k=32768000, exp=-9 and 1 mV/LSB,
+	  a target of 2000000 (2000.000 V) maps to DAC code 65536.
 
 config VC_DEFAULT_OUTPUT_CAL_K_EXP
 	int "Default output calibration gain decimal exponent"
-	default -4
-	range -9 4
+	default -9
+	range -12 4
 	help
 	  Decimal exponent paired with VC_DEFAULT_OUTPUT_CAL_K: gain =
-	  k * 10^k_exp. Default -4 reproduces the legacy fixed /10000
-	  divisor exactly. A board whose max output voltage is much lower
-	  than 2000 V (less analog gain headroom before the DAC saturates)
-	  needs a larger effective gain than k alone can represent in
-	  uint16_t — raise k_exp instead of trying to push k past 65535.
+	  k * 10^k_exp. Default -9 yields 0.032768 DAC counts/mV at k=32768000.
 
 config VC_DEFAULT_MEASURED_V_CAL_K
-	int "Default measured-voltage calibration gain mantissa (unity = 1000000 at exp=-6)"
+	int "Default measured-voltage calibration gain mantissa"
 	default 1
-	range 1 65535
+	range 1 999999999
 	help
-	  Factory default for measured_voltage_calib_k, applied before a real
-	  per-unit calibration is loaded. The gain is
-	  raw_adc * k * 10^k_exp (see VC_DEFAULT_MEASURED_V_CAL_K_EXP). The
-	  default k=1 at the default exp=-6 yields an intentionally
-	  negligible reading until the board is calibrated. Unlike the old
-	  fixed-divisor format, gain here is not limited to sub-unity —
-	  raise k_exp for a board whose measurement front-end amplifies
-	  rather than attenuates (e.g. no resistive divider ahead of the ADC).
+	  Factory default 9-digit uint32 mantissa for measured_voltage_calib_k,
+	  applied before per-unit calibration is loaded.
 
 config VC_DEFAULT_MEASURED_V_CAL_K_EXP
 	int "Default measured-voltage calibration gain decimal exponent"
-	default -6
-	range -9 4
+	default -9
+	range -12 4
 	help
 	  Decimal exponent paired with VC_DEFAULT_MEASURED_V_CAL_K: gain =
-	  k * 10^k_exp. Default -6 reproduces the legacy fixed /1000000
-	  divisor exactly.
+	  k * 10^k_exp.
 
 config VC_DEFAULT_MEASURED_I_CAL_K
-	int "Default measured-current calibration gain mantissa (unity = 1000000 at exp=-6)"
+	int "Default measured-current calibration gain mantissa"
 	default 1
-	range 1 65535
+	range 1 999999999
 	help
-	  Factory default for measured_current_calib_k, applied before a real
-	  per-unit calibration is loaded. The gain is
-	  raw_adc * k * 10^k_exp (see VC_DEFAULT_MEASURED_I_CAL_K_EXP). The
-	  default k=1 at the default exp=-6 yields an intentionally
-	  negligible reading until the board is calibrated. Unlike the old
-	  fixed-divisor format, gain here is not limited to sub-unity —
-	  raise k_exp for a board whose measurement front-end amplifies
-	  rather than attenuates.
+	  Factory default 9-digit uint32 mantissa for measured_current_calib_k,
+	  applied before per-unit calibration is loaded.
 
 config VC_DEFAULT_MEASURED_I_CAL_K_EXP
 	int "Default measured-current calibration gain decimal exponent"
-	default -6
-	range -9 4
+	default -8
+	range -12 4
 	help
 	  Decimal exponent paired with VC_DEFAULT_MEASURED_I_CAL_K: gain =
-	  k * 10^k_exp. Default -6 reproduces the legacy fixed /1000000
-	  divisor exactly.
+	  k * 10^k_exp.
 
 config VC_MAX_TARGET_VOLTAGE
-	int "Maximum configurable target voltage (×100 mV)"
-	default 20000
-	range 1 32767
+	int "Maximum configurable target voltage (x 10^VC_VOLTAGE_UNIT_EXP V)"
+	default 2000000
+	range 1 2147483647
 	help
 	  Upper bound accepted for the per-channel configured_target_voltage field
-	  in normal and automatic modes. Unit is ×100 mV (e.g. 20000 = 2000 V).
-	  The field is signed 16-bit so 32767 is the absolute type ceiling.
+	  in normal and automatic modes. Default unit is 1 mV/LSB (e.g.
+	  2000000 = 2000.000 V).
 
 config VC_DEFAULT_CURRENT_LIMIT
-	int "Default current limit threshold (raw, x0.1 nA/LSB)"
-	default 10000
-	range 1 32767
+	int "Default current limit threshold (raw, x 10^VC_CURRENT_UNIT_EXP A)"
+	default 1000000
+	range 1 2147483647
 	help
 	  Factory default for the per-channel current_limit_threshold field.
-	  Unit is x0.1 nA per LSB, the same convention as measured_current
-	  (see docs/guide/parameter-reference.md). Default 10000 = 1000 nA
-	  (1 uA). The field is signed 16-bit, so 32767 (3276.7 nA) is the
-	  absolute ceiling.
+	  Unit matches measured_current (1 pA/LSB on jw_hvb -> 1000000 = 1 uA;
+	  overridden to 6000000 = 6.000 A on jw_lvb at 1 uA/LSB).
 
 config VC_DEFAULT_RAMP_STEP
 	int "Default output ramp step size"
-	default 150
-	range 1 65535
+	default 15000
+	range 1 2147483647
 	help
-	  Factory default for ramp_up_step and ramp_down_step. Unit matches the
-	  configured_target_voltage field (×100 mV per ramp interval).
+	  Factory default for ramp_up_step and ramp_down_step. Unit matches
+	  configured_target_voltage (default 1 mV/LSB -> 15000 = 15.000 V/step).
 
 config VC_DEFAULT_OUTPUT_ENABLED
 	bool "Default startup output state for fixed-voltage channels"

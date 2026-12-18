@@ -44,7 +44,7 @@ Implementing a custom Modbus RTU master, integrating against `psb-svc` gRPC, or 
 
 | Guide | What It Covers |
 | --- | --- |
-| [modbus-reference.md](modbus-reference.md) *(中文: [zh/modbus-reference.zh.md](zh/modbus-reference.zh.md))* | **Complete Modbus RTU Protocol v3.4 wire specification**: System (including `EXT_ENV_*`), Channel (`0..15`), and Extension register blocks, scaling, exceptions, and bring-up sequence |
+| [modbus-reference.md](modbus-reference.md) *(中文: [zh/modbus-reference.zh.md](zh/modbus-reference.zh.md))* | **Complete Modbus RTU Protocol v4.0 wire specification**: System (`CURRENT_UNIT_EXP`/`VOLTAGE_UNIT_EXP`/`EXT_ENV_*`), Channel (`0..15`, stride 64), and Extension register blocks, scaling, exceptions, and bring-up sequence |
 | [channel-capability-model.md](channel-capability-model.md) | `CH_CAP_*` bitmask contract, capability-gated registers, and multi-variant client discovery rules |
 | [client-architecture-and-pitfalls.md](client-architecture-and-pitfalls.md) | Hard-won RS-485 timing, single-worker-per-bus serialization, capability self-healing, and atomic UI table publishing lessons |
 | [build-tools.md](build-tools.md) | Building Linux, Windows/MinGW, `find_package(Psb)` SDK, `psb-cal`/`psb-factory`, `psb-desktop`/`psb-tui`, and `psb-svc`/`psb-gateway`/`psbctl` deliverables from `host/` |

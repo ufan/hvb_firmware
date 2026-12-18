@@ -33,6 +33,9 @@ import type {
   HealthResponse,
   HistogramResponse,
   HvCloseBlockedState,
+  InfluxConfig,
+  InfluxConfigResponse,
+  InfluxConfigUpdateRequest,
   PlotDeckMode,
   SafetyConfirmationRequest,
   SearchEpisode,
@@ -64,6 +67,7 @@ const nowInit = Date.now();
 
 export const snapshot = signal<SnapshotResponse | null>(null);
 export const health = signal<HealthResponse | null>(null);
+export const influxConfig = signal<InfluxConfig | null>(null);
 export const sseConnected = signal<boolean>(false);
 
 export const authStatus = signal<AuthStatus | null>(null);
@@ -1039,6 +1043,49 @@ export async function refreshHealth(): Promise<void> {
     health.value = await fetchJson<HealthResponse>('/api/health');
   } catch {
     // ignore transient health poll errors
+  }
+}
+
+export async function refreshInfluxConfig(): Promise<InfluxConfig | null> {
+  try {
+    const resp = await fetchJson<InfluxConfigResponse>('/api/storage/influx');
+    if (resp && resp.config) {
+      influxConfig.value = resp.config;
+      return resp.config;
+    }
+  } catch {
+    // ignore transient errors
+  }
+  return null;
+}
+
+export async function updateInfluxConfig(
+  payload: InfluxConfigUpdateRequest,
+): Promise<boolean> {
+  try {
+    const resp = await fetchJson<InfluxConfigResponse>('/api/storage/influx', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (resp && resp.config) {
+      influxConfig.value = resp.config;
+    }
+    await syncAutoLeaseIfNeeded();
+    await refreshHealth();
+    showToast(
+      payload.enabled
+        ? `InfluxDB telemetry push enabled (${payload.url})`
+        : 'InfluxDB telemetry push disabled and saved',
+      'ok',
+    );
+    return true;
+  } catch (err) {
+    showToast(
+      `Failed to save InfluxDB config: ${err instanceof Error ? err.message : String(err)}`,
+      'err',
+    );
+    return false;
   }
 }
 

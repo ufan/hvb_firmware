@@ -207,13 +207,13 @@ export function formatHex16(v: number): string {
   return '0x' + ((v >>> 0) & 0xffff).toString(16).toUpperCase().padStart(4, '0');
 }
 
-export function formatSignedVoltage(v: number, decimals = 1): string {
+export function formatSignedVoltage(v: number, decimals = 2): string {
   if (!Number.isFinite(v)) return '—';
   const sign = v < 0 ? '-' : '+';
   return `${sign}${Math.abs(v).toFixed(decimals)}`;
 }
 
-export function formatVoltagePlain(v: number, decimals = 1): string {
+export function formatVoltagePlain(v: number, decimals = 2): string {
   if (!Number.isFinite(v)) return '—';
   return `${v.toFixed(decimals)} V`;
 }

@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 Jianwei */
 /* SPDX-License-Identifier: Apache-2.0 */
 /*
- * Modbus wire-address view for Jianwei voltage-control protocol v3.
+ * Modbus wire-address view for Jianwei voltage-control protocol v4.
  * Consumed via X-macro inclusion from reg_map.h with caller-defined
  * MODBUS_SYS16/MODBUS_SYS32/MODBUS_VC16/MODBUS_VC32 macros.
  *
@@ -55,7 +55,12 @@ MODBUS_SYS16(EXT_ENV_TEMPERATURE,    INPUT,  17, REALTIME)
 MODBUS_SYS16(EXT_ENV_HUMIDITY,       INPUT,  18, REALTIME)
 MODBUS_SYS16(EXT_ENV_PRESSURE,       INPUT,  19, REALTIME)
 MODBUS_SYS16(EXT_ENV_STATUS,         INPUT,  20, REALTIME)
-/* 21..39 reserved */
+/* Decimal exponent: voltage registers (MEASURED_VOLTAGE, OPER_TARGET_VOLTAGE,
+ * CFG_TARGET_VOLTAGE, RAMP_*_STEP, AUTO_DERATE_STEP, MEASURED_V_CAL_B) are in
+ * units of 10^VOLTAGE_UNIT_EXP volts per LSB (default -3 = 1 mV/LSB). Added
+ * in v4.0. */
+MODBUS_SYS16(VOLTAGE_UNIT_EXP,       INPUT,  21, FIXED)
+/* 22..39 reserved */
 
 /* ---- System holding (FC03/FC06, offsets 0..4; 5..38 reserved) ------ */
 MODBUS_SYS16(OPERATING_MODE,         HOLDING,  0, CONFIG)
@@ -68,7 +73,7 @@ MODBUS_SYS16(EXT_ENV_POLL_INTERVAL,  HOLDING,  4, CONFIG)
 /* 5..38 reserved */
 MODBUS_SYS16(PARAM_ACTION,           HOLDING, 39, COMMAND) /* v2 wire address preserved for compatibility */
 
-/* ---- Channel input (FC04, offsets 0..15; 16..39 reserved) ---------- */
+/* ---- Channel input (FC04, offsets 0..19; 20..63 reserved) ---------- */
 MODBUS_VC16(STATUS_BITS,             INPUT,  0,  REALTIME)
 MODBUS_VC16(ACTIVE_FAULT_CAUSE,      INPUT,  1,  REALTIME)
 MODBUS_VC16(FAULT_HISTORY_CAUSE,     INPUT,  2,  REALTIME)
@@ -76,55 +81,58 @@ MODBUS_VC16(LAST_PROT_OUT_ACTION,    INPUT,  3,  REALTIME)
 MODBUS_VC16(AUTO_RETRY_COUNT,        INPUT,  4,  REALTIME)
 MODBUS_VC16(AUTO_COOLDOWN_REMAINING, INPUT,  5,  REALTIME)
 MODBUS_VC32(LAST_FAULT_TIMESTAMP,    INPUT,  6,  REALTIME) /* spans 6..7 */
-MODBUS_VC16(OPER_TARGET_VOLTAGE,     INPUT,  8,  REALTIME)
-MODBUS_VC16(CAPABILITY_FLAGS,        INPUT,  9,  FIXED)
-MODBUS_VC16(MEASURED_VOLTAGE,        INPUT,  10, REALTIME)
-MODBUS_VC16(MEASURED_CURRENT,        INPUT,  11, REALTIME)
-MODBUS_VC32(RAW_ADC_VOLTAGE,         INPUT,  12, REALTIME) /* spans 12..13 */
-MODBUS_VC32(RAW_ADC_CURRENT,         INPUT,  14, REALTIME) /* spans 14..15 */
-/* 16..39 reserved */
+MODBUS_VC32(OPER_TARGET_VOLTAGE,     INPUT,  8,  REALTIME) /* spans 8..9 */
+MODBUS_VC16(CAPABILITY_FLAGS,        INPUT,  10, FIXED)
+/* 11 reserved (reads as 0, VC_CAP_NONE) */
+MODBUS_VC32(MEASURED_VOLTAGE,        INPUT,  12, REALTIME) /* spans 12..13 */
+MODBUS_VC32(RAW_ADC_VOLTAGE,         INPUT,  14, REALTIME) /* spans 14..15 */
+MODBUS_VC32(MEASURED_CURRENT,        INPUT,  16, REALTIME) /* spans 16..17 */
+MODBUS_VC32(RAW_ADC_CURRENT,         INPUT,  18, REALTIME) /* spans 18..19 */
+/* 20..63 reserved */
 
-/* ---- Channel holding (FC03/FC06) ----------------------------------- */
-/* Commands / output control (offsets 0..2) */
+/* ---- Channel holding (FC03/FC06/FC16, offsets 0..63) --------------- */
+/* Commands (0..2) & fixed-output startup (3) */
 MODBUS_VC16(OUTPUT_ACTION,           HOLDING,  0, COMMAND)
 MODBUS_VC16(FAULT_CMD,               HOLDING,  1, COMMAND)
 MODBUS_VC16(PARAM_ACTION,            HOLDING,  2, COMMAND)
-/* Operational config (offsets 3..16) */
-MODBUS_VC16(CFG_TARGET_VOLTAGE,      HOLDING,  3, CONFIG)
-MODBUS_VC16(RAMP_UP_STEP,            HOLDING,  4, CONFIG)
-MODBUS_VC16(RAMP_UP_INTERVAL,        HOLDING,  5, CONFIG)
-MODBUS_VC16(RAMP_DOWN_STEP,          HOLDING,  6, CONFIG)
-MODBUS_VC16(RAMP_DOWN_INTERVAL,      HOLDING,  7, CONFIG)
-MODBUS_VC16(RECOVERY_POLICY_MODE,    HOLDING,  8, CONFIG)
-MODBUS_VC16(AUTO_RETRY_DELAY,        HOLDING,  9, CONFIG)
-MODBUS_VC16(AUTO_RETRY_MAX_COUNT,    HOLDING, 10, CONFIG)
-MODBUS_VC16(AUTO_RETRY_WINDOW,       HOLDING, 11, CONFIG)
-MODBUS_VC16(CURRENT_SAFE_BAND_PCT,   HOLDING, 12, CONFIG)
-MODBUS_VC16(CURRENT_PROTECTION_MODE, HOLDING, 13, CONFIG)
-MODBUS_VC16(CURRENT_PROT_OUT_ACTION, HOLDING, 14, CONFIG)
-MODBUS_VC16(CURRENT_LIMIT_THRESHOLD, HOLDING, 15, CONFIG)
-MODBUS_VC16(AUTO_DERATE_STEP,        HOLDING, 16, CONFIG)
-MODBUS_VC16(CFG_OUTPUT_ENABLED,      HOLDING, 17, CONFIG)
-/* 18..19 reserved for future channel config fields */
-/* Calibration coefficients (offsets 20..25) */
-MODBUS_VC16(OUTPUT_CAL_K,            HOLDING, 20, CONFIG)
-MODBUS_VC16(OUTPUT_CAL_B,            HOLDING, 21, CONFIG)
-MODBUS_VC16(MEASURED_V_CAL_K,        HOLDING, 22, CONFIG)
-MODBUS_VC16(MEASURED_V_CAL_B,        HOLDING, 23, CONFIG)
-MODBUS_VC16(MEASURED_I_CAL_K,        HOLDING, 24, CONFIG)
-MODBUS_VC16(MEASURED_I_CAL_B,        HOLDING, 25, CONFIG)
-/* Decimal exponent for the K mantissa above: gain = k * 10^k_exp. Added in
- * v3.1, additive-only — default k_exp values reproduce the legacy fixed
- * /10000 (output) and /1000000 (measurement) divisors exactly, so existing
- * calibrated k/b values are unaffected unless k_exp is deliberately changed.
- * See docs/guide/channel-capability-model.md and calibration-theory.md. */
-MODBUS_VC16(OUTPUT_CAL_K_EXP,        HOLDING, 26, CONFIG)
-MODBUS_VC16(MEASURED_V_CAL_K_EXP,    HOLDING, 27, CONFIG)
-MODBUS_VC16(MEASURED_I_CAL_K_EXP,    HOLDING, 28, CONFIG)
-/* 29 reserved for future calibration coefficient fields */
-/* Calibration session commands (offsets 30..34) */
-MODBUS_VC16(CAL_OUTPUT_ENABLE,       HOLDING, 30, COMMAND)
-MODBUS_VC16(CAL_DAC_CODE,            HOLDING, 31, COMMAND)
-MODBUS_VC16(CAL_SAMPLE_CMD,          HOLDING, 32, COMMAND)
-MODBUS_VC16(CAL_COMMIT_CMD,          HOLDING, 33, COMMAND)
-/* 34..39 reserved for future calibration command fields */
+MODBUS_VC16(CFG_OUTPUT_ENABLED,      HOLDING,  3, CONFIG)
+/* Output drive config (4..11, 8 contiguous words, CH_CAP_RAW_OUTPUT_DRIVE) */
+MODBUS_VC32(CFG_TARGET_VOLTAGE,      HOLDING,  4, CONFIG)  /* spans 4..5 */
+MODBUS_VC32(RAMP_UP_STEP,            HOLDING,  6, CONFIG)  /* spans 6..7 */
+MODBUS_VC16(RAMP_UP_INTERVAL,        HOLDING,  8, CONFIG)
+MODBUS_VC16(RAMP_DOWN_INTERVAL,      HOLDING,  9, CONFIG)
+MODBUS_VC32(RAMP_DOWN_STEP,          HOLDING, 10, CONFIG)  /* spans 10..11 */
+/* Recovery config (12..16, 5 contiguous words, VC_CAP_NONE) */
+MODBUS_VC16(RECOVERY_POLICY_MODE,    HOLDING, 12, CONFIG)
+MODBUS_VC16(AUTO_RETRY_DELAY,        HOLDING, 13, CONFIG)
+MODBUS_VC16(AUTO_RETRY_MAX_COUNT,    HOLDING, 14, CONFIG)
+MODBUS_VC16(AUTO_RETRY_WINDOW,       HOLDING, 15, CONFIG)
+MODBUS_VC16(CURRENT_SAFE_BAND_PCT,   HOLDING, 16, CONFIG)
+/* 17 reserved */
+/* Current protection (18..21, 4 contiguous words, CH_CAP_CURRENT_MEASUREMENT) */
+MODBUS_VC16(CURRENT_PROTECTION_MODE, HOLDING, 18, CONFIG)
+MODBUS_VC16(CURRENT_PROT_OUT_ACTION, HOLDING, 19, CONFIG)
+MODBUS_VC32(CURRENT_LIMIT_THRESHOLD, HOLDING, 20, CONFIG)  /* spans 20..21 */
+/* Auto-derate (22..23, 2 words, CH_CAP_RAW_OUTPUT_DRIVE | CH_CAP_VOLTAGE_MEASUREMENT) */
+MODBUS_VC32(AUTO_DERATE_STEP,        HOLDING, 22, CONFIG)  /* spans 22..23 */
+/* 24..29 reserved */
+/* Calibration coefficients: per-axis 5-word triples [K_HI, K_LO, B_HI, B_LO, K_EXP].
+ * Gain = k * 10^k_exp (9-digit uint32 mantissa k, int16 exp in [-12, 4]). */
+MODBUS_VC32(OUTPUT_CAL_K,            HOLDING, 30, CONFIG)  /* spans 30..31 */
+MODBUS_VC32(OUTPUT_CAL_B,            HOLDING, 32, CONFIG)  /* spans 32..33 */
+MODBUS_VC16(OUTPUT_CAL_K_EXP,        HOLDING, 34, CONFIG)
+/* 35 reserved */
+MODBUS_VC32(MEASURED_V_CAL_K,        HOLDING, 36, CONFIG)  /* spans 36..37 */
+MODBUS_VC32(MEASURED_V_CAL_B,        HOLDING, 38, CONFIG)  /* spans 38..39 */
+MODBUS_VC16(MEASURED_V_CAL_K_EXP,    HOLDING, 40, CONFIG)
+/* 41 reserved */
+MODBUS_VC32(MEASURED_I_CAL_K,        HOLDING, 42, CONFIG)  /* spans 42..43 */
+MODBUS_VC32(MEASURED_I_CAL_B,        HOLDING, 44, CONFIG)  /* spans 44..45 */
+MODBUS_VC16(MEASURED_I_CAL_K_EXP,    HOLDING, 46, CONFIG)
+/* 47..49 reserved */
+/* Calibration session commands (offsets 50..53) */
+MODBUS_VC16(CAL_OUTPUT_ENABLE,       HOLDING, 50, COMMAND)
+MODBUS_VC16(CAL_DAC_CODE,            HOLDING, 51, COMMAND)
+MODBUS_VC16(CAL_SAMPLE_CMD,          HOLDING, 52, COMMAND)
+MODBUS_VC16(CAL_COMMIT_CMD,          HOLDING, 53, COMMAND)
+/* 54..63 reserved */

@@ -30,12 +30,12 @@ import minimalmodbus
 # Register map (absolute Modbus addresses, 0-based)
 # Source of truth: include/reg_store/reg_map.h + include/reg_store/modbus_view.def
 # Absolute addr = SYS_BLOCK_BASE(0) + offset          for system registers
-#               = CH_BLOCK_BASE(c) + offset  (=40+c*40) for channel registers
-#               = EXT_BLOCK_BASE + offset    (=680)      for extension registers
+#               = CH_BLOCK_BASE(c) + offset  (=40+c*64) for channel registers
+#               = EXT_BLOCK_BASE + offset    (=1064)     for extension registers
 # ---------------------------------------------------------------------------
-# System input (FC04, addrs 0..14)
+# System input (FC04, addrs 0..21)
 SYS_IN_FIRST  = 0
-SYS_IN_COUNT  = 15       # offsets 0..14 defined; 15..39 reserved
+SYS_IN_COUNT  = 22       # offsets 0..21 defined; 22..39 reserved
 SYS_PROTOCOL_MAJOR   = 0
 SYS_PROTOCOL_MINOR   = 1
 SYS_VARIANT_ID       = 2
@@ -46,7 +46,7 @@ SYS_STATUS           = 13
 SYS_FAULT_CAUSE      = 14
 
 # System holding (FC03/FC06, addrs 0..39)
-SYS_HOLDING_DEFINED = [0, 1, 2, 3, 39]  # offsets with defined registers
+SYS_HOLDING_DEFINED = [0, 1, 2, 3, 4, 39]  # offsets with defined registers
 SYS_OPERATING_MODE   = 0
 SYS_STARTUP_POLICY   = 1
 SYS_SLAVE_ADDRESS    = 2
@@ -54,22 +54,28 @@ SYS_BAUD_RATE_CODE   = 3
 SYS_PARAM_ACTION     = 39
 
 # Channel block
-CH_BLOCK_BASE  = lambda c: 40 + c * 40
+CH_BLOCK_BASE  = lambda c: 40 + c * 64
 CH_IN_FIRST    = lambda c: CH_BLOCK_BASE(c)
-CH_IN_COUNT    = 12       # offsets 0..11 available in normal mode (12-15 cal-only)
-CH_IN_CAL_ONLY = [12, 13, 14, 15]  # raw ADC offsets — exception 0x02 in normal mode
+CH_IN_COUNT    = 20       # offsets 0..19 defined in Normal & Cal modes (RAW_ADC_* at 14..19)
+CH_IN_CAL_ONLY = []       # Protocol v4.0 exposes RAW_ADC_* in Normal mode as well
 
 # Channel holding offsets (defined, not reserved)
-# offset 17 (CFG_OUTPUT_ENABLED) is capability-gated the opposite way from the
+# offset 3 (CFG_OUTPUT_ENABLED) is capability-gated the opposite way from the
 # DAC-only fields below — see CH_HOLDING_GATE.
-CH_HOLDING_RW_OFFSETS = [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 20, 21, 22, 23, 24, 25, 30, 31, 34]
-CH_HOLDING_WO_OFFSETS = [0, 1, 2, 32, 33]  # self-clearing write-only
+CH_HOLDING_RW_OFFSETS = [
+    3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
+    18, 19, 20, 21, 22, 23,
+    30, 31, 32, 33, 34,
+    36, 37, 38, 39, 40,
+    42, 43, 44, 45, 46,
+    50, 51,
+]
+CH_HOLDING_WO_OFFSETS = [0, 1, 2, 52, 53]  # self-clearing write-only
 
-# Channel offsets 3, 17 have dedicated write+readback test blocks in
-# qa_channel()/ci_config_write() below and are excluded from the generic
-# bulk-read applicability table (CH_HOLDING_GATE) to avoid double-testing.
-CFG_TARGET_VOLTAGE_OFFSET = 3
-CFG_OUTPUT_ENABLED_OFFSET = 17
+# Channel offsets 3 (16-bit), 4..5 (32-bit CFG_TARGET_VOLTAGE) have dedicated
+# write+readback test blocks in qa_channel()/ci_config_write() below.
+CFG_OUTPUT_ENABLED_OFFSET = 3
+CFG_TARGET_VOLTAGE_OFFSET = 4
 
 # ---------------------------------------------------------------------------
 # Channel capability flags (dt-bindings/voltage_control/capabilities.h) and
@@ -99,32 +105,48 @@ def output_enabled_applicable(capabilities):
             chan_has(capabilities, CH_CAP_OUTPUT_ENABLE))
 
 # offset -> predicate(capabilities) deciding whether this holding register
-# applies to a given channel. Offsets not listed here (e.g. 8-12, the
+# applies to a given channel. Offsets not listed here (e.g. 12-16, the
 # recovery/retry fields) have no capability gate and always apply.
 CH_HOLDING_GATE = {
-    3:  target_voltage_applicable,                        # CFG_TARGET_VOLTAGE
-    4:  lambda c: chan_has(c, CH_CAP_RAW_OUTPUT_DRIVE),   # RAMP_UP_STEP
-    5:  lambda c: chan_has(c, CH_CAP_RAW_OUTPUT_DRIVE),   # RAMP_UP_INTERVAL
-    6:  lambda c: chan_has(c, CH_CAP_RAW_OUTPUT_DRIVE),   # RAMP_DOWN_STEP
-    7:  lambda c: chan_has(c, CH_CAP_RAW_OUTPUT_DRIVE),   # RAMP_DOWN_INTERVAL
-    13: lambda c: chan_has(c, CH_CAP_CURRENT_MEASUREMENT),  # CURRENT_PROTECTION_MODE
-    14: lambda c: chan_has(c, CH_CAP_CURRENT_MEASUREMENT),  # CURRENT_PROT_OUT_ACTION
-    15: lambda c: chan_has(c, CH_CAP_CURRENT_MEASUREMENT),  # CURRENT_LIMIT_THRESHOLD
-    16: lambda c: chan_has(c, CH_CAP_RAW_OUTPUT_DRIVE | CH_CAP_VOLTAGE_MEASUREMENT),  # AUTO_DERATE_STEP
-    17: output_enabled_applicable,                        # CFG_OUTPUT_ENABLED
-    20: lambda c: chan_has(c, CH_CAP_RAW_OUTPUT_DRIVE),   # OUTPUT_CAL_K
-    21: lambda c: chan_has(c, CH_CAP_RAW_OUTPUT_DRIVE),   # OUTPUT_CAL_B
-    22: lambda c: chan_has(c, CH_CAP_VOLTAGE_MEASUREMENT),  # MEASURED_V_CAL_K
-    23: lambda c: chan_has(c, CH_CAP_VOLTAGE_MEASUREMENT),  # MEASURED_V_CAL_B
-    24: lambda c: chan_has(c, CH_CAP_CURRENT_MEASUREMENT),  # MEASURED_I_CAL_K
-    25: lambda c: chan_has(c, CH_CAP_CURRENT_MEASUREMENT),  # MEASURED_I_CAL_B
-    30: lambda c: chan_has(c, CH_CAP_RAW_OUTPUT_DRIVE),   # CAL_OUTPUT_ENABLE
-    31: lambda c: chan_has(c, CH_CAP_RAW_OUTPUT_DRIVE),   # CAL_DAC_CODE
+    3:  output_enabled_applicable,                        # CFG_OUTPUT_ENABLED
+    4:  target_voltage_applicable,                        # CFG_TARGET_VOLTAGE_HI
+    5:  target_voltage_applicable,                        # CFG_TARGET_VOLTAGE_LO
+    6:  lambda c: chan_has(c, CH_CAP_RAW_OUTPUT_DRIVE),   # RAMP_UP_STEP_HI
+    7:  lambda c: chan_has(c, CH_CAP_RAW_OUTPUT_DRIVE),   # RAMP_UP_STEP_LO
+    8:  lambda c: chan_has(c, CH_CAP_RAW_OUTPUT_DRIVE),   # RAMP_UP_INTERVAL
+    9:  lambda c: chan_has(c, CH_CAP_RAW_OUTPUT_DRIVE),   # RAMP_DOWN_INTERVAL
+    10: lambda c: chan_has(c, CH_CAP_RAW_OUTPUT_DRIVE),   # RAMP_DOWN_STEP_HI
+    11: lambda c: chan_has(c, CH_CAP_RAW_OUTPUT_DRIVE),   # RAMP_DOWN_STEP_LO
+    18: lambda c: chan_has(c, CH_CAP_CURRENT_MEASUREMENT),  # CURRENT_PROTECTION_MODE
+    19: lambda c: chan_has(c, CH_CAP_CURRENT_MEASUREMENT),  # CURRENT_PROT_OUT_ACTION
+    20: lambda c: chan_has(c, CH_CAP_CURRENT_MEASUREMENT),  # CURRENT_LIMIT_THRESHOLD_HI
+    21: lambda c: chan_has(c, CH_CAP_CURRENT_MEASUREMENT),  # CURRENT_LIMIT_THRESHOLD_LO
+    22: lambda c: chan_has(c, CH_CAP_RAW_OUTPUT_DRIVE | CH_CAP_VOLTAGE_MEASUREMENT),  # AUTO_DERATE_STEP_HI
+    23: lambda c: chan_has(c, CH_CAP_RAW_OUTPUT_DRIVE | CH_CAP_VOLTAGE_MEASUREMENT),  # AUTO_DERATE_STEP_LO
+    30: lambda c: chan_has(c, CH_CAP_RAW_OUTPUT_DRIVE),   # OUTPUT_CAL_K_HI
+    31: lambda c: chan_has(c, CH_CAP_RAW_OUTPUT_DRIVE),   # OUTPUT_CAL_K_LO
+    32: lambda c: chan_has(c, CH_CAP_RAW_OUTPUT_DRIVE),   # OUTPUT_CAL_B_HI
+    33: lambda c: chan_has(c, CH_CAP_RAW_OUTPUT_DRIVE),   # OUTPUT_CAL_B_LO
+    34: lambda c: chan_has(c, CH_CAP_RAW_OUTPUT_DRIVE),   # OUTPUT_CAL_K_EXP
+    36: lambda c: chan_has(c, CH_CAP_VOLTAGE_MEASUREMENT),  # MEASURED_V_CAL_K_HI
+    37: lambda c: chan_has(c, CH_CAP_VOLTAGE_MEASUREMENT),  # MEASURED_V_CAL_K_LO
+    38: lambda c: chan_has(c, CH_CAP_VOLTAGE_MEASUREMENT),  # MEASURED_V_CAL_B_HI
+    39: lambda c: chan_has(c, CH_CAP_VOLTAGE_MEASUREMENT),  # MEASURED_V_CAL_B_LO
+    40: lambda c: chan_has(c, CH_CAP_VOLTAGE_MEASUREMENT),  # MEASURED_V_CAL_K_EXP
+    42: lambda c: chan_has(c, CH_CAP_CURRENT_MEASUREMENT),  # MEASURED_I_CAL_K_HI
+    43: lambda c: chan_has(c, CH_CAP_CURRENT_MEASUREMENT),  # MEASURED_I_CAL_K_LO
+    44: lambda c: chan_has(c, CH_CAP_CURRENT_MEASUREMENT),  # MEASURED_I_CAL_B_HI
+    45: lambda c: chan_has(c, CH_CAP_CURRENT_MEASUREMENT),  # MEASURED_I_CAL_B_LO
+    46: lambda c: chan_has(c, CH_CAP_CURRENT_MEASUREMENT),  # MEASURED_I_CAL_K_EXP
+    50: lambda c: chan_has(c, CH_CAP_RAW_OUTPUT_DRIVE),   # CAL_OUTPUT_ENABLE
+    51: lambda c: chan_has(c, CH_CAP_RAW_OUTPUT_DRIVE),   # CAL_DAC_CODE
+    52: lambda c: (c & (CH_CAP_VOLTAGE_MEASUREMENT | CH_CAP_CURRENT_MEASUREMENT)) != 0,  # CAL_SAMPLE_CMD
+    53: lambda c: (c & (CH_CAP_RAW_OUTPUT_DRIVE | CH_CAP_VOLTAGE_MEASUREMENT | CH_CAP_CURRENT_MEASUREMENT)) != 0,  # CAL_COMMIT_CMD
 }
 
-# Extension block (FC03/FC06, addr 680+)
-EXT_CAL_UNLOCK  = 680
-EXT_CAL_EXIT    = 681
+# Extension block (FC03/FC06, addr 1064+)
+EXT_CAL_UNLOCK  = 1064
+EXT_CAL_EXIT    = 1065
 
 # Constants
 BAUD = 115200
@@ -186,6 +208,27 @@ def read_block_fc04(instr, addr, count):
     except Exception:
         return 0, None
 
+def read_s32_fc03(instr, addr):
+    """Read 32-bit big-endian signed holding register (2 words via FC03)."""
+    try:
+        e, words = timed_call(instr.read_registers, addr, 2, 3)
+        raw = ((words[0] & 0xFFFF) << 16) | (words[1] & 0xFFFF)
+        if raw >= 0x80000000:
+            raw -= 0x100000000
+        return e, raw
+    except Exception:
+        return 0, None
+
+def write_s32_fc16(instr, addr, val):
+    """Write 32-bit big-endian signed holding register (2 words via FC16)."""
+    uval = val & 0xFFFFFFFF
+    words = [(uval >> 16) & 0xFFFF, uval & 0xFFFF]
+    try:
+        e, _ = timed_call(instr.write_registers, addr, words)
+        return e, True
+    except Exception:
+        return 0, False
+
 # ---------------------------------------------------------------------------
 # CI Mode tests
 # ---------------------------------------------------------------------------
@@ -246,10 +289,14 @@ def ci_config_write(instr, channel=0, capabilities=0):
     if target_voltage_applicable(capabilities):
         addr = base + CFG_TARGET_VOLTAGE_OFFSET
         reg_name = "target_v"
-        test_vals = [0, 1000, 0]
+        is_32bit = True
+        _, initial = read_s32_fc03(instr, addr)
+        restore = initial if initial is not None else 0
+        test_vals = [0, 1000, restore]
     elif output_enabled_applicable(capabilities):
         addr = base + CFG_OUTPUT_ENABLED_OFFSET
         reg_name = "output_enabled"
+        is_32bit = False
         _, initial = read_reg_fc03(instr, addr)
         restore = initial if initial in (0, 1) else 1
         test_vals = [0, 1, restore]
@@ -257,24 +304,30 @@ def ci_config_write(instr, channel=0, capabilities=0):
         # No configurable output at all (e.g. locked always-on channel) —
         # both candidate registers must be rejected, not silently untested.
         addr = base + CFG_TARGET_VOLTAGE_OFFSET
-        _, ok = write_reg_fc06(instr, addr, 0)
+        _, ok = write_s32_fc16(instr, addr, 0)
         if ok:
             errors += 1
-        addr17 = base + CFG_OUTPUT_ENABLED_OFFSET
-        _, ok17 = write_reg_fc06(instr, addr17, 0)
-        if ok17:
+        addr_oe = base + CFG_OUTPUT_ENABLED_OFFSET
+        _, ok_oe = write_reg_fc06(instr, addr_oe, 0)
+        if ok_oe:
             errors += 1
         print(f"  config_write (ch{channel} locked, no output config): "
               f"{errors} errors (expected both rejected)")
         return errors == 0, errors
 
     for val in test_vals:
-        e_w, ok = write_reg_fc06(instr, addr, val)
+        if is_32bit:
+            e_w, ok = write_s32_fc16(instr, addr, val)
+        else:
+            e_w, ok = write_reg_fc06(instr, addr, val)
         if not ok:
             errors += 1
             continue
         time.sleep(0.02)
-        _, rb = read_reg_fc03(instr, addr)
+        if is_32bit:
+            _, rb = read_s32_fc03(instr, addr)
+        else:
+            _, rb = read_reg_fc03(instr, addr)
         if rb != val:
             errors += 1
     print(f"  config_write (ch{channel} {reg_name}): {errors} errors")
@@ -348,17 +401,17 @@ class QAResults:
 
 def qa_system_input(instr, qa):
     """Read and validate all system input registers."""
-    qa_test_header("System Input Registers (FC04, addr 0-14)")
+    qa_test_header("System Input Registers (FC04, addr 0-21)")
     e, vals = read_block_fc04(instr, SYS_IN_FIRST, SYS_IN_COUNT)
     if vals is None or len(vals) < SYS_IN_COUNT:
         qa.add("SYS_IN block read", False, f"got {len(vals) if vals else 0} regs, expected {SYS_IN_COUNT}")
         return
 
-    qa.add("SYS_IN block read (15 regs)", True, f"{e:.0f}us")
+    qa.add(f"SYS_IN block read ({SYS_IN_COUNT} regs)", True, f"{e:.0f}us")
 
     # Validate known values
     checks = [
-        ("PROTOCOL_MAJOR == 3", vals[0] == 3),
+        ("PROTOCOL_MAJOR == 4", vals[0] == 4),
         ("PROTOCOL_MINOR >= 0", vals[1] >= 0),
         ("SUPPORTED_CHANNELS >= 1", vals[4] >= 1),
         ("ACTIVE_CHANNEL_MASK != 0", vals[5] != 0),
@@ -373,7 +426,7 @@ def qa_system_input(instr, qa):
 
     # Verify reserved range — firmware returns 0 by design (not exception)
     # "module-absent registers read as zero" per register catalog
-    for addr in [15, 25, 39]:
+    for addr in [22, 30, 39]:
         e, v = read_reg_fc04(instr, addr)
         qa.add(f"  addr={addr} (reserved) read", v is not None, f"val={v} (expected 0)")
 
@@ -387,7 +440,7 @@ def qa_system_holding(instr, qa):
         qa.add(f"  addr={off} read", v is not None, f"val={v} {e:.0f}us")
 
     # Read reserved addresses — should return 0 or exception
-    for addr in [4, 10, 20, 38]:
+    for addr in [5, 10, 20, 38]:
         try:
             e, v = read_reg_fc03(instr, addr)
             qa.add(f"  addr={addr} (reserved) read", v is not None, f"val={v}")
@@ -404,7 +457,7 @@ def qa_system_holding(instr, qa):
         qa.add(f"  OPERATING_MODE write {mode} -> readback {rb}", ok and rb == mode)
 
     # Try writing to reserved addresses — should reject
-    for addr in [4, 10]:
+    for addr in [5, 10]:
         try:
             instr.write_register(addr, 0, number_of_decimals=0, functioncode=6, signed=False)
             qa.add(f"  addr={addr} (reserved) write — expected rejection", False)
@@ -440,7 +493,7 @@ def qa_channel(instr, qa, ch, capabilities):
             qa.add(f"{label} input off={off} (cal-only) — exception 0x02", True)
 
     # Verify reserved input range — firmware returns 0 by design
-    for off in [16, 20, 39]:
+    for off in [20, 39, 63]:
         addr = base + off
         e, v = read_reg_fc04(instr, addr)
         qa.add(f"{label} input off={off} (reserved) read", v is not None, f"val={v} (expected 0)")
@@ -466,16 +519,26 @@ def qa_channel(instr, qa, ch, capabilities):
                 qa.add(f"{label} holding off={off} (addr={addr}) — "
                        f"correctly rejected (capability absent)", True)
 
-    # Read WO command registers (should return 0)
+    # Read WO command registers (should return 0 when supported, reject when unsupported)
     for off in CH_HOLDING_WO_OFFSETS:
         addr = base + off
-        e, v = read_reg_fc03(instr, addr)
-        qa.add(f"{label} holding off={off} (addr={addr}) WO readback",
-               v == 0, f"val={v} (expected 0)")
+        gate = CH_HOLDING_GATE.get(off)
+        if gate is None or gate(capabilities):
+            e, v = read_reg_fc03(instr, addr)
+            qa.add(f"{label} holding off={off} (addr={addr}) WO readback",
+                   v == 0, f"val={v} (expected 0)")
+        else:
+            try:
+                instr.read_registers(addr, 1, 3)
+                qa.add(f"{label} holding off={off} (addr={addr}) WO — "
+                       f"expected rejection (capability absent)", False)
+            except Exception:
+                qa.add(f"{label} holding off={off} (addr={addr}) WO — "
+                       f"correctly rejected (capability absent)", True)
 
     # Read genuinely reserved holding offsets — should reject or return 0.
-    # (offset 17 is CFG_OUTPUT_ENABLED — capability-gated above, not reserved.)
-    for off in [26, 35]:
+    # (offset 3 is CFG_OUTPUT_ENABLED — capability-gated above, not reserved.)
+    for off in [17, 24, 35, 41, 47]:
         addr = base + off
         try:
             e, v = read_reg_fc03(instr, addr)
@@ -485,19 +548,20 @@ def qa_channel(instr, qa, ch, capabilities):
             qa.add(f"{label} holding off={off} (reserved) — exception", True)
 
     # --- Config write + verify ---
-    # CFG_TARGET_VOLTAGE (DAC channels) and CFG_OUTPUT_ENABLED (fixed-voltage
-    # switchable channels) are mutually exclusive by capability. A channel
-    # with neither (e.g. a locked always-on channel) must reject both.
+    # CFG_TARGET_VOLTAGE (DAC channels, 32-bit FC16) and CFG_OUTPUT_ENABLED
+    # (fixed-voltage switchable channels, 16-bit FC06) are mutually exclusive
+    # by capability. A channel with neither must reject both.
     addr_tv = base + CFG_TARGET_VOLTAGE_OFFSET
     if target_voltage_applicable(capabilities):
-        _, orig = read_reg_fc03(instr, addr_tv)
-        for val in [0, 1000, 2000, orig]:
-            _, ok = write_reg_fc06(instr, addr_tv, val)
+        _, orig = read_s32_fc03(instr, addr_tv)
+        restore = orig if orig is not None else 0
+        for val in [0, 1000, 2000, restore]:
+            _, ok = write_s32_fc16(instr, addr_tv, val)
             time.sleep(0.02)
-            _, rb = read_reg_fc03(instr, addr_tv)
+            _, rb = read_s32_fc03(instr, addr_tv)
             qa.add(f"{label} CFG_TARGET_VOLTAGE write {val}", ok and rb == val)
     else:
-        _, ok = write_reg_fc06(instr, addr_tv, 1000)
+        _, ok = write_s32_fc16(instr, addr_tv, 1000)
         qa.add(f"{label} CFG_TARGET_VOLTAGE write — correctly rejected (no DAC)",
                not ok)
 
@@ -517,8 +581,8 @@ def qa_channel(instr, qa, ch, capabilities):
         qa.add(f"{label} CFG_OUTPUT_ENABLED write — correctly rejected ({reason})",
                not ok)
 
-    # RECOVERY_POLICY_MODE (offset 8): cycle through values — ungated
-    addr = base + 8
+    # RECOVERY_POLICY_MODE (offset 12): cycle through values — ungated
+    addr = base + 12
     _, orig_rp = read_reg_fc03(instr, addr)
     for rp in [0, 1, 3, orig_rp]:  # Manual, Auto, Never, restore
         _, ok = write_reg_fc06(instr, addr, rp)
@@ -526,8 +590,8 @@ def qa_channel(instr, qa, ch, capabilities):
         _, rb = read_reg_fc03(instr, addr)
         qa.add(f"{label} RECOVERY_POLICY write {rp}", ok and rb == rp)
 
-    # CURRENT_SAFE_BAND_PCT (offset 12): cycle through values — ungated
-    addr = base + 12
+    # CURRENT_SAFE_BAND_PCT (offset 16): cycle through values — ungated
+    addr = base + 16
     _, orig_sb = read_reg_fc03(instr, addr)
     for sb in [10, 20, orig_sb]:
         _, ok = write_reg_fc06(instr, addr, sb)
@@ -562,8 +626,8 @@ def qa_channel(instr, qa, ch, capabilities):
         qa.add(f"{label} PARAM_ACTION {pa}", ok and rb == 0, f"readback={rb}")
 
     # Try writing to genuinely reserved offsets — should reject.
-    # (offset 17 is tested above, not reserved.)
-    for off in [35]:
+    # (offset 3 is CFG_OUTPUT_ENABLED — capability-gated above, not reserved.)
+    for off in [17, 35]:
         addr = base + off
         try:
             instr.write_register(addr, 0, number_of_decimals=0, functioncode=6, signed=False)
@@ -573,7 +637,7 @@ def qa_channel(instr, qa, ch, capabilities):
 
 def qa_extension(instr, qa):
     """Test extension holding block."""
-    qa_test_header("Extension Holding Registers (FC03/FC06, addr 680-681)")
+    qa_test_header("Extension Holding Registers (FC03/FC06, addr 1064-1065)")
 
     # Read
     for addr, name in [(EXT_CAL_UNLOCK, "CAL_UNLOCK"), (EXT_CAL_EXIT, "CAL_EXIT")]:
@@ -588,7 +652,7 @@ def qa_extension(instr, qa):
         qa.add("EXT CAL_UNLOCK step1 write", True, "rejected (expected)")
 
     # Try writing to reserved extension addresses
-    for addr in [682, 700, 759]:
+    for addr in [1066, 1080, 1100]:
         try:
             instr.write_register(addr, 0, number_of_decimals=0, functioncode=6, signed=False)
             qa.add(f"EXT addr={addr} (reserved) write — expected rejection", False)
@@ -765,7 +829,7 @@ def main():
         ci_checks.append(("block_read", ok, f"{len(br_samples)} reads, avg={avg:.0f}us, {br_err} err"))
 
         test_channel = present_channels[0] if present_channels else 0
-        _, ch_caps = read_reg_fc04(instr, CH_BLOCK_BASE(test_channel) + 9)  # CAPABILITY_FLAGS
+        _, ch_caps = read_reg_fc04(instr, CH_BLOCK_BASE(test_channel) + 10)  # CAPABILITY_FLAGS
         ch_caps = ch_caps or 0
 
         ok, cw_err = ci_config_write(instr, channel=test_channel, capabilities=ch_caps)
@@ -796,7 +860,7 @@ def main():
         # Per-channel tests
         for ch in present_channels:
             # Read channel capability flags
-            _, cap_flags = read_reg_fc04(instr, CH_BLOCK_BASE(ch) + 9)
+            _, cap_flags = read_reg_fc04(instr, CH_BLOCK_BASE(ch) + 10)
             qa.add(f"ch{ch} CAPABILITY_FLAGS read", cap_flags is not None,
                    f"0x{cap_flags:04X}" if cap_flags else "None")
             qa_channel(instr, qa, ch, cap_flags or 0)

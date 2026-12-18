@@ -13,10 +13,11 @@ namespace psb::cal {
 
 namespace {
 
-constexpr int kMinCalKExp = -9;
+constexpr int kMinCalKExp = -12;
 constexpr int kMaxCalKExp = 4;
+constexpr double kMaxCalK = 999999999.0;
 
-constexpr double kPow10[10] = {
+constexpr double kPow10[13] = {
     1.0,
     10.0,
     100.0,
@@ -27,6 +28,9 @@ constexpr double kPow10[10] = {
     10000000.0,
     100000000.0,
     1000000000.0,
+    10000000000.0,
+    100000000000.0,
+    1000000000000.0,
 };
 
 int16_t inferPowerOfTenExp(double divisor) {
@@ -157,15 +161,15 @@ AxisCoeffRegisters encodeAxisFixedDivisor(const LinearFitResult& fit, double div
 
     out.kExp = inferPowerOfTenExp(divisor);
     if (std::isfinite(rawK)) {
-        out.k = static_cast<uint16_t>(std::clamp(rawK, 0.0, 65535.0));
+        out.k = static_cast<uint32_t>(std::clamp(rawK, 0.0, kMaxCalK));
     }
     if (std::isfinite(rawB)) {
-        out.b = static_cast<int16_t>(std::clamp(rawB, -32768.0, 32767.0));
+        out.b = static_cast<int32_t>(std::clamp(rawB, -2147483648.0, 2147483647.0));
     }
 
     if (!std::isfinite(rawK) || !std::isfinite(rawB) ||
-        rawK < 0.0 || rawK > 65535.0 ||
-        rawB < -32768.0 || rawB > 32767.0) {
+        rawK < 0.0 || rawK > kMaxCalK ||
+        rawB < -2147483648.0 || rawB > 2147483647.0) {
         out.valid = false;
         return out;
     }
@@ -185,9 +189,9 @@ AxisCoeffRegisters encodeAxisWithAutoExp(const LinearFitResult& fit) {
 
     const double rawB = std::round(fit.intercept);
     if (std::isfinite(rawB)) {
-        out.b = static_cast<int16_t>(std::clamp(rawB, -32768.0, 32767.0));
+        out.b = static_cast<int32_t>(std::clamp(rawB, -2147483648.0, 2147483647.0));
     }
-    if (!std::isfinite(rawB) || rawB < -32768.0 || rawB > 32767.0) {
+    if (!std::isfinite(rawB) || rawB < -2147483648.0 || rawB > 2147483647.0) {
         return out;
     }
 
@@ -196,8 +200,8 @@ AxisCoeffRegisters encodeAxisWithAutoExp(const LinearFitResult& fit) {
             ? (fit.slope * kPow10[-exp])
             : (fit.slope / kPow10[exp]);
         const double kCandidate = std::round(scaled);
-        if (std::isfinite(kCandidate) && kCandidate >= 1.0 && kCandidate <= 65535.0) {
-            out.k = static_cast<uint16_t>(kCandidate);
+        if (std::isfinite(kCandidate) && kCandidate >= 1.0 && kCandidate <= kMaxCalK) {
+            out.k = static_cast<uint32_t>(kCandidate);
             out.kExp = static_cast<int16_t>(exp);
             out.valid = true;
             return out;

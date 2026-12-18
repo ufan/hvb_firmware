@@ -5,6 +5,7 @@
 #include "embedded_assets.h"
 #include "in_process_ui_backend.h"
 #include "register_map.h"
+#include "service_config.h"
 #include "sha256.h"
 #include "test_temp_dir.h"
 #include "ui_dispatcher.h"
@@ -39,8 +40,8 @@ std::string toJsonString(const Json::Value& v) {
 }
 
 void initVirtualBoardArrays(uint16_t* input, uint16_t* holding, int numChannels = 2) {
-    std::fill(input, input + 280, uint16_t{0});
-    std::fill(holding, holding + 280, uint16_t{0});
+    std::fill(input, input + 1200, uint16_t{0});
+    std::fill(holding, holding + 1200, uint16_t{0});
 
     input[SYS_PROTOCOL_MAJOR] = VC_PROTOCOL_MAJOR;
     input[SYS_PROTOCOL_MINOR] = VC_PROTOCOL_MINOR;
@@ -50,7 +51,8 @@ void initVirtualBoardArrays(uint16_t* input, uint16_t* holding, int numChannels 
     input[SYS_ACTIVE_CHANNEL_MASK] = static_cast<uint16_t>((1u << numChannels) - 1u);
     input[SYS_BOARD_TEMPERATURE] = 265;
     input[SYS_BOARD_HUMIDITY] = 430;
-    input[SYS_CURRENT_UNIT_EXP] = static_cast<uint16_t>(static_cast<int16_t>(-10));
+    input[SYS_CURRENT_UNIT_EXP] = static_cast<uint16_t>(static_cast<int16_t>(-12));
+    input[SYS_VOLTAGE_UNIT_EXP] = static_cast<uint16_t>(static_cast<int16_t>(-3));
     input[SYS_CAPABILITY_FLAGS] =
         psb::SysCap::AUTOMATIC_MODE | psb::SysCap::ENV_SENSOR | psb::SysCap::EXT_ENV_SENSOR;
     input[SYS_EXT_ENV_TEMPERATURE] = 242;
@@ -67,16 +69,26 @@ void initVirtualBoardArrays(uint16_t* input, uint16_t* holding, int numChannels 
         input[base + CH_CAPABILITY_FLAGS] =
             CH_CAP_OUTPUT_ENABLE | CH_CAP_RAW_OUTPUT_DRIVE |
             CH_CAP_VOLTAGE_MEASUREMENT | CH_CAP_CURRENT_MEASUREMENT;
-        input[base + CH_MEASURED_VOLTAGE] = static_cast<uint16_t>(1200 + ch * 100);
-        input[base + CH_MEASURED_CURRENT] = static_cast<uint16_t>(25 + ch * 5);
-        input[base + CH_OPER_TARGET_VOLTAGE] = static_cast<uint16_t>(1200 + ch * 100);
+        psb::reg::int32ToRegs(120000 + ch * 10000, input[base + CH_MEASURED_VOLTAGE_HI],
+                              input[base + CH_MEASURED_VOLTAGE_LO]);
+        psb::reg::int32ToRegs(2500 + ch * 500, input[base + CH_MEASURED_CURRENT_HI],
+                              input[base + CH_MEASURED_CURRENT_LO]);
+        psb::reg::int32ToRegs(120000 + ch * 10000, input[base + CH_OPER_TARGET_VOLTAGE_HI],
+                              input[base + CH_OPER_TARGET_VOLTAGE_LO]);
         input[base + CH_STATUS_BITS] =
             psb::ChStatus::OUTPUT_ENABLE_ACTIVE | psb::ChStatus::OUTPUT_DRIVE_NONZERO;
 
-        holding[base + CH_CFG_TARGET_VOLTAGE] = static_cast<uint16_t>(1200 + ch * 100);
-        holding[base + CH_OUTPUT_CAL_K] = 10000;
-        holding[base + CH_MEASURED_V_CAL_K] = 10000;
-        holding[base + CH_MEASURED_I_CAL_K] = 10000;
+        psb::reg::int32ToRegs(120000 + ch * 10000, holding[base + CH_CFG_TARGET_VOLTAGE_HI],
+                              holding[base + CH_CFG_TARGET_VOLTAGE_LO]);
+        psb::reg::uint32ToRegs(100000000U, holding[base + CH_OUTPUT_CAL_K_HI],
+                               holding[base + CH_OUTPUT_CAL_K_LO]);
+        holding[base + CH_OUTPUT_CAL_K_EXP] = static_cast<uint16_t>(static_cast<int16_t>(-8));
+        psb::reg::uint32ToRegs(100000000U, holding[base + CH_MEASURED_V_CAL_K_HI],
+                               holding[base + CH_MEASURED_V_CAL_K_LO]);
+        holding[base + CH_MEASURED_V_CAL_K_EXP] = static_cast<uint16_t>(static_cast<int16_t>(-8));
+        psb::reg::uint32ToRegs(100000000U, holding[base + CH_MEASURED_I_CAL_K_HI],
+                               holding[base + CH_MEASURED_I_CAL_K_LO]);
+        holding[base + CH_MEASURED_I_CAL_K_EXP] = static_cast<uint16_t>(static_cast<int16_t>(-8));
     }
 }
 
@@ -317,7 +329,7 @@ public:
         }
         return {psb::svc::ServiceCommandStatus::Completed, true, true, "param"};
     }
-    psb::svc::ServiceCommandResult setConfiguredTargetVoltage(const std::string&, int, int16_t,
+    psb::svc::ServiceCommandResult setConfiguredTargetVoltage(const std::string&, int, int32_t,
                                                               const UiMutationRequest& req) override {
         lastExpectedLeaseId = req.expectedLeaseId;
         return {psb::svc::ServiceCommandStatus::Completed, true, true, "target set"};
@@ -331,14 +343,14 @@ public:
                                                            const UiMutationRequest&) override {
         return {psb::svc::ServiceCommandStatus::Completed, true, true, "fault"};
     }
-    psb::svc::ServiceCommandResult setChannelRampConfig(const std::string&, int, uint16_t, uint16_t,
-                                                        uint16_t, uint16_t,
+    psb::svc::ServiceCommandResult setChannelRampConfig(const std::string&, int, uint32_t, uint16_t,
+                                                        uint32_t, uint16_t,
                                                         const UiMutationRequest&) override {
         return {psb::svc::ServiceCommandStatus::Completed, true, true, "ramp"};
     }
     psb::svc::ServiceCommandResult setChannelCurrentProtection(const std::string&, int,
                                                                psb::ProtectionMode, psb::OutputAction,
-                                                               int16_t, uint16_t, uint16_t,
+                                                               int32_t, uint16_t, uint32_t,
                                                                const UiMutationRequest&) override {
         return {psb::svc::ServiceCommandStatus::Completed, true, true, "prot"};
     }
@@ -476,12 +488,12 @@ TEST_CASE("PsbUiDispatcher routes full in-process lifecycle, virtual board contr
     REQUIRE(backend.runtime() != nullptr);
     REQUIRE(backend.store() != nullptr);
 
-    uint16_t input[280] = {};
-    uint16_t holding[280] = {};
+    uint16_t input[1200] = {};
+    uint16_t holding[1200] = {};
     initVirtualBoardArrays(input, holding, 2);
     auto sharedBus = backend.runtime()->sharedBusForEndpoint(fakePort, 115200);
     REQUIRE(sharedBus != nullptr);
-    sharedBus->bus->attachTestArrays(1, input, holding, 280);
+    sharedBus->bus->attachTestArrays(1, input, holding, 1200);
 
     REQUIRE(backend.start());
     struct StopGuard {
@@ -618,7 +630,8 @@ TEST_CASE("PsbUiDispatcher routes full in-process lifecycle, virtual board contr
         CHECK(dispatcher.dispatch(
                   {"POST", "/api/boards/hvb-main/channels/0/target-voltage", {}, {}, R"({"targetVoltageV":155.0})", true})
                   .status == 200);
-        CHECK(holding[psb::reg::chAddr(0, CH_CFG_TARGET_VOLTAGE)] == 1550);
+        CHECK(psb::reg::int32FromRegs(holding[psb::reg::chAddr(0, CH_CFG_TARGET_VOLTAGE_HI)],
+                                      holding[psb::reg::chAddr(0, CH_CFG_TARGET_VOLTAGE_LO)]) == 155000);
 
         CHECK(dispatcher.dispatch(
                   {"POST", "/api/boards/hvb-main/channels/0/output/enable", {}, {}, "", true})
@@ -663,14 +676,16 @@ TEST_CASE("PsbUiDispatcher routes full in-process lifecycle, virtual board contr
                   {"POST", "/api/boards/hvb-main/channels/0/ramp", {}, {},
                    R"({"rampUpStepRaw":25,"rampUpInterval":1,"rampDownStepRaw":50,"rampDownInterval":2})", true})
                   .status == 200);
-        CHECK(holding[psb::reg::chAddr(0, CH_RAMP_UP_STEP)] == 25);
+        CHECK(psb::reg::uint32FromRegs(holding[psb::reg::chAddr(0, CH_RAMP_UP_STEP_HI)],
+                                       holding[psb::reg::chAddr(0, CH_RAMP_UP_STEP_LO)]) == 25);
 
         CHECK(dispatcher.dispatch(
                   {"POST", "/api/boards/hvb-main/channels/0/protection", {}, {},
                    R"({"iProtMode":"ApplyAction","iProtOutputAction":"DisableImmediate","iLimitThresholdRaw":500,"currentSafeBandPct":10,"derateStepRaw":5})",
                    true})
                   .status == 200);
-        CHECK(holding[psb::reg::chAddr(0, CH_CURRENT_LIMIT_THRESHOLD)] == 500);
+        CHECK(psb::reg::int32FromRegs(holding[psb::reg::chAddr(0, CH_CURRENT_LIMIT_THRESHOLD_HI)],
+                                      holding[psb::reg::chAddr(0, CH_CURRENT_LIMIT_THRESHOLD_LO)]) == 500);
 
         CHECK(dispatcher.dispatch(
                   {"POST", "/api/boards/hvb-main/channels/0/recovery", {}, {},
@@ -1153,4 +1168,127 @@ TEST_CASE("UI JSON mapping preserves extEnv ABSENT/FAULT/STALE states and histor
     CHECK(serJ["env"][1]["extTempC"].isNull());
     CHECK(serJ["env"][1]["extRhPct"].isNull());
     CHECK(serJ["env"][1]["extPressHpa"].isNull());
+}
+
+TEST_CASE("PsbUiDispatcher - GET/POST /api/storage/influx persists TOML and preserves token",
+          "[psb_ui_api][influx]") {
+    const std::string cfgPath = psb::test::tempPath("psb_ui_api_influx_test.toml");
+    std::filesystem::remove(cfgPath);
+
+    InProcessUiConfig uiCfg = InProcessUiConfig::defaults();
+    uiCfg.ephemeral = true;
+    uiCfg.dbPath = ":memory:";
+    uiCfg.influxConfigPath = cfgPath;
+    uiCfg.authRequired = false;
+
+    InProcessUiBackend backend;
+    std::string initErr;
+    REQUIRE(backend.init(uiCfg, initErr));
+
+    PsbUiDispatcher dispatcher(backend);
+
+    // 1. Initial GET returns editable=true, enabled=false, hasToken=false
+    {
+        UiRequest req;
+        req.method = "GET";
+        req.path = "/api/storage/influx";
+        const auto resp = dispatcher.dispatch(req);
+        REQUIRE(resp.status == 200);
+        Json::Value j;
+        REQUIRE(parseJsonObject(resp.body, j));
+        CHECK(j["ok"].asBool());
+        CHECK(j["config"]["editable"].asBool());
+        CHECK_FALSE(j["config"]["enabled"].asBool());
+        CHECK_FALSE(j["config"]["hasToken"].asBool());
+        CHECK(j["config"]["configPath"].asString() == cfgPath);
+        CHECK_FALSE(j["status"]["enabled"].asBool());
+    }
+
+    // 2. Enabling without URL is rejected with 400
+    {
+        UiRequest req;
+        req.method = "POST";
+        req.path = "/api/storage/influx";
+        req.body = R"({"enabled":true,"url":"","org":"lab","bucket":"psb"})";
+        const auto resp = dispatcher.dispatch(req);
+        CHECK(resp.status == 400);
+    }
+
+    // 3. Valid POST enables push, hides raw token, and persists telemetry_push.toml
+    {
+        UiRequest req;
+        req.method = "POST";
+        req.path = "/api/storage/influx";
+        req.body = R"({
+            "enabled": true,
+            "url": "http://127.0.0.1:8086",
+            "org": "lab-org",
+            "bucket": "lab-bucket",
+            "token": "top-secret-token",
+            "batchSize": 300,
+            "intervalMs": 1500,
+            "requestTimeoutSec": 7
+        })";
+        const auto resp = dispatcher.dispatch(req);
+        REQUIRE(resp.status == 200);
+        CHECK(resp.body.find("top-secret-token") == std::string::npos);
+
+        Json::Value j;
+        REQUIRE(parseJsonObject(resp.body, j));
+        CHECK(j["ok"].asBool());
+        CHECK(j["config"]["enabled"].asBool());
+        CHECK(j["config"]["url"].asString() == "http://127.0.0.1:8086");
+        CHECK(j["config"]["org"].asString() == "lab-org");
+        CHECK(j["config"]["bucket"].asString() == "lab-bucket");
+        CHECK(j["config"]["hasToken"].asBool());
+        CHECK(j["config"]["batchSize"].asInt() == 300);
+        CHECK(j["config"]["intervalMs"].asInt() == 1500);
+        CHECK(j["status"]["enabled"].asBool());
+
+        const auto persisted = psb::svc::ServiceInfluxConfig::load(cfgPath);
+        REQUIRE(persisted.has_value());
+        CHECK(persisted->enabled);
+        CHECK(persisted->url == "http://127.0.0.1:8086");
+        CHECK(persisted->token == "top-secret-token");
+    }
+
+    // 4. Subsequent POST with blank token preserves saved token; disabling stops sink
+    {
+        UiRequest req;
+        req.method = "POST";
+        req.path = "/api/storage/influx";
+        req.body = R"({"enabled":false,"token":""})";
+        const auto resp = dispatcher.dispatch(req);
+        REQUIRE(resp.status == 200);
+        Json::Value j;
+        REQUIRE(parseJsonObject(resp.body, j));
+        CHECK_FALSE(j["config"]["enabled"].asBool());
+        CHECK(j["config"]["hasToken"].asBool());
+        CHECK_FALSE(j["status"]["enabled"].asBool());
+
+        const auto persisted = psb::svc::ServiceInfluxConfig::load(cfgPath);
+        REQUIRE(persisted.has_value());
+        CHECK_FALSE(persisted->enabled);
+        CHECK(persisted->token == "top-secret-token");
+    }
+
+    // 5. Explicit clearToken clears stored token
+    {
+        UiRequest req;
+        req.method = "POST";
+        req.path = "/api/storage/influx";
+        req.body = R"({"clearToken":true})";
+        const auto resp = dispatcher.dispatch(req);
+        REQUIRE(resp.status == 200);
+        Json::Value j;
+        REQUIRE(parseJsonObject(resp.body, j));
+        CHECK_FALSE(j["config"]["hasToken"].asBool());
+
+        const auto persisted = psb::svc::ServiceInfluxConfig::load(cfgPath);
+        REQUIRE(persisted.has_value());
+        CHECK(persisted->token.empty());
+    }
+
+    backend.stop();
+    std::filesystem::remove(cfgPath);
 }

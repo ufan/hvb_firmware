@@ -75,18 +75,18 @@ static int read_channel_snapshot(uint8_t ch, struct vc_channel_snapshot *s)
 			 s->channel_capability_flags, u16);
 	if (s->channel_capability_flags & CH_CAP_VOLTAGE_MEASUREMENT) {
 		VC_SHELL_READ_REG(REG_VC_ID(ch, REG_VC_FIELD_MEASURED_VOLTAGE),
-				 s->measured_voltage, s16);
+				 s->measured_voltage, s32);
 		VC_SHELL_READ_REG(REG_VC_ID(ch, REG_VC_FIELD_RAW_ADC_VOLTAGE),
 				 s->raw_adc_voltage, s32);
 	}
 	if (s->channel_capability_flags & CH_CAP_CURRENT_MEASUREMENT) {
 		VC_SHELL_READ_REG(REG_VC_ID(ch, REG_VC_FIELD_MEASURED_CURRENT),
-				 s->measured_current, s16);
+				 s->measured_current, s32);
 		VC_SHELL_READ_REG(REG_VC_ID(ch, REG_VC_FIELD_RAW_ADC_CURRENT),
 				 s->raw_adc_current, s32);
 	}
 	VC_SHELL_READ_REG(REG_VC_ID(ch, REG_VC_FIELD_OPER_TARGET_VOLTAGE),
-		 s->operational_target_voltage, s16);
+		 s->operational_target_voltage, s32);
 	VC_SHELL_READ_REG(REG_VC_ID(ch, REG_VC_FIELD_STATUS_BITS), s->status_bits, u16);
 	VC_SHELL_READ_REG(REG_VC_ID(ch, REG_VC_FIELD_ACTIVE_FAULT_CAUSE),
 		 s->active_fault_cause, u16);
@@ -131,13 +131,13 @@ static int read_channel_config(uint8_t ch, struct vc_channel_config *c,
 	*caps = value.u16;
 	if (*caps & CH_CAP_RAW_OUTPUT_DRIVE) {
 		VC_SHELL_READ_REG(REG_VC_ID(ch, REG_VC_FIELD_CFG_TARGET_VOLTAGE),
-				 c->configured_target_voltage, s16);
+				 c->configured_target_voltage, s32);
 		VC_SHELL_READ_REG(REG_VC_ID(ch, REG_VC_FIELD_RAMP_UP_STEP),
-				 c->ramp_up_step, u16);
+				 c->ramp_up_step, u32);
 		VC_SHELL_READ_REG(REG_VC_ID(ch, REG_VC_FIELD_RAMP_UP_INTERVAL),
 				 c->ramp_up_interval, u16);
 		VC_SHELL_READ_REG(REG_VC_ID(ch, REG_VC_FIELD_RAMP_DOWN_STEP),
-				 c->ramp_down_step, u16);
+				 c->ramp_down_step, u32);
 		VC_SHELL_READ_REG(REG_VC_ID(ch, REG_VC_FIELD_RAMP_DOWN_INTERVAL),
 				 c->ramp_down_interval, u16);
 	} else if (*caps & CH_CAP_OUTPUT_ENABLE) {
@@ -160,12 +160,12 @@ static int read_channel_config(uint8_t ch, struct vc_channel_config *c,
 		VC_SHELL_READ_REG(REG_VC_ID(ch, REG_VC_FIELD_CURRENT_PROT_OUT_ACTION),
 				 c->current_protection_output_action, u16);
 		VC_SHELL_READ_REG(REG_VC_ID(ch, REG_VC_FIELD_CURRENT_LIMIT_THRESHOLD),
-				 c->current_limit_threshold, s16);
+				 c->current_limit_threshold, s32);
 	}
 	if ((*caps & (CH_CAP_RAW_OUTPUT_DRIVE | CH_CAP_VOLTAGE_MEASUREMENT)) ==
 	    (CH_CAP_RAW_OUTPUT_DRIVE | CH_CAP_VOLTAGE_MEASUREMENT)) {
 		VC_SHELL_READ_REG(REG_VC_ID(ch, REG_VC_FIELD_AUTO_DERATE_STEP),
-				 c->auto_derate_step, u16);
+				 c->auto_derate_step, u32);
 	}
 	return 0;
 }
@@ -182,25 +182,25 @@ static int read_cal_config(uint8_t ch, struct vc_channel_cal_config *c,
 	*caps = value.u16;
 	if (*caps & CH_CAP_RAW_OUTPUT_DRIVE) {
 		VC_SHELL_READ_REG(REG_VC_ID(ch, REG_VC_FIELD_OUTPUT_CAL_K),
-				 c->output_calib_k, u16);
+				 c->output_calib_k, u32);
 		VC_SHELL_READ_REG(REG_VC_ID(ch, REG_VC_FIELD_OUTPUT_CAL_B),
-				 c->output_calib_b, s16);
+				 c->output_calib_b, s32);
 		VC_SHELL_READ_REG(REG_VC_ID(ch, REG_VC_FIELD_OUTPUT_CAL_K_EXP),
 				 c->output_calib_k_exp, s16);
 	}
 	if (*caps & CH_CAP_VOLTAGE_MEASUREMENT) {
 		VC_SHELL_READ_REG(REG_VC_ID(ch, REG_VC_FIELD_MEASURED_V_CAL_K),
-				 c->measured_voltage_calib_k, u16);
+				 c->measured_voltage_calib_k, u32);
 		VC_SHELL_READ_REG(REG_VC_ID(ch, REG_VC_FIELD_MEASURED_V_CAL_B),
-				 c->measured_voltage_calib_b, s16);
+				 c->measured_voltage_calib_b, s32);
 		VC_SHELL_READ_REG(REG_VC_ID(ch, REG_VC_FIELD_MEASURED_V_CAL_K_EXP),
 				 c->measured_voltage_calib_k_exp, s16);
 	}
 	if (*caps & CH_CAP_CURRENT_MEASUREMENT) {
 		VC_SHELL_READ_REG(REG_VC_ID(ch, REG_VC_FIELD_MEASURED_I_CAL_K),
-				 c->measured_current_calib_k, u16);
+				 c->measured_current_calib_k, u32);
 		VC_SHELL_READ_REG(REG_VC_ID(ch, REG_VC_FIELD_MEASURED_I_CAL_B),
-				 c->measured_current_calib_b, s16);
+				 c->measured_current_calib_b, s32);
 		VC_SHELL_READ_REG(REG_VC_ID(ch, REG_VC_FIELD_MEASURED_I_CAL_K_EXP),
 				 c->measured_current_calib_k_exp, s16);
 	}
@@ -504,13 +504,57 @@ static const char *reg_status_name(enum reg_status s)
 	}
 }
 
-static int write_register(const struct shell *sh, reg_id_t id, uint16_t input,
+static int write_register(const struct shell *sh, reg_id_t id, int64_t input,
 			  k_timeout_t timeout)
 {
-	union reg_value value = { .u16 = input };
-	enum reg_status status = id == 0U ? REG_INVALID_ARGUMENT
-					       : reg_write(id, value, timeout);
+	const struct reg_descriptor *desc = id == 0U ? NULL : reg_describe(id);
+	union reg_value value = {};
+	enum reg_status status;
 
+	if (desc == NULL) {
+		shell_error(sh, "error: invalid_argument");
+		return -EIO;
+	}
+
+	switch (desc->type) {
+	case REG_U16:
+	case REG_ENUM:
+		if (input < 0 || input > UINT16_MAX) {
+			shell_error(sh, "error: invalid_value");
+			return -EINVAL;
+		}
+		value.u16 = (uint16_t)input;
+		break;
+	case REG_S16:
+		if (input < INT16_MIN || input > INT16_MAX) {
+			shell_error(sh, "error: invalid_value");
+			return -EINVAL;
+		}
+		value.s16 = (int16_t)input;
+		break;
+	case REG_U32:
+		if (input < 0 || input > UINT32_MAX) {
+			shell_error(sh, "error: invalid_value");
+			return -EINVAL;
+		}
+		value.u32 = (uint32_t)input;
+		break;
+	case REG_S32:
+		if (input < INT32_MIN || input > INT32_MAX) {
+			shell_error(sh, "error: invalid_value");
+			return -EINVAL;
+		}
+		value.s32 = (int32_t)input;
+		break;
+	case REG_BOOL:
+		value.boolean = (input != 0);
+		break;
+	default:
+		shell_error(sh, "error: invalid_argument");
+		return -EIO;
+	}
+
+	status = reg_write_descriptor(desc, value, timeout);
 	if (status != REG_OK) {
 		shell_error(sh, "error: %s", reg_status_name(status));
 		return -EIO;
@@ -518,12 +562,12 @@ static int write_register(const struct shell *sh, reg_id_t id, uint16_t input,
 	return 0;
 }
 
-static int write_command(const struct shell *sh, reg_id_t id, uint16_t input)
+static int write_command(const struct shell *sh, reg_id_t id, int64_t input)
 {
 	return write_register(sh, id, input, SHELL_CMD_TIMEOUT);
 }
 
-static int write_param(const struct shell *sh, reg_id_t id, uint16_t input)
+static int write_param(const struct shell *sh, reg_id_t id, int64_t input)
 {
 	return write_register(sh, id, input, SHELL_PARAM_TIMEOUT);
 }
@@ -572,9 +616,9 @@ static void print_ch_config(const struct shell *sh, uint8_t ch,
 	shell_print(sh, "Channel %d Configuration", ch);
 	if (caps & CH_CAP_RAW_OUTPUT_DRIVE) {
 		shell_print(sh, "  target:       %d", c->configured_target_voltage);
-		shell_print(sh, "  ramp_up:      step=%d interval=%d",
+		shell_print(sh, "  ramp_up:      step=%u interval=%u",
 			    c->ramp_up_step, c->ramp_up_interval);
-		shell_print(sh, "  ramp_down:    step=%d interval=%d",
+		shell_print(sh, "  ramp_down:    step=%u interval=%u",
 			    c->ramp_down_step, c->ramp_down_interval);
 	} else if (caps & CH_CAP_OUTPUT_ENABLE) {
 		shell_print(sh, "  startup:      %s",
@@ -595,7 +639,7 @@ static void print_ch_config(const struct shell *sh, uint8_t ch,
 	}
 	if ((caps & (CH_CAP_RAW_OUTPUT_DRIVE | CH_CAP_VOLTAGE_MEASUREMENT)) ==
 	    (CH_CAP_RAW_OUTPUT_DRIVE | CH_CAP_VOLTAGE_MEASUREMENT)) {
-		shell_print(sh, "  derate_step:  %d", c->auto_derate_step);
+		shell_print(sh, "  derate_step:  %u", c->auto_derate_step);
 	}
 }
 
@@ -613,18 +657,18 @@ static void print_cal_config(const struct shell *sh, uint8_t ch,
 {
 	shell_print(sh, "Channel %d Calibration Config", ch);
 	if (caps & CH_CAP_RAW_OUTPUT_DRIVE) {
-		shell_print(sh, "  out_cal:  k=%d exp=%d b=%d",
+		shell_print(sh, "  out_cal:  k=%u exp=%d b=%d",
 			    c->output_calib_k, c->output_calib_k_exp,
 			    c->output_calib_b);
 	}
 	if (caps & CH_CAP_VOLTAGE_MEASUREMENT) {
-		shell_print(sh, "  v_cal:    k=%d exp=%d b=%d",
+		shell_print(sh, "  v_cal:    k=%u exp=%d b=%d",
 			    c->measured_voltage_calib_k,
 			    c->measured_voltage_calib_k_exp,
 			    c->measured_voltage_calib_b);
 	}
 	if (caps & CH_CAP_CURRENT_MEASUREMENT) {
-		shell_print(sh, "  i_cal:    k=%d exp=%d b=%d",
+		shell_print(sh, "  i_cal:    k=%u exp=%d b=%d",
 			    c->measured_current_calib_k,
 			    c->measured_current_calib_k_exp,
 			    c->measured_current_calib_b);
@@ -893,8 +937,13 @@ static int cmd_ch(const struct shell *sh, size_t argc, char **argv)
 			shell_error(sh, "usage: vc ch %d target <voltage>", ch);
 			return -EINVAL;
 		}
-		uint16_t v = (uint16_t)strtoul(argv[3], NULL, 0);
+		char *end;
+		long long v = strtoll(argv[3], &end, 0);
 
+		if (*end != '\0') {
+			shell_error(sh, "invalid value: %s", argv[3]);
+			return -EINVAL;
+		}
 		return write_command(sh,
 			REG_VC_ID(ch, REG_VC_FIELD_CFG_TARGET_VOLTAGE), v);
 	}
@@ -910,8 +959,13 @@ static int cmd_ch(const struct shell *sh, size_t argc, char **argv)
 				 ARRAY_SIZE(ch_fields), &field) < 0) {
 			return -EINVAL;
 		}
-		uint16_t value = (uint16_t)strtoul(argv[4], NULL, 0);
+		char *end;
+		long long value = strtoll(argv[4], &end, 0);
 
+		if (*end != '\0') {
+			shell_error(sh, "invalid value: %s", argv[4]);
+			return -EINVAL;
+		}
 		return write_command(sh, channel_config_id(ch, field), value);
 	}
 
@@ -1241,14 +1295,13 @@ static int cmd_cal(const struct shell *sh, size_t argc, char **argv)
 		}
 
 		char *end;
-		long val = strtol(argv[4], &end, 10);
+		long long val = strtoll(argv[4], &end, 10);
 
 		if (*end != '\0') {
 			shell_error(sh, "invalid value: %s", argv[4]);
 			return -EINVAL;
 		}
-		return write_command(sh, cal_config_id(ch, field),
-				     (uint16_t)(int16_t)val);
+		return write_command(sh, cal_config_id(ch, field), val);
 	}
 
 	shell_error(sh, "unknown cal subcommand: %s", sub);

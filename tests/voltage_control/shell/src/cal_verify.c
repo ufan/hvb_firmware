@@ -91,9 +91,9 @@ ZTEST(cal_verify, test_full_cal_sequence)
 	zassert_equal(ret, 0, "vc cal set out_cal_k_exp failed: %d", ret);
 
 	/* --- 8c. out-of-range exponent must be rejected --- */
-	printk("\n--- 8c. vc cal 0 set out_cal_k_exp -10 (expect rejection) ---\n");
-	ret = run("vc cal 0 set out_cal_k_exp -10");
-	zassert_not_equal(ret, 0, "vc cal set out_cal_k_exp -10 should have been rejected");
+	printk("\n--- 8c. vc cal 0 set out_cal_k_exp -13 (expect rejection) ---\n");
+	ret = run("vc cal 0 set out_cal_k_exp -13");
+	zassert_not_equal(ret, 0, "vc cal set out_cal_k_exp -13 should have been rejected");
 
 	/* --- 9. cal config to verify stored values (should show k=10000 exp=-4) --- */
 	printk("\n--- 9. vc cal 0 config ---\n");

@@ -59,6 +59,7 @@ std::string PsbModbusClient::lastError() const {
     return m_impl->session->lastError();
 }
 int PsbModbusClient::slaveId() const { return m_impl->session->slaveId(); }
+int16_t PsbModbusClient::voltageUnitExp() const { return m_impl->session->voltageUnitExp(); }
 int16_t PsbModbusClient::currentUnitExp() const { return m_impl->session->currentUnitExp(); }
 
 void PsbModbusClient::attachTestArrays(uint16_t* inputRegs, uint16_t* holdingRegs, int maxAddr) {
@@ -107,19 +108,19 @@ bool PsbModbusClient::writeBaudRateCode(uint16_t code) { return m_impl->session-
 bool PsbModbusClient::setExtEnvPollInterval(uint16_t seconds) { return m_impl->session->setExtEnvPollInterval(seconds); }
 bool PsbModbusClient::sendParamAction(int chScope, ParamAction action) { return m_impl->session->sendParamAction(chScope, action); }
 
-bool PsbModbusClient::writeConfiguredTargetVoltage(int ch, int16_t raw) { return m_impl->session->writeConfiguredTargetVoltage(ch, raw); }
+bool PsbModbusClient::writeConfiguredTargetVoltage(int ch, int32_t raw) { return m_impl->session->writeConfiguredTargetVoltage(ch, raw); }
 bool PsbModbusClient::writeOutputEnabled(int ch, bool enabled) { return m_impl->session->writeOutputEnabled(ch, enabled); }
 bool PsbModbusClient::sendOutputAction(int ch, OutputAction action) { return m_impl->session->sendOutputAction(ch, action); }
 bool PsbModbusClient::sendChannelFaultCommand(int ch, ChannelFaultCommand cmd) { return m_impl->session->sendChannelFaultCommand(ch, cmd); }
-bool PsbModbusClient::writeRampUp(int ch, uint16_t stepRaw, uint16_t interval) { return m_impl->session->writeRampUp(ch, stepRaw, interval); }
-bool PsbModbusClient::writeRampDown(int ch, uint16_t stepRaw, uint16_t interval) { return m_impl->session->writeRampDown(ch, stepRaw, interval); }
+bool PsbModbusClient::writeRampUp(int ch, uint32_t stepRaw, uint16_t interval) { return m_impl->session->writeRampUp(ch, stepRaw, interval); }
+bool PsbModbusClient::writeRampDown(int ch, uint32_t stepRaw, uint16_t interval) { return m_impl->session->writeRampDown(ch, stepRaw, interval); }
 bool PsbModbusClient::writeChannelRecovery(int ch, RecoveryPolicy policy, int delay, int max, int window) { return m_impl->session->writeChannelRecovery(ch, policy, delay, max, window); }
 bool PsbModbusClient::writeChannelSafeBand(int ch, uint16_t pct) { return m_impl->session->writeChannelSafeBand(ch, pct); }
-bool PsbModbusClient::writeCurrentProtection(int ch, ProtectionMode mode, OutputAction action, int16_t thresholdRaw) { return m_impl->session->writeCurrentProtection(ch, mode, action, thresholdRaw); }
-bool PsbModbusClient::writeDerateStep(int ch, uint16_t stepRaw) { return m_impl->session->writeDerateStep(ch, stepRaw); }
-bool PsbModbusClient::writeCalibrationOutput(int ch, uint16_t k, int16_t b) { return m_impl->session->writeCalibrationOutput(ch, k, b); }
-bool PsbModbusClient::writeCalibrationMeasV(int ch, uint16_t k, int16_t b) { return m_impl->session->writeCalibrationMeasV(ch, k, b); }
-bool PsbModbusClient::writeCalibrationMeasI(int ch, uint16_t k, int16_t b) { return m_impl->session->writeCalibrationMeasI(ch, k, b); }
+bool PsbModbusClient::writeCurrentProtection(int ch, ProtectionMode mode, OutputAction action, int32_t thresholdRaw) { return m_impl->session->writeCurrentProtection(ch, mode, action, thresholdRaw); }
+bool PsbModbusClient::writeDerateStep(int ch, uint32_t stepRaw) { return m_impl->session->writeDerateStep(ch, stepRaw); }
+bool PsbModbusClient::writeCalibrationOutput(int ch, uint32_t k, int32_t b) { return m_impl->session->writeCalibrationOutput(ch, k, b); }
+bool PsbModbusClient::writeCalibrationMeasV(int ch, uint32_t k, int32_t b) { return m_impl->session->writeCalibrationMeasV(ch, k, b); }
+bool PsbModbusClient::writeCalibrationMeasI(int ch, uint32_t k, int32_t b) { return m_impl->session->writeCalibrationMeasI(ch, k, b); }
 bool PsbModbusClient::writeCalibrationOutputExp(int ch, int16_t exp) { return m_impl->session->writeCalibrationOutputExp(ch, exp); }
 bool PsbModbusClient::writeCalibrationMeasVExp(int ch, int16_t exp) { return m_impl->session->writeCalibrationMeasVExp(ch, exp); }
 bool PsbModbusClient::writeCalibrationMeasIExp(int ch, int16_t exp) { return m_impl->session->writeCalibrationMeasIExp(ch, exp); }

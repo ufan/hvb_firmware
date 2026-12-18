@@ -29,8 +29,8 @@ public:
         }
 
         snapshot.systemInfo.supportedChannels = static_cast<int>(channelCount);
-        snapshot.systemInfo.protoMajor = 3;
-        snapshot.systemInfo.protoMinor = 4;
+        snapshot.systemInfo.protoMajor = VC_PROTOCOL_MAJOR;
+        snapshot.systemInfo.protoMinor = VC_PROTOCOL_MINOR;
         if (extEnvSupported) {
             snapshot.systemInfo.sysCapFlags |= psb::SysCap::EXT_ENV_SENSOR;
             snapshot.systemInfo.extEnvTempRaw = 234;
@@ -92,7 +92,7 @@ public:
         return true;
     }
 
-    bool writeConfiguredTargetVoltage(int channelIndex, int16_t raw, std::string& error) override {
+    bool writeConfiguredTargetVoltage(int channelIndex, int32_t raw, std::string& error) override {
         ++writeTargetVoltageCalls;
         if (!writeTargetVoltageOk) {
             error = writeTargetVoltageError;
@@ -179,7 +179,7 @@ public:
     int lastFaultCommandChannel = -1;
     int lastParamActionScope = -99;
     int16_t pollVoltage = 321;
-    int16_t lastTargetVoltageRaw = 0;
+    int32_t lastTargetVoltageRaw = 0;
     int sendOutputActionDelayMs = 0;
     psb::OpMode lastMode = psb::OpMode::Normal;
     psb::OutputAction lastOutputAction = psb::OutputAction::None;
@@ -644,21 +644,21 @@ TEST_CASE("BoardRuntime - SharedSerialBus refcounts active sessions across 2 mul
     CHECK_FALSE(isPortLocked());
 
     // 2. Open the physical pty port on shared->bus and attach two responder test arrays (slave #1 and #2).
-    uint16_t input1[280] = {}, holding1[280] = {};
+    uint16_t input1[1200] = {}, holding1[1200] = {};
     input1[SYS_PROTOCOL_MAJOR] = VC_PROTOCOL_MAJOR;
     input1[SYS_PROTOCOL_MINOR] = VC_PROTOCOL_MINOR;
     input1[SYS_VARIANT_ID] = 1;
     input1[SYS_SUPPORTED_CHANNELS] = 2;
 
-    uint16_t input2[280] = {}, holding2[280] = {};
+    uint16_t input2[1200] = {}, holding2[1200] = {};
     input2[SYS_PROTOCOL_MAJOR] = VC_PROTOCOL_MAJOR;
     input2[SYS_PROTOCOL_MINOR] = VC_PROTOCOL_MINOR;
     input2[SYS_VARIANT_ID] = 2;
     input2[SYS_SUPPORTED_CHANNELS] = 1;
 
     REQUIRE(shared->bus->connect(port, 115200, 50));
-    shared->bus->attachTestArrays(1, input1, holding1, 280);
-    shared->bus->attachTestArrays(2, input2, holding2, 280);
+    shared->bus->attachTestArrays(1, input1, holding1, 1200);
+    shared->bus->attachTestArrays(2, input2, holding2, 1200);
     REQUIRE(isPortLocked());
 
     psb::svc::TopologyBoardSnapshot topo1;

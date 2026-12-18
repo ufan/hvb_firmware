@@ -7,6 +7,8 @@
 #include "channel_policy.h"
 #include "in_process_ui_backend.h"
 #include "platform_paths.h"
+#include "register_map.h"
+#include "service_config.h"
 #include "service_runtime.h"
 #include "tool_version.h"
 #include "types.h"
@@ -53,6 +55,13 @@ struct DesktopCliOptions {
     bool devtools = false;
     std::string staticDir;
     bool selfTest = false;
+    std::string influxConfigPath;
+    std::string influxUrl;
+    std::string influxOrg;
+    std::string influxBucket;
+    std::string influxToken;
+    int influxIntervalMs = 0;
+    int influxBatchSize = 0;
 };
 
 int64_t nowMs() {
@@ -103,7 +112,7 @@ psb::desktop::CloseGuardDecision evaluateHvCloseGuard(psb::ui::InProcessUiBacken
             if (!ch.name.empty()) {
                 item["alias"] = ch.name;
             }
-            item["voltageV"] = static_cast<double>(ch.live.voltageRaw) * 0.1;
+            item["voltageV"] = psb::reg::voltageToV(ch.live.voltageRaw, board.systemInfo.voltageUnitExp);
             item["currentA"] = static_cast<double>(ch.live.currentRaw) * iScale;
             channelsJson.append(std::move(item));
         }
@@ -253,6 +262,9 @@ const char* selfTestEvalJs() {
   const res = {
     origin: String((window.location && window.location.origin) || ''),
     hasPsbInvoke: typeof window.psbInvoke === 'function',
+    styleSheetCount: document.styleSheets ? document.styleSheets.length : 0,
+    cssRuleCount: 0,
+    bodyBg: '',
     bootstrapOk: false,
     bootstrapStatus: -1,
     healthOk: false,
@@ -260,6 +272,17 @@ const char* selfTestEvalJs() {
     error: ''
   };
   try {
+    if (document.styleSheets) {
+      for (let i = 0; i < document.styleSheets.length; ++i) {
+        try {
+          const rules = document.styleSheets[i].cssRules;
+          if (rules) res.cssRuleCount += rules.length;
+        } catch (_e) {}
+      }
+    }
+    if (document.body && typeof window.getComputedStyle === 'function') {
+      res.bodyBg = String(window.getComputedStyle(document.body).backgroundColor || '');
+    }
     const b = await window.psbInvoke({ method: 'GET', url: '/api/bootstrap' });
     res.bootstrapStatus = b ? Number(b.status) : -1;
     const bj = b && b.body ? JSON.parse(b.body) : null;
@@ -316,6 +339,13 @@ int main(int argc, char* argv[]) {
     app.add_flag("--devtools", opts.devtools, "Enable WebView developer tools inspector");
     app.add_option("--static-dir", opts.staticDir, "Optional frontend dist directory override");
     app.add_flag("--self-test", opts.selfTest, "Run headless/Xvfb bridge & zero-socket self-test then exit");
+    app.add_option("--influx-config", opts.influxConfigPath, "Path to telemetry_push.toml (or TOML with [influx] section)");
+    app.add_option("--influx-url", opts.influxUrl, "Override InfluxDB v2 base URL (enables push)");
+    app.add_option("--influx-org", opts.influxOrg, "Override InfluxDB v2 organization");
+    app.add_option("--influx-bucket", opts.influxBucket, "Override InfluxDB v2 bucket");
+    app.add_option("--influx-token", opts.influxToken, "Override InfluxDB v2 API token");
+    app.add_option("--influx-interval-ms", opts.influxIntervalMs, "Override InfluxDB push interval (ms)");
+    app.add_option("--influx-batch-size", opts.influxBatchSize, "Override InfluxDB push batch size");
     CLI11_PARSE(app, argc, argv);
 
     psb::ui::InProcessUiConfig uiCfg = psb::ui::InProcessUiConfig::defaults();
@@ -339,6 +369,7 @@ int main(int argc, char* argv[]) {
         uiCfg.ephemeral = true;
         uiCfg.dbPath = ":memory:";
         uiCfg.topologyPath = opts.configPath;
+        uiCfg.influxConfigPath = opts.influxConfigPath;
         shellCfg.ephemeralData = true;
     } else if (opts.portable) {
         const auto dataDir = std::filesystem::path(psb::executableDir()) / "data";
@@ -346,15 +377,57 @@ int main(int argc, char* argv[]) {
         std::filesystem::create_directories(dataDir, ec);
         uiCfg.topologyPath =
             opts.configPath.empty() ? (dataDir / "topology.toml").string() : opts.configPath;
+        uiCfg.influxConfigPath = opts.influxConfigPath.empty()
+                                     ? (dataDir / "telemetry_push.toml").string()
+                                     : opts.influxConfigPath;
         uiCfg.dbPath =
             opts.dbPath.empty() ? (dataDir / "telemetry.sqlite").string() : opts.dbPath;
         shellCfg.userDataDir = (dataDir / "WebView2").string();
     } else {
         uiCfg.topologyPath =
             opts.configPath.empty() ? psb::defaultTopologyPath() : opts.configPath;
+        uiCfg.influxConfigPath = opts.influxConfigPath.empty()
+                                     ? psb::defaultTelemetryPushPath()
+                                     : opts.influxConfigPath;
         uiCfg.dbPath = opts.dbPath.empty() ? psb::defaultTelemetryDbPath() : opts.dbPath;
         shellCfg.userDataDir =
             (std::filesystem::path(psb::defaultPsbDataDir()) / "WebView2").string();
+    }
+
+    if (!uiCfg.influxConfigPath.empty() && std::filesystem::exists(uiCfg.influxConfigPath)) {
+        std::string loadErr;
+        if (const auto loaded = psb::svc::ServiceInfluxConfig::load(uiCfg.influxConfigPath, &loadErr)) {
+            uiCfg.influxEnabled = loaded->enabled;
+            uiCfg.influx.url = loaded->url;
+            uiCfg.influx.org = loaded->org;
+            uiCfg.influx.bucket = loaded->bucket;
+            uiCfg.influx.token = loaded->token;
+            uiCfg.influx.batchSize = loaded->batchSize;
+            uiCfg.influx.intervalMs = loaded->intervalMs;
+            uiCfg.influx.requestTimeoutSec = static_cast<double>(loaded->requestTimeoutSec);
+        } else if (!loadErr.empty()) {
+            std::cerr << "[psb-desktop] warning: failed to load telemetry push config '"
+                      << uiCfg.influxConfigPath << "': " << loadErr << "\n";
+        }
+    }
+    if (!opts.influxUrl.empty()) {
+        uiCfg.influx.url = opts.influxUrl;
+        uiCfg.influxEnabled = true;
+    }
+    if (!opts.influxOrg.empty()) {
+        uiCfg.influx.org = opts.influxOrg;
+    }
+    if (!opts.influxBucket.empty()) {
+        uiCfg.influx.bucket = opts.influxBucket;
+    }
+    if (!opts.influxToken.empty()) {
+        uiCfg.influx.token = opts.influxToken;
+    }
+    if (opts.influxIntervalMs > 0) {
+        uiCfg.influx.intervalMs = opts.influxIntervalMs;
+    }
+    if (opts.influxBatchSize > 0) {
+        uiCfg.influx.batchSize = opts.influxBatchSize;
     }
 
     psb::ui::InProcessUiBackend backend;
@@ -414,16 +487,23 @@ int main(int argc, char* argv[]) {
             const std::string origin = ok ? bodyJson.get("origin", "").asString() : "";
             const bool originOk = (origin == "psb://app" || origin == "https://psb.local");
             const bool hasPsbInvoke = ok && bodyJson.get("hasPsbInvoke", false).asBool();
+            const int styleSheetCount = ok ? bodyJson.get("styleSheetCount", 0).asInt() : 0;
+            const int cssRuleCount = ok ? bodyJson.get("cssRuleCount", 0).asInt() : 0;
+            const std::string bodyBg = ok ? bodyJson.get("bodyBg", "").asString() : "";
+            const bool stylesOk = styleSheetCount > 0 && cssRuleCount > 0;
             const bool bootstrapOk = ok && bodyJson.get("bootstrapOk", false).asBool();
             const bool healthOk = ok && bodyJson.get("healthOk", false).asBool();
             const std::string jsErr = ok ? bodyJson.get("error", "").asString() : parseErr;
 
             const SocketAuditResult socketAudit = auditProcessNetworkSockets();
             const bool allPass =
-                ok && originOk && hasPsbInvoke && bootstrapOk && healthOk && socketAudit.ok;
+                ok && originOk && hasPsbInvoke && stylesOk && bootstrapOk && healthOk &&
+                socketAudit.ok;
 
             std::ostringstream summary;
             summary << "origin=" << origin << " hasPsbInvoke=" << (hasPsbInvoke ? 1 : 0)
+                    << " stylesheets=" << styleSheetCount << " cssRules=" << cssRuleCount
+                    << " bodyBg=" << (bodyBg.empty() ? "none" : bodyBg)
                     << " bootstrap=" << (bootstrapOk ? "ok" : "FAIL")
                     << " health=" << (healthOk ? "ok" : "FAIL")
                     << " " << socketAudit.detail;

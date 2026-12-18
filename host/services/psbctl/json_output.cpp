@@ -3,6 +3,7 @@
 
 #include "json_output.h"
 
+#include "register_map.h"
 #include "types.h"
 
 #include <json/json.h>
@@ -262,7 +263,9 @@ Json::Value topologyJson(const psb::service::v1::TopologySnapshot& topology) {
     return v;
 }
 
-Json::Value channelJson(const psb::service::v1::ChannelSnapshot& ch) {
+Json::Value channelJson(const psb::service::v1::ChannelSnapshot& ch,
+                       int16_t voltageUnitExp = -3,
+                       int16_t currentUnitExp = -12) {
     Json::Value c(Json::objectValue);
     c["boardId"] = ch.board_id();
     c["channelIndex"] = ch.channel_index();
@@ -272,6 +275,10 @@ Json::Value channelJson(const psb::service::v1::ChannelSnapshot& ch) {
     c["online"] = ch.online();
     c["measuredVoltageRaw"] = ch.measured_voltage_raw();
     c["measuredCurrentRaw"] = ch.measured_current_raw();
+    c["measuredVoltageV"] = psb::reg::voltageToV(ch.measured_voltage_raw(), voltageUnitExp);
+    c["measuredCurrentA"] = psb::reg::currentToA(ch.measured_current_raw(), currentUnitExp);
+    if (ch.has_raw_adc_voltage()) c["rawAdcVoltage"] = ch.raw_adc_voltage();
+    if (ch.has_raw_adc_current()) c["rawAdcCurrent"] = ch.raw_adc_current();
     c["targetVoltageRaw"] = ch.target_voltage_raw();
     c["configuredTargetVRaw"] = ch.configured_target_v_raw();
     c["operationalTargetVoltageRaw"] = ch.operational_target_voltage_raw();
@@ -346,6 +353,7 @@ std::string snapshotToJson(const psb::service::v1::ServiceSnapshot& snapshot) {
     v["eventRingCapacity"] = static_cast<Json::UInt64>(snapshot.event_ring_capacity());
     v["topology"] = topologyJson(snapshot.topology());
 
+    std::map<std::string, std::pair<int16_t, int16_t>> unitExpByBoard;
     Json::Value boards(Json::arrayValue);
     for (const auto& board : snapshot.boards()) {
         Json::Value b(Json::objectValue);
@@ -374,12 +382,18 @@ std::string snapshotToJson(const psb::service::v1::ServiceSnapshot& snapshot) {
         b["activeOperatingMode"] = operatingModeName(board.active_operating_mode());
         b["systemStatusFlags"] = board.system_status_flags();
         b["faultCauseFlags"] = board.fault_cause_flags();
+        b["voltageUnitExponent"] = board.has_voltage_unit_exponent()
+            ? board.voltage_unit_exponent()
+            : ((board.protocol_major() > 0 && board.protocol_major() < 4) ? -1 : -3);
         b["currentUnitExponent"] = board.current_unit_exponent();
         b["extEnv"] = extEnvJson(board);
 
         Json::Value chs(Json::arrayValue);
+        const int16_t vUnitExp = static_cast<int16_t>(b["voltageUnitExponent"].asInt());
+        const int16_t unitExp = static_cast<int16_t>(board.current_unit_exponent());
+        unitExpByBoard[board.board_id()] = {vUnitExp, unitExp};
         for (const auto& ch : board.channels()) {
-            chs.append(channelJson(ch));
+            chs.append(channelJson(ch, vUnitExp, unitExp));
         }
         b["channels"] = std::move(chs);
         boards.append(std::move(b));
@@ -398,7 +412,10 @@ std::string snapshotToJson(const psb::service::v1::ServiceSnapshot& snapshot) {
             ch["boardId"] = c.board_id();
             ch["channelIndex"] = c.channel_index();
             ch["backingOnline"] = c.backing_online();
-            ch["projectedChannel"] = channelJson(c.projected_channel());
+            const auto expIt = unitExpByBoard.find(c.board_id());
+            const int16_t gVExp = (expIt != unitExpByBoard.end()) ? expIt->second.first : -3;
+            const int16_t gIExp = (expIt != unitExpByBoard.end()) ? expIt->second.second : -12;
+            ch["projectedChannel"] = channelJson(c.projected_channel(), gVExp, gIExp);
             chs.append(std::move(ch));
         }
         g["channels"] = std::move(chs);

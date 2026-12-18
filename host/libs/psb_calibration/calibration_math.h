@@ -35,9 +35,9 @@ struct LinearFitResult {
 };
 
 struct AxisCoeffRegisters {
-    uint16_t k = 0;
+    uint32_t k = 0;
     int16_t kExp = 0;
-    int16_t b = 0;
+    int32_t b = 0;
     bool valid = false;
 };
 

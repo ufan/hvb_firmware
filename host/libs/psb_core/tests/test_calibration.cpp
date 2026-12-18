@@ -11,8 +11,10 @@ static constexpr int MAX_ADDR = EXT_BLOCK_BASE + EXT_BLOCK_SIZE;
 static void initBoard(uint16_t* input, uint16_t* holding) {
     memset(input, 0, MAX_ADDR * sizeof(uint16_t));
     memset(holding, 0, MAX_ADDR * sizeof(uint16_t));
-    input[SYS_PROTOCOL_MAJOR] = 3;
-    input[SYS_PROTOCOL_MINOR] = 0;
+    input[SYS_PROTOCOL_MAJOR] = VC_PROTOCOL_MAJOR;
+    input[SYS_PROTOCOL_MINOR] = VC_PROTOCOL_MINOR;
+    input[SYS_CURRENT_UNIT_EXP] = static_cast<uint16_t>(static_cast<int16_t>(-12));
+    input[SYS_VOLTAGE_UNIT_EXP] = static_cast<uint16_t>(static_cast<int16_t>(-3));
     input[SYS_CAPABILITY_FLAGS] = SYS_CAP_AUTOMATIC_MODE | SYS_CAP_ENV_SENSOR | SYS_CAP_CALIBRATION_MODE;
     input[SYS_SUPPORTED_CHANNELS] = 2;
     input[SYS_ACTIVE_CHANNEL_MASK] = 0x0003;
@@ -20,13 +22,16 @@ static void initBoard(uint16_t* input, uint16_t* holding) {
         uint16_t base = reg::chAddr(ch, 0);
         input[base + CH_CAPABILITY_FLAGS] = CH_CAP_OUTPUT_ENABLE | CH_CAP_RAW_OUTPUT_DRIVE |
                                             CH_CAP_VOLTAGE_MEASUREMENT | CH_CAP_CURRENT_MEASUREMENT;
-        holding[base + CH_OUTPUT_CAL_K] = 10000;
-        holding[base + CH_MEASURED_V_CAL_K] = 10000;
-        holding[base + CH_MEASURED_I_CAL_K] = 10000;
+        reg::uint32ToRegs(100000000U, holding[base + CH_OUTPUT_CAL_K_HI], holding[base + CH_OUTPUT_CAL_K_LO]);
+        holding[base + CH_OUTPUT_CAL_K_EXP] = static_cast<uint16_t>(static_cast<int16_t>(-8));
+        reg::uint32ToRegs(100000000U, holding[base + CH_MEASURED_V_CAL_K_HI], holding[base + CH_MEASURED_V_CAL_K_LO]);
+        holding[base + CH_MEASURED_V_CAL_K_EXP] = static_cast<uint16_t>(static_cast<int16_t>(-8));
+        reg::uint32ToRegs(100000000U, holding[base + CH_MEASURED_I_CAL_K_HI], holding[base + CH_MEASURED_I_CAL_K_LO]);
+        holding[base + CH_MEASURED_I_CAL_K_EXP] = static_cast<uint16_t>(static_cast<int16_t>(-8));
     }
 }
 
-TEST_CASE("Protocol v3 system info", "[calibration]") {
+TEST_CASE("Protocol v4 system info", "[calibration]") {
     uint16_t input[MAX_ADDR], holding[MAX_ADDR];
     initBoard(input, holding);
 
@@ -34,8 +39,8 @@ TEST_CASE("Protocol v3 system info", "[calibration]") {
     client.attachTestArrays(input, holding, MAX_ADDR);
 
     auto info = client.readSystemInfo();
-    REQUIRE(info.protoMajor == 3);
-    REQUIRE(info.protoMinor == 0);
+    REQUIRE(info.protoMajor == VC_PROTOCOL_MAJOR);
+    REQUIRE(info.protoMinor == VC_PROTOCOL_MINOR);
     REQUIRE((info.sysCapFlags & SysCap::CALIBRATION_MODE) != 0);
 
     client.detachTestArrays();
@@ -177,23 +182,29 @@ TEST_CASE("readChannelCalConfig reads cal coefficients", "[calibration]") {
     initBoard(input, holding);
 
     uint16_t base = reg::chAddr(0, 0);
-    holding[base + CH_OUTPUT_CAL_K] = 9900;
-    holding[base + CH_OUTPUT_CAL_B] = static_cast<uint16_t>(static_cast<int16_t>(-5));
-    holding[base + CH_MEASURED_V_CAL_K] = 10050;
-    holding[base + CH_MEASURED_V_CAL_B] = 3;
-    holding[base + CH_MEASURED_I_CAL_K] = 9980;
-    holding[base + CH_MEASURED_I_CAL_B] = static_cast<uint16_t>(static_cast<int16_t>(-2));
+    reg::uint32ToRegs(99000000U, holding[base + CH_OUTPUT_CAL_K_HI], holding[base + CH_OUTPUT_CAL_K_LO]);
+    reg::int32ToRegs(-50000, holding[base + CH_OUTPUT_CAL_B_HI], holding[base + CH_OUTPUT_CAL_B_LO]);
+    holding[base + CH_OUTPUT_CAL_K_EXP] = static_cast<uint16_t>(static_cast<int16_t>(-8));
+    reg::uint32ToRegs(238523551U, holding[base + CH_MEASURED_V_CAL_K_HI], holding[base + CH_MEASURED_V_CAL_K_LO]);
+    reg::int32ToRegs(3000, holding[base + CH_MEASURED_V_CAL_B_HI], holding[base + CH_MEASURED_V_CAL_B_LO]);
+    holding[base + CH_MEASURED_V_CAL_K_EXP] = static_cast<uint16_t>(static_cast<int16_t>(-9));
+    reg::uint32ToRegs(149086155U, holding[base + CH_MEASURED_I_CAL_K_HI], holding[base + CH_MEASURED_I_CAL_K_LO]);
+    reg::int32ToRegs(-2302, holding[base + CH_MEASURED_I_CAL_B_HI], holding[base + CH_MEASURED_I_CAL_B_LO]);
+    holding[base + CH_MEASURED_I_CAL_K_EXP] = static_cast<uint16_t>(static_cast<int16_t>(-8));
 
     PsbModbusClient client;
     client.attachTestArrays(input, holding, MAX_ADDR);
 
     auto cal = client.readChannelCalConfig(0);
-    REQUIRE(cal.outCalK == 9900);
-    REQUIRE(cal.outCalB == -5);
-    REQUIRE(cal.measVCalK == 10050);
-    REQUIRE(cal.measVCalB == 3);
-    REQUIRE(cal.measICalK == 9980);
-    REQUIRE(cal.measICalB == -2);
+    REQUIRE(cal.outCalK == 99000000U);
+    REQUIRE(cal.outCalB == -50000);
+    REQUIRE(cal.outCalKExp == -8);
+    REQUIRE(cal.measVCalK == 238523551U);
+    REQUIRE(cal.measVCalB == 3000);
+    REQUIRE(cal.measVCalKExp == -9);
+    REQUIRE(cal.measICalK == 149086155U);
+    REQUIRE(cal.measICalB == -2302);
+    REQUIRE(cal.measICalKExp == -8);
 
     client.detachTestArrays();
 }

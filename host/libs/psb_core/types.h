@@ -165,7 +165,8 @@ struct SystemInfo {
     // are in units of 10^currentUnitExp amperes/LSB (v3.2+; -10 = the fixed
     // 0.1nA/LSB every board used before this field existed, and what a
     // pre-v3.2 board is assumed to be since it has no way to report otherwise).
-    int16_t currentUnitExp = -10;
+    int16_t voltageUnitExp = -3;
+    int16_t currentUnitExp = -12;
     // External environment sensor telemetry (v3.4+, gated by SysCap::EXT_ENV_SENSOR)
     int16_t extEnvTempRaw = ENV_TEMP_INVALID_RAW;          // INT16, 0.1 degC/LSB
     uint16_t extEnvHumidityRaw = ENV_HUMIDITY_INVALID_RAW; // UINT16, 0.1 %RH/LSB
@@ -194,9 +195,9 @@ struct SystemInfo {
 };
 
 struct ChannelInfo {
-    int16_t voltageRaw = 0;                      // INT16, raw LSB
-    int16_t currentRaw = 0;                      // INT16, raw LSB
-    int16_t operationalTargetVoltageRaw = 0;     // INT16, raw LSB
+    int32_t voltageRaw = 0;                      // INT32, raw LSB (10^voltageUnitExp V/LSB)
+    int32_t currentRaw = 0;                      // INT32, raw LSB (10^currentUnitExp A/LSB)
+    int32_t operationalTargetVoltageRaw = 0;     // INT32, raw LSB
     uint16_t status = 0;
     uint16_t activeFault = 0;
     uint16_t faultHistory = 0;
@@ -222,15 +223,15 @@ struct SystemConfig {
 };
 
 struct ChannelConfig {
-    int16_t configuredTargetVRaw = 0;                // INT16, raw LSB — DAC channels only (CH_CAP_RAW_OUTPUT_DRIVE)
+    int32_t configuredTargetVRaw = 0;                // INT32, raw LSB — DAC channels only (CH_CAP_RAW_OUTPUT_DRIVE)
     bool outputEnabledCfg = false;                   // CFG_OUTPUT_ENABLED — fixed-voltage channels only
                                                        // (CH_CAP_OUTPUT_ENABLE, no CH_CAP_RAW_OUTPUT_DRIVE);
                                                        // startup/AUTOMATIC-mode desired on/off state
     OutputAction outputAction = OutputAction::None;
     ChannelFaultCommand faultCommand = ChannelFaultCommand::None;
-    uint16_t rampUpStepRaw = 0;       // UINT16, raw LSB
+    uint32_t rampUpStepRaw = 0;       // UINT32, raw LSB
     uint16_t rampUpInterval = 0;      // UINT16, whole seconds (1 s/LSB)
-    uint16_t rampDownStepRaw = 0;     // UINT16, raw LSB
+    uint32_t rampDownStepRaw = 0;     // UINT32, raw LSB
     uint16_t rampDownInterval = 0;    // UINT16, whole seconds (1 s/LSB)
     /* v3: recovery fields moved from system to per-channel */
     RecoveryPolicy recoveryPolicyMode = RecoveryPolicy::ManualLatch;
@@ -240,8 +241,8 @@ struct ChannelConfig {
     uint16_t currentSafeBandPct = 10;
     ProtectionMode iProtMode = ProtectionMode::Disabled;
     OutputAction iProtOutputAction = OutputAction::None;
-    int16_t iLimitThresholdRaw = 0;   // INT16, raw LSB
-    uint16_t derateStepRaw = 0;       // UINT16, raw LSB
+    int32_t iLimitThresholdRaw = 0;   // INT32, raw LSB
+    uint32_t derateStepRaw = 0;       // UINT32, raw LSB
     /* v3: vProtMode/vLimitThreshold removed; saveTargetPolicy removed */
     /* v3: cal coefficients moved to ChannelCalConfig; cal session fields in CalibrationSnapshot */
 };
@@ -252,15 +253,15 @@ struct ChannelConfig {
  * overwritten by the first readChannelCalConfig() call; they carry no
  * special "unity" meaning. */
 struct ChannelCalConfig {
-    uint16_t outCalK = 1;        // UINT16 mantissa
-    int16_t outCalKExp = 0;      // INT16 decimal exponent, valid range [-9, 4]
-    int16_t outCalB = 0;         // INT16, DAC counts offset
-    uint16_t measVCalK = 1;      // UINT16 mantissa
-    int16_t measVCalKExp = 0;    // INT16 decimal exponent, valid range [-9, 4]
-    int16_t measVCalB = 0;       // INT16, x100 mV offset
-    uint16_t measICalK = 1;      // UINT16 mantissa
-    int16_t measICalKExp = 0;    // INT16 decimal exponent, valid range [-9, 4]
-    int16_t measICalB = 0;       // INT16, x0.1 nA offset
+    uint32_t outCalK = 1;        // UINT32 9-digit mantissa
+    int16_t outCalKExp = 0;      // INT16 decimal exponent, valid range [-12, 4]
+    int32_t outCalB = 0;         // INT32, DAC counts offset
+    uint32_t measVCalK = 1;      // UINT32 9-digit mantissa
+    int16_t measVCalKExp = 0;    // INT16 decimal exponent, valid range [-12, 4]
+    int32_t measVCalB = 0;       // INT32, 10^voltageUnitExp V offset
+    uint32_t measICalK = 1;      // UINT32 9-digit mantissa
+    int16_t measICalKExp = 0;    // INT16 decimal exponent, valid range [-12, 4]
+    int32_t measICalB = 0;       // INT32, 10^currentUnitExp A offset
 };
 
 struct CalibrationSnapshot {

@@ -254,15 +254,15 @@ render_report() {
 }
 
 ramp_down_channel() {
-    local ch=$1 dac=$2 base=$((40 + $1 * 40)) rc=0
+    local ch=$1 dac=$2 base=$((40 + $1 * 64)) rc=0
     while ((dac > RAMP_DOWN_STEP)); do
         dac=$((dac - RAMP_DOWN_STEP))
-        write_reg "$((base + 31))" "$dac" || rc=1
+        write_reg "$((base + 51))" "$dac" || rc=1
         sleep "$RAMP_DOWN_DELAY_SECONDS"
     done
-    write_reg "$((base + 31))" 0 || rc=1
+    write_reg "$((base + 51))" 0 || rc=1
     (( $2 > 0 )) && sleep "$RAMP_DOWN_DELAY_SECONDS"
-    write_reg "$((base + 30))" 0 || rc=1
+    write_reg "$((base + 50))" 0 || rc=1
     return "$rc"
 }
 
@@ -277,10 +277,10 @@ finish() {
             CURRENT_DAC=0
         fi
         for ch in "${DAC_CHANNELS[@]}"; do
-            write_reg "$((40 + ch * 40 + 31))" 0 || CLEANUP_OK=0
-            write_reg "$((40 + ch * 40 + 30))" 0 || CLEANUP_OK=0
+            write_reg "$((40 + ch * 64 + 51))" 0 || CLEANUP_OK=0
+            write_reg "$((40 + ch * 64 + 50))" 0 || CLEANUP_OK=0
         done
-        write_reg 681 1 || CLEANUP_OK=0
+        write_reg 1065 1 || CLEANUP_OK=0
     fi
 
     ((CLEANUP_OK)) || cleanup_result="FAIL"
@@ -305,7 +305,7 @@ trap 'ERROR_MESSAGE="Interrupted by SIGTERM"; exit 143' TERM
 [[ -x "$CLI" ]] || fail "CLI is not executable: $CLI"
 command -v gnuplot >/dev/null || fail "gnuplot is required to generate PNG plots"
 
-read_regs 0 15 || fail "Unable to read system input registers"
+read_regs 0 22 || fail "Unable to read system input registers"
 protocol_major=$(unsigned16 "${WORDS[0]}")
 protocol_minor=$(unsigned16 "${WORDS[1]}")
 variant_id=$(unsigned16 "${WORDS[2]}")
@@ -313,7 +313,7 @@ system_caps=$(unsigned16 "${WORDS[3]}")
 channel_count=$(unsigned16 "${WORDS[4]}")
 firmware_hex="0x${WORDS[10]}${WORDS[11]}"
 
-((protocol_major == 3)) || fail "Unsupported protocol $protocol_major.$protocol_minor; v3 required"
+((protocol_major == 4)) || fail "Unsupported protocol $protocol_major.$protocol_minor; v4 required"
 ((system_caps & 0x0004)) || fail "Board does not advertise Calibration Mode capability"
 ((channel_count >= 1 && channel_count <= 16)) || fail "Invalid supported channel count: $channel_count"
 
@@ -330,8 +330,8 @@ firmware_hex="0x${WORDS[10]}${WORDS[11]}"
 } >> "$BODY"
 
 for ((ch = 0; ch < channel_count; ch++)); do
-    base=$((40 + ch * 40))
-    read_regs "$((base + 9))" 1 || fail "Unable to read CH$ch capability flags"
+    base=$((40 + ch * 64))
+    read_regs "$((base + 10))" 1 || fail "Unable to read CH$ch capability flags"
     caps=$(unsigned16 "${WORDS[0]}")
     printf -v cap_hex '0x%04X' "$caps"
     CHANNEL_CAPS[ch]=$caps
@@ -347,13 +347,13 @@ done
 
 ((${#DAC_CHANNELS[@]} > 0)) || fail "No channel supports RAW_OUTPUT_DRIVE"
 
-write_reg 680 51739 || fail "Calibration unlock step 1 failed"
-write_reg 680 41243 || fail "Calibration unlock step 2 failed"
+write_reg 1064 51739 || fail "Calibration unlock step 1 failed"
+write_reg 1064 41243 || fail "Calibration unlock step 2 failed"
 write_reg 0 2 || fail "Unable to enter Calibration Mode"
 CAL_ENTERED=1
 
 for ch in "${DAC_CHANNELS[@]}"; do
-    base=$((40 + ch * 40))
+    base=$((40 + ch * 64))
     caps=${CHANNEL_CAPS[ch]}
     has_v=$(( (caps & 0x0004) != 0 ))
     has_i=$(( (caps & 0x0008) != 0 ))
@@ -382,10 +382,10 @@ for ch in "${DAC_CHANNELS[@]}"; do
 
     CURRENT_CH="$ch"
     CURRENT_DAC=0
-    write_reg "$((base + 30))" 1 || fail "CH$ch calibration output enable failed"
+    write_reg "$((base + 50))" 1 || fail "CH$ch calibration output enable failed"
 
     for dac in "${SWEEP_CODES[@]}"; do
-        write_reg "$((base + 31))" "$dac" || fail "CH$ch DAC write failed at $dac"
+        write_reg "$((base + 51))" "$dac" || fail "CH$ch DAC write failed at $dac"
         CURRENT_DAC="$dac"
         sleep "$SETTLE_SECONDS"
 
@@ -393,16 +393,16 @@ for ch in "${DAC_CHANNELS[@]}"; do
         printf -v dac_hex '0x%04X' "$dac"
 
         if ((has_v || has_i)); then
-            write_reg "$((base + 32))" 1 || fail "CH$ch sample command failed at DAC $dac"
+            write_reg "$((base + 52))" 1 || fail "CH$ch sample command failed at DAC $dac"
             sleep "$SAMPLE_DELAY_SECONDS"
         fi
         if ((has_v)); then
-            read_regs "$((base + 12))" 2 || fail "CH$ch raw voltage ADC read failed"
+            read_regs "$((base + 14))" 2 || fail "CH$ch raw voltage ADC read failed"
             raw_v=$(signed32 "${WORDS[0]}" "${WORDS[1]}")
             raw_v_hex="0x${WORDS[0]}${WORDS[1]}"
         fi
         if ((has_i)); then
-            read_regs "$((base + 14))" 2 || fail "CH$ch raw current ADC read failed"
+            read_regs "$((base + 18))" 2 || fail "CH$ch raw current ADC read failed"
             raw_i=$(signed32 "${WORDS[0]}" "${WORDS[1]}")
             raw_i_hex="0x${WORDS[0]}${WORDS[1]}"
         fi

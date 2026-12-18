@@ -18,8 +18,9 @@ namespace psb::cal {
 
 namespace {
 
-constexpr int kMinCalKExp = -9;
+constexpr int kMinCalKExp = -12;
 constexpr int kMaxCalKExp = 4;
+constexpr long long kMaxCalK = 999999999LL;
 constexpr uint16_t kVariantJwLvb = 2;
 
 void setErr(std::string* errorOut, const std::string& msg) {
@@ -308,14 +309,14 @@ bool readChannelCalTriplet(psb::PsbBoardSession& session,
     return true;
 }
 
-double applyCalGain(double raw, uint16_t k, int16_t kExp) {
+double applyCalGain(double raw, uint32_t k, int16_t kExp) {
     return raw * static_cast<double>(k) * std::pow(10.0, static_cast<double>(kExp));
 }
 
 uint16_t dacCodeForVoltageRaw(double targetVRaw,
-                              uint16_t outK,
+                              uint32_t outK,
                               int16_t outKExp,
-                              int16_t outB) {
+                              int32_t outB) {
     const double rawCode = applyCalGain(targetVRaw, outK, outKExp) + static_cast<double>(outB);
     if (!std::isfinite(rawCode)) {
         return 0;
@@ -331,29 +332,41 @@ AxisCoeffRegisters encodeGainWithExpHint(double gain, int16_t kExpHint) {
     }
 
     int kExp = std::clamp<int>(kExpHint, kMinCalKExp, kMaxCalKExp);
-    for (int iter = 0; iter < 20; ++iter) {
+    for (int iter = 0; iter < 24; ++iter) {
         const double d = std::pow(10.0, static_cast<double>(-kExp));
         const long long k = std::llround(gain * d);
-        if (k >= 1LL && k <= 65535LL) {
-            out.k = static_cast<uint16_t>(k);
+        if (k > kMaxCalK) {
+            if (kExp < kMaxCalKExp) {
+                ++kExp;
+                continue;
+            }
+            break;
+        }
+        // Shift toward higher precision (more negative kExp) up to 9-digit mantissa.
+        if (kExp > kMinCalKExp) {
+            const long long kFiner = std::llround(gain * std::pow(10.0, static_cast<double>(-(kExp - 1))));
+            if (kFiner >= 1LL && kFiner <= kMaxCalK) {
+                --kExp;
+                continue;
+            }
+        }
+        if (k >= 1LL && k <= kMaxCalK) {
+            out.k = static_cast<uint32_t>(k);
             out.kExp = static_cast<int16_t>(kExp);
             out.valid = true;
             return out;
         }
-        if (k > 65535LL) {
-            --kExp;
-        } else {
+        if (kExp < kMaxCalKExp) {
             ++kExp;
-        }
-        if (kExp < kMinCalKExp || kExp > kMaxCalKExp) {
+        } else {
             break;
         }
     }
 
     kExp = std::clamp(kExp, kMinCalKExp, kMaxCalKExp);
     const double d = std::pow(10.0, static_cast<double>(-kExp));
-    const long long k = std::clamp<long long>(std::llround(gain * d), 1LL, 65535LL);
-    out.k = static_cast<uint16_t>(k);
+    const long long k = std::clamp<long long>(std::llround(gain * d), 1LL, kMaxCalK);
+    out.k = static_cast<uint32_t>(k);
     out.kExp = static_cast<int16_t>(kExp);
     out.valid = true;
     return out;
@@ -362,17 +375,19 @@ AxisCoeffRegisters encodeGainWithExpHint(double gain, int16_t kExpHint) {
 HvbFitResult fitHvbMeasV(const std::vector<double>& rawVMeans,
                          const std::vector<double>& dmmVoltsMeans,
                          int16_t vKExpHint,
-                         double maxAllowedResidualV) {
+                         double maxAllowedResidualV,
+                         int16_t voltageUnitExp) {
     HvbFitResult res;
     if (rawVMeans.size() < 2 || rawVMeans.size() != dmmVoltsMeans.size()) {
         res.error = "fitHvbMeasV requires >= 2 matching sample points";
         return res;
     }
 
+    const double unitV = std::pow(10.0, static_cast<double>(voltageUnitExp));
     std::vector<double> dmmVRaw;
     dmmVRaw.reserve(dmmVoltsMeans.size());
     for (double v : dmmVoltsMeans) {
-        dmmVRaw.push_back(v * 10.0);
+        dmmVRaw.push_back(v / unitV);
     }
 
     const LinearFitResult lin = computeLinearFit(rawVMeans, dmmVRaw);
@@ -382,24 +397,24 @@ HvbFitResult fitHvbMeasV(const std::vector<double>& rawVMeans,
     }
 
     const long long roundedB = std::llround(lin.intercept);
-    if (roundedB < -32768LL || roundedB > 32767LL) {
-        res.error = "v_cal_b=" + std::to_string(roundedB) + " out of int16 range";
+    if (roundedB < INT32_MIN || roundedB > INT32_MAX) {
+        res.error = "v_cal_b=" + std::to_string(roundedB) + " out of int32 range";
         return res;
     }
 
     AxisCoeffRegisters coeffs = encodeGainWithExpHint(lin.slope, vKExpHint);
-    coeffs.b = static_cast<int16_t>(roundedB);
+    coeffs.b = static_cast<int32_t>(roundedB);
 
     const std::vector<double> resRaw = computeFitResiduals(rawVMeans, dmmVRaw, lin);
     res.residualsV.reserve(resRaw.size());
     for (double r : resRaw) {
-        res.residualsV.push_back(r / 10.0);
+        res.residualsV.push_back(r * unitV);
     }
-    res.maxResidualV = lin.maxAbsResidual / 10.0;
+    res.maxResidualV = lin.maxAbsResidual * unitV;
     res.coeffs = coeffs;
 
     if (!std::isfinite(res.maxResidualV) || res.maxResidualV > maxAllowedResidualV) {
-        res.error = "meas-v max residual " + formatDoubleFixed(res.maxResidualV, 3) +
+        res.error = "meas-v max residual " + formatDoubleFixed(res.maxResidualV, 4) +
                     " V exceeds " + formatDoubleFixed(maxAllowedResidualV, 2) + " V";
         return res;
     }
@@ -410,7 +425,8 @@ HvbFitResult fitHvbMeasV(const std::vector<double>& rawVMeans,
 HvbFitResult fitHvbOutCal(const std::vector<double>& unloadedTrueVRaw,
                           const std::vector<int>& dacCodes,
                           int16_t outKExpHint,
-                          double maxAllowedResidualV) {
+                          double maxAllowedResidualV,
+                          int16_t voltageUnitExp) {
     HvbFitResult res;
     if (unloadedTrueVRaw.size() < 2 || unloadedTrueVRaw.size() != dacCodes.size()) {
         res.error = "fitHvbOutCal requires >= 2 matching sample points";
@@ -430,24 +446,25 @@ HvbFitResult fitHvbOutCal(const std::vector<double>& unloadedTrueVRaw,
     }
 
     const long long roundedB = std::llround(lin.intercept);
-    if (roundedB < -32768LL || roundedB > 32767LL) {
-        res.error = "out_cal_b=" + std::to_string(roundedB) + " out of int16 range";
+    if (roundedB < INT32_MIN || roundedB > INT32_MAX) {
+        res.error = "out_cal_b=" + std::to_string(roundedB) + " out of int32 range";
         return res;
     }
 
     AxisCoeffRegisters coeffs = encodeGainWithExpHint(lin.slope, outKExpHint);
-    coeffs.b = static_cast<int16_t>(roundedB);
+    coeffs.b = static_cast<int32_t>(roundedB);
 
+    const double unitV = std::pow(10.0, static_cast<double>(voltageUnitExp));
     const std::vector<double> resDac = computeFitResiduals(unloadedTrueVRaw, dacDoubles, lin);
     res.residualsV.reserve(resDac.size());
     for (double r : resDac) {
-        res.residualsV.push_back((r / lin.slope) / 10.0);
+        res.residualsV.push_back((r / lin.slope) * unitV);
     }
-    res.maxResidualV = (lin.maxAbsResidual / lin.slope) / 10.0;
+    res.maxResidualV = (lin.maxAbsResidual / lin.slope) * unitV;
     res.coeffs = coeffs;
 
     if (!std::isfinite(res.maxResidualV) || res.maxResidualV > maxAllowedResidualV) {
-        res.error = "out max residual " + formatDoubleFixed(res.maxResidualV, 3) +
+        res.error = "out max residual " + formatDoubleFixed(res.maxResidualV, 4) +
                     " V exceeds " + formatDoubleFixed(maxAllowedResidualV, 2) + " V";
         return res;
     }
@@ -456,17 +473,21 @@ HvbFitResult fitHvbOutCal(const std::vector<double>& unloadedTrueVRaw,
 }
 
 HvbCurrentOffsetResult evaluateHvbUnloadedIOffset(const std::vector<double>& rawIMeans,
-                                                  uint16_t iK,
+                                                  uint32_t iK,
                                                   int16_t iKExp,
-                                                  int16_t iBOld,
-                                                  double loadSuspectFraction) {
+                                                  int32_t iBOld,
+                                                  double loadSuspectFraction,
+                                                  int16_t currentUnitExp) {
     HvbCurrentOffsetResult res;
     if (rawIMeans.empty()) {
         res.error = "No raw current samples supplied";
         return res;
     }
 
-    const double loadThreshold = loadSuspectFraction * 65535.0;
+    const double unitA = std::pow(10.0, static_cast<double>(currentUnitExp));
+    // Physical unloaded current suspect ceiling (~6.55 uA * loadSuspectFraction, ~328 nA at 5%)
+    const double loadThresholdA = loadSuspectFraction * 6.5535e-6;
+    const double loadThreshold = loadThresholdA / unitA;
     std::vector<double> calibratedOld;
     std::vector<double> impliedB;
     calibratedOld.reserve(rawIMeans.size());
@@ -482,7 +503,8 @@ HvbCurrentOffsetResult evaluateHvbUnloadedIOffset(const std::vector<double>& raw
         const double imp = -scaled;
         impliedB.push_back(imp);
         const long long r = std::llround(imp);
-        res.impliedBPerPoint.push_back(static_cast<int16_t>(std::clamp<long long>(r, -32768LL, 32767LL)));
+        res.impliedBPerPoint.push_back(static_cast<int32_t>(std::clamp<long long>(
+            r, static_cast<long long>(INT32_MIN), static_cast<long long>(INT32_MAX))));
     }
 
     const auto [minOldIt, maxOldIt] = std::minmax_element(calibratedOld.begin(), calibratedOld.end());
@@ -491,19 +513,19 @@ HvbCurrentOffsetResult evaluateHvbUnloadedIOffset(const std::vector<double>& raw
     res.spreadRaw = *maxImpIt - *minImpIt;
 
     if (maxAbsOld > loadThreshold || iSpanOld > loadThreshold) {
-        res.error = "real load suspected (max |I|=" + formatDoubleFixed(maxAbsOld, 0) +
-                    ", spread=" + formatDoubleFixed(iSpanOld, 0) +
-                    ", threshold=" + formatDoubleFixed(loadThreshold, 0) + " raw)";
+        res.error = "real load suspected (max |I|=" + formatDoubleFixed(maxAbsOld * unitA * 1e9, 1) +
+                    " nA, spread=" + formatDoubleFixed(iSpanOld * unitA * 1e9, 1) +
+                    " nA, threshold=" + formatDoubleFixed(loadThresholdA * 1e9, 1) + " nA)";
         return res;
     }
 
     const long long iBNew = std::llround(impliedB[0]);
-    if (iBNew < -32768LL || iBNew > 32767LL) {
-        res.error = "i_cal_b=" + std::to_string(iBNew) + " out of int16 range";
+    if (iBNew < INT32_MIN || iBNew > INT32_MAX) {
+        res.error = "i_cal_b=" + std::to_string(iBNew) + " out of int32 range";
         return res;
     }
 
-    res.iB = static_cast<int16_t>(iBNew);
+    res.iB = static_cast<int32_t>(iBNew);
     res.ok = true;
     return res;
 }
@@ -522,7 +544,7 @@ bool looksLikeLvbRealLoad(double meanMa,
 LvbZeroOffsetChannelResult evaluateLvbZeroCurrentOffset(
     int ch,
     const std::vector<double>& measCurrentSamplesRaw,
-    int16_t bOld,
+    int32_t bOld,
     int16_t currentUnitExp,
     double absLoadMeanThresholdMa,
     double maxLoadRelNoise,
@@ -563,12 +585,12 @@ LvbZeroOffsetChannelResult evaluateLvbZeroCurrentOffset(
     }
 
     const long long bNew = std::llround(static_cast<double>(bOld) - meanRaw);
-    if (bNew < -32768LL || bNew > 32767LL) {
+    if (bNew < INT32_MIN || bNew > INT32_MAX) {
         res.skipped = true;
-        res.skipReason = "computed B=" + std::to_string(bNew) + " out of int16 range";
+        res.skipReason = "computed B=" + std::to_string(bNew) + " out of int32 range";
         return res;
     }
-    res.bNew = static_cast<int16_t>(bNew);
+    res.bNew = static_cast<int32_t>(bNew);
     return res;
 }
 
@@ -632,8 +654,9 @@ HvbStep1Outcome runHvbStep1MeasV(psb::PsbBoardSession& session,
             outcome.error = "Aborted during Step 1 sweep";
             break;
         }
+        const double unitV = std::pow(10.0, static_cast<double>(session.voltageUnitExp()));
         const double targetVRaw = std::round(cfg.fractions[i] * cfg.maxVoltageRaw);
-        const double nominalV = targetVRaw / 10.0;
+        const double nominalV = targetVRaw * unitV;
         const uint16_t dacCode = dacCodeForVoltageRaw(
             targetVRaw,
             outcome.beforeCal.out.k,
@@ -710,7 +733,8 @@ HvbStep1Outcome runHvbStep1MeasV(psb::PsbBoardSession& session,
     }
 
     outcome.fit = fitHvbMeasV(rawVMeans, dmmVMeans,
-                              outcome.beforeCal.measV.kExp, cfg.maxResidualV);
+                              outcome.beforeCal.measV.kExp, cfg.maxResidualV,
+                              session.voltageUnitExp());
     for (size_t i = 0; i < outcome.points.size() && i < outcome.fit.residualsV.size(); ++i) {
         outcome.points[i].residualV = outcome.fit.residualsV[i];
     }
@@ -807,8 +831,9 @@ HvbStep2Outcome runHvbStep2UnloadedOutAndIOffset(psb::PsbBoardSession& session,
             outcome.error = "Aborted during Step 2 sweep";
             break;
         }
+        const double unitV = std::pow(10.0, static_cast<double>(session.voltageUnitExp()));
         const double targetVRaw = std::round(cfg.fractions[i] * cfg.maxVoltageRaw);
-        const double nominalV = targetVRaw / 10.0;
+        const double nominalV = targetVRaw * unitV;
         const uint16_t dacCode = dacCodeForVoltageRaw(
             targetVRaw,
             outcome.beforeCal.out.k,
@@ -872,7 +897,7 @@ HvbStep2Outcome runHvbStep2UnloadedOutAndIOffset(psb::PsbBoardSession& session,
         pt.nSamples = static_cast<int>(vs.size());
         pt.rawVMean = vMean;
         pt.rawIMean = iMean;
-        pt.refVolts = trueVRaw / 10.0;
+        pt.refVolts = trueVRaw * std::pow(10.0, static_cast<double>(session.voltageUnitExp()));
         outcome.points.push_back(pt);
     }
 
@@ -885,7 +910,8 @@ HvbStep2Outcome runHvbStep2UnloadedOutAndIOffset(psb::PsbBoardSession& session,
     }
 
     outcome.outFit = fitHvbOutCal(trueVRawList, dacList,
-                                  outcome.beforeCal.out.kExp, cfg.maxResidualV);
+                                  outcome.beforeCal.out.kExp, cfg.maxResidualV,
+                                  session.voltageUnitExp());
     for (size_t i = 0; i < outcome.points.size() && i < outcome.outFit.residualsV.size(); ++i) {
         outcome.points[i].residualV = outcome.outFit.residualsV[i];
     }
@@ -895,7 +921,8 @@ HvbStep2Outcome runHvbStep2UnloadedOutAndIOffset(psb::PsbBoardSession& session,
         outcome.beforeCal.measI.k,
         outcome.beforeCal.measI.kExp,
         outcome.beforeCal.measI.b,
-        cfg.loadSuspectFraction);
+        cfg.loadSuspectFraction,
+        session.currentUnitExp());
 
     if (!outcome.outFit.ok) {
         outcome.error = outcome.outFit.error;
@@ -916,9 +943,8 @@ HvbStep2Outcome runHvbStep2UnloadedOutAndIOffset(psb::PsbBoardSession& session,
     outcome.committedOut = true;
 
     if (outcome.iFit.ok) {
-        // Update i_cal_b ONLY; preserve factory 0.1% shunt i_cal_k / i_cal_k_exp untouched.
-        if (!session.writeReg16(reg::chAddr(ch, CH_MEASURED_I_CAL_B),
-                                static_cast<uint16_t>(outcome.iFit.iB))) {
+        // Update i_cal_b ONLY; preserve factory/calibrated i_cal_k / i_cal_k_exp untouched.
+        if (!session.writeCalibrationMeasI(ch, outcome.beforeCal.measI.k, outcome.iFit.iB)) {
             outcome.error = session.lastError().empty()
                                 ? "Failed writing Step 2 i_cal_b register"
                                 : session.lastError();
@@ -984,8 +1010,9 @@ HvbSelfCalOutcome runHvbSelfCalChannel(psb::PsbBoardSession& session,
             outcome.error = "Aborted during self-cal sweep";
             break;
         }
+        const double unitV = std::pow(10.0, static_cast<double>(session.voltageUnitExp()));
         const double targetVRaw = std::round(cfg.fractions[i] * cfg.maxVoltageRaw);
-        const double nominalV = targetVRaw / 10.0;
+        const double nominalV = targetVRaw * unitV;
         const uint16_t dacCode = dacCodeForVoltageRaw(
             targetVRaw,
             outcome.beforeCal.out.k,
@@ -1065,14 +1092,16 @@ HvbSelfCalOutcome runHvbSelfCalChannel(psb::PsbBoardSession& session,
         outcome.beforeCal.measI.k,
         outcome.beforeCal.measI.kExp,
         outcome.beforeCal.measI.b,
-        cfg.loadSuspectFraction);
+        cfg.loadSuspectFraction,
+        session.currentUnitExp());
     if (!outcome.iFit.ok) {
         outcome.error = "Self-cal aborted (" + outcome.iFit.error + ") — real load invalidates unloaded assumption";
         return outcome;
     }
 
     outcome.vFit = fitHvbMeasV(rawVMeans, targetVoltsList,
-                               outcome.beforeCal.measV.kExp, cfg.maxResidualV);
+                               outcome.beforeCal.measV.kExp, cfg.maxResidualV,
+                               session.voltageUnitExp());
     for (size_t i = 0; i < outcome.points.size() && i < outcome.vFit.residualsV.size(); ++i) {
         outcome.points[i].residualV = outcome.vFit.residualsV[i];
     }
@@ -1083,8 +1112,7 @@ HvbSelfCalOutcome runHvbSelfCalChannel(psb::PsbBoardSession& session,
 
     if (!session.writeCalibrationMeasV(ch, outcome.vFit.coeffs.k, outcome.vFit.coeffs.b) ||
         !session.writeCalibrationMeasVExp(ch, outcome.vFit.coeffs.kExp) ||
-        !session.writeReg16(reg::chAddr(ch, CH_MEASURED_I_CAL_B),
-                            static_cast<uint16_t>(outcome.iFit.iB)) ||
+        !session.writeCalibrationMeasI(ch, outcome.beforeCal.measI.k, outcome.iFit.iB) ||
         !session.sendCalibrationCommitCommand(ch)) {
         outcome.error = session.lastError().empty()
                             ? "Failed writing or committing self-cal coefficients"
@@ -1131,6 +1159,7 @@ LvbSelfCalOutcome runLvbSelfCalWorkflow(psb::PsbBoardSession& session,
 
     const int nSamples = std::max(1, cfg.samplesPerChannel);
     int commitCandidates = 0;
+    std::map<int, uint32_t> iCalKByChannel;
 
     for (int ch : targetChannels) {
         if (abortFlag && abortFlag->load()) {
@@ -1169,6 +1198,7 @@ LvbSelfCalOutcome runLvbSelfCalWorkflow(psb::PsbBoardSession& session,
             outcome.channels.push_back(std::move(chRes));
             continue;
         }
+        iCalKByChannel[ch] = calCfg.measICalK;
 
         std::vector<double> samples;
         samples.reserve(static_cast<size_t>(nSamples));
@@ -1221,8 +1251,8 @@ LvbSelfCalOutcome runLvbSelfCalWorkflow(psb::PsbBoardSession& session,
             if (chRes.skipped) {
                 continue;
             }
-            if (!session.writeReg16(reg::chAddr(chRes.ch, CH_MEASURED_I_CAL_B),
-                                    static_cast<uint16_t>(chRes.bNew)) ||
+            const uint32_t iCalK = iCalKByChannel.count(chRes.ch) ? iCalKByChannel[chRes.ch] : 100000000U;
+            if (!session.writeCalibrationMeasI(chRes.ch, iCalK, chRes.bNew) ||
                 !session.sendCalibrationCommitCommand(chRes.ch)) {
                 outcome.error = session.lastError().empty()
                                     ? ("Failed writing/committing CH" + std::to_string(chRes.ch) + " i_cal_b")
@@ -1460,7 +1490,7 @@ ClosedLoopSelfTestReport runClosedLoopSelfTest(psb::PsbBoardSession& session,
                 }
                 FuncVerifyPointSummary pt;
                 pt.targetV = targetV;
-                const int16_t rawTarget = psb::reg::voltageFromV(targetV);
+                const int32_t rawTarget = psb::reg::voltageFromV(targetV, liveSys.voltageUnitExp);
                 if (!session.writeConfiguredTargetVoltage(ch, rawTarget) ||
                     !session.sendOutputAction(ch, OutputAction::Enable)) {
                     pt.pass = false;
@@ -1509,7 +1539,7 @@ ClosedLoopSelfTestReport runClosedLoopSelfTest(psb::PsbBoardSession& session,
                     continue;
                 }
 
-                pt.measuredV = psb::reg::voltageToV(ci.voltageRaw);
+                pt.measuredV = psb::reg::voltageToV(ci.voltageRaw, liveSys.voltageUnitExp);
                 pt.measuredCurrentA = psb::reg::currentToA(ci.currentRaw, liveSys.currentUnitExp);
                 pt.voltErrV = pt.measuredV - targetV;
 
@@ -1587,7 +1617,7 @@ ClosedLoopSelfTestReport runClosedLoopSelfTest(psb::PsbBoardSession& session,
                 continue;
             }
             FuncVerifyPointSummary pt;
-            pt.measuredV = psb::reg::voltageToV(ci.voltageRaw);
+            pt.measuredV = psb::reg::voltageToV(ci.voltageRaw, liveSys.voltageUnitExp);
             pt.measuredCurrentA = psb::reg::currentToA(ci.currentRaw, liveSys.currentUnitExp);
             if (ci.activeFault != 0) {
                 pt.pass = false;
@@ -1640,7 +1670,7 @@ ClosedLoopSelfTestReport runClosedLoopSelfTest(psb::PsbBoardSession& session,
                     lastDischargeMsg = "CH" + std::to_string(ch) + ": status read failed";
                     break;
                 }
-                const double mv = psb::reg::voltageToV(ci.voltageRaw);
+                const double mv = psb::reg::voltageToV(ci.voltageRaw, liveSys.voltageUnitExp);
                 if ((ci.status & ChStatus::OUTPUT_ENABLE_ACTIVE) != 0) {
                     dischargeOk = false;
                     lastDischargeMsg = "CH" + std::to_string(ch) + ": output still active";

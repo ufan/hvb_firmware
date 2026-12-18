@@ -4,10 +4,13 @@
 #include "in_process_ui_backend.h"
 
 #include "openmetrics_format.h"
+#include "service_config.h"
 
 #include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <chrono>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -67,6 +70,16 @@ std::vector<std::string> roleStrings(const psb::svc::OperatorIdentity& identity)
         out.emplace_back(psb::svc::toString(role));
     }
     return out;
+}
+
+std::string trimSpaces(std::string_view s) {
+    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front()))) {
+        s.remove_prefix(1);
+    }
+    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back()))) {
+        s.remove_suffix(1);
+    }
+    return std::string(s);
 }
 
 UiLeaseResult toLeaseResult(const psb::svc::WriteLeaseDecision& decision) {
@@ -212,11 +225,18 @@ bool InProcessUiBackend::init(const InProcessUiConfig& cfg, std::string& errorOu
     }
     m_runtime = std::move(*created);
 
-    m_influxSink = std::make_unique<psb::store::InfluxPushSink>(*m_store, cfg.influx);
+    m_influxEnabled = cfg.influxEnabled;
+    m_influxConfig = cfg.influx;
+    if (m_influxEnabled && !m_influxConfig.url.empty()) {
+        m_influxSink = std::make_shared<psb::store::InfluxPushSink>(*m_store, m_influxConfig);
+    } else {
+        m_influxSink.reset();
+    }
     m_storeAttachment = std::make_shared<psb::store::StoreRuntimeAttachment>(
         *m_store,
-        cfg.influx.url.empty() ? nullptr : m_influxSink.get(),
-        cfg.influx.sinkName);
+        nullptr,
+        m_influxConfig.sinkName);
+    m_storeAttachment->setSink(m_influxSink, m_influxConfig.sinkName);
     m_runtime->addObserver(m_storeAttachment);
     return true;
 }
@@ -231,8 +251,13 @@ bool InProcessUiBackend::start() {
         m_runtime->addObserver(m_storeAttachment);
     }
     m_runtime->start();
-    if (m_influxSink && !m_config.influx.url.empty()) {
-        m_influxSink->start();
+    std::shared_ptr<psb::store::InfluxPushSink> sink;
+    {
+        std::lock_guard<std::mutex> lock(m_influxMutex);
+        sink = m_influxSink;
+    }
+    if (sink) {
+        sink->start();
     }
     if (m_storeAttachment) {
         m_storeAttachment->startPruneTimer(
@@ -249,8 +274,13 @@ void InProcessUiBackend::stop() {
     if (m_runtime) {
         m_runtime->stop();
     }
-    if (m_influxSink) {
-        m_influxSink->stop();
+    std::shared_ptr<psb::store::InfluxPushSink> sink;
+    {
+        std::lock_guard<std::mutex> lock(m_influxMutex);
+        sink = m_influxSink;
+    }
+    if (sink) {
+        sink->stop();
     }
 }
 
@@ -343,10 +373,15 @@ psb::svc::ServiceSnapshot InProcessUiBackend::snapshot() const {
 }
 
 psb::store::InfluxSinkStatus InProcessUiBackend::influxStatus() const {
-    if (!m_influxSink) {
+    std::shared_ptr<psb::store::InfluxPushSink> sink;
+    {
+        std::lock_guard<std::mutex> lock(m_influxMutex);
+        sink = m_influxSink;
+    }
+    if (!sink) {
         return {};
     }
-    return m_influxSink->status();
+    return sink->status();
 }
 
 psb::TopologyConfig InProcessUiBackend::topologyConfig() const {
@@ -756,7 +791,7 @@ psb::svc::ServiceCommandResult InProcessUiBackend::sendParamAction(const std::st
 psb::svc::ServiceCommandResult InProcessUiBackend::setConfiguredTargetVoltage(
     const std::string& boardId,
     int channelIndex,
-    int16_t raw,
+    int32_t raw,
     const UiMutationRequest& req) {
     if (!m_runtime) {
         return {psb::svc::ServiceCommandStatus::Failed, false, false, "backend not initialized"};
@@ -791,9 +826,9 @@ psb::svc::ServiceCommandResult InProcessUiBackend::sendChannelFaultCommand(
 psb::svc::ServiceCommandResult InProcessUiBackend::setChannelRampConfig(
     const std::string& boardId,
     int channelIndex,
-    uint16_t upStepRaw,
+    uint32_t upStepRaw,
     uint16_t upInterval,
-    uint16_t downStepRaw,
+    uint32_t downStepRaw,
     uint16_t downInterval,
     const UiMutationRequest& req) {
     if (!m_runtime) {
@@ -814,9 +849,9 @@ psb::svc::ServiceCommandResult InProcessUiBackend::setChannelCurrentProtection(
     int channelIndex,
     psb::ProtectionMode mode,
     psb::OutputAction action,
-    int16_t thresholdRaw,
+    int32_t thresholdRaw,
     uint16_t safeBandPct,
-    uint16_t derateStepRaw,
+    uint32_t derateStepRaw,
     const UiMutationRequest& req) {
     if (!m_runtime) {
         return {psb::svc::ServiceCommandStatus::Failed, false, false, "backend not initialized"};
@@ -957,6 +992,117 @@ psb::store::PruneResult InProcessUiBackend::pruneStorageNow(const UiMutationRequ
         return m_storeAttachment->pruneNow();
     }
     return m_store->pruneOldData(nowEpochMs(), std::nullopt, std::nullopt, true);
+}
+
+UiInfluxConfig InProcessUiBackend::getInfluxConfig() const {
+    std::lock_guard<std::mutex> lock(m_influxMutex);
+    UiInfluxConfig out;
+    out.editable = true;
+    out.enabled = m_influxEnabled;
+    out.url = m_influxConfig.url;
+    out.org = m_influxConfig.org;
+    out.bucket = m_influxConfig.bucket;
+    out.hasToken = !m_influxConfig.token.empty();
+    out.batchSize = m_influxConfig.batchSize;
+    out.intervalMs = m_influxConfig.intervalMs;
+    out.requestTimeoutSec = m_influxConfig.requestTimeoutSec;
+    out.configPath = m_config.influxConfigPath;
+    return out;
+}
+
+bool InProcessUiBackend::setInfluxConfig(const UiInfluxConfigUpdate& update,
+                                         const UiMutationRequest& req,
+                                         std::string& errorOut) {
+    if (!m_store) {
+        errorOut = "telemetry store not initialized";
+        return false;
+    }
+    if (m_config.authRequired) {
+        const auto auth = authStatus(req.apiKey, req.peerIsLocal);
+        if (!auth.authenticated || !auth.canWrite) {
+            errorOut = auth.authenticated ? "forbidden" : "unauthorized";
+            return false;
+        }
+    }
+
+    const std::string nextUrl = trimSpaces(update.url);
+    const std::string nextOrg = trimSpaces(update.org);
+    const std::string nextBucket = trimSpaces(update.bucket);
+    if (update.enabled) {
+        if (nextUrl.empty()) {
+            errorOut = "InfluxDB URL is required when telemetry push is enabled";
+            return false;
+        }
+        if (nextOrg.empty() || nextBucket.empty()) {
+            errorOut = "InfluxDB org and bucket are required when telemetry push is enabled";
+            return false;
+        }
+    }
+
+    psb::store::InfluxSinkConfig nextCfg;
+    std::string configPathCopy;
+    {
+        std::lock_guard<std::mutex> lock(m_influxMutex);
+        nextCfg = m_influxConfig;
+        configPathCopy = m_config.influxConfigPath;
+    }
+
+    nextCfg.url = nextUrl;
+    if (!nextOrg.empty()) {
+        nextCfg.org = nextOrg;
+    }
+    if (!nextBucket.empty()) {
+        nextCfg.bucket = nextBucket;
+    }
+    if (update.updateToken) {
+        nextCfg.token = update.token;
+    }
+    nextCfg.batchSize = std::clamp(update.batchSize, 1, 10000);
+    nextCfg.intervalMs = std::clamp(update.intervalMs, 50, 300000);
+    nextCfg.requestTimeoutSec = std::clamp(update.requestTimeoutSec, 1.0, 60.0);
+
+    if (update.persist && !configPathCopy.empty()) {
+        psb::svc::ServiceInfluxConfig fileCfg;
+        fileCfg.enabled = update.enabled;
+        fileCfg.url = nextCfg.url;
+        fileCfg.org = nextCfg.org;
+        fileCfg.bucket = nextCfg.bucket;
+        fileCfg.token = nextCfg.token;
+        fileCfg.batchSize = nextCfg.batchSize;
+        fileCfg.intervalMs = nextCfg.intervalMs;
+        fileCfg.requestTimeoutSec =
+            std::max(1, static_cast<int>(std::lround(nextCfg.requestTimeoutSec)));
+        if (!fileCfg.save(configPathCopy, &errorOut)) {
+            return false;
+        }
+    }
+
+    std::shared_ptr<psb::store::InfluxPushSink> newSink;
+    if (update.enabled && !nextCfg.url.empty()) {
+        newSink = std::make_shared<psb::store::InfluxPushSink>(*m_store, nextCfg);
+    }
+
+    std::shared_ptr<psb::store::InfluxPushSink> oldSink;
+    {
+        std::lock_guard<std::mutex> lock(m_influxMutex);
+        oldSink = std::move(m_influxSink);
+        m_influxEnabled = update.enabled;
+        m_influxConfig = nextCfg;
+        m_config.influxEnabled = update.enabled;
+        m_config.influx = nextCfg;
+        m_influxSink = newSink;
+    }
+
+    if (m_storeAttachment) {
+        m_storeAttachment->setSink(newSink, nextCfg.sinkName);
+    }
+    if (oldSink) {
+        oldSink->stop();
+    }
+    if (m_started && newSink) {
+        newSink->start();
+    }
+    return true;
 }
 
 std::string InProcessUiBackend::exportCsv(const std::string& boardId,

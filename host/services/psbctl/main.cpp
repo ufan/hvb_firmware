@@ -346,9 +346,9 @@ int main(int argc, char** argv) {
     auto* ramp = app.add_subcommand("ramp", "Set channel ramp configuration");
     std::string rampBoardId;
     int rampChannel = 0;
-    int rampUpStep = 0;
+    int64_t rampUpStep = 0;
     int rampUpInt = 0;
-    int rampDownStep = 0;
+    int64_t rampDownStep = 0;
     int rampDownInt = 0;
     ramp->add_option("board", rampBoardId, "Board nickname")->required();
     ramp->add_option("channel", rampChannel, "Firmware channel index")->required();
@@ -362,9 +362,9 @@ int main(int argc, char** argv) {
     int protChannel = 0;
     std::string protModeStr;
     std::string protActionStr;
-    int protThreshRaw = 0;
+    int64_t protThreshRaw = 0;
     int protSafeBandPct = 10;
-    int protDerateStep = 0;
+    int64_t protDerateStep = 0;
     protection->add_option("board", protBoardId, "Board nickname")->required();
     protection->add_option("channel", protChannel, "Firmware channel index")->required();
     protection->add_option("mode", protModeStr, "disabled|flag|apply")->required();
@@ -624,13 +624,9 @@ int main(int argc, char** argv) {
                 jsonOutput);
         }
         if (*target) {
-            if (targetRaw < std::numeric_limits<int16_t>::min() ||
-                targetRaw > std::numeric_limits<int16_t>::max()) {
-                throw std::runtime_error("raw target must fit int16");
-            }
             return emitCommandResult(
                 client.setConfiguredTargetVoltage(
-                    targetBoardId, targetChannel, static_cast<int16_t>(targetRaw)),
+                    targetBoardId, targetChannel, static_cast<int32_t>(targetRaw)),
                 jsonOutput);
         }
         if (*output) {
@@ -654,22 +650,26 @@ int main(int argc, char** argv) {
             return resp.all_ok() ? 0 : 1;
         }
         if (*ramp) {
-            if (rampUpStep < 0 || rampUpStep > 65535 || rampUpInt < 0 || rampUpInt > 65535 ||
-                rampDownStep < 0 || rampDownStep > 65535 || rampDownInt < 0 || rampDownInt > 65535) {
-                throw std::runtime_error("ramp parameters must fit uint16");
+            if (rampUpStep < 0 || rampUpStep > static_cast<int64_t>(std::numeric_limits<uint32_t>::max()) ||
+                rampUpInt < 0 || rampUpInt > 65535 ||
+                rampDownStep < 0 || rampDownStep > static_cast<int64_t>(std::numeric_limits<uint32_t>::max()) ||
+                rampDownInt < 0 || rampDownInt > 65535) {
+                throw std::runtime_error("ramp parameters out of range");
             }
             return emitCommandResult(
                 client.setChannelRampConfig(rampBoardId,
                                             rampChannel,
-                                            static_cast<uint16_t>(rampUpStep),
+                                            static_cast<uint32_t>(rampUpStep),
                                             static_cast<uint16_t>(rampUpInt),
-                                            static_cast<uint16_t>(rampDownStep),
+                                            static_cast<uint32_t>(rampDownStep),
                                             static_cast<uint16_t>(rampDownInt)),
                 jsonOutput);
         }
         if (*protection) {
-            if (protThreshRaw < -32768 || protThreshRaw > 32767 || protSafeBandPct < 0 ||
-                protSafeBandPct > 65535 || protDerateStep < 0 || protDerateStep > 65535) {
+            if (protThreshRaw < std::numeric_limits<int32_t>::min() ||
+                protThreshRaw > std::numeric_limits<int32_t>::max() ||
+                protSafeBandPct < 0 || protSafeBandPct > 65535 ||
+                protDerateStep < 0 || protDerateStep > static_cast<int64_t>(std::numeric_limits<uint32_t>::max())) {
                 throw std::runtime_error("protection parameters out of range");
             }
             return emitCommandResult(
@@ -677,9 +677,9 @@ int main(int argc, char** argv) {
                                                    protChannel,
                                                    parseProtectionMode(protModeStr),
                                                    parseOutputAction(protActionStr, true),
-                                                   static_cast<int16_t>(protThreshRaw),
+                                                   static_cast<int32_t>(protThreshRaw),
                                                    static_cast<uint16_t>(protSafeBandPct),
-                                                   static_cast<uint16_t>(protDerateStep)),
+                                                   static_cast<uint32_t>(protDerateStep)),
                 jsonOutput);
         }
         if (*recovery) {

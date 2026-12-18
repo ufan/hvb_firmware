@@ -43,14 +43,19 @@ void initTestArrays(uint16_t* input, uint16_t* holding, int numChannels = 2) {
     input[SYS_CAPABILITY_FLAGS] = SYS_CAP_AUTOMATIC_MODE | SYS_CAP_ENV_SENSOR | SYS_CAP_CALIBRATION_MODE;
     input[SYS_SUPPORTED_CHANNELS] = static_cast<uint16_t>(numChannels);
     input[SYS_ACTIVE_CHANNEL_MASK] = static_cast<uint16_t>((1u << numChannels) - 1u);
+    input[SYS_CURRENT_UNIT_EXP] = static_cast<uint16_t>(static_cast<int16_t>(-12));
+    input[SYS_VOLTAGE_UNIT_EXP] = static_cast<uint16_t>(static_cast<int16_t>(-3));
 
     for (int ch = 0; ch < numChannels; ++ch) {
         const uint16_t base = psb::reg::chAddr(ch, 0);
         input[base + CH_CAPABILITY_FLAGS] = CH_CAP_OUTPUT_ENABLE | CH_CAP_RAW_OUTPUT_DRIVE |
                                             CH_CAP_VOLTAGE_MEASUREMENT | CH_CAP_CURRENT_MEASUREMENT;
-        holding[base + CH_OUTPUT_CAL_K] = 10000;
-        holding[base + CH_MEASURED_V_CAL_K] = 10000;
-        holding[base + CH_MEASURED_I_CAL_K] = 10000;
+        psb::reg::uint32ToRegs(100000000U, holding[base + CH_OUTPUT_CAL_K_HI], holding[base + CH_OUTPUT_CAL_K_LO]);
+        holding[base + CH_OUTPUT_CAL_K_EXP] = static_cast<uint16_t>(static_cast<int16_t>(-8));
+        psb::reg::uint32ToRegs(100000000U, holding[base + CH_MEASURED_V_CAL_K_HI], holding[base + CH_MEASURED_V_CAL_K_LO]);
+        holding[base + CH_MEASURED_V_CAL_K_EXP] = static_cast<uint16_t>(static_cast<int16_t>(-8));
+        psb::reg::uint32ToRegs(100000000U, holding[base + CH_MEASURED_I_CAL_K_HI], holding[base + CH_MEASURED_I_CAL_K_LO]);
+        holding[base + CH_MEASURED_I_CAL_K_EXP] = static_cast<uint16_t>(static_cast<int16_t>(-8));
     }
 }
 
@@ -393,25 +398,25 @@ TEST_CASE("encodeAxisFixedDivisor — valid encoding, clamping, and out-of-range
     const auto negK = psb::cal::encodeAxisFixedDivisor(fit, 10000.0);
     CHECK_FALSE(negK.valid);
 
-    // Overflow k (> 65535) rejected and safely clamped
-    fit.slope = 7.5;
+    // Overflow k (> 999999999) rejected and safely clamped
+    fit.slope = 1.5e5;
     fit.intercept = 10.0;
     const auto overK = psb::cal::encodeAxisFixedDivisor(fit, 10000.0);
     CHECK_FALSE(overK.valid);
-    CHECK(overK.k == 65535);
+    CHECK(overK.k == 999999999U);
     CHECK(overK.b == 10);
 
-    // Overflow b (> 32767 or < -32768) rejected and safely clamped
+    // Overflow b (> INT32_MAX or < INT32_MIN) rejected and safely clamped
     fit.slope = 1.0;
-    fit.intercept = 40000.0;
+    fit.intercept = 3e9;
     const auto overBHigh = psb::cal::encodeAxisFixedDivisor(fit, 10000.0);
     CHECK_FALSE(overBHigh.valid);
-    CHECK(overBHigh.b == 32767);
+    CHECK(overBHigh.b == 2147483647);
 
-    fit.intercept = -40000.0;
+    fit.intercept = -3e9;
     const auto overBLow = psb::cal::encodeAxisFixedDivisor(fit, 10000.0);
     CHECK_FALSE(overBLow.valid);
-    CHECK(overBLow.b == -32768);
+    CHECK(overBLow.b == std::numeric_limits<int32_t>::min());
 
     // Invalid fit or divisor
     fit.intercept = 0.0;
@@ -421,54 +426,54 @@ TEST_CASE("encodeAxisFixedDivisor — valid encoding, clamping, and out-of-range
     CHECK_FALSE(psb::cal::encodeAxisFixedDivisor(fit, 10000.0).valid);
 }
 
-TEST_CASE("encodeAxisWithAutoExp — selects optimal exponent in [-9, 4] without uint16 overflow",
+TEST_CASE("encodeAxisWithAutoExp — selects optimal 9-digit exponent in [-12, 4] without overflow",
           "[psb_calibration][encode]") {
     psb::cal::LinearFitResult fit;
     fit.valid = true;
     fit.intercept = -5.0;
 
-    // 0.002397 -> 23970 * 10^-7 (maximizes uint16 precision; 10^-8 would be 239700 > 65535)
+    // 0.002397 -> 239700000 * 10^-11 (normalized 9 digits [1e8..9.99999999e8])
     fit.slope = 0.002397;
     auto c1 = psb::cal::encodeAxisWithAutoExp(fit);
     REQUIRE(c1.valid);
-    CHECK(c1.k == 23970);
-    CHECK(c1.kExp == -7);
+    CHECK(c1.k == 239700000U);
+    CHECK(c1.kExp == -11);
     CHECK(c1.b == -5);
 
-    // Exact boundary 0.0065535 -> 65535 * 10^-7
-    fit.slope = 0.0065535;
+    // Small gain at min exp (-12): 0.000999999999 -> 999999999 * 10^-12
+    fit.slope = 0.000999999999;
     auto cBoundary1 = psb::cal::encodeAxisWithAutoExp(fit);
     REQUIRE(cBoundary1.valid);
-    CHECK(cBoundary1.k == 65535);
-    CHECK(cBoundary1.kExp == -7);
+    CHECK(cBoundary1.k == 999999999U);
+    CHECK(cBoundary1.kExp == -12);
 
-    // Just above boundary 0.0065536 -> 6554 * 10^-6
-    fit.slope = 0.0065536;
+    // Just above boundary 1.0 -> 100000000 * 10^-11? No, fit.slope = 1.0: 1.0*1e9 is out of range at -12, fits at -9 -> 1000000000 > 999999999 -> -8 -> 100000000
+    fit.slope = 1.000000001;
     auto cBoundary2 = psb::cal::encodeAxisWithAutoExp(fit);
     REQUIRE(cBoundary2.valid);
-    CHECK(cBoundary2.k == 6554);
-    CHECK(cBoundary2.kExp == -6);
+    CHECK(cBoundary2.k == 100000000U);
+    CHECK(cBoundary2.kExp == -8);
 
-    // Super-unity gain 23.97 -> 23970 * 10^-3
+    // Super-unity gain 23.97 -> 239700000 * 10^-7
     fit.slope = 23.97;
     auto cSuper = psb::cal::encodeAxisWithAutoExp(fit);
     REQUIRE(cSuper.valid);
-    CHECK(cSuper.k == 23970);
-    CHECK(cSuper.kExp == -3);
+    CHECK(cSuper.k == 239700000U);
+    CHECK(cSuper.kExp == -7);
 
-    // Large gain at max exp (+4): 500000000 -> 50000 * 10^4 (10^3 would be 500000 > 65535)
-    fit.slope = 500000000.0;
+    // Large gain at max exp (+4): 5e12 -> 500000000 * 10^4
+    fit.slope = 5e12;
     auto cHigh = psb::cal::encodeAxisWithAutoExp(fit);
     REQUIRE(cHigh.valid);
-    CHECK(cHigh.k == 50000);
+    CHECK(cHigh.k == 500000000U);
     CHECK(cHigh.kExp == 4);
 
-    // Too large even at exp = +4
-    fit.slope = 1e9;
+    // Too large even at exp = +4 (> 999999999 * 10^4)
+    fit.slope = 1e14;
     CHECK_FALSE(psb::cal::encodeAxisWithAutoExp(fit).valid);
 
-    // Too small even at exp = -9
-    fit.slope = 1e-10;
+    // Too small even at exp = -12 (< 1 * 10^-12)
+    fit.slope = 1e-13;
     CHECK_FALSE(psb::cal::encodeAxisWithAutoExp(fit).valid);
 
     // Non-positive slope
@@ -477,9 +482,9 @@ TEST_CASE("encodeAxisWithAutoExp — selects optimal exponent in [-9, 4] without
     fit.slope = -1.0;
     CHECK_FALSE(psb::cal::encodeAxisWithAutoExp(fit).valid);
 
-    // Out-of-range b
+    // Out-of-range b (> INT32_MAX)
     fit.slope = 1.0;
-    fit.intercept = 40000.0;
+    fit.intercept = 3e9;
     CHECK_FALSE(psb::cal::encodeAxisWithAutoExp(fit).valid);
 }
 
@@ -761,8 +766,9 @@ TEST_CASE("runFunctionalVerification — pass, tolerance fail, fault handling, a
     cfg.retriesOnFault = 1;
 
     SECTION("passes when measured voltage is within tolerance and disables output") {
-        // 100.0 V -> raw 1000 (0.1 V/LSB)
-        input[psb::reg::chAddr(0, CH_MEASURED_VOLTAGE)] = 1005; // 100.5 V (+0.5% error)
+        // 100.0 V -> raw 100000 (1 mV/LSB)
+        psb::reg::int32ToRegs(100500, input[psb::reg::chAddr(0, CH_MEASURED_VOLTAGE_HI)],
+                              input[psb::reg::chAddr(0, CH_MEASURED_VOLTAGE_LO)]); // 100.5 V (+0.5% error)
         const auto res = psb::cal::runFunctionalVerification(session, cfg);
         CHECK(res.pass);
         CHECK_FALSE(res.aborted);
@@ -770,13 +776,15 @@ TEST_CASE("runFunctionalVerification — pass, tolerance fail, fault handling, a
         CHECK(res.points[0].pass);
         CHECK(res.points[0].measuredV == Catch::Approx(100.5).margin(1e-6));
         CHECK(res.points[0].errorPct == Catch::Approx(0.5).margin(1e-6));
-        CHECK(holding[psb::reg::chAddr(0, CH_CFG_TARGET_VOLTAGE)] == 1000);
+        CHECK(psb::reg::int32FromRegs(holding[psb::reg::chAddr(0, CH_CFG_TARGET_VOLTAGE_HI)],
+                                      holding[psb::reg::chAddr(0, CH_CFG_TARGET_VOLTAGE_LO)]) == 100000);
         CHECK(holding[psb::reg::chAddr(0, CH_OUTPUT_ACTION)] ==
               static_cast<uint16_t>(psb::OutputAction::DisableGraceful));
     }
 
     SECTION("fails when measured voltage exceeds tolerance") {
-        input[psb::reg::chAddr(0, CH_MEASURED_VOLTAGE)] = 1050; // +5% error > 2%
+        psb::reg::int32ToRegs(105000, input[psb::reg::chAddr(0, CH_MEASURED_VOLTAGE_HI)],
+                              input[psb::reg::chAddr(0, CH_MEASURED_VOLTAGE_LO)]); // +5% error > 2%
         const auto res = psb::cal::runFunctionalVerification(session, cfg);
         CHECK_FALSE(res.pass);
         CHECK_FALSE(res.aborted);
@@ -786,7 +794,8 @@ TEST_CASE("runFunctionalVerification — pass, tolerance fail, fault handling, a
     }
 
     SECTION("fails when channel reports active fault") {
-        input[psb::reg::chAddr(0, CH_MEASURED_VOLTAGE)] = 1000;
+        psb::reg::int32ToRegs(100000, input[psb::reg::chAddr(0, CH_MEASURED_VOLTAGE_HI)],
+                              input[psb::reg::chAddr(0, CH_MEASURED_VOLTAGE_LO)]);
         input[psb::reg::chAddr(0, CH_ACTIVE_FAULT_CAUSE)] = psb::FaultCause::CURRENT;
         const auto res = psb::cal::runFunctionalVerification(session, cfg);
         CHECK_FALSE(res.pass);

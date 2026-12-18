@@ -521,6 +521,8 @@ message QuerySeriesResponse {
   int32 current_unit_exp = 4;
   repeated SeriesPoint points = 5;
   repeated EnvSeriesPoint env = 6;
+  int32 voltage_unit_exp = 7;
+  bool has_voltage_unit_exp = 8;
 }
 
 message HistogramBin {
@@ -553,6 +555,8 @@ message QueryHistogramResponse {
   int32 current_unit_exp = 3;
   AxisHistogram voltage = 4;
   AxisHistogram current = 5;
+  int32 voltage_unit_exp = 6;
+  bool has_voltage_unit_exp = 7;
 }
 
 message SearchEpisode {
@@ -739,6 +743,8 @@ message BoardSnapshot {
   uint32 baud_rate_code_cfg = 34;
   uint32 ext_env_poll_interval_cfg = 35;
   int64 updated_at_unix_ms = 36;
+  int32 voltage_unit_exponent = 37;
+  bool has_voltage_unit_exponent = 38;
 }
 
 message ChannelSnapshot {

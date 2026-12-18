@@ -175,6 +175,8 @@ flowchart TD
 
 **Primary factory operator wizard (`psb-cal`):** Use **`host/bin/psb-cal`** (`psb-cal.exe`) together with the dedicated `JW_HVB_CAL_FIXTURE` (`J_HI0`/`J_GND0`, `J_HI1`/`J_GND1`, `SW_LOAD0/1`) for guided per-channel calibration, `< 5 V` DMM unplug verification, soft-reboot NVS readback, `1 GΩ` / `2 GΩ` closed-loop self-test, PASS/FAIL banner, `batch_ledger.csv`, and single-page A4 PDF certificates ([`psb-cal-guide.md`](psb-cal-guide.md)).
 
+> **Pre-Calibration PCBA Shunt Gate (`10 s`, Powered Off):** Because Stage 7 keeps nominal `i_cal_k = 14901 × 10⁻⁶` and `±5%` `RI80` loads cannot catch `1%–2%` wrong-reel shunts inside a `±7%` verify window, measure `TP6–GND1` (`R26`) and `TP20–GND2` (`R64`) powered off before calibration — both must read **`≤ 200.2 kΩ` and match within `0.3%`** (`200 kΩ 0.1%` thin-film `PTFR1206B200KN9` / `TNPW1206200KBEEN`; see [`calibration-theory.md`](calibration-theory.md) §4).
+
 **Automated CLI/Python tool (`jw_hvb_cal.py`):** `tools/factory/07_instrumental_cal/jw_hvb_cal.py`
 — automates the exact 2-step `jw_hvb` voltage calibration (`HI → TP4, LO → GND1`
 `meas-v` fit → interactive DMM disconnect barrier → unloaded `out` + unloaded

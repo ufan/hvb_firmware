@@ -158,7 +158,8 @@ TEST_CASE("gRPC server - Unix socket answers health topology and snapshot", "[se
     CHECK(snapshot.boards(0).active_operating_mode() == psb::service::v1::OPERATING_MODE_NORMAL);
     CHECK(snapshot.boards(0).system_status_flags() == 0);
     CHECK(snapshot.boards(0).fault_cause_flags() == 0);
-    CHECK(snapshot.boards(0).current_unit_exponent() == -10);
+    CHECK(snapshot.boards(0).current_unit_exponent() == -12);
+    CHECK(snapshot.boards(0).voltage_unit_exponent() == -3);
 }
 
 TEST_CASE("gRPC server - unknown board returns NOT_FOUND", "[service_grpc]") {
@@ -674,7 +675,7 @@ TEST_CASE("gRPC server - set channel target reports failed precondition while of
     CHECK_THROWS(client.setConfiguredTargetVoltage("bench", 0, 1234));
 }
 
-TEST_CASE("gRPC server - set channel target rejects raw values outside int16", "[service_grpc]") {
+TEST_CASE("gRPC server - set channel target accepts 32-bit raw values beyond int16", "[service_grpc]") {
     psb::svc::ServiceAccessPolicy policy;
     policy.allowLocalMutatingOperations = true;
     auto running = startServer("psb_svc_grpc_target_range", 500, policy);
@@ -684,14 +685,15 @@ TEST_CASE("gRPC server - set channel target rejects raw values outside int16", "
     psb::service::v1::SetConfiguredTargetVoltageRequest request;
     request.set_board_id("bench");
     request.set_channel_index(0);
-    request.set_target_voltage_raw(40000);
+    request.set_target_voltage_raw(800000);
     psb::service::v1::ServiceCommandResponse response;
 
     const auto status = stub->SetConfiguredTargetVoltage(&ctx, request, &response);
 
+    // Passes 32-bit gRPC validation (previously rejected > INT16_MAX as INVALID_ARGUMENT)
+    // and reaches ServiceRuntime where the disconnected virtual board returns FAILED_PRECONDITION.
     CHECK_FALSE(status.ok());
-    CHECK(status.error_code() == grpc::StatusCode::INVALID_ARGUMENT);
-    CHECK(status.error_message() == "target voltage raw must fit int16");
+    CHECK(status.error_code() == grpc::StatusCode::FAILED_PRECONDITION);
 }
 
 TEST_CASE("gRPC server - output action is denied by default", "[service_grpc]") {

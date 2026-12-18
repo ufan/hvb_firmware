@@ -266,6 +266,8 @@ void FactorySession::runWatch(WatchMode mode, int intervalMs, std::ostream& out)
     }
 
     const int ch = m_activeChannel;
+    const int16_t vExp = m_session->voltageUnitExp();
+    const int16_t iExp = m_session->currentUnitExp();
     out << "(any key stops)\n";
     while (m_session && m_session->isConnected()) {
         std::ostringstream ss;
@@ -282,10 +284,11 @@ void FactorySession::runWatch(WatchMode mode, int intervalMs, std::ostream& out)
         }
         if (mode == WatchMode::Measure || mode == WatchMode::All) {
             auto ci = m_session->readChannelInfo(ch);
-            ss << "  V=" << std::fixed << std::setprecision(1)
-               << reg::voltageToV(ci.voltageRaw) << "V"
-               << "  I=" << reg::formatAmpsAuto(
-                     reg::currentToA(ci.currentRaw, m_session->currentUnitExp()));
+            const double vMeas = reg::voltageToV(ci.voltageRaw, vExp);
+            const double iMeas = reg::currentToA(ci.currentRaw, iExp);
+            ss << "  V=" << std::fixed << std::setprecision(vExp <= -3 ? 3 : 1)
+               << vMeas << "V"
+               << "  I=" << reg::formatAmpsAuto(iMeas);
         }
         if (mode == WatchMode::Status || mode == WatchMode::All) {
             auto si = m_session->readSystemInfo();

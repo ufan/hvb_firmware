@@ -59,6 +59,10 @@ bool isInMemoryDbPath(const std::string& path) {
     return path == ":memory:" || path.rfind("file::memory:", 0) == 0;
 }
 
+double voltageScale(int exp) {
+    return std::pow(10.0, static_cast<double>(exp));
+}
+
 double currentScale(int exp) {
     return std::pow(10.0, static_cast<double>(exp));
 }
@@ -264,7 +268,8 @@ bool TelemetryStore::open(const std::string& dbPath, std::string& errorOut) {
             board_id TEXT UNIQUE NOT NULL,
             variant_id INTEGER,
             hw_revision INTEGER,
-            current_unit_exp INTEGER DEFAULT -10,
+            current_unit_exp INTEGER DEFAULT -12,
+            voltage_unit_exp INTEGER NOT NULL DEFAULT -3,
             supported_channels INTEGER
         );
 
@@ -395,6 +400,24 @@ bool TelemetryStore::open(const std::string& dbPath, std::string& errorOut) {
             m_isInMemory.store(false);
             return false;
         }
+
+        bool hasVoltageUnitExp = false;
+        if (sqlite3_prepare_v2(m_writer, "PRAGMA table_info(boards);", -1, &pragmaStmt, nullptr) == SQLITE_OK) {
+            while (sqlite3_step(pragmaStmt) == SQLITE_ROW) {
+                const unsigned char* colText = sqlite3_column_text(pragmaStmt, 1);
+                if (colText && std::string(reinterpret_cast<const char*>(colText)) == "voltage_unit_exp") {
+                    hasVoltageUnitExp = true;
+                }
+            }
+            sqlite3_finalize(pragmaStmt);
+        }
+        if (!hasVoltageUnitExp &&
+            !execWriter("ALTER TABLE boards ADD COLUMN voltage_unit_exp INTEGER NOT NULL DEFAULT -1;", errorOut)) {
+            closeLocked();
+            m_dbPath.clear();
+            m_isInMemory.store(false);
+            return false;
+        }
     }
 
     auto prep = [&](const char* sql, sqlite3_stmt*& outStmt) -> bool {
@@ -409,12 +432,13 @@ bool TelemetryStore::open(const std::string& dbPath, std::string& errorOut) {
         !prep("COMMIT;", m_stmtCommit) ||
         !prep("ROLLBACK;", m_stmtRollback) ||
         !prep(R"sql(
-            INSERT INTO boards(board_id, variant_id, hw_revision, current_unit_exp, supported_channels)
-            VALUES(?, ?, ?, ?, ?)
+            INSERT INTO boards(board_id, variant_id, hw_revision, current_unit_exp, voltage_unit_exp, supported_channels)
+            VALUES(?, ?, ?, ?, ?, ?)
             ON CONFLICT(board_id) DO UPDATE SET
                 variant_id = excluded.variant_id,
                 hw_revision = excluded.hw_revision,
                 current_unit_exp = excluded.current_unit_exp,
+                voltage_unit_exp = excluded.voltage_unit_exp,
                 supported_channels = excluded.supported_channels;
         )sql", m_stmtUpsertBoard) ||
         !prep("SELECT board_pk FROM boards WHERE board_id = ?;", m_stmtSelectBoardPk) ||
@@ -562,7 +586,8 @@ int64_t TelemetryStore::upsertBoardLocked(const psb::svc::BoardSnapshot& board) 
     sqlite3_bind_int(m_stmtUpsertBoard, 2, board.systemInfo.variantId);
     sqlite3_bind_int(m_stmtUpsertBoard, 3, board.systemInfo.boardHwRevision);
     sqlite3_bind_int(m_stmtUpsertBoard, 4, board.systemInfo.currentUnitExp);
-    sqlite3_bind_int(m_stmtUpsertBoard, 5, board.systemInfo.supportedChannels);
+    sqlite3_bind_int(m_stmtUpsertBoard, 5, board.systemInfo.voltageUnitExp);
+    sqlite3_bind_int(m_stmtUpsertBoard, 6, board.systemInfo.supportedChannels);
     const bool upsertOk = (sqlite3_step(m_stmtUpsertBoard) == SQLITE_DONE);
     sqlite3_reset(m_stmtUpsertBoard);
     if (!upsertOk) {
@@ -669,13 +694,13 @@ bool TelemetryStore::recordBoardSampleLocked(const psb::svc::BoardSnapshot& boar
             sqlite3_bind_int64(m_stmtUpsertChannelCal, 1, boardPk);
             sqlite3_bind_int(m_stmtUpsertChannelCal, 2, ch.channelIndex);
             sqlite3_bind_int64(m_stmtUpsertChannelCal, 3, tsMs);
-            sqlite3_bind_int(m_stmtUpsertChannelCal, 4, cal.outCalK);
+            sqlite3_bind_int64(m_stmtUpsertChannelCal, 4, static_cast<int64_t>(cal.outCalK));
             sqlite3_bind_int(m_stmtUpsertChannelCal, 5, cal.outCalKExp);
             sqlite3_bind_int(m_stmtUpsertChannelCal, 6, cal.outCalB);
-            sqlite3_bind_int(m_stmtUpsertChannelCal, 7, cal.measVCalK);
+            sqlite3_bind_int64(m_stmtUpsertChannelCal, 7, static_cast<int64_t>(cal.measVCalK));
             sqlite3_bind_int(m_stmtUpsertChannelCal, 8, cal.measVCalKExp);
             sqlite3_bind_int(m_stmtUpsertChannelCal, 9, cal.measVCalB);
-            sqlite3_bind_int(m_stmtUpsertChannelCal, 10, cal.measICalK);
+            sqlite3_bind_int64(m_stmtUpsertChannelCal, 10, static_cast<int64_t>(cal.measICalK));
             sqlite3_bind_int(m_stmtUpsertChannelCal, 11, cal.measICalKExp);
             sqlite3_bind_int(m_stmtUpsertChannelCal, 12, cal.measICalB);
             const bool calOk = (sqlite3_step(m_stmtUpsertChannelCal) == SQLITE_DONE);
@@ -691,12 +716,12 @@ bool TelemetryStore::recordBoardSampleLocked(const psb::svc::BoardSnapshot& boar
         sqlite3_bind_int64(m_stmtUpsertRollup1m, 1, boardPk);
         sqlite3_bind_int(m_stmtUpsertRollup1m, 2, ch.channelIndex);
         sqlite3_bind_int64(m_stmtUpsertRollup1m, 3, bucketMs);
-        sqlite3_bind_int(m_stmtUpsertRollup1m, 4, ch.live.voltageRaw);
-        sqlite3_bind_int(m_stmtUpsertRollup1m, 5, ch.live.voltageRaw);
+        sqlite3_bind_int64(m_stmtUpsertRollup1m, 4, ch.live.voltageRaw);
+        sqlite3_bind_int64(m_stmtUpsertRollup1m, 5, ch.live.voltageRaw);
         sqlite3_bind_int64(m_stmtUpsertRollup1m, 6, ch.live.voltageRaw);
-        sqlite3_bind_int(m_stmtUpsertRollup1m, 7, ch.config.configuredTargetVRaw);
-        sqlite3_bind_int(m_stmtUpsertRollup1m, 8, ch.live.currentRaw);
-        sqlite3_bind_int(m_stmtUpsertRollup1m, 9, ch.live.currentRaw);
+        sqlite3_bind_int64(m_stmtUpsertRollup1m, 7, ch.config.configuredTargetVRaw);
+        sqlite3_bind_int64(m_stmtUpsertRollup1m, 8, ch.live.currentRaw);
+        sqlite3_bind_int64(m_stmtUpsertRollup1m, 9, ch.live.currentRaw);
         sqlite3_bind_int64(m_stmtUpsertRollup1m, 10, ch.live.currentRaw);
         sqlite3_bind_int(m_stmtUpsertRollup1m, 11, ch.live.status);
         sqlite3_bind_int(m_stmtUpsertRollup1m, 12, ch.live.activeFault);
@@ -857,7 +882,7 @@ std::optional<TelemetryStore::BoardMeta> TelemetryStore::lookupBoardMeta(
     sqlite3* reader, const std::string& boardId) const {
     StmtGuard g;
     if (sqlite3_prepare_v2(reader,
-                           "SELECT board_pk, current_unit_exp FROM boards WHERE board_id = ?;",
+                           "SELECT board_pk, current_unit_exp, voltage_unit_exp FROM boards WHERE board_id = ?;",
                            -1, &g.stmt, nullptr) != SQLITE_OK) {
         return std::nullopt;
     }
@@ -868,6 +893,7 @@ std::optional<TelemetryStore::BoardMeta> TelemetryStore::lookupBoardMeta(
     BoardMeta meta;
     meta.boardPk = sqlite3_column_int64(g.stmt, 0);
     meta.currentUnitExp = sqlite3_column_int(g.stmt, 1);
+    meta.voltageUnitExp = sqlite3_column_int(g.stmt, 2);
     return meta;
 }
 
@@ -891,7 +917,9 @@ SeriesResult TelemetryStore::querySeries(const std::string& boardId,
     if (!meta.has_value()) {
         return out;
     }
+    out.voltageUnitExp = meta->voltageUnitExp;
     out.currentUnitExp = meta->currentUnitExp;
+    const double vScale = voltageScale(meta->voltageUnitExp);
     const double iScale = currentScale(meta->currentUnitExp);
 
     maxBuckets = std::max(1, std::min(maxBuckets, 10000));
@@ -906,13 +934,13 @@ SeriesResult TelemetryStore::querySeries(const std::string& boardId,
         int64_t tsSum = 0;
         int64_t tsCount = 0;
         int64_t sampleCount = 0;
-        int64_t vMin = 0;
-        int64_t vMax = 0;
-        int64_t vSum = 0;
+        double vMin = 0.0;
+        double vMax = 0.0;
+        double vSum = 0.0;
         int64_t targetVLast = 0;
-        int64_t iMin = 0;
-        int64_t iMax = 0;
-        int64_t iSum = 0;
+        double iMin = 0.0;
+        double iMax = 0.0;
+        double iSum = 0.0;
         int32_t statusOr = 0;
         int32_t faultOr = 0;
     };
@@ -924,13 +952,13 @@ SeriesResult TelemetryStore::querySeries(const std::string& boardId,
         SeriesPoint pt;
         pt.tsMs = a.tsSum / std::max<int64_t>(1, a.tsCount);
         pt.sampleCount = a.sampleCount;
-        pt.vMin = static_cast<double>(a.vMin) * 0.1;
-        pt.vMax = static_cast<double>(a.vMax) * 0.1;
-        pt.vAvg = (static_cast<double>(a.vSum) / static_cast<double>(a.sampleCount)) * 0.1;
-        pt.targetV = static_cast<double>(a.targetVLast) * 0.1;
-        pt.iMinA = static_cast<double>(a.iMin) * iScale;
-        pt.iMaxA = static_cast<double>(a.iMax) * iScale;
-        pt.iAvgA = (static_cast<double>(a.iSum) / static_cast<double>(a.sampleCount)) * iScale;
+        pt.vMin = a.vMin;
+        pt.vMax = a.vMax;
+        pt.vAvg = a.vSum / static_cast<double>(a.sampleCount);
+        pt.targetV = static_cast<double>(a.targetVLast) * vScale;
+        pt.iMinA = a.iMin;
+        pt.iMaxA = a.iMax;
+        pt.iAvgA = a.iSum / static_cast<double>(a.sampleCount);
         pt.statusOr = a.statusOr;
         pt.faultOr = a.faultOr;
         out.points.push_back(pt);
@@ -939,13 +967,13 @@ SeriesResult TelemetryStore::querySeries(const std::string& boardId,
     auto stepBucket = [&](Acc& acc,
                           int64_t ts,
                           int64_t cnt,
-                          int64_t vMin,
-                          int64_t vMax,
-                          int64_t vSum,
+                          double vMin,
+                          double vMax,
+                          double vSum,
                           int64_t tv,
-                          int64_t iMin,
-                          int64_t iMax,
-                          int64_t iSum,
+                          double iMin,
+                          double iMax,
+                          double iSum,
                           int32_t st,
                           int32_t flt) {
         const int64_t bIdx = (ts >= fromMs) ? ((ts - fromMs) / bucketWidthMs) : 0;
@@ -999,12 +1027,12 @@ SeriesResult TelemetryStore::querySeries(const std::string& boardId,
 
             while (sqlite3_step(g.stmt) == SQLITE_ROW) {
                 const int64_t ts = sqlite3_column_int64(g.stmt, 0);
-                const int64_t v = sqlite3_column_int64(g.stmt, 1);
-                const int64_t i = sqlite3_column_int64(g.stmt, 2);
+                const double vV = static_cast<double>(sqlite3_column_int64(g.stmt, 1)) * vScale;
+                const double iA = static_cast<double>(sqlite3_column_int64(g.stmt, 2)) * iScale;
                 const int64_t tv = sqlite3_column_int64(g.stmt, 3);
                 const int32_t st = sqlite3_column_int(g.stmt, 4);
                 const int32_t flt = sqlite3_column_int(g.stmt, 5);
-                stepBucket(acc, ts, 1, v, v, v, tv, i, i, i, st, flt);
+                stepBucket(acc, ts, 1, vV, vV, vV, tv, iA, iA, iA, st, flt);
             }
             flushAcc(acc);
         }
@@ -1027,13 +1055,13 @@ SeriesResult TelemetryStore::querySeries(const std::string& boardId,
             while (sqlite3_step(g.stmt) == SQLITE_ROW) {
                 const int64_t ts = sqlite3_column_int64(g.stmt, 0);
                 const int64_t cnt = sqlite3_column_int64(g.stmt, 1);
-                const int64_t vMin = sqlite3_column_int64(g.stmt, 2);
-                const int64_t vMax = sqlite3_column_int64(g.stmt, 3);
-                const int64_t vSum = sqlite3_column_int64(g.stmt, 4);
+                const double vMin = static_cast<double>(sqlite3_column_int64(g.stmt, 2)) * vScale;
+                const double vMax = static_cast<double>(sqlite3_column_int64(g.stmt, 3)) * vScale;
+                const double vSum = static_cast<double>(sqlite3_column_int64(g.stmt, 4)) * vScale;
                 const int64_t tv = sqlite3_column_int64(g.stmt, 5);
-                const int64_t iMin = sqlite3_column_int64(g.stmt, 6);
-                const int64_t iMax = sqlite3_column_int64(g.stmt, 7);
-                const int64_t iSum = sqlite3_column_int64(g.stmt, 8);
+                const double iMin = static_cast<double>(sqlite3_column_int64(g.stmt, 6)) * iScale;
+                const double iMax = static_cast<double>(sqlite3_column_int64(g.stmt, 7)) * iScale;
+                const double iSum = static_cast<double>(sqlite3_column_int64(g.stmt, 8)) * iScale;
                 const int32_t st = sqlite3_column_int(g.stmt, 9);
                 const int32_t flt = sqlite3_column_int(g.stmt, 10);
                 stepBucket(acc, ts, cnt, vMin, vMax, vSum, tv, iMin, iMax, iSum, st, flt);
@@ -1157,7 +1185,9 @@ HistogramResult TelemetryStore::queryHistogram(const std::string& boardId,
     if (!meta.has_value()) {
         return out;
     }
+    out.voltageUnitExp = meta->voltageUnitExp;
     out.currentUnitExp = meta->currentUnitExp;
+    const double vScale = voltageScale(meta->voltageUnitExp);
     const double iScale = currentScale(meta->currentUnitExp);
 
     StmtGuard g;
@@ -1176,8 +1206,8 @@ HistogramResult TelemetryStore::queryHistogram(const std::string& boardId,
     std::vector<double> vVals;
     std::vector<double> iVals;
     while (sqlite3_step(g.stmt) == SQLITE_ROW) {
-        vVals.push_back(static_cast<double>(sqlite3_column_int(g.stmt, 0)) * 0.1);
-        iVals.push_back(static_cast<double>(sqlite3_column_int(g.stmt, 1)) * iScale);
+        vVals.push_back(static_cast<double>(sqlite3_column_int64(g.stmt, 0)) * vScale);
+        iVals.push_back(static_cast<double>(sqlite3_column_int64(g.stmt, 1)) * iScale);
     }
 
     out.voltage = computeHistogram(vVals, binCount);
@@ -1210,6 +1240,7 @@ std::vector<SearchEpisode> TelemetryStore::searchEpisodes(const std::string& boa
         if (!meta.has_value()) {
             return;
         }
+        const double vScale = voltageScale(meta->voltageUnitExp);
         const double iScale = currentScale(meta->currentUnitExp);
         std::string sql =
             "WITH matched AS ("
@@ -1257,8 +1288,8 @@ std::vector<SearchEpisode> TelemetryStore::searchEpisodes(const std::string& boa
             ep.durationMs = std::max<int64_t>(0, ep.endMs - ep.startMs);
             ep.sampleCount = sqlite3_column_int64(g.stmt, 2);
             ep.peakIA = static_cast<double>(sqlite3_column_int64(g.stmt, 3)) * iScale;
-            ep.peakV = static_cast<double>(sqlite3_column_int64(g.stmt, 4)) * 0.1;
-            ep.maxVErrV = static_cast<double>(sqlite3_column_int64(g.stmt, 5)) * 0.1;
+            ep.peakV = static_cast<double>(sqlite3_column_int64(g.stmt, 4)) * vScale;
+            ep.maxVErrV = static_cast<double>(sqlite3_column_int64(g.stmt, 5)) * vScale;
             ep.statusOr = sqlite3_column_int(g.stmt, 6);
             ep.faultOr = sqlite3_column_int(g.stmt, 7);
 
@@ -1297,7 +1328,8 @@ std::vector<SearchEpisode> TelemetryStore::searchEpisodes(const std::string& boa
         constexpr int64_t kPreRampGuardMs = 2000LL;
         constexpr int64_t kPostRampGuardMs = 5000LL;
         constexpr int kHalfMedWin = 15;
-        constexpr int kRampStepVRaw = 5; // >= 0.5 V step
+        const double vScale = voltageScale(meta->voltageUnitExp);
+        const int kRampStepVRaw = std::max(1, static_cast<int>(std::llround(0.5 / vScale))); // >= 0.5 V step
         constexpr int kChOutEnableBit = 0x0002;
         constexpr int kChRampingBit = 0x0004;
 
@@ -1442,8 +1474,8 @@ std::vector<SearchEpisode> TelemetryStore::searchEpisodes(const std::string& boa
                         fltOr |= r.activeFault;
                     }
                     ep.peakIA = static_cast<double>(maxAbsI) * iScale;
-                    ep.peakV = static_cast<double>(maxV) * 0.1;
-                    ep.maxVErrV = static_cast<double>(maxVErr) * 0.1;
+                    ep.peakV = static_cast<double>(maxV) * vScale;
+                    ep.maxVErrV = static_cast<double>(maxVErr) * vScale;
                     ep.statusOr = stOr;
                     ep.faultOr = fltOr;
 
@@ -1639,6 +1671,7 @@ std::string TelemetryStore::exportCsv(const std::string& boardId,
     if (!meta.has_value()) {
         return out.str();
     }
+    const double vScale = voltageScale(meta->voltageUnitExp);
     const double iScale = currentScale(meta->currentUnitExp);
 
     StmtGuard g;
@@ -1660,21 +1693,25 @@ std::string TelemetryStore::exportCsv(const std::string& boardId,
     while (sqlite3_step(g.stmt) == SQLITE_ROW) {
         const int64_t ts = sqlite3_column_int64(g.stmt, 0);
         const int online = sqlite3_column_int(g.stmt, 1);
-        const int vRaw = sqlite3_column_int(g.stmt, 2);
-        const int iRaw = sqlite3_column_int(g.stmt, 3);
-        const int tvRaw = sqlite3_column_int(g.stmt, 4);
-        const int opTvRaw = sqlite3_column_int(g.stmt, 5);
+        const int64_t vRaw = sqlite3_column_int64(g.stmt, 2);
+        const int64_t iRaw = sqlite3_column_int64(g.stmt, 3);
+        const int64_t tvRaw = sqlite3_column_int64(g.stmt, 4);
+        const int64_t opTvRaw = sqlite3_column_int64(g.stmt, 5);
         const int st = sqlite3_column_int(g.stmt, 6);
         const int flt = sqlite3_column_int(g.stmt, 7);
         const int fltHist = sqlite3_column_int(g.stmt, 8);
+        const bool hasRawV = sqlite3_column_type(g.stmt, 9) != SQLITE_NULL;
+        const bool hasRawI = sqlite3_column_type(g.stmt, 10) != SQLITE_NULL;
+        const int rawAdcV = hasRawV ? sqlite3_column_int(g.stmt, 9) : 0;
+        const int rawAdcI = hasRawI ? sqlite3_column_int(g.stmt, 10) : 0;
 
         out << ts << ','
             << boardId << ','
             << ch << ','
             << online << ','
-            << detail::formatFloat10g(static_cast<double>(vRaw) * 0.1) << ','
-            << detail::formatFloat10g(static_cast<double>(tvRaw) * 0.1) << ','
-            << detail::formatFloat10g(static_cast<double>(opTvRaw) * 0.1) << ','
+            << detail::formatFloat10g(static_cast<double>(vRaw) * vScale) << ','
+            << detail::formatFloat10g(static_cast<double>(tvRaw) * vScale) << ','
+            << detail::formatFloat10g(static_cast<double>(opTvRaw) * vScale) << ','
             << detail::formatFloat10g(static_cast<double>(iRaw) * iScale) << ','
             << vRaw << ','
             << iRaw << ','
@@ -1683,12 +1720,12 @@ std::string TelemetryStore::exportCsv(const std::string& boardId,
             << st << ','
             << flt << ','
             << fltHist << ',';
-        if (sqlite3_column_type(g.stmt, 9) != SQLITE_NULL) {
-            out << sqlite3_column_int(g.stmt, 9);
+        if (hasRawV) {
+            out << rawAdcV;
         }
         out << ',';
-        if (sqlite3_column_type(g.stmt, 10) != SQLITE_NULL) {
-            out << sqlite3_column_int(g.stmt, 10);
+        if (hasRawI) {
+            out << rawAdcI;
         }
         out << '\n';
     }
@@ -1753,7 +1790,7 @@ std::vector<UnpushedChannelRow> TelemetryStore::readUnpushedChannelBatch(
     StmtGuard g;
     if (sqlite3_prepare_v2(
             reader.db,
-            "SELECT c.sample_id, b.board_id, c.ch, c.ts_ms, b.current_unit_exp, "
+            "SELECT c.sample_id, b.board_id, c.ch, c.ts_ms, b.voltage_unit_exp, b.current_unit_exp, "
             "       c.online, c.v_raw, c.i_raw, c.target_v_raw, c.op_target_v_raw, "
             "       c.status_flags, c.active_fault, c.fault_history "
             "FROM channel_samples c "
@@ -1772,15 +1809,16 @@ std::vector<UnpushedChannelRow> TelemetryStore::readUnpushedChannelBatch(
         r.boardId = colText(g.stmt, 1);
         r.ch = sqlite3_column_int(g.stmt, 2);
         r.tsMs = sqlite3_column_int64(g.stmt, 3);
-        r.currentUnitExp = sqlite3_column_int(g.stmt, 4);
-        r.online = sqlite3_column_int(g.stmt, 5);
-        r.vRaw = sqlite3_column_int(g.stmt, 6);
-        r.iRaw = sqlite3_column_int(g.stmt, 7);
-        r.targetVRaw = sqlite3_column_int(g.stmt, 8);
-        r.opTargetVRaw = sqlite3_column_int(g.stmt, 9);
-        r.statusFlags = sqlite3_column_int(g.stmt, 10);
-        r.activeFault = sqlite3_column_int(g.stmt, 11);
-        r.faultHistory = sqlite3_column_int(g.stmt, 12);
+        r.voltageUnitExp = sqlite3_column_int(g.stmt, 4);
+        r.currentUnitExp = sqlite3_column_int(g.stmt, 5);
+        r.online = sqlite3_column_int(g.stmt, 6);
+        r.vRaw = sqlite3_column_int(g.stmt, 7);
+        r.iRaw = sqlite3_column_int(g.stmt, 8);
+        r.targetVRaw = sqlite3_column_int(g.stmt, 9);
+        r.opTargetVRaw = sqlite3_column_int(g.stmt, 10);
+        r.statusFlags = sqlite3_column_int(g.stmt, 11);
+        r.activeFault = sqlite3_column_int(g.stmt, 12);
+        r.faultHistory = sqlite3_column_int(g.stmt, 13);
         rows.push_back(std::move(r));
     }
     return rows;

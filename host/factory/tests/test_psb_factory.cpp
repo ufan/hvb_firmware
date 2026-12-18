@@ -7,6 +7,7 @@
 #include "FactorySession.h"
 #include "cli_verbs.h"
 #include "factory_dispatch.h"
+#include "channel_policy.h"
 #include "psb_modbus_client.h"
 #include "register_map.h"
 #include "virtual_board.h"
@@ -36,12 +37,14 @@ void initTestBoardArrays(uint16_t* input, uint16_t* holding, int numChannels = 3
     std::memset(input, 0, kMaxRegs * sizeof(uint16_t));
     std::memset(holding, 0, kMaxRegs * sizeof(uint16_t));
 
-    input[SYS_PROTOCOL_MAJOR] = 3;
-    input[SYS_PROTOCOL_MINOR] = 0;
+    input[SYS_PROTOCOL_MAJOR] = VC_PROTOCOL_MAJOR;
+    input[SYS_PROTOCOL_MINOR] = VC_PROTOCOL_MINOR;
     input[SYS_VARIANT_ID] = 1;
     input[SYS_CAPABILITY_FLAGS] = SYS_CAP_AUTOMATIC_MODE | SYS_CAP_ENV_SENSOR | SYS_CAP_CALIBRATION_MODE;
     input[SYS_SUPPORTED_CHANNELS] = static_cast<uint16_t>(numChannels);
     input[SYS_ACTIVE_CHANNEL_MASK] = static_cast<uint16_t>((1u << numChannels) - 1u);
+    input[SYS_CURRENT_UNIT_EXP] = static_cast<uint16_t>(static_cast<int16_t>(-12));
+    input[SYS_VOLTAGE_UNIT_EXP] = static_cast<uint16_t>(static_cast<int16_t>(-3));
     holding[SYS_SLAVE_ADDRESS] = 1;
     holding[SYS_BAUD_RATE_CODE] = 0;
 
@@ -50,9 +53,12 @@ void initTestBoardArrays(uint16_t* input, uint16_t* holding, int numChannels = 3
         const uint16_t b0 = psb::reg::chAddr(0, 0);
         input[b0 + CH_CAPABILITY_FLAGS] = CH_CAP_OUTPUT_ENABLE | CH_CAP_RAW_OUTPUT_DRIVE |
                                           CH_CAP_VOLTAGE_MEASUREMENT | CH_CAP_CURRENT_MEASUREMENT;
-        holding[b0 + CH_OUTPUT_CAL_K] = 10000;
-        holding[b0 + CH_MEASURED_V_CAL_K] = 10000;
-        holding[b0 + CH_MEASURED_I_CAL_K] = 10000;
+        psb::reg::uint32ToRegs(100000000U, holding[b0 + CH_OUTPUT_CAL_K_HI], holding[b0 + CH_OUTPUT_CAL_K_LO]);
+        holding[b0 + CH_OUTPUT_CAL_K_EXP] = static_cast<uint16_t>(static_cast<int16_t>(-8));
+        psb::reg::uint32ToRegs(100000000U, holding[b0 + CH_MEASURED_V_CAL_K_HI], holding[b0 + CH_MEASURED_V_CAL_K_LO]);
+        holding[b0 + CH_MEASURED_V_CAL_K_EXP] = static_cast<uint16_t>(static_cast<int16_t>(-8));
+        psb::reg::uint32ToRegs(100000000U, holding[b0 + CH_MEASURED_I_CAL_K_HI], holding[b0 + CH_MEASURED_I_CAL_K_LO]);
+        holding[b0 + CH_MEASURED_I_CAL_K_EXP] = static_cast<uint16_t>(static_cast<int16_t>(-8));
     }
 
     // CH1: switchable fixed-voltage (no DAC)
@@ -268,14 +274,34 @@ private:
         std::vector<uint8_t> resp;
         if (fc == 0x03 || fc == 0x04) {
             const uint16_t count = arg;
-            resp.reserve(5 + count * 2);
-            resp.push_back(slave);
-            resp.push_back(fc);
-            resp.push_back(static_cast<uint8_t>(count * 2));
+            bool allowed = true;
             for (uint16_t i = 0; i < count; ++i) {
-                const uint16_t v = (fc == 0x03) ? readHolding(addr + i) : readInput(addr + i);
-                resp.push_back(static_cast<uint8_t>(v >> 8));
-                resp.push_back(static_cast<uint8_t>(v & 0xFFu));
+                const uint16_t regAddr = static_cast<uint16_t>(addr + i);
+                if (regAddr >= CH_BLOCK_BASE(0) && regAddr < EXT_BLOCK_BASE) {
+                    const uint16_t ch = (regAddr - CH_BLOCK_BASE(0)) / CH_BLOCK_SIZE;
+                    const uint16_t chOff = (regAddr - CH_BLOCK_BASE(0)) % CH_BLOCK_SIZE;
+                    const uint16_t caps = m_board.readInputReg(psb::reg::chAddr(ch, CH_CAPABILITY_FLAGS));
+                    const bool ok = (fc == 0x03)
+                        ? psb::ChannelPolicy::supportsHoldingOffset(chOff, caps)
+                        : psb::ChannelPolicy::supportsInputOffset(chOff, caps);
+                    if (!ok) {
+                        allowed = false;
+                        break;
+                    }
+                }
+            }
+            if (!allowed) {
+                resp = {slave, static_cast<uint8_t>(fc | 0x80u), 0x02};
+            } else {
+                resp.reserve(5 + count * 2);
+                resp.push_back(slave);
+                resp.push_back(fc);
+                resp.push_back(static_cast<uint8_t>(count * 2));
+                for (uint16_t i = 0; i < count; ++i) {
+                    const uint16_t v = (fc == 0x03) ? readHolding(addr + i) : readInput(addr + i);
+                    resp.push_back(static_cast<uint8_t>(v >> 8));
+                    resp.push_back(static_cast<uint8_t>(v & 0xFFu));
+                }
             }
         } else if (fc == 0x06) {
             if (writeHolding(addr, arg)) {
@@ -391,7 +417,7 @@ TEST_CASE("psb-factory cli verb parsing and stdout compatibility without hardwar
             CHECK(invokeCli({"psb-factory", "info"}, "psb-factory", &client) == 0);
             CHECK(cap.out.str().find("psb-factory ") != std::string::npos);
             CHECK(cap.out.str().find("Protocol:") != std::string::npos);
-            CHECK(cap.out.str().find("3.0") != std::string::npos);
+            CHECK(cap.out.str().find("4.0") != std::string::npos);
             CHECK(cap.out.str().find("Variant:") != std::string::npos);
             CHECK(cap.out.str().find("Channels:") != std::string::npos);
             CHECK(cap.out.str().find("3 ") != std::string::npos);
@@ -453,7 +479,9 @@ TEST_CASE("psb-factory cli verb parsing and stdout compatibility without hardwar
             ScopedStreamCapture cap;
             CHECK(invokeCli({"psb-factory", "set-voltage", "0", "2500"}, "psb-factory", &client) == 0);
             CHECK(cap.out.str() == "OK\n");
-            CHECK(holding[psb::reg::chAddr(0, CH_CFG_TARGET_VOLTAGE)] == 2500);
+            CHECK(psb::reg::int32FromRegs(
+                      holding[psb::reg::chAddr(0, CH_CFG_TARGET_VOLTAGE_HI)],
+                      holding[psb::reg::chAddr(0, CH_CFG_TARGET_VOLTAGE_LO)]) == 2500);
         }
 
         {
@@ -488,7 +516,7 @@ TEST_CASE("psb-factory cli verb parsing and stdout compatibility without hardwar
             ScopedStreamCapture cap;
             CHECK(invokeCli({"psb-factory", "raw", "fc04", "0", "2"}, "psb-factory", &client) == 0);
             INFO("raw fc04 out='" << cap.out.str() << "' err='" << cap.err.str() << "'");
-            CHECK(cap.out.str().find("0003 0000") != std::string::npos);
+            CHECK(cap.out.str().find("0004 0000") != std::string::npos);
         }
 
         client.detachTestArrays();
@@ -657,6 +685,10 @@ TEST_CASE("Factory REPL cal sweep, fit, verify, and stepped ramp-down over PTY V
     out.str("");
     repl.Feed("cal exit-cal");
     CHECK(server.readExtHolding(EXT_CAL_EXIT) == 1);
+
+    psb::ChannelConfig dacCfg;
+    CHECK(session.session().readChannelConfigChecked(
+        0, vb.readInputReg(psb::reg::chAddr(0, CH_CAPABILITY_FLAGS)), dacCfg));
 
     session.disconnect();
     server.stop();

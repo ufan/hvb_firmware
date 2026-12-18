@@ -39,6 +39,7 @@ class BoardMeta:
     hw_revision: Optional[int]
     current_unit_exp: int
     supported_channels: int
+    voltage_unit_exp: int = -1
 
     @property
     def current_lsb_a(self) -> float:
@@ -46,7 +47,7 @@ class BoardMeta:
 
     @property
     def voltage_lsb_v(self) -> float:
-        return 0.1
+        return float(10.0 ** self.voltage_unit_exp)
 
 
 @dataclass
@@ -137,24 +138,30 @@ def resolve_board(
 ) -> BoardMeta:
     """Resolve board metadata from the boards table."""
     cur = conn.cursor()
+    board_cols = {
+        str(r[1]) for r in cur.execute("PRAGMA table_info(boards)").fetchall()
+    }
+    v_exp_sql = (
+        "COALESCE(voltage_unit_exp, -1)" if "voltage_unit_exp" in board_cols else "-1"
+    )
     if board_pk is not None:
         row = cur.execute(
             "SELECT board_pk, board_id, variant_id, hw_revision, "
-            "COALESCE(current_unit_exp, -10), COALESCE(supported_channels, 2) "
+            f"COALESCE(current_unit_exp, -10), COALESCE(supported_channels, 2), {v_exp_sql} "
             "FROM boards WHERE board_pk = ?",
             (board_pk,),
         ).fetchone()
     elif board_id is not None:
         row = cur.execute(
             "SELECT board_pk, board_id, variant_id, hw_revision, "
-            "COALESCE(current_unit_exp, -10), COALESCE(supported_channels, 2) "
+            f"COALESCE(current_unit_exp, -10), COALESCE(supported_channels, 2), {v_exp_sql} "
             "FROM boards WHERE board_id = ?",
             (board_id,),
         ).fetchone()
     else:
         row = cur.execute(
             "SELECT board_pk, board_id, variant_id, hw_revision, "
-            "COALESCE(current_unit_exp, -10), COALESCE(supported_channels, 2) "
+            f"COALESCE(current_unit_exp, -10), COALESCE(supported_channels, 2), {v_exp_sql} "
             "FROM boards ORDER BY board_pk ASC LIMIT 1"
         ).fetchone()
 
@@ -169,6 +176,7 @@ def resolve_board(
         hw_revision=int(row[3]) if row[3] is not None else None,
         current_unit_exp=int(row[4]),
         supported_channels=int(row[5]),
+        voltage_unit_exp=int(row[6]),
     )
 
 
@@ -486,9 +494,14 @@ def load_telemetry(
         using_24bit_v = False
         using_24bit_i = False
 
-        # Promote to un-truncated 24-bit floating-point V / I when >= 95% of kept rows
-        # in the analysis window carry valid 24-bit raw_adc counts.
-        if raw_adc_v is not None and float(np.mean(np.isfinite(raw_adc_v))) >= 0.95:
+        # Promote archived coarse v3 rows (> -3 V / > -12 A) to 24-bit float using raw_adc
+        # when >= 95% of kept rows carry valid raw_adc counts; v4 native precision uses
+        # v_raw / i_raw directly.
+        if (
+            board.voltage_unit_exp > -3
+            and raw_adc_v is not None
+            and float(np.mean(np.isfinite(raw_adc_v))) >= 0.95
+        ):
             if ch in cal_configs:
                 vk, vk_exp, vb, _, _, _ = cal_configs[ch]
                 gain_v = float(vk) * (10.0 ** int(vk_exp))
@@ -506,7 +519,11 @@ def load_telemetry(
                         v_lsb = abs(scale_v)
                         using_24bit_v = True
 
-        if raw_adc_i is not None and float(np.mean(np.isfinite(raw_adc_i))) >= 0.95:
+        if (
+            board.current_unit_exp > -12
+            and raw_adc_i is not None
+            and float(np.mean(np.isfinite(raw_adc_i))) >= 0.95
+        ):
             if ch in cal_configs:
                 _, _, _, ik, ik_exp, ib = cal_configs[ch]
                 gain_i = float(ik) * (10.0 ** int(ik_exp))

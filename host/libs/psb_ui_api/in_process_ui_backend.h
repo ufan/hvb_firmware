@@ -11,6 +11,7 @@
 
 #include <chrono>
 #include <memory>
+#include <mutex>
 #include <string>
 
 namespace psb::ui {
@@ -43,6 +44,8 @@ struct InProcessUiConfig {
     size_t eventRingCapacity = 500;
 
     // Optional InfluxDB v2 remote push sink
+    bool influxEnabled = false;
+    std::string influxConfigPath;
     psb::store::InfluxSinkConfig influx;
 
     // Auth & write-lease policy (defaults to unauthenticated single-desktop usage)
@@ -172,7 +175,7 @@ public:
     psb::svc::ServiceCommandResult setConfiguredTargetVoltage(
         const std::string& boardId,
         int channelIndex,
-        int16_t raw,
+        int32_t raw,
         const UiMutationRequest& req = {}) override;
     psb::svc::ServiceCommandResult sendOutputAction(const std::string& boardId,
                                                     int channelIndex,
@@ -186,9 +189,9 @@ public:
     psb::svc::ServiceCommandResult setChannelRampConfig(
         const std::string& boardId,
         int channelIndex,
-        uint16_t upStepRaw,
+        uint32_t upStepRaw,
         uint16_t upInterval,
-        uint16_t downStepRaw,
+        uint32_t downStepRaw,
         uint16_t downInterval,
         const UiMutationRequest& req = {}) override;
     psb::svc::ServiceCommandResult setChannelCurrentProtection(
@@ -196,9 +199,9 @@ public:
         int channelIndex,
         psb::ProtectionMode mode,
         psb::OutputAction action,
-        int16_t thresholdRaw,
+        int32_t thresholdRaw,
         uint16_t safeBandPct,
-        uint16_t derateStepRaw,
+        uint32_t derateStepRaw,
         const UiMutationRequest& req = {}) override;
     psb::svc::ServiceCommandResult setChannelRecovery(
         const std::string& boardId,
@@ -243,6 +246,10 @@ public:
                             const UiMutationRequest& req,
                             std::string& errorOut) override;
     psb::store::PruneResult pruneStorageNow(const UiMutationRequest& req = {}) override;
+    UiInfluxConfig getInfluxConfig() const override;
+    bool setInfluxConfig(const UiInfluxConfigUpdate& cfg,
+                         const UiMutationRequest& req,
+                         std::string& errorOut) override;
     std::string exportCsv(const std::string& boardId,
                           int ch,
                           int64_t fromMs,
@@ -263,7 +270,10 @@ private:
     std::chrono::steady_clock::time_point m_startedAt{};
 
     std::unique_ptr<psb::store::TelemetryStore> m_store;
-    std::unique_ptr<psb::store::InfluxPushSink> m_influxSink;
+    mutable std::mutex m_influxMutex;
+    bool m_influxEnabled = false;
+    psb::store::InfluxSinkConfig m_influxConfig;
+    std::shared_ptr<psb::store::InfluxPushSink> m_influxSink;
     std::unique_ptr<psb::svc::ServiceRuntime> m_runtime;
     std::shared_ptr<psb::store::StoreRuntimeAttachment> m_storeAttachment;
 };

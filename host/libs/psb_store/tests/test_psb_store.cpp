@@ -54,6 +54,7 @@ psb::svc::ServiceSnapshot makeSyntheticSnapshot(const std::string& boardId,
     b.state = psb::svc::BoardConnectionState::Online;
     b.systemInfo.variantId = 1;
     b.systemInfo.boardHwRevision = 1;
+    b.systemInfo.voltageUnitExp = -1;  // 0.1 V/LSB for synthetic legacy-magnitude store tests
     b.systemInfo.currentUnitExp = -10; // 0.1 nA/LSB
     b.systemInfo.supportedChannels = 1;
     b.systemInfo.sysCapFlags = psb::SysCap::ENV_SENSOR | psb::SysCap::EXT_ENV_SENSOR;
@@ -655,6 +656,7 @@ TEST_CASE("InfluxPushSink formats Line Protocol / OpenMetrics and recovers 503->
     ch.boardId = "jw_hvb revB";
     ch.ch = 0;
     ch.tsMs = 1700000000123LL;
+    ch.voltageUnitExp = -1;
     ch.currentUnitExp = -10;
     ch.vRaw = 15005;
     ch.targetVRaw = 15000;
@@ -903,8 +905,8 @@ TEST_CASE("StoreRuntimeAttachment observes ServiceRuntime end-to-end across samp
     auto shared = runtime.sharedBusForEndpoint(fakePort, 115200);
     REQUIRE(shared != nullptr);
 
-    uint16_t inputRegs[280] = {};
-    uint16_t holdingRegs[280] = {};
+    uint16_t inputRegs[1200] = {};
+    uint16_t holdingRegs[1200] = {};
     inputRegs[SYS_PROTOCOL_MAJOR] = VC_PROTOCOL_MAJOR;
     inputRegs[SYS_PROTOCOL_MINOR] = VC_PROTOCOL_MINOR;
     inputRegs[SYS_VARIANT_ID] = 1;
@@ -912,13 +914,17 @@ TEST_CASE("StoreRuntimeAttachment observes ServiceRuntime end-to-end across samp
     inputRegs[SYS_BOARD_HW_REVISION] = 1;
     inputRegs[SYS_BOARD_TEMPERATURE] = 250;
     inputRegs[SYS_BOARD_HUMIDITY] = 450;
+    inputRegs[SYS_CURRENT_UNIT_EXP] = static_cast<uint16_t>(static_cast<int16_t>(-12));
+    inputRegs[SYS_VOLTAGE_UNIT_EXP] = static_cast<uint16_t>(static_cast<int16_t>(-3));
     inputRegs[psb::reg::chAddr(0, CH_CAPABILITY_FLAGS)] =
         CH_CAP_OUTPUT_ENABLE | CH_CAP_RAW_OUTPUT_DRIVE |
         CH_CAP_VOLTAGE_MEASUREMENT | CH_CAP_CURRENT_MEASUREMENT;
-    inputRegs[psb::reg::chAddr(0, CH_MEASURED_VOLTAGE)] = 10000;
-    inputRegs[psb::reg::chAddr(0, CH_MEASURED_CURRENT)] = 25;
+    psb::reg::int32ToRegs(1000000, inputRegs[psb::reg::chAddr(0, CH_MEASURED_VOLTAGE_HI)],
+                          inputRegs[psb::reg::chAddr(0, CH_MEASURED_VOLTAGE_LO)]);
+    psb::reg::int32ToRegs(2500, inputRegs[psb::reg::chAddr(0, CH_MEASURED_CURRENT_HI)],
+                          inputRegs[psb::reg::chAddr(0, CH_MEASURED_CURRENT_LO)]);
     inputRegs[psb::reg::chAddr(0, CH_STATUS_BITS)] = psb::ChStatus::OUTPUT_ENABLE_ACTIVE;
-    shared->bus->attachTestArrays(1, inputRegs, holdingRegs, 280);
+    shared->bus->attachTestArrays(1, inputRegs, holdingRegs, 1200);
 
     MockInfluxServer server;
     REQUIRE(server.start());
@@ -1150,4 +1156,82 @@ TEST_CASE("TelemetryStore migrates pre-Option-C schema non-destructively and rec
     CHECK(sqlite3_column_int(stmt, 5) == 3);
     sqlite3_finalize(stmt);
     sqlite3_close(checkDb);
+}
+
+TEST_CASE("TelemetryStore serves v4 32-bit high-res voltage/current across series, rollup, histogram, CSV, and Influx batch",
+          "[psb_store][v4][high-res]") {
+    const std::string dbPath = psb::test::tempPath("store_high_res.sqlite");
+    TelemetryStore store;
+    std::string err;
+    REQUIRE(store.open(dbPath, err));
+
+    const int64_t t0 = 1700020020000LL;
+    auto snap = makeSyntheticSnapshot("jw_hvb", 800037, 814246, 800000, 800000,
+                                      psb::ChStatus::OUTPUT_ENABLE_ACTIVE | psb::ChStatus::OUTPUT_DRIVE_NONZERO, 0);
+    auto& b = snap.boards[0];
+    b.systemInfo.protoMajor = VC_PROTOCOL_MAJOR;
+    b.systemInfo.protoMinor = VC_PROTOCOL_MINOR;
+    b.systemInfo.voltageUnitExp = -3;   // 1 mV/LSB
+    b.systemInfo.currentUnitExp = -12;  // 1 pA/LSB
+    auto& ch = b.channels[0];
+    ch.live.voltageRaw = 800037;
+    ch.live.currentRaw = 814246;
+    ch.config.configuredTargetVRaw = 800000;
+    ch.live.operationalTargetVoltageRaw = 800000;
+    ch.live.hasRawAdcVoltage = true;
+    ch.live.hasRawAdcCurrent = true;
+    ch.live.rawAdcVoltage = 3350094;
+    ch.live.rawAdcCurrent = 546236;
+    ch.calibration.measVCalK = 239869926U;
+    ch.calibration.measVCalKExp = -9;
+    ch.calibration.measVCalB = -241;
+    ch.calibration.measICalK = 149086155U;
+    ch.calibration.measICalKExp = -8;
+    ch.calibration.measICalB = -2302;
+
+    const double expectedV = ch.measuredVoltageV(b.systemInfo.voltageUnitExp);
+    const double expectedI = ch.measuredCurrentA(b.systemInfo.currentUnitExp);
+    REQUIRE(expectedV == Catch::Approx(800.037).epsilon(1e-6));
+    REQUIRE(expectedI == Catch::Approx(814.246e-9).epsilon(1e-6));
+
+    REQUIRE(store.recordSnapshot(snap, t0));
+
+    // 1. Raw querySeries
+    const auto rawSeries = store.querySeries("jw_hvb", 0, t0 - 1000, t0 + 1000, 100);
+    CHECK(rawSeries.voltageUnitExp == -3);
+    CHECK(rawSeries.currentUnitExp == -12);
+    REQUIRE(rawSeries.points.size() == 1);
+    CHECK(rawSeries.points[0].vAvg == Catch::Approx(expectedV).epsilon(1e-6));
+    CHECK(rawSeries.points[0].iAvgA == Catch::Approx(expectedI).epsilon(1e-6));
+
+    // 2. Rollup 1m querySeries (span > 6 h triggers channel_rollup_1m)
+    const auto rollupSeries = store.querySeries("jw_hvb", 0, t0 - 1000, t0 + 8LL * 3600LL * 1000LL, 100);
+    CHECK(rollupSeries.voltageUnitExp == -3);
+    REQUIRE(rollupSeries.points.size() == 1);
+    CHECK(rollupSeries.points[0].vAvg == Catch::Approx(expectedV).epsilon(1e-6));
+    CHECK(rollupSeries.points[0].iAvgA == Catch::Approx(expectedI).epsilon(1e-6));
+
+    // 3. Histogram
+    const auto hist = store.queryHistogram("jw_hvb", 0, t0 - 1000, t0 + 1000, 10);
+    CHECK(hist.voltageUnitExp == -3);
+    REQUIRE(hist.voltage.sampleCount == 1);
+    REQUIRE(hist.current.sampleCount == 1);
+    CHECK(hist.voltage.mean == Catch::Approx(expectedV).epsilon(1e-6));
+    CHECK(hist.current.mean == Catch::Approx(expectedI).epsilon(1e-6));
+
+    // 4. CSV export uses native 1 mV/LSB V and 1 pA/LSB I
+    const std::string csv = store.exportCsv("jw_hvb", 0, t0 - 1000, t0 + 1000);
+    CHECK(csv.find("800.037") != std::string::npos);
+
+    // 5. InfluxDB unpushed channel batch carries vRaw/iRaw + unit exponents
+    const auto unpushed = store.readUnpushedChannelBatch("influx", 10);
+    REQUIRE(unpushed.size() == 1);
+    CHECK(unpushed[0].voltageUnitExp == -3);
+    CHECK(unpushed[0].currentUnitExp == -12);
+    CHECK(unpushed[0].vRaw == 800037);
+    CHECK(unpushed[0].iRaw == 814246);
+
+    // 6. OpenMetrics / Prometheus uses native v4 V and I
+    const std::string prom = formatOpenMetrics(snap, InfluxSinkStatus{}, 1, t0);
+    CHECK(prom.find("800.037") != std::string::npos);
 }

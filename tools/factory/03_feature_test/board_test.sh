@@ -200,6 +200,11 @@ holding_words() {
 }
 
 u16() { echo "$((16#$1))"; }
+u32_from_words() { echo $(( ($1 << 16) | $2 )); }
+s32_from_words() {
+    local u=$(( ($1 << 16) | $2 ))
+    (( u >= 2147483648 )) && echo $(( u - 4294967296 )) || echo "$u"
+}
 
 # Is channel $1 listed in --expect-disabled? (comma-separated channel numbers
 # whose documented factory default is CFG_OUTPUT_ENABLED=0, not the normal 1)
@@ -264,7 +269,7 @@ trap 'echo "Terminated" >&2; exit 143' TERM
 # ------------------------------------------------------------------
 echo "== Phase 0: connectivity =="
 echo "## Preflight" >> "$BODY"
-if raw_read 0 15; then
+if raw_read 0 22; then
     protocol_major=$(u16 "${WORDS[0]}")
     protocol_minor=$(u16 "${WORDS[1]}")
     variant_id=$(u16 "${WORDS[2]}")
@@ -276,7 +281,7 @@ if raw_read 0 15; then
     sys_caps=$(u16 "${WORDS[3]}")
     channel_count=$(u16 "${WORDS[4]}")
     fw_version="0x${WORDS[10]}${WORDS[11]}"
-    if [[ $protocol_major -eq 3 && $channel_count -ge 1 && $channel_count -le 16 ]]; then
+    if [[ $protocol_major -eq 4 && $channel_count -ge 1 && $channel_count -le 16 ]]; then
         pass "connectivity + sys info block sane (protocol=${protocol_major}.${protocol_minor} variant=$variant_id channels=$channel_count fw=$fw_version)"
     else
         fail "sys info block out of range (protocol_major=$protocol_major channels=$channel_count)"
@@ -363,11 +368,11 @@ echo >> "$BODY"; echo "## Per-channel tests" >> "$BODY"
 
 for ((ch = 0; ch < channel_count; ch++)); do
     if [[ $ONLY_CHANNEL -ge 0 && $ch -ne $ONLY_CHANNEL ]]; then continue; fi
-    base=$((40 + ch * 40))
+    base=$((40 + ch * 64))
     echo "-- channel $ch --"
     echo >> "$BODY"; echo "### Channel $ch" >> "$BODY"
 
-    if ! raw_read "$((base + 9))" 1; then
+    if ! raw_read "$((base + 10))" 1; then
         fail "ch$ch: cannot read capability flags"
         continue
     fi
@@ -439,8 +444,8 @@ for ((ch = 0; ch < channel_count; ch++)); do
 
     # ---- voltage / enable-cfg: capability-exclusive same-value round-trip ----
     if (( has_drive )); then
-        if holding_word "$((base + 3))"; then
-            before=$WORD_DEC
+        if holding_words "$((base + 4))" 2; then
+            before=$(s32_from_words "${WD[0]}" "${WD[1]}")
             if (( ASSERT_FRESH )); then
                 if [[ $before -eq 0 ]]; then
                     pass "ch$ch voltage: factory default confirmed (target=0)"
@@ -449,16 +454,25 @@ for ((ch = 0; ch < channel_count; ch++)); do
                 fi
             fi
             rt_ok=0
+            after_v="?"
             for attempt in 1 2; do
-                cli channel "$ch" voltage "$before"; wr_out="$LAST_OUT"
-                if [[ "$wr_out" == "OK" ]] && holding_word "$((base + 3))" && [[ $WORD_DEC -eq $before ]]; then
-                    rt_ok=1; break
+                if (( before < 0 )); then
+                    cli channel "$ch" voltage -- "$before"
+                else
+                    cli channel "$ch" voltage "$before"
+                fi
+                wr_out="$LAST_OUT"
+                if [[ "$wr_out" == "OK" ]] && holding_words "$((base + 4))" 2; then
+                    after_v=$(s32_from_words "${WD[0]}" "${WD[1]}")
+                    if [[ $after_v -eq $before ]]; then
+                        rt_ok=1; break
+                    fi
                 fi
             done
             if [[ $rt_ok -eq 1 ]]; then
                 pass "ch$ch voltage: same-value round-trip OK (raw=$before)"
             else
-                fail "ch$ch voltage: round-trip failed (before=$before after=${WORD_DEC:-?} out=$wr_out)"
+                fail "ch$ch voltage: round-trip failed (before=$before after=${after_v} out=$wr_out)"
             fi
         else
             fail "ch$ch voltage: could not read baseline"
@@ -470,7 +484,7 @@ for ((ch = 0; ch < channel_count; ch++)); do
             fail "ch$ch enable-cfg: expected client-side DAC rejection (err='$LAST_ERR' out='$LAST_OUT')"
         fi
     elif (( has_en )); then
-        if holding_word "$((base + 17))"; then
+        if holding_word "$((base + 3))"; then
             before=$WORD_DEC
             if (( ASSERT_FRESH )); then
                 if expect_disabled "$ch"; then
@@ -488,7 +502,7 @@ for ((ch = 0; ch < channel_count; ch++)); do
             rt_ok=0
             for attempt in 1 2; do
                 cli channel "$ch" enable-cfg "$before"; wr_out="$LAST_OUT"
-                if [[ "$wr_out" == "OK" ]] && holding_word "$((base + 17))" && [[ $WORD_DEC -eq $before ]]; then
+                if [[ "$wr_out" == "OK" ]] && holding_word "$((base + 3))" && [[ $WORD_DEC -eq $before ]]; then
                     rt_ok=1; break
                 fi
             done
@@ -527,14 +541,17 @@ for ((ch = 0; ch < channel_count; ch++)); do
     # exception before any write is attempted — check capability first and
     # only require a readable baseline when the field is actually supported.
     if (( has_drive )); then
-        if holding_words "$((base + 4))" 4; then
-            rus=${WD[0]}; rui=${WD[1]}; rds=${WD[2]}; rdi=${WD[3]}
+        if holding_words "$((base + 6))" 6; then
+            rus=$(u32_from_words "${WD[0]}" "${WD[1]}")
+            rui=${WD[2]}
+            rdi=${WD[3]}
+            rds=$(u32_from_words "${WD[4]}" "${WD[5]}")
             rt_ok=0
             for attempt in 1 2; do
                 cli channel "$ch" ramp-up "$rus" "$rui"; ru_out="$LAST_OUT"
                 cli channel "$ch" ramp-down "$rds" "$rdi"; rd_out="$LAST_OUT"
-                if [[ "$ru_out" == "OK" && "$rd_out" == "OK" ]] && holding_words "$((base + 4))" 4 \
-                   && [[ ${WD[0]} -eq $rus && ${WD[1]} -eq $rui && ${WD[2]} -eq $rds && ${WD[3]} -eq $rdi ]]; then
+                if [[ "$ru_out" == "OK" && "$rd_out" == "OK" ]] && holding_words "$((base + 6))" 6 \
+                   && [[ $(u32_from_words "${WD[0]}" "${WD[1]}") -eq $rus && ${WD[2]} -eq $rui && ${WD[3]} -eq $rdi && $(u32_from_words "${WD[4]}" "${WD[5]}") -eq $rds ]]; then
                     rt_ok=1; break
                 fi
             done
@@ -560,13 +577,13 @@ for ((ch = 0; ch < channel_count; ch++)); do
     # The write itself has no retry protection of its own (unlike the
     # holding_word* baseline/verify reads); retry the whole round trip
     # before concluding a mismatch is real rather than a transient glitch.
-    if holding_words "$((base + 8))" 4; then
+    if holding_words "$((base + 12))" 4; then
         pol=${WD[0]}; delay=${WD[1]}; mx=${WD[2]}; win=${WD[3]}
         pol_name=$(recovery_policy_name "$pol")
         rt_ok=0
         for attempt in 1 2; do
             cli channel "$ch" recovery "$pol_name" "$delay" "$mx" "$win"
-            if [[ "$LAST_OUT" == "OK" ]] && holding_words "$((base + 8))" 4 \
+            if [[ "$LAST_OUT" == "OK" ]] && holding_words "$((base + 12))" 4 \
                && [[ ${WD[0]} -eq $pol && ${WD[1]} -eq $delay && ${WD[2]} -eq $mx && ${WD[3]} -eq $win ]]; then
                 rt_ok=1; break
             fi
@@ -581,12 +598,12 @@ for ((ch = 0; ch < channel_count; ch++)); do
     fi
 
     # ---- safe-band: always accessible ----
-    if holding_word "$((base + 12))"; then
+    if holding_word "$((base + 16))"; then
         pct=$WORD_DEC
         rt_ok=0
         for attempt in 1 2; do
             cli channel "$ch" safe-band "$pct"
-            if [[ "$LAST_OUT" == "OK" ]] && holding_word "$((base + 12))" && [[ $WORD_DEC -eq $pct ]]; then
+            if [[ "$LAST_OUT" == "OK" ]] && holding_word "$((base + 16))" && [[ $WORD_DEC -eq $pct ]]; then
                 rt_ok=1; break
             fi
         done
@@ -600,16 +617,21 @@ for ((ch = 0; ch < channel_count; ch++)); do
     fi
 
     # ---- prot-i: CURRENT_MEASUREMENT only ----
-    if holding_words "$((base + 13))" 3; then
-        pi_mode=${WD[0]}; pi_act=${WD[1]}; pi_thr=${WD[2]}
+    if holding_words "$((base + 18))" 4; then
+        pi_mode=${WD[0]}; pi_act=${WD[1]}
+        pi_thr=$(s32_from_words "${WD[2]}" "${WD[3]}")
         pi_mode_name=$(protection_mode_name "$pi_mode")
         pi_act_name=$(protection_action_name "$pi_act")
         if (( has_i )); then
             rt_ok=0
             for attempt in 1 2; do
-                cli channel "$ch" prot-i "$pi_mode_name" "$pi_act_name" "$pi_thr"
-                if [[ "$LAST_OUT" == "OK" ]] && holding_words "$((base + 13))" 3 \
-                   && [[ ${WD[0]} -eq $pi_mode && ${WD[1]} -eq $pi_act && ${WD[2]} -eq $pi_thr ]]; then
+                if (( pi_thr < 0 )); then
+                    cli channel "$ch" prot-i "$pi_mode_name" "$pi_act_name" -- "$pi_thr"
+                else
+                    cli channel "$ch" prot-i "$pi_mode_name" "$pi_act_name" "$pi_thr"
+                fi
+                if [[ "$LAST_OUT" == "OK" ]] && holding_words "$((base + 18))" 4 \
+                   && [[ ${WD[0]} -eq $pi_mode && ${WD[1]} -eq $pi_act && $(s32_from_words "${WD[2]}" "${WD[3]}") -eq $pi_thr ]]; then
                     rt_ok=1; break
                 fi
             done
@@ -619,7 +641,11 @@ for ((ch = 0; ch < channel_count; ch++)); do
                 fail "ch$ch prot-i: round-trip mismatch"
             fi
         else
-            cli channel "$ch" prot-i "$pi_mode_name" "$pi_act_name" "$pi_thr"
+            if (( pi_thr < 0 )); then
+                cli channel "$ch" prot-i "$pi_mode_name" "$pi_act_name" -- "$pi_thr"
+            else
+                cli channel "$ch" prot-i "$pi_mode_name" "$pi_act_name" "$pi_thr"
+            fi
             if [[ "$LAST_OUT" != "OK" ]]; then
                 pass "ch$ch prot-i: correctly rejected by firmware (no CURRENT_MEASUREMENT)"
             else
@@ -634,12 +660,12 @@ for ((ch = 0; ch < channel_count; ch++)); do
     # Same capability-first ordering as ramp-up/down above: the baseline
     # read itself is gated, so check capability before requiring it.
     if (( has_drive && has_v )); then
-        if holding_word "$((base + 16))"; then
-            dstep=$WORD_DEC
+        if holding_words "$((base + 22))" 2; then
+            dstep=$(u32_from_words "${WD[0]}" "${WD[1]}")
             rt_ok=0
             for attempt in 1 2; do
                 cli channel "$ch" derate "$dstep"
-                if [[ "$LAST_OUT" == "OK" ]] && holding_word "$((base + 16))" && [[ $WORD_DEC -eq $dstep ]]; then
+                if [[ "$LAST_OUT" == "OK" ]] && holding_words "$((base + 22))" 2 && [[ $(u32_from_words "${WD[0]}" "${WD[1]}") -eq $dstep ]]; then
                     rt_ok=1; break
                 fi
             done

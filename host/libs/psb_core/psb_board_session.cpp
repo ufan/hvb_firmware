@@ -13,10 +13,10 @@ struct PsbBoardSession::Impl {
     int protoMajor = VC_PROTOCOL_MAJOR;
     int protoMinor = VC_PROTOCOL_MINOR;
     bool protoKnown = false;
-    int16_t currentUnitExp = -10;  // see PsbBoardSession::currentUnitExp()
+    int16_t voltageUnitExp = -3;   // see PsbBoardSession::voltageUnitExp()
+    int16_t currentUnitExp = -12;  // see PsbBoardSession::currentUnitExp()
     uint16_t sysCapFlags = 0;
     bool sysCapKnown = false;
-    bool rawAdcLiveUnsupported = false;
 
     bool hasProtocolAtLeast(int reqMajor, int reqMinor) const {
         if (!protoKnown) {
@@ -30,9 +30,10 @@ struct PsbBoardSession::Impl {
         protoMajor = VC_PROTOCOL_MAJOR;
         protoMinor = VC_PROTOCOL_MINOR;
         protoKnown = false;
+        voltageUnitExp = -3;
+        currentUnitExp = -12;
         sysCapFlags = 0;
         sysCapKnown = false;
-        rawAdcLiveUnsupported = false;
     }
 };
 
@@ -97,6 +98,7 @@ void PsbBoardSession::rebind(int slaveId) {
 bool PsbBoardSession::isConnected() const { return m_impl->verified; }
 std::string PsbBoardSession::lastError() const { return m_impl->errorText; }
 int PsbBoardSession::slaveId() const { return m_impl->slaveId; }
+int16_t PsbBoardSession::voltageUnitExp() const { return m_impl->voltageUnitExp; }
 int16_t PsbBoardSession::currentUnitExp() const { return m_impl->currentUnitExp; }
 
 // Bypasses verifyProtocol() entirely, matching PsbModbusClient's existing
@@ -210,15 +212,8 @@ bool PsbBoardSession::readChannelStatus(int ch, uint16_t caps, ChannelInfo& info
     bool hasI = ChannelPolicy::supportsMeasuredCurrent(caps);
 
     if (hasV && hasI) {
-        uint16_t buf[16] = {};
-        bool gotRawAdc = false;
-        if (!m_impl->rawAdcLiveUnsupported &&
-            readRegsInternal(false, base, 16, buf, timeoutOverrideMs)) {
-            gotRawAdc = true;
-        } else {
-            if (!readRegsInternal(false, base, 12, buf, timeoutOverrideMs)) return false;
-            m_impl->rawAdcLiveUnsupported = true;
-        }
+        uint16_t buf[20] = {};
+        if (!readRegsInternal(false, base, 20, buf, timeoutOverrideMs)) return false;
 
         info.status                      = buf[CH_STATUS_BITS];
         info.activeFault                 = buf[CH_ACTIVE_FAULT_CAUSE];
@@ -228,28 +223,26 @@ bool PsbBoardSession::readChannelStatus(int ch, uint16_t caps, ChannelInfo& info
         info.cooldownSec                 = static_cast<int>(buf[CH_AUTO_COOLDOWN_REMAINING]);
         info.lastFaultTimestamp          = reg::uint32FromRegs(buf[CH_LAST_FAULT_TIMESTAMP_HI],
                                                                buf[CH_LAST_FAULT_TIMESTAMP_LO]);
-        info.operationalTargetVoltageRaw = static_cast<int16_t>(buf[CH_OPER_TARGET_VOLTAGE]);
+        info.operationalTargetVoltageRaw = reg::int32FromRegs(buf[CH_OPER_TARGET_VOLTAGE_HI],
+                                                              buf[CH_OPER_TARGET_VOLTAGE_LO]);
         info.chCapFlags                  = caps;
-        info.voltageRaw                  = static_cast<int16_t>(buf[CH_MEASURED_VOLTAGE]);
-        info.currentRaw                  = static_cast<int16_t>(buf[CH_MEASURED_CURRENT]);
-        if (gotRawAdc) {
-            info.rawAdcVoltage    = reg::int32FromRegs(buf[CH_RAW_ADC_VOLTAGE_HI], buf[CH_RAW_ADC_VOLTAGE_LO]);
-            info.rawAdcCurrent    = reg::int32FromRegs(buf[CH_RAW_ADC_CURRENT_HI], buf[CH_RAW_ADC_CURRENT_LO]);
-            info.hasRawAdcVoltage = true;
-            info.hasRawAdcCurrent = true;
-        } else {
-            info.hasRawAdcVoltage = false;
-            info.hasRawAdcCurrent = false;
-        }
+        info.voltageRaw                  = reg::int32FromRegs(buf[CH_MEASURED_VOLTAGE_HI],
+                                                              buf[CH_MEASURED_VOLTAGE_LO]);
+        info.currentRaw                  = reg::int32FromRegs(buf[CH_MEASURED_CURRENT_HI],
+                                                              buf[CH_MEASURED_CURRENT_LO]);
+        info.rawAdcVoltage               = reg::int32FromRegs(buf[CH_RAW_ADC_VOLTAGE_HI],
+                                                              buf[CH_RAW_ADC_VOLTAGE_LO]);
+        info.rawAdcCurrent               = reg::int32FromRegs(buf[CH_RAW_ADC_CURRENT_HI],
+                                                              buf[CH_RAW_ADC_CURRENT_LO]);
+        info.hasRawAdcVoltage            = true;
+        info.hasRawAdcCurrent            = true;
         return true;
     }
 
-    /* Read 9 runtime_state registers in one batch (offsets 0..8).
-       Capability flags (offset 9) are hardware-fixed - use cached caps.
-       Stage into a local copy so a failed follow-up measurement read never
-       leaves `info` torn between new status and stale/zero measurement. */
-    uint16_t buf[9] = {};
-    if (!readRegsInternal(false, base, 9, buf, timeoutOverrideMs)) return false;
+    /* Read runtime_state registers in one batch (offsets 0..9).
+       Capability flags (offset 10) are hardware-fixed - use cached caps. */
+    uint16_t buf[10] = {};
+    if (!readRegsInternal(false, base, 10, buf, timeoutOverrideMs)) return false;
 
     ChannelInfo staged = info;
     staged.status                      = buf[CH_STATUS_BITS];
@@ -260,54 +253,41 @@ bool PsbBoardSession::readChannelStatus(int ch, uint16_t caps, ChannelInfo& info
     staged.cooldownSec                 = static_cast<int>(buf[CH_AUTO_COOLDOWN_REMAINING]);
     staged.lastFaultTimestamp          = reg::uint32FromRegs(buf[CH_LAST_FAULT_TIMESTAMP_HI],
                                                               buf[CH_LAST_FAULT_TIMESTAMP_LO]);
-    staged.operationalTargetVoltageRaw = static_cast<int16_t>(buf[CH_OPER_TARGET_VOLTAGE]);
+    staged.operationalTargetVoltageRaw = reg::int32FromRegs(buf[CH_OPER_TARGET_VOLTAGE_HI],
+                                                              buf[CH_OPER_TARGET_VOLTAGE_LO]);
     staged.chCapFlags = caps;
     staged.hasRawAdcVoltage = false;
     staged.hasRawAdcCurrent = false;
 
-    /* Measured voltage / current - conditional on channel capabilities. */
+    /* Measured voltage / current + raw ADC — conditional on channel capabilities. */
     if (hasV) {
-        uint16_t v = 0;
-        if (!readRegsInternal(false, base + CH_MEASURED_VOLTAGE, 1, &v, timeoutOverrideMs))
+        uint16_t rv[4] = {};
+        if (!readRegsInternal(false, base + CH_MEASURED_VOLTAGE_HI, 4, rv, timeoutOverrideMs))
             return false;
-        staged.voltageRaw = static_cast<int16_t>(v);
-        if (!m_impl->rawAdcLiveUnsupported) {
-            uint16_t rv[2] = {};
-            if (readRegsInternal(false, base + CH_RAW_ADC_VOLTAGE_HI, 2, rv, timeoutOverrideMs)) {
-                staged.rawAdcVoltage = reg::int32FromRegs(rv[0], rv[1]);
-                staged.hasRawAdcVoltage = true;
-            } else {
-                m_impl->rawAdcLiveUnsupported = true;
-            }
-        }
+        staged.voltageRaw       = reg::int32FromRegs(rv[0], rv[1]);
+        staged.rawAdcVoltage    = reg::int32FromRegs(rv[2], rv[3]);
+        staged.hasRawAdcVoltage = true;
     }
     if (hasI) {
-        uint16_t c = 0;
-        if (!readRegsInternal(false, base + CH_MEASURED_CURRENT, 1, &c, timeoutOverrideMs))
+        uint16_t ri[4] = {};
+        if (!readRegsInternal(false, base + CH_MEASURED_CURRENT_HI, 4, ri, timeoutOverrideMs))
             return false;
-        staged.currentRaw = static_cast<int16_t>(c);
-        if (!m_impl->rawAdcLiveUnsupported) {
-            uint16_t ri[2] = {};
-            if (readRegsInternal(false, base + CH_RAW_ADC_CURRENT_HI, 2, ri, timeoutOverrideMs)) {
-                staged.rawAdcCurrent = reg::int32FromRegs(ri[0], ri[1]);
-                staged.hasRawAdcCurrent = true;
-            } else {
-                m_impl->rawAdcLiveUnsupported = true;
-            }
-        }
+        staged.currentRaw       = reg::int32FromRegs(ri[0], ri[1]);
+        staged.rawAdcCurrent    = reg::int32FromRegs(ri[2], ri[3]);
+        staged.hasRawAdcCurrent = true;
     }
     info = staged;
     return true;
 }
 
 // ============================================================================
-//  High-level reads — all single UINT16, no INT32 packing
+//  High-level reads
 // ============================================================================
 
 bool PsbBoardSession::readSystemInfoChecked(SystemInfo& out, int timeoutOverrideMs) {
     if (!checkConnected()) return false;
 
-    constexpr uint16_t kSysInfoCount = SYS_EXT_ENV_STATUS + 1;
+    constexpr uint16_t kSysInfoCount = SYS_VOLTAGE_UNIT_EXP + 1;
     uint16_t buf[kSysInfoCount] = {};
     if (!readRegsInternal(false, reg::sysAddr(0), kSysInfoCount, buf, timeoutOverrideMs)) return false;
 
@@ -328,6 +308,9 @@ bool PsbBoardSession::readSystemInfoChecked(SystemInfo& out, int timeoutOverride
     staged.activeOpMode      = static_cast<OpMode>(buf[SYS_ACTIVE_OPERATING_MODE]);
     staged.sysStatus         = buf[SYS_STATUS];
     staged.faultCause        = buf[SYS_FAULT_CAUSE];
+    staged.voltageUnitExp    = reg::protocolAtLeast(staged.protoMajor, staged.protoMinor, 4, 0)
+        ? static_cast<int16_t>(buf[SYS_VOLTAGE_UNIT_EXP])
+        : -1;
     staged.currentUnitExp    = reg::protocolAtLeast(staged.protoMajor, staged.protoMinor, 3, 2)
         ? static_cast<int16_t>(buf[SYS_CURRENT_UNIT_EXP])
         : -10;
@@ -354,6 +337,7 @@ bool PsbBoardSession::readSystemInfoChecked(SystemInfo& out, int timeoutOverride
     m_impl->protoMajor     = staged.protoMajor;
     m_impl->protoMinor     = staged.protoMinor;
     m_impl->protoKnown     = true;
+    m_impl->voltageUnitExp = staged.voltageUnitExp;
     m_impl->currentUnitExp = staged.currentUnitExp;
     m_impl->sysCapFlags    = staged.sysCapFlags;
     m_impl->sysCapKnown    = true;
@@ -385,20 +369,12 @@ bool PsbBoardSession::readChannelInfo(int ch, uint16_t caps, ChannelInfo& out) {
     uint16_t base = reg::chAddr(ch, 0);
 
     /* Fast path: when caps are already known and both V and I measurements are
-       supported, read offsets 0..15 (or 0..11 on legacy pre-Option-C firmware)
-       in a single atomic FC04 transaction. */
+       supported, read offsets 0..19 in a single atomic FC04 transaction. */
     if (caps != 0 &&
         ChannelPolicy::supportsMeasuredVoltage(caps) &&
         ChannelPolicy::supportsMeasuredCurrent(caps)) {
-        uint16_t buf[16] = {};
-        bool gotRawAdc = false;
-        if (!m_impl->rawAdcLiveUnsupported &&
-            readRegsInternal(false, base, 16, buf)) {
-            gotRawAdc = true;
-        } else {
-            if (!readRegsInternal(false, base, 12, buf)) return false;
-            m_impl->rawAdcLiveUnsupported = true;
-        }
+        uint16_t buf[20] = {};
+        if (!readRegsInternal(false, base, 20, buf)) return false;
 
         out.status                      = buf[CH_STATUS_BITS];
         out.activeFault                 = buf[CH_ACTIVE_FAULT_CAUSE];
@@ -408,29 +384,42 @@ bool PsbBoardSession::readChannelInfo(int ch, uint16_t caps, ChannelInfo& out) {
         out.cooldownSec                 = static_cast<int>(buf[CH_AUTO_COOLDOWN_REMAINING]);
         out.lastFaultTimestamp          = reg::uint32FromRegs(buf[CH_LAST_FAULT_TIMESTAMP_HI],
                                                                buf[CH_LAST_FAULT_TIMESTAMP_LO]);
-        out.operationalTargetVoltageRaw = static_cast<int16_t>(buf[CH_OPER_TARGET_VOLTAGE]);
+        out.operationalTargetVoltageRaw = reg::int32FromRegs(buf[CH_OPER_TARGET_VOLTAGE_HI],
+                                                             buf[CH_OPER_TARGET_VOLTAGE_LO]);
         out.chCapFlags                  = caps;
-        out.voltageRaw                  = static_cast<int16_t>(buf[CH_MEASURED_VOLTAGE]);
-        out.currentRaw                  = static_cast<int16_t>(buf[CH_MEASURED_CURRENT]);
-        if (gotRawAdc) {
-            out.rawAdcVoltage    = reg::int32FromRegs(buf[CH_RAW_ADC_VOLTAGE_HI], buf[CH_RAW_ADC_VOLTAGE_LO]);
-            out.rawAdcCurrent    = reg::int32FromRegs(buf[CH_RAW_ADC_CURRENT_HI], buf[CH_RAW_ADC_CURRENT_LO]);
-            out.hasRawAdcVoltage = true;
-            out.hasRawAdcCurrent = true;
-        } else {
-            out.hasRawAdcVoltage = false;
-            out.hasRawAdcCurrent = false;
-        }
+        out.voltageRaw                  = reg::int32FromRegs(buf[CH_MEASURED_VOLTAGE_HI],
+                                                             buf[CH_MEASURED_VOLTAGE_LO]);
+        out.currentRaw                  = reg::int32FromRegs(buf[CH_MEASURED_CURRENT_HI],
+                                                             buf[CH_MEASURED_CURRENT_LO]);
+        out.rawAdcVoltage               = reg::int32FromRegs(buf[CH_RAW_ADC_VOLTAGE_HI],
+                                                             buf[CH_RAW_ADC_VOLTAGE_LO]);
+        out.rawAdcCurrent               = reg::int32FromRegs(buf[CH_RAW_ADC_CURRENT_HI],
+                                                             buf[CH_RAW_ADC_CURRENT_LO]);
+        out.hasRawAdcVoltage            = true;
+        out.hasRawAdcCurrent            = true;
         return true;
     }
 
     /* Stage multi-transaction reads into a local copy and commit to `out`
-       only when every required transaction succeeds. A transient timeout on
-       the measurement read otherwise leaves `out` torn (e.g. live Status
-       0x0003 paired with zeroed 0 LSB voltage on a fresh ChannelInfo). */
+       only when every required transaction succeeds. */
     ChannelInfo staged = out;
 
     if (caps == 0) {
+        uint16_t buf[11] = {};
+        if (!readRegsInternal(false, base, 11, buf)) return false;
+        staged.status                      = buf[CH_STATUS_BITS];
+        staged.activeFault                 = buf[CH_ACTIVE_FAULT_CAUSE];
+        staged.faultHistory                = buf[CH_FAULT_HISTORY_CAUSE];
+        staged.lastProtOutputAction        = buf[CH_LAST_PROT_OUT_ACTION];
+        staged.retryCount                  = static_cast<int>(buf[CH_AUTO_RETRY_COUNT]);
+        staged.cooldownSec                 = static_cast<int>(buf[CH_AUTO_COOLDOWN_REMAINING]);
+        staged.lastFaultTimestamp          = reg::uint32FromRegs(buf[CH_LAST_FAULT_TIMESTAMP_HI],
+                                                                  buf[CH_LAST_FAULT_TIMESTAMP_LO]);
+        staged.operationalTargetVoltageRaw = reg::int32FromRegs(buf[CH_OPER_TARGET_VOLTAGE_HI],
+                                                                  buf[CH_OPER_TARGET_VOLTAGE_LO]);
+        caps = buf[CH_CAPABILITY_FLAGS];
+        staged.chCapFlags = caps;
+    } else {
         uint16_t buf[10] = {};
         if (!readRegsInternal(false, base, 10, buf)) return false;
         staged.status                      = buf[CH_STATUS_BITS];
@@ -441,76 +430,40 @@ bool PsbBoardSession::readChannelInfo(int ch, uint16_t caps, ChannelInfo& out) {
         staged.cooldownSec                 = static_cast<int>(buf[CH_AUTO_COOLDOWN_REMAINING]);
         staged.lastFaultTimestamp          = reg::uint32FromRegs(buf[CH_LAST_FAULT_TIMESTAMP_HI],
                                                                   buf[CH_LAST_FAULT_TIMESTAMP_LO]);
-        staged.operationalTargetVoltageRaw = static_cast<int16_t>(buf[CH_OPER_TARGET_VOLTAGE]);
-        caps = buf[CH_CAPABILITY_FLAGS];
-        staged.chCapFlags = caps;
-    } else {
-        uint16_t buf[9] = {};
-        if (!readRegsInternal(false, base, 9, buf)) return false;
-        staged.status                      = buf[CH_STATUS_BITS];
-        staged.activeFault                 = buf[CH_ACTIVE_FAULT_CAUSE];
-        staged.faultHistory                = buf[CH_FAULT_HISTORY_CAUSE];
-        staged.lastProtOutputAction        = buf[CH_LAST_PROT_OUT_ACTION];
-        staged.retryCount                  = static_cast<int>(buf[CH_AUTO_RETRY_COUNT]);
-        staged.cooldownSec                 = static_cast<int>(buf[CH_AUTO_COOLDOWN_REMAINING]);
-        staged.lastFaultTimestamp          = reg::uint32FromRegs(buf[CH_LAST_FAULT_TIMESTAMP_HI],
-                                                                  buf[CH_LAST_FAULT_TIMESTAMP_LO]);
-        staged.operationalTargetVoltageRaw = static_cast<int16_t>(buf[CH_OPER_TARGET_VOLTAGE]);
+        staged.operationalTargetVoltageRaw = reg::int32FromRegs(buf[CH_OPER_TARGET_VOLTAGE_HI],
+                                                                  buf[CH_OPER_TARGET_VOLTAGE_LO]);
         staged.chCapFlags = caps;
     }
 
-    /* Measured voltage / current — conditional on channel capabilities.
-       Reading offsets 10-11 without the matching cap causes the firmware
-       to reject the entire batch with Exception 0x02. */
+    /* Measured voltage / current — conditional on channel capabilities. */
     bool hasV = ChannelPolicy::supportsMeasuredVoltage(caps);
     bool hasI = ChannelPolicy::supportsMeasuredCurrent(caps);
     staged.hasRawAdcVoltage = false;
     staged.hasRawAdcCurrent = false;
 
     if (hasV && hasI) {
-        uint16_t m[6] = {};
-        if (!m_impl->rawAdcLiveUnsupported &&
-            readRegsInternal(false, base + CH_MEASURED_VOLTAGE, 6, m)) {
-            staged.voltageRaw       = static_cast<int16_t>(m[0]);
-            staged.currentRaw       = static_cast<int16_t>(m[1]);
-            staged.rawAdcVoltage    = reg::int32FromRegs(m[2], m[3]);
-            staged.rawAdcCurrent    = reg::int32FromRegs(m[4], m[5]);
-            staged.hasRawAdcVoltage = true;
-            staged.hasRawAdcCurrent = true;
-        } else {
-            if (!readRegsInternal(false, base + CH_MEASURED_VOLTAGE, 2, m)) return false;
-            m_impl->rawAdcLiveUnsupported = true;
-            staged.voltageRaw = static_cast<int16_t>(m[0]);
-            staged.currentRaw = static_cast<int16_t>(m[1]);
-        }
+        uint16_t m[8] = {};
+        if (!readRegsInternal(false, base + CH_MEASURED_VOLTAGE_HI, 8, m)) return false;
+        staged.voltageRaw       = reg::int32FromRegs(m[0], m[1]);
+        staged.rawAdcVoltage    = reg::int32FromRegs(m[2], m[3]);
+        staged.currentRaw       = reg::int32FromRegs(m[4], m[5]);
+        staged.rawAdcCurrent    = reg::int32FromRegs(m[6], m[7]);
+        staged.hasRawAdcVoltage = true;
+        staged.hasRawAdcCurrent = true;
     } else {
         if (hasV) {
-            uint16_t v = 0;
-            if (!readRegsInternal(false, base + CH_MEASURED_VOLTAGE, 1, &v)) return false;
-            staged.voltageRaw = static_cast<int16_t>(v);
-            if (!m_impl->rawAdcLiveUnsupported) {
-                uint16_t rv[2] = {};
-                if (readRegsInternal(false, base + CH_RAW_ADC_VOLTAGE_HI, 2, rv)) {
-                    staged.rawAdcVoltage = reg::int32FromRegs(rv[0], rv[1]);
-                    staged.hasRawAdcVoltage = true;
-                } else {
-                    m_impl->rawAdcLiveUnsupported = true;
-                }
-            }
+            uint16_t rv[4] = {};
+            if (!readRegsInternal(false, base + CH_MEASURED_VOLTAGE_HI, 4, rv)) return false;
+            staged.voltageRaw       = reg::int32FromRegs(rv[0], rv[1]);
+            staged.rawAdcVoltage    = reg::int32FromRegs(rv[2], rv[3]);
+            staged.hasRawAdcVoltage = true;
         }
         if (hasI) {
-            uint16_t c = 0;
-            if (!readRegsInternal(false, base + CH_MEASURED_CURRENT, 1, &c)) return false;
-            staged.currentRaw = static_cast<int16_t>(c);
-            if (!m_impl->rawAdcLiveUnsupported) {
-                uint16_t ri[2] = {};
-                if (readRegsInternal(false, base + CH_RAW_ADC_CURRENT_HI, 2, ri)) {
-                    staged.rawAdcCurrent = reg::int32FromRegs(ri[0], ri[1]);
-                    staged.hasRawAdcCurrent = true;
-                } else {
-                    m_impl->rawAdcLiveUnsupported = true;
-                }
-            }
+            uint16_t ri[4] = {};
+            if (!readRegsInternal(false, base + CH_MEASURED_CURRENT_HI, 4, ri)) return false;
+            staged.currentRaw       = reg::int32FromRegs(ri[0], ri[1]);
+            staged.rawAdcCurrent    = reg::int32FromRegs(ri[2], ri[3]);
+            staged.hasRawAdcCurrent = true;
         }
     }
 
@@ -576,14 +529,15 @@ bool PsbBoardSession::readChannelOutputBlockInternal(int ch, uint16_t caps, Chan
 
     if (haveDrive) {
         uint16_t buf[8] = {};
-        if (!readRegsInternal(true, base, 8, buf)) return false;
-        out.outputAction         = static_cast<OutputAction>(buf[CH_OUTPUT_ACTION]);
-        out.faultCommand         = static_cast<ChannelFaultCommand>(buf[CH_FAULT_CMD]);
-        out.configuredTargetVRaw = static_cast<int16_t>(buf[CH_CFG_TARGET_VOLTAGE]);
-        out.rampUpStepRaw        = buf[CH_RAMP_UP_STEP];
-        out.rampUpInterval       = buf[CH_RAMP_UP_INTERVAL];
-        out.rampDownStepRaw      = buf[CH_RAMP_DOWN_STEP];
-        out.rampDownInterval     = buf[CH_RAMP_DOWN_INTERVAL];
+        if (!readRegsInternal(true, base + CH_CFG_TARGET_VOLTAGE_HI, 8, buf)) return false;
+        out.outputAction         = OutputAction::None;
+        out.faultCommand         = ChannelFaultCommand::None;
+        out.outputEnabledCfg     = false;
+        out.configuredTargetVRaw = reg::int32FromRegs(buf[0], buf[1]);
+        out.rampUpStepRaw        = reg::uint32FromRegs(buf[2], buf[3]);
+        out.rampUpInterval       = buf[4];
+        out.rampDownInterval     = buf[5];
+        out.rampDownStepRaw      = reg::uint32FromRegs(buf[6], buf[7]);
     } else {
         uint16_t buf[3] = {};
         if (!readRegsInternal(true, base, 3, buf)) return false;
@@ -612,11 +566,11 @@ bool PsbBoardSession::readChannelProtectionBlockInternal(int ch, uint16_t caps, 
     if (!ChannelPolicy::supportsCurrentProtection(caps)) return true;
 
     uint16_t base = reg::chAddr(ch, 0);
-    uint16_t buf[3] = {};
-    if (!readRegsInternal(true, base + CH_CURRENT_PROTECTION_MODE, 3, buf)) return false;
+    uint16_t buf[4] = {};
+    if (!readRegsInternal(true, base + CH_CURRENT_PROTECTION_MODE, 4, buf)) return false;
     out.iProtMode          = static_cast<ProtectionMode>(buf[0]);
     out.iProtOutputAction  = static_cast<OutputAction>(buf[1]);
-    out.iLimitThresholdRaw = static_cast<int16_t>(buf[2]);
+    out.iLimitThresholdRaw = reg::int32FromRegs(buf[2], buf[3]);
     return true;
 }
 
@@ -625,9 +579,9 @@ bool PsbBoardSession::readChannelDerateBlockInternal(int ch, uint16_t caps, Chan
     if (!ChannelPolicy::supportsAutoDerate(caps)) return true;
 
     uint16_t base = reg::chAddr(ch, 0);
-    uint16_t d = 0;
-    if (!readRegsInternal(true, base + CH_AUTO_DERATE_STEP, 1, &d)) return false;
-    out.derateStepRaw = d;
+    uint16_t d[2] = {};
+    if (!readRegsInternal(true, base + CH_AUTO_DERATE_STEP_HI, 2, d)) return false;
+    out.derateStepRaw = reg::uint32FromRegs(d[0], d[1]);
     return true;
 }
 
@@ -713,72 +667,48 @@ bool PsbBoardSession::readChannelCalConfigChecked(int ch, uint16_t caps, Channel
 
     if (haveDrive && haveV && haveI) {
         if (hasCalKExp) {
-            uint16_t buf[9] = {};
-            if (!readRegsInternal(true, base + CH_OUTPUT_CAL_K, 9, buf)) return false;
-            staged.outCalK      = buf[0];
-            staged.outCalB      = static_cast<int16_t>(buf[1]);
-            staged.measVCalK    = buf[2];
-            staged.measVCalB    = static_cast<int16_t>(buf[3]);
-            staged.measICalK    = buf[4];
-            staged.measICalB    = static_cast<int16_t>(buf[5]);
-            staged.outCalKExp   = static_cast<int16_t>(buf[6]);
-            staged.measVCalKExp = static_cast<int16_t>(buf[7]);
-            staged.measICalKExp = static_cast<int16_t>(buf[8]);
+            constexpr uint16_t kCalSpan = CH_MEASURED_I_CAL_K_EXP - CH_OUTPUT_CAL_K_HI + 1;
+            uint16_t buf[kCalSpan] = {};
+            if (!readRegsInternal(true, base + CH_OUTPUT_CAL_K_HI, kCalSpan, buf)) return false;
+            staged.outCalK      = reg::uint32FromRegs(buf[0], buf[1]);
+            staged.outCalB      = reg::int32FromRegs(buf[2], buf[3]);
+            staged.outCalKExp   = static_cast<int16_t>(buf[4]);
+            constexpr uint16_t vOff = CH_MEASURED_V_CAL_K_HI - CH_OUTPUT_CAL_K_HI;
+            staged.measVCalK    = reg::uint32FromRegs(buf[vOff + 0], buf[vOff + 1]);
+            staged.measVCalB    = reg::int32FromRegs(buf[vOff + 2], buf[vOff + 3]);
+            staged.measVCalKExp = static_cast<int16_t>(buf[vOff + 4]);
+            constexpr uint16_t iOff = CH_MEASURED_I_CAL_K_HI - CH_OUTPUT_CAL_K_HI;
+            staged.measICalK    = reg::uint32FromRegs(buf[iOff + 0], buf[iOff + 1]);
+            staged.measICalB    = reg::int32FromRegs(buf[iOff + 2], buf[iOff + 3]);
+            staged.measICalKExp = static_cast<int16_t>(buf[iOff + 4]);
         } else {
-            uint16_t buf[6] = {};
-            if (!readRegsInternal(true, base + CH_OUTPUT_CAL_K, 6, buf)) return false;
-            staged.outCalK      = buf[0];
-            staged.outCalB      = static_cast<int16_t>(buf[1]);
-            staged.measVCalK    = buf[2];
-            staged.measVCalB    = static_cast<int16_t>(buf[3]);
-            staged.measICalK    = buf[4];
-            staged.measICalB    = static_cast<int16_t>(buf[5]);
-            staged.outCalKExp   = -4;
-            staged.measVCalKExp = -6;
-            staged.measICalKExp = -6;
+            // Unreachable under v4 compatibility gate, preserved for clarity
+            return false;
         }
         out = staged;
         return true;
     }
 
     if (haveDrive) {
-        uint16_t buf[2] = {};
-        if (!readRegsInternal(true, base + CH_OUTPUT_CAL_K, 2, buf)) return false;
-        staged.outCalK = buf[0];
-        staged.outCalB = static_cast<int16_t>(buf[1]);
-        if (hasCalKExp) {
-            uint16_t expBuf = 0;
-            if (!readRegsInternal(true, base + CH_OUTPUT_CAL_K_EXP, 1, &expBuf)) return false;
-            staged.outCalKExp = static_cast<int16_t>(expBuf);
-        } else {
-            staged.outCalKExp = -4;
-        }
+        uint16_t buf[5] = {};
+        if (!readRegsInternal(true, base + CH_OUTPUT_CAL_K_HI, hasCalKExp ? 5 : 4, buf)) return false;
+        staged.outCalK    = reg::uint32FromRegs(buf[0], buf[1]);
+        staged.outCalB    = reg::int32FromRegs(buf[2], buf[3]);
+        staged.outCalKExp = hasCalKExp ? static_cast<int16_t>(buf[4]) : -4;
     }
     if (haveV) {
-        uint16_t buf[2] = {};
-        if (!readRegsInternal(true, base + CH_MEASURED_V_CAL_K, 2, buf)) return false;
-        staged.measVCalK = buf[0];
-        staged.measVCalB = static_cast<int16_t>(buf[1]);
-        if (hasCalKExp) {
-            uint16_t expBuf = 0;
-            if (!readRegsInternal(true, base + CH_MEASURED_V_CAL_K_EXP, 1, &expBuf)) return false;
-            staged.measVCalKExp = static_cast<int16_t>(expBuf);
-        } else {
-            staged.measVCalKExp = -6;
-        }
+        uint16_t buf[5] = {};
+        if (!readRegsInternal(true, base + CH_MEASURED_V_CAL_K_HI, hasCalKExp ? 5 : 4, buf)) return false;
+        staged.measVCalK    = reg::uint32FromRegs(buf[0], buf[1]);
+        staged.measVCalB    = reg::int32FromRegs(buf[2], buf[3]);
+        staged.measVCalKExp = hasCalKExp ? static_cast<int16_t>(buf[4]) : -6;
     }
     if (haveI) {
-        uint16_t buf[2] = {};
-        if (!readRegsInternal(true, base + CH_MEASURED_I_CAL_K, 2, buf)) return false;
-        staged.measICalK = buf[0];
-        staged.measICalB = static_cast<int16_t>(buf[1]);
-        if (hasCalKExp) {
-            uint16_t expBuf = 0;
-            if (!readRegsInternal(true, base + CH_MEASURED_I_CAL_K_EXP, 1, &expBuf)) return false;
-            staged.measICalKExp = static_cast<int16_t>(expBuf);
-        } else {
-            staged.measICalKExp = -6;
-        }
+        uint16_t buf[5] = {};
+        if (!readRegsInternal(true, base + CH_MEASURED_I_CAL_K_HI, hasCalKExp ? 5 : 4, buf)) return false;
+        staged.measICalK    = reg::uint32FromRegs(buf[0], buf[1]);
+        staged.measICalB    = reg::int32FromRegs(buf[2], buf[3]);
+        staged.measICalKExp = hasCalKExp ? static_cast<int16_t>(buf[4]) : -6;
     }
 
     out = staged;
@@ -843,9 +773,10 @@ bool PsbBoardSession::sendParamAction(int chScope, ParamAction action) {
 #define CHW(a,val) writeRegsInternal(reg::chAddr(ch, a), 1, (val))
 #define CHWN(a,n,val) writeRegsInternal(reg::chAddr(ch, a), n, (val))
 
-bool PsbBoardSession::writeConfiguredTargetVoltage(int ch, int16_t raw) {
-    uint16_t v = static_cast<uint16_t>(raw);
-    return CHW(CH_CFG_TARGET_VOLTAGE, &v);
+bool PsbBoardSession::writeConfiguredTargetVoltage(int ch, int32_t raw) {
+    uint16_t buf[2] = {};
+    reg::int32ToRegs(raw, buf[0], buf[1]);
+    return CHWN(CH_CFG_TARGET_VOLTAGE_HI, 2, buf);
 }
 
 bool PsbBoardSession::writeOutputEnabled(int ch, bool enabled) {
@@ -864,13 +795,19 @@ bool PsbBoardSession::sendChannelFaultCommand(int ch, ChannelFaultCommand cmd) {
     uint16_t v = static_cast<uint16_t>(cmd);
     return CHW(CH_FAULT_CMD, &v);
 }
-bool PsbBoardSession::writeRampUp(int ch, uint16_t stepRaw, uint16_t interval) {
-    uint16_t buf[2] = { stepRaw, interval };
-    return CHWN(CH_RAMP_UP_STEP, 2, buf);
+bool PsbBoardSession::writeRampUp(int ch, uint32_t stepRaw, uint16_t interval) {
+    uint16_t buf[3] = {};
+    reg::uint32ToRegs(stepRaw, buf[0], buf[1]);
+    buf[2] = interval;
+    return CHWN(CH_RAMP_UP_STEP_HI, 3, buf);
 }
-bool PsbBoardSession::writeRampDown(int ch, uint16_t stepRaw, uint16_t interval) {
-    uint16_t buf[2] = { stepRaw, interval };
-    return CHWN(CH_RAMP_DOWN_STEP, 2, buf);
+bool PsbBoardSession::writeRampDown(int ch, uint32_t stepRaw, uint16_t interval) {
+    // Wire layout puts RAMP_DOWN_INTERVAL (offset 9) immediately before
+    // RAMP_DOWN_STEP_HI/LO (offsets 10..11) for a single contiguous FC16 write.
+    uint16_t buf[3] = {};
+    buf[0] = interval;
+    reg::uint32ToRegs(stepRaw, buf[1], buf[2]);
+    return CHWN(CH_RAMP_DOWN_INTERVAL, 3, buf);
 }
 bool PsbBoardSession::writeChannelRecovery(int ch, RecoveryPolicy policy, int delay, int max, int window) {
     uint16_t buf[4] = { static_cast<uint16_t>(policy), static_cast<uint16_t>(delay),
@@ -880,28 +817,37 @@ bool PsbBoardSession::writeChannelRecovery(int ch, RecoveryPolicy policy, int de
 bool PsbBoardSession::writeChannelSafeBand(int ch, uint16_t pct) {
     return CHW(CH_CURRENT_SAFE_BAND_PCT, &pct);
 }
-bool PsbBoardSession::writeCurrentProtection(int ch, ProtectionMode mode, OutputAction action, int16_t thresholdRaw) {
+bool PsbBoardSession::writeCurrentProtection(int ch, ProtectionMode mode, OutputAction action, int32_t thresholdRaw) {
     if (!isValidOutputAction(action, ActionContext::Protection)) {
         m_impl->errorText = "invalid output action for protection context";
         return false;
     }
-    uint16_t buf[3] = { static_cast<uint16_t>(mode), static_cast<uint16_t>(action), static_cast<uint16_t>(thresholdRaw) };
-    return CHWN(CH_CURRENT_PROTECTION_MODE, 3, buf);
+    uint16_t buf[4] = { static_cast<uint16_t>(mode), static_cast<uint16_t>(action), 0, 0 };
+    reg::int32ToRegs(thresholdRaw, buf[2], buf[3]);
+    return CHWN(CH_CURRENT_PROTECTION_MODE, 4, buf);
 }
-bool PsbBoardSession::writeDerateStep(int ch, uint16_t stepRaw) {
-    return CHW(CH_AUTO_DERATE_STEP, &stepRaw);
+bool PsbBoardSession::writeDerateStep(int ch, uint32_t stepRaw) {
+    uint16_t buf[2] = {};
+    reg::uint32ToRegs(stepRaw, buf[0], buf[1]);
+    return CHWN(CH_AUTO_DERATE_STEP_HI, 2, buf);
 }
-bool PsbBoardSession::writeCalibrationOutput(int ch, uint16_t k, int16_t b) {
-    uint16_t buf[2] = { k, static_cast<uint16_t>(b) };
-    return CHWN(CH_OUTPUT_CAL_K, 2, buf);
+bool PsbBoardSession::writeCalibrationOutput(int ch, uint32_t k, int32_t b) {
+    uint16_t buf[4] = {};
+    reg::uint32ToRegs(k, buf[0], buf[1]);
+    reg::int32ToRegs(b, buf[2], buf[3]);
+    return CHWN(CH_OUTPUT_CAL_K_HI, 4, buf);
 }
-bool PsbBoardSession::writeCalibrationMeasV(int ch, uint16_t k, int16_t b) {
-    uint16_t buf[2] = { k, static_cast<uint16_t>(b) };
-    return CHWN(CH_MEASURED_V_CAL_K, 2, buf);
+bool PsbBoardSession::writeCalibrationMeasV(int ch, uint32_t k, int32_t b) {
+    uint16_t buf[4] = {};
+    reg::uint32ToRegs(k, buf[0], buf[1]);
+    reg::int32ToRegs(b, buf[2], buf[3]);
+    return CHWN(CH_MEASURED_V_CAL_K_HI, 4, buf);
 }
-bool PsbBoardSession::writeCalibrationMeasI(int ch, uint16_t k, int16_t b) {
-    uint16_t buf[2] = { k, static_cast<uint16_t>(b) };
-    return CHWN(CH_MEASURED_I_CAL_K, 2, buf);
+bool PsbBoardSession::writeCalibrationMeasI(int ch, uint32_t k, int32_t b) {
+    uint16_t buf[4] = {};
+    reg::uint32ToRegs(k, buf[0], buf[1]);
+    reg::int32ToRegs(b, buf[2], buf[3]);
+    return CHWN(CH_MEASURED_I_CAL_K_HI, 4, buf);
 }
 bool PsbBoardSession::writeCalibrationOutputExp(int ch, int16_t exp) {
     if (!checkConnected()) return false;
@@ -981,20 +927,40 @@ CalibrationSnapshot PsbBoardSession::readCalibrationSnapshot(int ch) {
     CalibrationSnapshot snap;
     if (!checkConnected()) return snap;
 
-    /* v3: 4 input regs for raw ADC; CH_CAL_SAMPLE_STATUS and CH_RAW_DAC_READBACK removed */
-    uint16_t ibuf[4] = {};
-    if (!readRegsInternal(false, reg::chAddr(ch, CH_RAW_ADC_VOLTAGE_HI), 4, ibuf)) return snap;
+    const uint16_t base = reg::chAddr(ch, 0);
+    uint16_t caps = 0;
+    if (!readRegsInternal(false, base + CH_CAPABILITY_FLAGS, 1, &caps)) return snap;
 
-    snap.rawAdcVoltage  = reg::int32FromRegs(ibuf[0], ibuf[1]);
-    snap.rawAdcCurrent  = reg::int32FromRegs(ibuf[2], ibuf[3]);
+    const bool hasV = ChannelPolicy::supportsMeasuredVoltage(caps);
+    const bool hasI = ChannelPolicy::supportsMeasuredCurrent(caps);
+    const bool hasDrive = ChannelPolicy::supportsTargetVoltageConfig(caps);
 
-    /* offsets 30-33: CAL_OUTPUT_ENABLE, CAL_DAC_CODE, CAL_SAMPLE_CMD, CAL_COMMIT_CMD */
-    uint16_t hbuf[4] = {};
-    if (!readRegsInternal(true, reg::chAddr(ch, CH_CAL_OUTPUT_ENABLE), 4, hbuf)) return snap;
+    if (hasV && hasI) {
+        /* v4: CH_RAW_ADC_VOLTAGE (14..15), CH_MEASURED_CURRENT (16..17), CH_RAW_ADC_CURRENT (18..19) */
+        uint16_t ibuf[6] = {};
+        if (!readRegsInternal(false, base + CH_RAW_ADC_VOLTAGE_HI, 6, ibuf)) return snap;
+        snap.rawAdcVoltage = reg::int32FromRegs(ibuf[0], ibuf[1]);
+        snap.rawAdcCurrent = reg::int32FromRegs(ibuf[4], ibuf[5]);
+    } else {
+        if (hasV) {
+            uint16_t vbuf[2] = {};
+            if (!readRegsInternal(false, base + CH_RAW_ADC_VOLTAGE_HI, 2, vbuf)) return snap;
+            snap.rawAdcVoltage = reg::int32FromRegs(vbuf[0], vbuf[1]);
+        }
+        if (hasI) {
+            uint16_t cbuf[2] = {};
+            if (!readRegsInternal(false, base + CH_RAW_ADC_CURRENT_HI, 2, cbuf)) return snap;
+            snap.rawAdcCurrent = reg::int32FromRegs(cbuf[0], cbuf[1]);
+        }
+    }
 
-    snap.outputEnabled = hbuf[0] != 0;
-    snap.rawDacCode    = hbuf[1];
-    /* v3: rawDacReadback field removed — CAL_DAC_CODE (holding:31) is the readback register */
+    if (hasDrive) {
+        /* offsets 50-51: CAL_OUTPUT_ENABLE, CAL_DAC_CODE */
+        uint16_t hbuf[2] = {};
+        if (!readRegsInternal(true, base + CH_CAL_OUTPUT_ENABLE, 2, hbuf)) return snap;
+        snap.outputEnabled = hbuf[0] != 0;
+        snap.rawDacCode    = hbuf[1];
+    }
     return snap;
 }
 
