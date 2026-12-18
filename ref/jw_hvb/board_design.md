@@ -138,7 +138,7 @@ Each channel uses an `AD5541ARZ` DAC with a 5 V precision reference. The raw DAC
 ### 5.1 ADC — ADS1232IPWR
 - **Resolution**: 24-bit delta-sigma
 - **Channels**: 2 differential (AINP1/AINN1 = current, AINP2/AINN2 = voltage)
-- **Data rate**: 10 SPS (SPEED=0) or 80 SPS (SPEED=1) (pull up to 3.3V by default)
+- **Data rate**: 10 SPS (`SPEED=0`, `~402 ms`/MUX switch, `>100 dB` `50/60 Hz` rejection, `~800 ms` `V+I` cycle) or 80 SPS (`SPEED=1`, `~50 ms`/MUX switch, `~100 ms` `V+I` cycle). On Rev A/B, `SPEED` is pulled up to `+3.3 V` (`80 SPS`) on the isolated side and not routed to the MCU; **Rev C design note (2026-12-18):** add a `0 Ω` selector jumper (or spare isolator channel) on `SPEED` to allow evaluating `10 SPS` noise vs. `~800 ms` software overcurrent-trip latency with a single `DRDY`-driven firmware binary.
 - **Programmable gain**: GAIN0, GAIN1 pins → GPIO from MCU
 - **Channel select**: A0, A1 pins → GPIO from MCU
 - **Reference**: HV_Vref_+5VA (REFP); REFN = GND1/GND2
