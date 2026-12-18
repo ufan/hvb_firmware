@@ -66,6 +66,7 @@
 
   --trace-env-temp:  light-dark(#d97706, #fbbf24);
   --trace-env-rh:    light-dark(#0d9488, #2dd4bf);
+  --trace-env-vp:    light-dark(#0284c7, #22d3ee);
   --trace-env-hpa:   light-dark(#4f46e5, #818cf8);
 
   --chart-grid:      light-dark(#e2e8f0, #223047);

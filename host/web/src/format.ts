@@ -79,6 +79,24 @@ export function isBoardRhValid(rhPct: number | null | undefined): rhPct is numbe
   return typeof rhPct === 'number' && Number.isFinite(rhPct) && rhPct >= 0 && rhPct <= 100;
 }
 
+/**
+ * Computes water vapor partial pressure e (in hPa) from temperature (°C) and
+ * relative humidity (%RH) using the WMO / Sensirion SHT3x Magnus formula over
+ * liquid water: e_sat(T) = 6.112 * exp(17.62 * T / (243.12 + T)) [hPa].
+ * Returns null if either input is missing or fails sensor validity bounds.
+ */
+export function computeWaterVaporPressureHpa(
+  tempC: number | null | undefined,
+  rhPct: number | null | undefined,
+): number | null {
+  if (!isBoardTempValid(tempC) || !isBoardRhValid(rhPct)) {
+    return null;
+  }
+  const eSatHpa = 6.112 * Math.exp((17.62 * tempC) / (243.12 + tempC));
+  const eHpa = (rhPct / 100) * eSatHpa;
+  return Number.isFinite(eHpa) ? eHpa : null;
+}
+
 export function isExtEnvLiveFresh(board: BoardSnapshot | null | undefined): boolean {
   if (!board || board.state !== 'online' || !board.extEnv.valid) {
     return false;

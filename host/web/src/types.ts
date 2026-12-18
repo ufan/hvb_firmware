@@ -336,6 +336,7 @@ export interface CompareMetricsConfig {
   i: boolean;
   temp: boolean;
   rh: boolean;
+  vp: boolean;
   press: boolean;
 }
 

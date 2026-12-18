@@ -233,6 +233,7 @@ const DEFAULT_COMPARE_METRICS: CompareMetricsConfig = {
   i: true,
   temp: false,
   rh: false,
+  vp: false,
   press: false,
 };
 
@@ -268,6 +269,7 @@ function loadInitialCompareMetrics(): CompareMetricsConfig {
         i: typeof parsed.i === 'boolean' ? parsed.i : true,
         temp: typeof parsed.temp === 'boolean' ? parsed.temp : false,
         rh: typeof parsed.rh === 'boolean' ? parsed.rh : false,
+        vp: typeof parsed.vp === 'boolean' ? parsed.vp : false,
         press: typeof parsed.press === 'boolean' ? parsed.press : false,
       };
     }

@@ -41,6 +41,7 @@ import {
 } from '../store';
 import {
   computePlotHorizontalInsets,
+  computeWaterVaporPressureHpa,
   formatCount,
   formatCurrentValue,
   formatDateTimeShort,
@@ -61,9 +62,28 @@ import { IconClose, IconRefresh } from '../icons';
 import type { BoardSnapshot, ChannelRef, EnvPoint, SearchEpisode, SeriesPoint, SeriesResponse } from '../types';
 
 type PlotPaneId = 'v' | 'i' | 'boardEnv' | 'extEnv' | 'extPress';
+type SingleCurveKey =
+  | 'vMeas'
+  | 'vTarget'
+  | 'iAvg'
+  | 'iPeak'
+  | 'boardTemp'
+  | 'boardRh'
+  | 'extTemp'
+  | 'extRh';
 type TimelineTraceMode = 'i' | 'v' | 'both';
 type TimelineAggMode = 'peak' | 'avg' | 'minmax';
-type YRangeKey = 'v' | 'i' | 'boardTemp' | 'boardRh' | 'extTemp' | 'extRh' | 'extPress';
+type EnvMoistureMode = 'rh' | 'vp';
+type YRangeKey =
+  | 'v'
+  | 'i'
+  | 'boardTemp'
+  | 'boardRh'
+  | 'boardVp'
+  | 'extTemp'
+  | 'extRh'
+  | 'extVp'
+  | 'extPress';
 
 interface YAxisRange {
   min: number | null;
@@ -117,6 +137,16 @@ function loadTimelineSkipRamps(): boolean {
     // ignore storage errors
   }
   return true;
+}
+
+function loadEnvMoistureMode(): EnvMoistureMode {
+  try {
+    const v = localStorage.getItem('psb-monitor-env-moisture-mode');
+    if (v === 'rh' || v === 'vp') return v;
+  } catch {
+    // ignore storage errors
+  }
+  return 'rh';
 }
 
 const CH_STATUS_RAMPING_BIT = 0x0004;
@@ -276,42 +306,52 @@ function buildAlignedSeries(
   };
 }
 
-function buildBoardEnvSeries(env: EnvPoint[]): uPlot.AlignedData {
+function buildBoardEnvSeries(env: EnvPoint[], moistureMode: EnvMoistureMode): uPlot.AlignedData {
   const gapThreshMs = estimateGapThreshMs(env.map((e) => e.tsMs));
   const ts: number[] = [];
   const bTemp: (number | null)[] = [];
-  const bRh: (number | null)[] = [];
+  const bMoist: (number | null)[] = [];
   for (let i = 0; i < env.length; i++) {
     const e = env[i];
     if (i > 0 && e.tsMs - env[i - 1].tsMs > gapThreshMs) {
       ts.push((env[i - 1].tsMs + 1000) / 1000);
       bTemp.push(null);
-      bRh.push(null);
+      bMoist.push(null);
     }
     ts.push(e.tsMs / 1000);
     bTemp.push(isBoardTempValid(e.boardTempC) ? e.boardTempC : null);
-    bRh.push(isBoardRhValid(e.boardRhPct) ? e.boardRhPct : null);
+    bMoist.push(
+      moistureMode === 'vp'
+        ? computeWaterVaporPressureHpa(e.boardTempC, e.boardRhPct)
+        : isBoardRhValid(e.boardRhPct)
+          ? e.boardRhPct
+          : null,
+    );
   }
-  return [ts, bTemp, bRh];
+  return [ts, bTemp, bMoist];
 }
 
-function buildExtEnvSeries(env: EnvPoint[]): uPlot.AlignedData {
+function buildExtEnvSeries(env: EnvPoint[], moistureMode: EnvMoistureMode): uPlot.AlignedData {
   const gapThreshMs = estimateGapThreshMs(env.map((e) => e.tsMs));
   const ts: number[] = [];
   const eTemp: (number | null)[] = [];
-  const eRh: (number | null)[] = [];
+  const eMoist: (number | null)[] = [];
   for (let i = 0; i < env.length; i++) {
     const e = env[i];
     if (i > 0 && e.tsMs - env[i - 1].tsMs > gapThreshMs) {
       ts.push((env[i - 1].tsMs + 1000) / 1000);
       eTemp.push(null);
-      eRh.push(null);
+      eMoist.push(null);
     }
     ts.push(e.tsMs / 1000);
     eTemp.push(e.extTempC);
-    eRh.push(e.extRhPct);
+    eMoist.push(
+      moistureMode === 'vp'
+        ? computeWaterVaporPressureHpa(e.extTempC, e.extRhPct)
+        : e.extRhPct,
+    );
   }
-  return [ts, eTemp, eRh];
+  return [ts, eTemp, eMoist];
 }
 
 function buildExtPressSeries(env: EnvPoint[]): uPlot.AlignedData {
@@ -410,6 +450,12 @@ function CompareChannelPane({
   const plotRef = useRef<uPlot | null>(null);
   const prevSerRef = useRef<SeriesResponse | undefined>(undefined);
   const iSpecRef = useRef<CurrentUnitSpec>({ unit: 'nA', scale: 1e9, decimals: 2 });
+  const [showV, setShowV] = useState(true);
+  const [showI, setShowI] = useState(true);
+  const showVRef = useRef(showV);
+  const showIRef = useRef(showI);
+  showVRef.current = showV;
+  showIRef.current = showI;
 
   const chSnap = board?.channels.find((c) => c.ch === chanRef.ch);
   const unitExp = series?.currentUnitExp ?? board?.system.currentUnitExp ?? -10;
@@ -531,6 +577,10 @@ function CompareChannelPane({
             pillSpecs.forEach((sp, k) => {
               const pEl = pills[k];
               if (!pEl) return;
+              if (u.series[sp.seriesIdx]?.show === false) {
+                pEl.style.display = 'none';
+                return;
+              }
               const rawVal = u.data[sp.seriesIdx]?.[idx];
               if (rawVal == null || !Number.isFinite(rawVal)) {
                 pEl.style.display = 'none';
@@ -610,12 +660,12 @@ function CompareChannelPane({
       ],
       series: [
         {},
-        { label: 'V max', scale: 'v', stroke: 'transparent', width: 0, points: { show: false } },
-        { label: 'V min', scale: 'v', stroke: 'transparent', width: 0, points: { show: false } },
-        { label: 'V avg', scale: 'v', stroke: cVMeas, width: 1.75, points: { show: false } },
-        { label: 'I max', scale: 'i', stroke: cIPeakLine, width: 1.0, points: { show: false } },
-        { label: 'I min', scale: 'i', stroke: 'transparent', width: 0, points: { show: false } },
-        { label: 'I avg', scale: 'i', stroke: cIMeas, width: 1.75, points: { show: false } },
+        { label: 'V max', scale: 'v', show: showVRef.current, stroke: 'transparent', width: 0, points: { show: false } },
+        { label: 'V min', scale: 'v', show: showVRef.current, stroke: 'transparent', width: 0, points: { show: false } },
+        { label: 'V avg', scale: 'v', show: showVRef.current, stroke: cVMeas, width: 1.75, points: { show: false } },
+        { label: 'I max', scale: 'i', show: showIRef.current, stroke: cIPeakLine, width: 1.0, points: { show: false } },
+        { label: 'I min', scale: 'i', show: showIRef.current, stroke: 'transparent', width: 0, points: { show: false } },
+        { label: 'I avg', scale: 'i', show: showIRef.current, stroke: cIMeas, width: 1.75, points: { show: false } },
       ],
       plugins: [wheelPlugin, crosshairPlugin],
       hooks: { setSelect: [handleSelectZoom] },
@@ -655,6 +705,19 @@ function CompareChannelPane({
     }
   }, [series, tickVer, fromMs, toMs]);
 
+  useEffect(() => {
+    const plot = plotRef.current;
+    if (!plot) return;
+    plot.batch(() => {
+      plot.setSeries(1, { show: showV });
+      plot.setSeries(2, { show: showV });
+      plot.setSeries(3, { show: showV });
+      plot.setSeries(4, { show: showI });
+      plot.setSeries(5, { show: showI });
+      plot.setSeries(6, { show: showI });
+    });
+  }, [showV, showI]);
+
   const curParts = chSnap ? formatSignedCurrentParts(chSnap.currentA, unitExp) : null;
   const dispState = board && chSnap ? getChannelDisplayState(board, chSnap) : 'offline';
   const titleText = alias
@@ -686,14 +749,26 @@ function CompareChannelPane({
         </div>
 
         <div class="chart-panel-legend">
-          <span class="legend-item">
+          <button
+            type="button"
+            class={`legend-item legend-toggle${showV ? '' : ' is-hidden'}`}
+            aria-pressed={showV}
+            title={showV ? 'Hide voltage curve' : 'Show voltage curve'}
+            onClick={() => setShowV((prev) => !prev)}
+          >
             <span class="legend-swatch legend-swatch--v" />
             V
-          </span>
-          <span class="legend-item">
+          </button>
+          <button
+            type="button"
+            class={`legend-item legend-toggle${showI ? '' : ' is-hidden'}`}
+            aria-pressed={showI}
+            title={showI ? 'Hide current curve' : 'Show current curve'}
+            onClick={() => setShowI((prev) => !prev)}
+          >
             <span class="legend-swatch legend-swatch--i" />
             I ({builtDual.iSpec.unit})
-          </span>
+          </button>
           <button
             type="button"
             class={`btn-mini compare-focus-btn${isFocused ? ' is-active' : ''}`}
@@ -826,6 +901,9 @@ function MetricOverlayPane({
   const chipValRefs = useRef<Array<HTMLSpanElement | null>>([]);
   const tracesRef = useRef<OverlayTraceDef[]>(traces);
   tracesRef.current = traces;
+  const [hiddenKeys, setHiddenKeys] = useState<Record<string, boolean>>({});
+  const hiddenKeysRef = useRef(hiddenKeys);
+  hiddenKeysRef.current = hiddenKeys;
 
   const aligned = alignOverlayTraces(traces);
   const hasRightAxis = Boolean(rightAxisLabel && traces.some((t) => t.scaleKey === 'y2'));
@@ -952,6 +1030,7 @@ function MetricOverlayPane({
       series.push({
         label: tr.label,
         scale: tr.scaleKey,
+        show: !hiddenKeysRef.current[tr.key],
         stroke: tr.color,
         width: 1.75,
         dash: tr.dash,
@@ -1027,6 +1106,18 @@ function MetricOverlayPane({
     }
   }, [traces, tickVer, fromMs, toMs]);
 
+  useEffect(() => {
+    const plot = plotRef.current;
+    if (!plot) return;
+    plot.batch(() => {
+      tracesRef.current.forEach((tr, k) => {
+        plot.setSeries(k + 1, { show: !hiddenKeys[tr.key] });
+      });
+    });
+  }, [hiddenKeys, structKey]);
+
+  const canToggleTraces = traces.length > 1;
+
   return (
     <section class="chart-panel compare-pane metric-overlay-pane" aria-label={`${title} comparison overlay`}>
       <div class="chart-panel-head metric-overlay-head">
@@ -1042,27 +1133,51 @@ function MetricOverlayPane({
         </div>
 
         <div class="metric-chip-legend">
-          {traces.map((tr, k) => (
-            <span key={tr.key} class="metric-readout-chip telemetry-num">
-              <span
-                class={`metric-chip-dot${tr.dash ? ' is-dashed' : ''}`}
-                style={{ backgroundColor: tr.color, borderColor: tr.color }}
-                aria-hidden="true"
-              />
-              <span class="metric-chip-name">{tr.label}</span>
-              <span
-                ref={(node) => {
-                  chipValRefs.current[k] = node;
-                }}
-                class="metric-chip-val"
-                style={{ color: tr.color }}
+          {traces.map((tr, k) => {
+            const isHidden = Boolean(hiddenKeys[tr.key]);
+            const content = (
+              <>
+                <span
+                  class={`metric-chip-dot${tr.dash ? ' is-dashed' : ''}`}
+                  style={{ backgroundColor: tr.color, borderColor: tr.color }}
+                  aria-hidden="true"
+                />
+                <span class="metric-chip-name">{tr.label}</span>
+                <span
+                  ref={(node) => {
+                    chipValRefs.current[k] = node;
+                  }}
+                  class="metric-chip-val"
+                  style={{ color: tr.color }}
+                >
+                  {tr.latestVal != null && Number.isFinite(tr.latestVal)
+                    ? `${tr.latestVal.toFixed(tr.decimals)} ${tr.unit}`
+                    : '—'}
+                </span>
+              </>
+            );
+            return canToggleTraces ? (
+              <button
+                key={tr.key}
+                type="button"
+                class={`metric-readout-chip metric-readout-chip--toggle telemetry-num${isHidden ? ' is-hidden' : ''}`}
+                aria-pressed={!isHidden}
+                title={isHidden ? `Show ${tr.label}` : `Hide ${tr.label}`}
+                onClick={() =>
+                  setHiddenKeys((prev) => ({
+                    ...prev,
+                    [tr.key]: !prev[tr.key],
+                  }))
+                }
               >
-                {tr.latestVal != null && Number.isFinite(tr.latestVal)
-                  ? `${tr.latestVal.toFixed(tr.decimals)} ${tr.unit}`
-                  : '—'}
+                {content}
+              </button>
+            ) : (
+              <span key={tr.key} class="metric-readout-chip telemetry-num">
+                {content}
               </span>
-            </span>
-          ))}
+            );
+          })}
         </div>
       </div>
       <div ref={wrapRef} class="uplot-host" />
@@ -1104,6 +1219,26 @@ export function TelemetryCharts() {
   const [yDraftMax, setYDraftMax] = useState<string>('');
   const [yDraftMin2, setYDraftMin2] = useState<string>('');
   const [yDraftMax2, setYDraftMax2] = useState<string>('');
+  const [envMoistureMode, setEnvMoistureMode] = useState<EnvMoistureMode>(loadEnvMoistureMode);
+  const [hiddenCurves, setHiddenCurves] = useState<Partial<Record<SingleCurveKey, boolean>>>({});
+
+  const updateEnvMoistureMode = (next: EnvMoistureMode) => {
+    setEnvMoistureMode(next);
+    if (editingYPane === 'boardEnv' || editingYPane === 'extEnv') {
+      setEditingYPane(null);
+    }
+    try {
+      localStorage.setItem('psb-monitor-env-moisture-mode', next);
+    } catch {
+      // ignore
+    }
+  };
+
+  const hiddenCurvesRef = useRef(hiddenCurves);
+  hiddenCurvesRef.current = hiddenCurves;
+  const toggleCurve = (key: SingleCurveKey) => {
+    setHiddenCurves((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
 
   const yRangesRef = useRef<YAxisRanges>(yRanges);
   yRangesRef.current = yRanges;
@@ -1125,7 +1260,14 @@ export function TelemetryCharts() {
     }
     if (paneId === 'boardEnv' || paneId === 'extEnv') {
       const k1: YRangeKey = paneId === 'boardEnv' ? 'boardTemp' : 'extTemp';
-      const k2: YRangeKey = paneId === 'boardEnv' ? 'boardRh' : 'extRh';
+      const k2: YRangeKey =
+        paneId === 'boardEnv'
+          ? envMoistureMode === 'vp'
+            ? 'boardVp'
+            : 'boardRh'
+          : envMoistureMode === 'vp'
+            ? 'extVp'
+            : 'extRh';
       const r1 = yRanges[k1];
       const r2 = yRanges[k2];
       setYDraftMin(r1?.min != null ? String(r1.min) : '');
@@ -1153,7 +1295,14 @@ export function TelemetryCharts() {
     };
     if (paneId === 'boardEnv' || paneId === 'extEnv') {
       const k1: YRangeKey = paneId === 'boardEnv' ? 'boardTemp' : 'extTemp';
-      const k2: YRangeKey = paneId === 'boardEnv' ? 'boardRh' : 'extRh';
+      const k2: YRangeKey =
+        paneId === 'boardEnv'
+          ? envMoistureMode === 'vp'
+            ? 'boardVp'
+            : 'boardRh'
+          : envMoistureMode === 'vp'
+            ? 'extVp'
+            : 'extRh';
       next[k1] = parsePair(yDraftMin, yDraftMax);
       next[k2] = parsePair(yDraftMin2, yDraftMax2);
     } else {
@@ -1168,10 +1317,12 @@ export function TelemetryCharts() {
     const next: YAxisRanges = { ...yRangesRef.current };
     if (paneId === 'boardEnv') {
       delete next.boardTemp;
-      delete next.boardRh;
+      if (envMoistureMode === 'vp') delete next.boardVp;
+      else delete next.boardRh;
     } else if (paneId === 'extEnv') {
       delete next.extTemp;
-      delete next.extRh;
+      if (envMoistureMode === 'vp') delete next.extVp;
+      else delete next.extRh;
     } else if (paneId === 'v') {
       delete next.v;
     } else if (paneId === 'i') {
@@ -1218,7 +1369,6 @@ export function TelemetryCharts() {
   const extEnvWrapRef = useRef<HTMLDivElement>(null);
   const extPressWrapRef = useRef<HTMLDivElement>(null);
   const ovWrapRef = useRef<HTMLDivElement>(null);
-  const tooltipRef = useRef<HTMLDivElement>(null);
 
   const vPlotRef = useRef<uPlot | null>(null);
   const iPlotRef = useRef<uPlot | null>(null);
@@ -1283,8 +1433,8 @@ export function TelemetryCharts() {
   const built = buildAlignedSeries(matchedSeries?.points ?? [], unitExp);
   builtRef.current = built;
 
-  const boardEnvData = showBoardEnv ? buildBoardEnvSeries(envPoints) : null;
-  const extEnvData = showExtEnv ? buildExtEnvSeries(envPoints) : null;
+  const boardEnvData = showBoardEnv ? buildBoardEnvSeries(envPoints, envMoistureMode) : null;
+  const extEnvData = showExtEnv ? buildExtEnvSeries(envPoints, envMoistureMode) : null;
   const extPressData = showExtPress ? buildExtPressSeries(envPoints) : null;
 
   // Create / recreate uPlot instances when theme, channel, board, deckMode, or visible env panes change
@@ -1308,6 +1458,7 @@ export function TelemetryCharts() {
       '--state-fault-fg': '#fb7185',
       '--trace-env-temp': '#fbbf24',
       '--trace-env-rh': '#2dd4bf',
+      '--trace-env-vp': '#22d3ee',
       '--trace-env-hpa': '#818cf8',
       '--bg-panel': '#0e1625',
       '--ink-primary': '#f1f5f9',
@@ -1324,6 +1475,7 @@ export function TelemetryCharts() {
     const cFault = colors['--state-fault-fg'];
     const cTemp = colors['--trace-env-temp'];
     const cRh = colors['--trace-env-rh'];
+    const cVp = colors['--trace-env-vp'];
     const cHpa = colors['--trace-env-hpa'];
     const cPanel = colors['--bg-panel'];
 
@@ -1433,33 +1585,6 @@ export function TelemetryCharts() {
       }
     };
 
-    const updateTooltip = (u: uPlot) => {
-      const tip = tooltipRef.current;
-      if (!tip) return;
-      const idx = u.cursor.idx;
-      const b = builtRef.current;
-      if (idx == null || !b || !b.vData[0] || idx >= b.vData[0].length) {
-        tip.style.display = 'none';
-        return;
-      }
-      const tsSec = b.vData[0][idx];
-      const vA = b.vData[4][idx];
-      const vT = b.vData[3][idx];
-      const iA = b.iData[3][idx];
-      const iMx = b.iData[1][idx];
-      if (tsSec == null || (vA == null && iA == null)) {
-        tip.style.display = 'none';
-        return;
-      }
-      tip.style.display = 'block';
-      tip.innerHTML =
-        `<div class="tip-time">${formatTimeHms(tsSec * 1000)} · CH${ch}</div>` +
-        `<div class="tip-row"><span>V meas</span><strong style="color:${cVMeas}">${vA != null ? vA.toFixed(2) + ' V' : '—'}</strong></div>` +
-        `<div class="tip-row"><span>V set</span><span>${vT != null ? vT.toFixed(2) + ' V' : 'OFF'}</span></div>` +
-        `<div class="tip-row"><span>I avg</span><strong style="color:${cIMeas}">${iA != null ? iA.toFixed(b.iSpec.decimals) + ' ' + b.iSpec.unit : '—'}</strong></div>` +
-        `<div class="tip-row"><span>I peak</span><span style="color:${cHv}">${iMx != null ? iMx.toFixed(b.iSpec.decimals) + ' ' + b.iSpec.unit : '—'}</span></div>`;
-    };
-
     const makeWheelPlugin = (): uPlot.Plugin => ({
       hooks: {
         ready: [
@@ -1514,7 +1639,7 @@ export function TelemetryCharts() {
         seriesIdx: number;
         scaleKey: string;
         color: string;
-        format: (val: number, u: uPlot, idx: number) => string;
+        format: (val: number, u: uPlot, idx: number) => string | null;
       }>,
     ): uPlot.Plugin => {
       let pills: HTMLDivElement[] = [];
@@ -1556,8 +1681,17 @@ export function TelemetryCharts() {
               specs.forEach((sp, k) => {
                 const el = pills[k];
                 if (!el) return;
+                if (u.series[sp.seriesIdx]?.show === false) {
+                  el.style.display = 'none';
+                  return;
+                }
                 const rawVal = u.data[sp.seriesIdx]?.[idx];
                 if (rawVal == null || !Number.isFinite(rawVal)) {
+                  el.style.display = 'none';
+                  return;
+                }
+                const text = sp.format(rawVal, u, idx);
+                if (text === null) {
                   el.style.display = 'none';
                   return;
                 }
@@ -1575,7 +1709,7 @@ export function TelemetryCharts() {
                 }
                 placedYs.push(yPx);
 
-                el.textContent = sp.format(rawVal, u, idx);
+                el.textContent = text;
                 el.style.display = 'block';
                 const flipLeft = xPx > plotW - 118;
                 el.classList.toggle('is-left', flipLeft);
@@ -1604,10 +1738,13 @@ export function TelemetryCharts() {
       reserveRightAxis: true,
     });
 
+    const isVpMode = envMoistureMode === 'vp';
+    const cMoist = isVpMode ? cVp : cRh;
     const makeTempRhOpts = (
       el: HTMLDivElement,
       tempKey: 'boardTemp' | 'extTemp',
-      rhKey: 'boardRh' | 'extRh',
+      curveToggleKey: 'boardRh' | 'extRh',
+      moistRangeKey: 'boardRh' | 'boardVp' | 'extRh' | 'extVp',
     ): uPlot.Options => ({
       width: Math.max(280, el.clientWidth),
       height: Math.max(68, el.clientHeight),
@@ -1620,7 +1757,7 @@ export function TelemetryCharts() {
       scales: {
         x: { time: true, min: fromMs / 1000, max: toMs / 1000 },
         temp: { auto: true, range: makeYRangeFn(tempKey) },
-        rh: { auto: true, range: makeYRangeFn(rhKey) },
+        rh: { auto: true, range: makeYRangeFn(moistRangeKey) },
       },
       axes: [
         {
@@ -1643,24 +1780,44 @@ export function TelemetryCharts() {
         {
           side: 1,
           scale: 'rh',
-          stroke: cRh,
+          stroke: cMoist,
           font: monoFont,
           grid: { show: false },
           ticks: { show: false },
           size: dualEnvLayout.rightAxisSize,
-          values: (_u, vals) => vals.map((v) => `${v.toFixed(0)}%`),
+          values: (_u, vals) =>
+            isVpMode ? vals.map((v) => v.toFixed(1)) : vals.map((v) => `${v.toFixed(0)}%`),
         },
       ],
       series: [
         {},
-        { label: 'Temp °C', scale: 'temp', stroke: cTemp, width: 1.6, points: { show: false } },
-        { label: 'Humidity %RH', scale: 'rh', stroke: cRh, width: 1.6, points: { show: false } },
+        {
+          label: 'Temp °C',
+          scale: 'temp',
+          show: !hiddenCurvesRef.current[tempKey],
+          stroke: cTemp,
+          width: 1.6,
+          points: { show: false },
+        },
+        {
+          label: isVpMode ? 'Vapor Press hPa' : 'Humidity %RH',
+          scale: 'rh',
+          show: !hiddenCurvesRef.current[curveToggleKey],
+          stroke: cMoist,
+          width: 1.6,
+          points: { show: false },
+        },
       ],
       plugins: [
         makeWheelPlugin(),
         makeCrosshairLabelPlugin([
           { seriesIdx: 1, scaleKey: 'temp', color: cTemp, format: (v) => `${v.toFixed(1)} °C` },
-          { seriesIdx: 2, scaleKey: 'rh', color: cRh, format: (v) => `${v.toFixed(1)}%` },
+          {
+            seriesIdx: 2,
+            scaleKey: 'rh',
+            color: cMoist,
+            format: (v) => (isVpMode ? `${v.toFixed(2)} hPa` : `${v.toFixed(1)}%`),
+          },
         ]),
       ],
       hooks: { setSelect: [handleSelectZoom] },
@@ -1701,20 +1858,20 @@ export function TelemetryCharts() {
       bands: [{ series: [1, 2], fill: cVBand }],
       series: [
         {},
-        { label: 'V max', stroke: 'transparent', width: 0, points: { show: false } },
-        { label: 'V min', stroke: 'transparent', width: 0, points: { show: false } },
-        { label: 'V set', stroke: cVTarget, width: 1.2, dash: [5, 4], points: { show: false } },
-        { label: 'V avg', stroke: cVMeas, width: 1.8, points: { show: false } },
+        { label: 'V max', show: !hiddenCurvesRef.current.vMeas, stroke: 'transparent', width: 0, points: { show: false } },
+        { label: 'V min', show: !hiddenCurvesRef.current.vMeas, stroke: 'transparent', width: 0, points: { show: false } },
+        { label: 'V set', show: !hiddenCurvesRef.current.vTarget, stroke: cVTarget, width: 1.2, dash: [5, 4], points: { show: false } },
+        { label: 'V avg', show: !hiddenCurvesRef.current.vMeas, stroke: cVMeas, width: 1.8, points: { show: false } },
       ],
       plugins: [
         makeWheelPlugin(),
         makeCrosshairLabelPlugin([
           { seriesIdx: 4, scaleKey: 'y', color: cVMeas, format: (v) => `${v.toFixed(2)} V` },
+          { seriesIdx: 3, scaleKey: 'y', color: cVTarget, format: (v) => `Set ${v.toFixed(2)} V` },
         ]),
       ],
       hooks: {
         setSelect: [handleSelectZoom],
-        setCursor: [updateTooltip],
         draw: [(u) => drawAnomalyLines(u, false)],
       },
     };
@@ -1754,9 +1911,9 @@ export function TelemetryCharts() {
       bands: [{ series: [1, 2], fill: cIBand }],
       series: [
         {},
-        { label: 'I max', stroke: cIPeakLine, width: 1.1, points: { show: false } },
-        { label: 'I min', stroke: 'transparent', width: 0, points: { show: false } },
-        { label: 'I avg', stroke: cIMeas, width: 1.8, points: { show: false } },
+        { label: 'I max', show: !hiddenCurvesRef.current.iPeak, stroke: cIPeakLine, width: 1.1, points: { show: false } },
+        { label: 'I min', show: !hiddenCurvesRef.current.iPeak, stroke: 'transparent', width: 0, points: { show: false } },
+        { label: 'I avg', show: !hiddenCurvesRef.current.iAvg, stroke: cIMeas, width: 1.8, points: { show: false } },
       ],
       plugins: [
         makeWheelPlugin(),
@@ -1765,22 +1922,33 @@ export function TelemetryCharts() {
             seriesIdx: 3,
             scaleKey: 'y',
             color: cIMeas,
-            format: (v, _u, idx) => {
+            format: (v, u, idx) => {
               const b = builtRef.current;
               const dec = b?.iSpec.decimals ?? 2;
               const unit = b?.iSpec.unit ?? 'nA';
-              const pk = b?.iData[1]?.[idx];
+              const pk = u.series[1]?.show !== false ? b?.iData[1]?.[idx] : null;
               if (pk != null && Math.abs(pk - v) > Math.pow(10, -dec) * 2) {
                 return `${v.toFixed(dec)} (pk ${pk.toFixed(dec)}) ${unit}`;
               }
               return `${v.toFixed(dec)} ${unit}`;
             },
           },
+          {
+            seriesIdx: 1,
+            scaleKey: 'y',
+            color: cHv,
+            format: (v, u) => {
+              if (u.series[3]?.show !== false) return null;
+              const b = builtRef.current;
+              const dec = b?.iSpec.decimals ?? 2;
+              const unit = b?.iSpec.unit ?? 'nA';
+              return `pk ${v.toFixed(dec)} ${unit}`;
+            },
+          },
         ]),
       ],
       hooks: {
         setSelect: [handleSelectZoom],
-        setCursor: [updateTooltip],
         draw: [(u) => drawAnomalyLines(u, true)],
       },
     };
@@ -1796,7 +1964,11 @@ export function TelemetryCharts() {
     if (showBoardEnv && boardEnvWrapRef.current) {
       const el = boardEnvWrapRef.current;
       el.innerHTML = '';
-      bePlot = new uPlot(makeTempRhOpts(el, 'boardTemp', 'boardRh'), boardEnvData ?? [[], [], []], el);
+      bePlot = new uPlot(
+        makeTempRhOpts(el, 'boardTemp', 'boardRh', isVpMode ? 'boardVp' : 'boardRh'),
+        boardEnvData ?? [[], [], []],
+        el,
+      );
       boardEnvPlotRef.current = bePlot;
     }
 
@@ -1804,7 +1976,11 @@ export function TelemetryCharts() {
     if (showExtEnv && extEnvWrapRef.current) {
       const el = extEnvWrapRef.current;
       el.innerHTML = '';
-      eePlot = new uPlot(makeTempRhOpts(el, 'extTemp', 'extRh'), extEnvData ?? [[], [], []], el);
+      eePlot = new uPlot(
+        makeTempRhOpts(el, 'extTemp', 'extRh', isVpMode ? 'extVp' : 'extRh'),
+        extEnvData ?? [[], [], []],
+        el,
+      );
       extEnvPlotRef.current = eePlot;
     }
 
@@ -1904,7 +2080,7 @@ export function TelemetryCharts() {
       extEnvPlotRef.current = null;
       extPressPlotRef.current = null;
     };
-  }, [deckMode, currentTheme, ch, board?.boardId, showBoardEnv, showExtEnv, showExtPress]);
+  }, [deckMode, currentTheme, ch, board?.boardId, showBoardEnv, showExtEnv, showExtPress, envMoistureMode]);
 
   // Update uPlot data without remounting (live SSE append & history refresh)
   useEffect(() => {
@@ -1937,7 +2113,7 @@ export function TelemetryCharts() {
       extPressPlotRef.current.setData(extPressData, isFreshHistory);
       if (maxSec > minSec) extPressPlotRef.current.setScale('x', { min: minSec, max: maxSec });
     }
-  }, [deckMode, matchedSeries, sData, tickVer, fromMs, toMs, eps]);
+  }, [deckMode, matchedSeries, sData, tickVer, fromMs, toMs, eps, envMoistureMode]);
 
   // Immediately re-evaluate Y scales when user updates Fixed/Auto Y-axis ranges
   useEffect(() => {
@@ -1956,6 +2132,46 @@ export function TelemetryCharts() {
     refreshY(extEnvPlotRef.current);
     refreshY(extPressPlotRef.current);
   }, [yRanges]);
+
+  // Apply per-curve visibility toggles to active 1-CH Detail uPlot instances
+  useEffect(() => {
+    if (deckMode !== 'single') return;
+    const vp = vPlotRef.current;
+    if (vp) {
+      const showMeas = !hiddenCurves.vMeas;
+      const showTarget = !hiddenCurves.vTarget;
+      vp.batch(() => {
+        vp.setSeries(1, { show: showMeas });
+        vp.setSeries(2, { show: showMeas });
+        vp.setSeries(3, { show: showTarget });
+        vp.setSeries(4, { show: showMeas });
+      });
+    }
+    const ip = iPlotRef.current;
+    if (ip) {
+      const showPeak = !hiddenCurves.iPeak;
+      const showAvg = !hiddenCurves.iAvg;
+      ip.batch(() => {
+        ip.setSeries(1, { show: showPeak });
+        ip.setSeries(2, { show: showPeak });
+        ip.setSeries(3, { show: showAvg });
+      });
+    }
+    const be = boardEnvPlotRef.current;
+    if (be) {
+      be.batch(() => {
+        be.setSeries(1, { show: !hiddenCurves.boardTemp });
+        be.setSeries(2, { show: !hiddenCurves.boardRh });
+      });
+    }
+    const ee = extEnvPlotRef.current;
+    if (ee) {
+      ee.batch(() => {
+        ee.setSeries(1, { show: !hiddenCurves.extTemp });
+        ee.setSeries(2, { show: !hiddenCurves.extRh });
+      });
+    }
+  }, [deckMode, hiddenCurves]);
 
   // Overview 7-Day Timeline uPlot
   useEffect(() => {
@@ -2295,6 +2511,7 @@ export function TelemetryCharts() {
 
   const renderYControl = (paneId: PlotPaneId, unit1: string, unit2?: string) => {
     const isDual = paneId === 'boardEnv' || paneId === 'extEnv';
+    const isVp = isDual && envMoistureMode === 'vp';
     const r1 =
       paneId === 'v'
         ? yRanges.v
@@ -2305,15 +2522,25 @@ export function TelemetryCharts() {
             : paneId === 'extEnv'
               ? yRanges.extTemp
               : yRanges.extPress;
-    const r2 = paneId === 'boardEnv' ? yRanges.boardRh : paneId === 'extEnv' ? yRanges.extRh : undefined;
+    const r2 =
+      paneId === 'boardEnv'
+        ? isVp
+          ? yRanges.boardVp
+          : yRanges.boardRh
+        : paneId === 'extEnv'
+          ? isVp
+            ? yRanges.extVp
+            : yRanges.extRh
+          : undefined;
     const fixed1 = isFixedRange(r1);
     const fixed2 = isFixedRange(r2);
     const anyFixed = fixed1 || fixed2;
+    const rightSuffix = isVp ? ' hPa' : '%';
 
     const pillText = !anyFixed
       ? 'Y: Auto'
       : isDual
-        ? `Y: ${fixed1 ? `${r1.min}–${r1.max}°` : 'Auto'} / ${fixed2 ? `${r2.min}–${r2.max}%` : 'Auto'}`
+        ? `Y: ${fixed1 ? `${r1.min}–${r1.max}°` : 'Auto'} / ${fixed2 ? `${r2.min}–${r2.max}${rightSuffix}` : 'Auto'}`
         : `Y: ${r1!.min}–${r1!.max}`;
 
     return (
@@ -2361,7 +2588,7 @@ export function TelemetryCharts() {
 
             {isDual && (
               <div class="yaxis-pop-row">
-                <span class="yaxis-pop-label">RH ({unit2})</span>
+                <span class="yaxis-pop-label">{isVp ? `VP (${unit2})` : `RH (${unit2})`}</span>
                 <input
                   type="number"
                   step="any"
@@ -2439,14 +2666,26 @@ export function TelemetryCharts() {
                     <span>Resume Live</span>
                   </button>
                 )}
-                <span class="legend-item">
+                <button
+                  type="button"
+                  class={`legend-item legend-toggle${hiddenCurves.vMeas ? ' is-hidden' : ''}`}
+                  aria-pressed={!hiddenCurves.vMeas}
+                  title={hiddenCurves.vMeas ? 'Show measured voltage curve' : 'Hide measured voltage curve'}
+                  onClick={() => toggleCurve('vMeas')}
+                >
                   <span class="legend-swatch legend-swatch--v" />
                   Meas
-                </span>
-                <span class="legend-item">
+                </button>
+                <button
+                  type="button"
+                  class={`legend-item legend-toggle${hiddenCurves.vTarget ? ' is-hidden' : ''}`}
+                  aria-pressed={!hiddenCurves.vTarget}
+                  title={hiddenCurves.vTarget ? 'Show target voltage curve' : 'Hide target voltage curve'}
+                  onClick={() => toggleCurve('vTarget')}
+                >
                   <span class="legend-swatch legend-swatch--target" />
                   Target
-                </span>
+                </button>
                 {renderYControl('v', 'V')}
               </div>
             </div>
@@ -2469,10 +2708,26 @@ export function TelemetryCharts() {
               </div>
 
               <div class="chart-panel-legend">
-                <span class="legend-item telemetry-num">
+                <button
+                  type="button"
+                  class={`legend-item legend-toggle${hiddenCurves.iAvg ? ' is-hidden' : ''}`}
+                  aria-pressed={!hiddenCurves.iAvg}
+                  title={hiddenCurves.iAvg ? 'Show average current curve' : 'Hide average current curve'}
+                  onClick={() => toggleCurve('iAvg')}
+                >
+                  <span class="legend-swatch legend-swatch--i" />
+                  Avg
+                </button>
+                <button
+                  type="button"
+                  class={`legend-item legend-toggle telemetry-num${hiddenCurves.iPeak ? ' is-hidden' : ''}`}
+                  aria-pressed={!hiddenCurves.iPeak}
+                  title={hiddenCurves.iPeak ? 'Show peak current envelope' : 'Hide peak current envelope'}
+                  onClick={() => toggleCurve('iPeak')}
+                >
                   <span class="legend-swatch legend-swatch--peak" />
                   Peak <strong>{peakText}</strong>
-                </span>
+                </button>
                 {spikeCount > 0 && (
                   <span class="legend-spike-pill telemetry-num">
                     {spikeCount} {spikeCount === 1 ? 'Spike' : 'Spikes'}
@@ -2485,7 +2740,10 @@ export function TelemetryCharts() {
           </section>
         );
 
-      case 'boardEnv':
+      case 'boardEnv': {
+        const isVp = envMoistureMode === 'vp';
+        const moistLabel = isVp ? 'VP' : 'RH';
+        const moistUnit = isVp ? 'hPa' : '%';
         return (
           <section
             class="chart-panel chart-panel--env"
@@ -2494,7 +2752,9 @@ export function TelemetryCharts() {
           >
             <div class="chart-panel-head">
               <div class="chart-panel-title">
-                <h2 class="plot-heading">{envPrefix}On-Board SHT31 (°C / %RH)</h2>
+                <h2 class="plot-heading">
+                  {envPrefix}On-Board SHT31 (°C / {isVp ? 'VP hPa' : '%RH'})
+                </h2>
                 {showExtEnvEmptyNotice && extInfo.badge && (
                   <span
                     class="chart-env-inline-status telemetry-num"
@@ -2506,22 +2766,62 @@ export function TelemetryCharts() {
                 )}
               </div>
               <div class="chart-panel-legend telemetry-num">
-                <span class="legend-item">
+                <button
+                  type="button"
+                  class={`legend-item legend-toggle${hiddenCurves.boardTemp ? ' is-hidden' : ''}`}
+                  aria-pressed={!hiddenCurves.boardTemp}
+                  title={hiddenCurves.boardTemp ? 'Show on-board temperature curve' : 'Hide on-board temperature curve'}
+                  onClick={() => toggleCurve('boardTemp')}
+                >
                   <span class="legend-swatch legend-swatch--temp" />
                   Temp
-                </span>
-                <span class="legend-item">
-                  <span class="legend-swatch legend-swatch--rh" />
-                  RH
-                </span>
-                {renderYControl('boardEnv', '°C', '%')}
+                </button>
+                <button
+                  type="button"
+                  class={`legend-item legend-toggle${hiddenCurves.boardRh ? ' is-hidden' : ''}`}
+                  aria-pressed={!hiddenCurves.boardRh}
+                  title={
+                    hiddenCurves.boardRh
+                      ? `Show on-board ${isVp ? 'water vapor partial pressure' : 'humidity'} curve`
+                      : `Hide on-board ${isVp ? 'water vapor partial pressure' : 'humidity'} curve`
+                  }
+                  onClick={() => toggleCurve('boardRh')}
+                >
+                  <span class={`legend-swatch ${isVp ? 'legend-swatch--vp' : 'legend-swatch--rh'}`} />
+                  {moistLabel}
+                </button>
+                <div class="env-moisture-seg" role="group" aria-label="Right axis moisture unit">
+                  <button
+                    type="button"
+                    class={`env-moisture-btn${!isVp ? ' is-active' : ''}`}
+                    aria-pressed={!isVp}
+                    title="Display Relative Humidity (%RH) on right Y-axis"
+                    onClick={() => updateEnvMoistureMode('rh')}
+                  >
+                    %RH
+                  </button>
+                  <button
+                    type="button"
+                    class={`env-moisture-btn${isVp ? ' is-active' : ''}`}
+                    aria-pressed={isVp}
+                    title="Display Water Vapor Partial Pressure e (hPa) on right Y-axis"
+                    onClick={() => updateEnvMoistureMode('vp')}
+                  >
+                    VP
+                  </button>
+                </div>
+                {renderYControl('boardEnv', '°C', moistUnit)}
               </div>
             </div>
             <div ref={boardEnvWrapRef} class="uplot-host" />
           </section>
         );
+      }
 
-      case 'extEnv':
+      case 'extEnv': {
+        const isVp = envMoistureMode === 'vp';
+        const moistLabel = isVp ? 'VP' : 'RH';
+        const moistUnit = isVp ? 'hPa' : '%';
         return (
           <section
             class="chart-panel chart-panel--env"
@@ -2530,26 +2830,65 @@ export function TelemetryCharts() {
           >
             <div class="chart-panel-head">
               <div class="chart-panel-title">
-                <h2 class="plot-heading">{envPrefix}External BME280 (°C / %RH)</h2>
+                <h2 class="plot-heading">
+                  {envPrefix}External BME280 (°C / {isVp ? 'VP hPa' : '%RH'})
+                </h2>
                 {extInfo.supported && extInfo.badge && (
                   <EnvStatusPill badge={extInfo.badge} tone={extInfo.tone} />
                 )}
               </div>
               <div class="chart-panel-legend telemetry-num">
-                <span class="legend-item">
+                <button
+                  type="button"
+                  class={`legend-item legend-toggle${hiddenCurves.extTemp ? ' is-hidden' : ''}`}
+                  aria-pressed={!hiddenCurves.extTemp}
+                  title={hiddenCurves.extTemp ? 'Show external temperature curve' : 'Hide external temperature curve'}
+                  onClick={() => toggleCurve('extTemp')}
+                >
                   <span class="legend-swatch legend-swatch--temp" />
                   Temp
-                </span>
-                <span class="legend-item">
-                  <span class="legend-swatch legend-swatch--rh" />
-                  RH
-                </span>
-                {renderYControl('extEnv', '°C', '%')}
+                </button>
+                <button
+                  type="button"
+                  class={`legend-item legend-toggle${hiddenCurves.extRh ? ' is-hidden' : ''}`}
+                  aria-pressed={!hiddenCurves.extRh}
+                  title={
+                    hiddenCurves.extRh
+                      ? `Show external ${isVp ? 'water vapor partial pressure' : 'humidity'} curve`
+                      : `Hide external ${isVp ? 'water vapor partial pressure' : 'humidity'} curve`
+                  }
+                  onClick={() => toggleCurve('extRh')}
+                >
+                  <span class={`legend-swatch ${isVp ? 'legend-swatch--vp' : 'legend-swatch--rh'}`} />
+                  {moistLabel}
+                </button>
+                <div class="env-moisture-seg" role="group" aria-label="Right axis moisture unit">
+                  <button
+                    type="button"
+                    class={`env-moisture-btn${!isVp ? ' is-active' : ''}`}
+                    aria-pressed={!isVp}
+                    title="Display Relative Humidity (%RH) on right Y-axis"
+                    onClick={() => updateEnvMoistureMode('rh')}
+                  >
+                    %RH
+                  </button>
+                  <button
+                    type="button"
+                    class={`env-moisture-btn${isVp ? ' is-active' : ''}`}
+                    aria-pressed={isVp}
+                    title="Display Water Vapor Partial Pressure e (hPa) on right Y-axis"
+                    onClick={() => updateEnvMoistureMode('vp')}
+                  >
+                    VP
+                  </button>
+                </div>
+                {renderYControl('extEnv', '°C', moistUnit)}
               </div>
             </div>
             <div ref={extEnvWrapRef} class="uplot-host" />
           </section>
         );
+      }
 
       case 'extPress':
         return (
@@ -2884,6 +3223,73 @@ export function TelemetryCharts() {
       }
     }
 
+    if (cmpMetrics.vp && anyPinnedTempRh) {
+      const vpTraces: OverlayTraceDef[] = [];
+      let colorIdx = 0;
+      for (const pb of uniquePinnedBoards) {
+        const caps = getBoardEnvCapabilities(pb);
+        const envPts = findBoardEnvPoints(pb.boardId);
+        const hasExtVp =
+          caps.hasExtEnv ||
+          envPts.some((e) => computeWaterVaporPressureHpa(e.extTempC, e.extRhPct) !== null);
+        if (!caps.hasBoardEnv && !hasExtVp) continue;
+        const col = OVERLAY_PALETTE[colorIdx % OVERLAY_PALETTE.length];
+        colorIdx += 1;
+        if (caps.hasBoardEnv) {
+          vpTraces.push({
+            key: `vp-sht:${pb.boardId}`,
+            label: `${pb.boardId} SHT31`,
+            color: col,
+            scaleKey: 'y',
+            unit: 'hPa',
+            decimals: 2,
+            points: envPts.map((e) => ({
+              tsMs: e.tsMs,
+              val: computeWaterVaporPressureHpa(e.boardTempC, e.boardRhPct),
+            })),
+            latestVal:
+              pb.state === 'online'
+                ? computeWaterVaporPressureHpa(pb.system.boardTempC, pb.system.boardHumidityPct)
+                : null,
+          });
+        }
+        if (hasExtVp) {
+          vpTraces.push({
+            key: `vp-bme:${pb.boardId}`,
+            label: `${pb.boardId} BME280`,
+            color: caps.hasBoardEnv ? OVERLAY_PALETTE[colorIdx++ % OVERLAY_PALETTE.length] : col,
+            dash: caps.hasBoardEnv ? [5, 3] : undefined,
+            scaleKey: 'y',
+            unit: 'hPa',
+            decimals: 2,
+            points: envPts.map((e) => ({
+              tsMs: e.tsMs,
+              val: computeWaterVaporPressureHpa(e.extTempC, e.extRhPct),
+            })),
+            latestVal: isExtEnvLiveFresh(pb)
+              ? computeWaterVaporPressureHpa(pb.extEnv.temperatureC, pb.extEnv.humidityPct)
+              : null,
+          });
+        }
+      }
+      if (vpTraces.length > 0) {
+        panes.push(
+          <MetricOverlayPane
+            key="metric-vp"
+            title="Water Vapor Pressure Overlay"
+            traces={vpTraces}
+            leftAxisLabel="hPa"
+            leftAxisDecimals={2}
+            reserveRightAxis={reserveMetricRightAxis}
+            currentTheme={currentTheme}
+            fromMs={fromMs}
+            toMs={toMs}
+            tickVer={tickVer}
+          />,
+        );
+      }
+    }
+
     if (cmpMetrics.press && anyPinnedPress) {
       const pressTraces: OverlayTraceDef[] = [];
       let colorIdx = 0;
@@ -2951,10 +3357,6 @@ export function TelemetryCharts() {
       class="chart-stage"
       aria-label="Live and historical telemetry charts"
     >
-      <div class="tooltip-anchor">
-        <div ref={tooltipRef} class="chart-tooltip telemetry-num" style={{ display: 'none' }} />
-      </div>
-
       {/* Compact Deck Mode & Compare Layout Toolbar */}
       <div class="charts-deck-toolbar" role="toolbar" aria-label="Plot deck mode and comparison options">
         <div class="charts-deck-toolbar-left">
@@ -3034,6 +3436,14 @@ export function TelemetryCharts() {
                         onClick={() => toggleCompareMetric('rh')}
                       >
                         Humidity (%RH)
+                      </button>
+                      <button
+                        type="button"
+                        class={`metric-toggle-chip${cmpMetrics.vp ? ' is-active' : ''}`}
+                        aria-pressed={cmpMetrics.vp}
+                        onClick={() => toggleCompareMetric('vp')}
+                      >
+                        Vapor Press (hPa)
                       </button>
                     </>
                   )}

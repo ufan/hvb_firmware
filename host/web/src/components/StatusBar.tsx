@@ -19,6 +19,7 @@ import {
   toggleTheme,
 } from '../store';
 import {
+  computeWaterVaporPressureHpa,
   formatBytes,
   formatCount,
   getBoardEnvCapabilities,
@@ -80,11 +81,22 @@ export function StatusBar() {
   const boardOffline = Boolean(board && board.state !== 'online');
   const showEnvBoardOrigin =
     Boolean(board) && ((snap?.boards.length ?? 0) > 1 || activeScope.value.kind === 'group');
+  const boardVp = board
+    ? computeWaterVaporPressureHpa(board.system.boardTempC, board.system.boardHumidityPct)
+    : null;
+  const extVp =
+    board && extInfo.hasValues
+      ? computeWaterVaporPressureHpa(board.extEnv.temperatureC, board.extEnv.humidityPct)
+      : null;
+  const vpSummaryParts: string[] = [];
+  if (hasBoardEnv && boardVp !== null) vpSummaryParts.push(`SHT31 VP ${boardVp.toFixed(2)} hPa`);
+  if (extInfo.supported && extVp !== null) vpSummaryParts.push(`BME280 VP ${extVp.toFixed(2)} hPa`);
+  const vpPrefix = vpSummaryParts.length > 0 ? `${vpSummaryParts.join(' · ')} · ` : '';
   const envTitle = boardOffline
-    ? `Board ${board?.boardId ?? ''} is ${board?.state ?? 'offline'} (showing last cached readings) · Click to show or hide synchronized Environment sensor plots`
+    ? `Board ${board?.boardId ?? ''} is ${board?.state ?? 'offline'} (showing last cached readings) · ${vpPrefix}Click to show or hide synchronized Environment sensor plots`
     : extInfo.supported && extInfo.badge
-      ? `External BME280: ${board?.extEnv.statusText || extInfo.badge} (poll ${board?.extEnv.pollIntervalSec ?? 0}s) · Click to show or hide synchronized Environment sensor plots`
-      : 'Click to show or hide synchronized Environment sensor plots';
+      ? `External BME280: ${board?.extEnv.statusText || extInfo.badge} (poll ${board?.extEnv.pollIntervalSec ?? 0}s) · ${vpPrefix}Click to show or hide synchronized Environment sensor plots`
+      : `${vpPrefix}Click to show or hide synchronized Environment sensor plots`;
 
   return (
     <footer class="status-bar" role="contentinfo" aria-label="Environment sensors, database status, and analysis drawers">

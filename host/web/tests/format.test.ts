@@ -7,6 +7,7 @@ import {
   EXT_ENV_STATUS,
   SYS_CAP,
   computePlotHorizontalInsets,
+  computeWaterVaporPressureHpa,
   getBoardEnvCapabilities,
   getExtEnvDisplayInfo,
   isBoardRhValid,
@@ -375,4 +376,30 @@ test('computePlotHorizontalInsets aligns single-Y and dual-Y panes vertically on
   assert.equal(cmpSingle.totalLeftInset, cmpDual.totalLeftInset);
   assert.equal(cmpSingle.totalRightInset, cmpDual.totalRightInset);
   assert.equal(cmpSingle.totalRightInset, 74);
+});
+
+test('computeWaterVaporPressureHpa follows WMO/Sensirion Magnus formula and rejects invalid sentinels', () => {
+  // 0 °C at 100 %RH => saturation vapor pressure 6.112 hPa
+  const atZeroSat = computeWaterVaporPressureHpa(0, 100);
+  assert.notEqual(atZeroSat, null);
+  assert.ok(Math.abs(atZeroSat! - 6.112) < 1e-6);
+
+  // 25.0 °C at 50.0 %RH => e_sat ≈ 31.6006 hPa (WMO Magnus) => e ≈ 15.8003 hPa
+  const at25Half = computeWaterVaporPressureHpa(25.0, 50.0);
+  assert.notEqual(at25Half, null);
+  assert.ok(Math.abs(at25Half! - 15.8003) < 0.005);
+
+  // 0 %RH => 0 hPa
+  assert.equal(computeWaterVaporPressureHpa(25.0, 0), 0);
+
+  // Self-heating invariance: ambient 22 °C / 55 %RH vs warmed PCB 34 °C / 27.32 %RH share the same e
+  const ambientVp = computeWaterVaporPressureHpa(22.0, 55.0)!;
+  const warmedBoardVp = computeWaterVaporPressureHpa(34.0, 27.32)!;
+  assert.ok(Math.abs(ambientVp - warmedBoardVp) < 0.02);
+
+  // Reject firmware invalid sentinels and nulls
+  assert.equal(computeWaterVaporPressureHpa(-3276.8, 45.0), null);
+  assert.equal(computeWaterVaporPressureHpa(22.0, 6553.5), null);
+  assert.equal(computeWaterVaporPressureHpa(null, 45.0), null);
+  assert.equal(computeWaterVaporPressureHpa(22.0, null), null);
 });
