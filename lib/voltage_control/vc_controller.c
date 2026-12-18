@@ -169,6 +169,20 @@ void vc_controller_tick(struct vc_controller *ctrl, uint32_t dt_ms)
 	}
 }
 
+static void enable_automatic_channels(struct vc_controller *ctrl)
+{
+	for (size_t i = 0; i < ctrl->channel_count; i++) {
+		struct vc_channel *ch = &ctrl->channels[i];
+		bool wants_output = (ch->capabilities & CH_CAP_RAW_OUTPUT_DRIVE)
+			? (ch->config.configured_target_voltage != 0)
+			: ch->config.configured_output_enabled;
+
+		if (wants_output && ch->active_fault_cause == 0) {
+			(void)vc_channel_output_action(ch, VC_OUTPUT_ACTION_ENABLE);
+		}
+	}
+}
+
 /* ---- Operating mode (collective behavior) ---- */
 
 enum vc_status vc_controller_set_operating_mode(
@@ -235,16 +249,7 @@ enum vc_status vc_controller_set_operating_mode(
 	 * instead (see vc_types.h). The two criteria are mutually exclusive by
 	 * capability, so this doesn't change existing DAC-channel behavior. */
 	if (mode == VC_OPERATING_MODE_AUTOMATIC) {
-		for (size_t i = 0; i < ctrl->channel_count; i++) {
-			struct vc_channel *ch = &ctrl->channels[i];
-			bool wants_output = (ch->capabilities & CH_CAP_RAW_OUTPUT_DRIVE)
-				? (ch->config.configured_target_voltage != 0)
-				: ch->config.configured_output_enabled;
-
-			if (wants_output && ch->active_fault_cause == 0) {
-				(void)vc_channel_output_action(ch, VC_OUTPUT_ACTION_ENABLE);
-			}
-		}
+		enable_automatic_channels(ctrl);
 	}
 
 	/* → CAL: reset all channels into calibration state */
@@ -457,11 +462,20 @@ enum vc_status vc_controller_system_param_action(
 		return vc_controller_set_system_config(ctrl, &cfg);
 	}
 	case VC_PARAM_ACTION_FACTORY_RESET:
+		ctrl->cal_unlock_step = 0;
+		ctrl->cal_unlocked = false;
+		ctrl->cal_watchdog_ms = 0;
+		for (size_t i = 0; i < ctrl->channel_count; i++) {
+			vc_channel_reset_calibration(&ctrl->channels[i], false);
+		}
 		if (ctrl->storage != NULL && ctrl->storage->erase_all != NULL) {
 			(void)ctrl->storage->erase_all();
 		}
 		ctrl->sys_cfg = default_system_config();
-		ctrl->operating_mode = VC_OPERATING_MODE_NORMAL;
+		ctrl->operating_mode = ctrl->sys_cfg.operating_mode;
+		if (ctrl->operating_mode == VC_OPERATING_MODE_AUTOMATIC) {
+			enable_automatic_channels(ctrl);
+		}
 		return VC_OK;
 	default:
 		return VC_ERR_INVALID_VALUE;
@@ -521,13 +535,12 @@ enum vc_status vc_controller_channel_param_action(
 		return VC_OK;
 	}
 	case VC_PARAM_ACTION_FACTORY_RESET: {
-		struct vc_channel_config defaults = vc_channel_default_config();
-		enum vc_status st = vc_channel_set_config(&ctrl->channels[ch], &defaults);
+		enum vc_status st = vc_channel_reset_to_dt_defaults(&ctrl->channels[ch], true);
 
 		if (st != VC_OK) {
 			return st;
 		}
-		/* Load cal from NVS; -ENOENT keeps default k=10000/b=0 */
+		/* Load cal from NVS; -ENOENT keeps DT/Kconfig defaults */
 		if (ctrl->storage != NULL && ctrl->storage->load_channel_cal != NULL) {
 			struct vc_channel_cal_config cal;
 
@@ -633,7 +646,6 @@ enum vc_status vc_controller_channel_cal_commit(
 	return VC_OK;
 }
 
-
 /* ---- Start sampling ---- */
 
 enum vc_status vc_controller_start_sampling(struct vc_controller *ctrl)
@@ -655,4 +667,38 @@ enum vc_status vc_controller_start_sampling(struct vc_controller *ctrl)
 		}
 	}
 	return VC_OK;
+}
+
+void vc_controller_emergency_shutdown(struct vc_controller *ctrl)
+{
+	if (ctrl == NULL) {
+		return;
+	}
+
+	const bool safe_blocking = k_can_yield() && !k_is_in_isr();
+
+	for (size_t i = 0; i < ctrl->channel_count && i < VC_MAX_CHANNELS; i++) {
+		struct vc_channel *ch = &ctrl->channels[i];
+		const struct device *dev = ch->dev;
+
+		ch->cal_output_enabled = 0;
+		ch->output_enabled = false;
+		ch->hv_keep_on = false;
+		ch->ramping = false;
+		ch->ramp_to_disable = false;
+		ch->operational_target_voltage = 0;
+		ch->raw_dac_readback = 0;
+
+		if (dev != NULL && dev->api != NULL) {
+			const struct vc_channel_api *api = dev->api;
+
+			/* Cut enable first (pure GPIO register write), then zero DAC if blocking SPI is safe. */
+			if (api->set_enable != NULL) {
+				(void)api->set_enable(dev, false);
+			}
+			if (safe_blocking && api->set_output != NULL) {
+				(void)api->set_output(dev, 0);
+			}
+		}
+	}
 }

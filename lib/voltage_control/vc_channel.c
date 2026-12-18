@@ -5,7 +5,11 @@
 
 #include "voltage_control/vc_channel.h"
 #include "reg_store/reg_map.h"
+#include <limits.h>
 #include <string.h>
+#include <zephyr/logging/log.h>
+
+LOG_MODULE_REGISTER(vc_channel, LOG_LEVEL_WRN);
 
 
 static const struct smf_state vc_channel_states[VC_CHANNEL_SMF_COUNT] = {
@@ -66,18 +70,33 @@ static const int64_t vc_pow10_table[] = {
 	1000000000000LL,
 };
 
+#define VC_GAIN_SAT_MAX (INT64_MAX / 2)
+#define VC_GAIN_SAT_MIN (INT64_MIN / 2)
+
 static int64_t apply_gain(int64_t raw, uint32_t mantissa, int16_t exp)
 {
-	int64_t scaled = raw * (int64_t)mantissa;
+	int64_t scaled;
+	int64_t m = (int64_t)mantissa;
+
+	if (m == 0 || raw == 0) {
+		return 0;
+	}
+	if (raw > VC_GAIN_SAT_MAX / m) {
+		return VC_GAIN_SAT_MAX;
+	}
+	if (raw < VC_GAIN_SAT_MIN / m) {
+		return VC_GAIN_SAT_MIN;
+	}
+	scaled = raw * m;
 
 	if (exp > 0) {
 		int64_t mult = vc_pow10_table[exp];
 
-		if (scaled > INT64_MAX / mult) {
-			return INT64_MAX;
+		if (scaled > VC_GAIN_SAT_MAX / mult) {
+			return VC_GAIN_SAT_MAX;
 		}
-		if (scaled < INT64_MIN / mult) {
-			return INT64_MIN;
+		if (scaled < VC_GAIN_SAT_MIN / mult) {
+			return VC_GAIN_SAT_MIN;
 		}
 		scaled *= mult;
 	} else if (exp < 0) {
@@ -158,7 +177,7 @@ static void apply_hw(struct vc_channel *ch)
 	} else if (ch->output_enabled) {
 		enable = true;
 		code = raw_drive_from_target(ch, ch->operational_target_voltage);
-	} else if (vc_channel_get_smf_state(ch) == VC_CHANNEL_SMF_DISABLED_HV_ON) {
+	} else if (ch->hv_keep_on) {
 		enable = true;
 		code = 0;
 	} else {
@@ -219,7 +238,8 @@ static void update_status_bits(struct vc_channel *ch)
 		bits |= CH_STATUS_RAMPING_ACTIVE;
 	}
 	if (state == VC_CHANNEL_SMF_FAULT_LATCHED ||
-	    state == VC_CHANNEL_SMF_RETRY_COOLDOWN) {
+	    state == VC_CHANNEL_SMF_RETRY_COOLDOWN ||
+	    ch->active_fault_cause != 0) {
 		bits |= CH_STATUS_ACTIVE_FAULT;
 	}
 	if (ch->fault_history_cause != 0) {
@@ -252,6 +272,11 @@ static bool is_valid_channel_fault_command(enum vc_channel_fault_command cmd)
 static bool is_valid_protection_mode(enum vc_protection_mode mode)
 {
 	return mode <= VC_PROTECTION_MODE_APPLY_OUTPUT_ACTION;
+}
+
+static bool is_valid_recovery_policy(enum vc_recovery_policy_mode mode)
+{
+	return (uint32_t)mode <= VC_RECOVERY_NEVER_RETRY;
 }
 
 static bool is_valid_protection_output_action(enum vc_output_action action)
@@ -320,20 +345,26 @@ static void apply_protection_action(struct vc_channel *ch,
 		ch->graceful_ramp_dest = 0;
 		ch->ramp_to_disable = true;
 		ch->output_enabled = true;
+		ch->hv_keep_on = false;
 		ch->ramping = true;
+		ch->ramp_accum_ms = 0;
 		set_smf_state(ch, VC_CHANNEL_SMF_RAMPING);
 		break;
 	case VC_OUTPUT_ACTION_DISABLE_IMMEDIATE:
 		ch->output_enabled = false;
+		ch->hv_keep_on = true;
 		ch->ramping = false;
 		ch->ramp_to_disable = false;
+		ch->ramp_accum_ms = 0;
 		ch->operational_target_voltage = 0;
 		set_smf_state(ch, VC_CHANNEL_SMF_DISABLED_HV_ON);
 		break;
 	case VC_OUTPUT_ACTION_DISABLE_FORCE:
 		ch->output_enabled = false;
+		ch->hv_keep_on = false;
 		ch->ramping = false;
 		ch->ramp_to_disable = false;
+		ch->ramp_accum_ms = 0;
 		ch->operational_target_voltage = 0;
 		set_smf_state(ch, VC_CHANNEL_SMF_DISABLED_SAFE);
 		break;
@@ -341,6 +372,19 @@ static void apply_protection_action(struct vc_channel *ch,
 		break;
 	}
 	apply_hw(ch);
+}
+
+static void trip_protection_fault(struct vc_channel *ch, uint16_t fault_bit)
+{
+	const struct vc_channel_config *cfg = &ch->config;
+
+	ch->active_fault_cause |= fault_bit;
+	ch->fault_history_cause |= fault_bit;
+	ch->last_fault_timestamp = ch->uptime_ref;
+	apply_protection_action(ch, cfg->current_protection_output_action);
+	if (!ch->ramping) {
+		set_smf_state(ch, VC_CHANNEL_SMF_FAULT_LATCHED);
+	}
 }
 
 static void tick_current_protection(struct vc_channel *ch)
@@ -366,16 +410,31 @@ static void tick_current_protection(struct vc_channel *ch)
 		return;
 	}
 
-	ch->active_fault_cause |= VC_FAULT_CURRENT;
-	ch->last_fault_timestamp = ch->uptime_ref;
-	apply_protection_action(ch, cfg->current_protection_output_action);
-	set_smf_state(ch, VC_CHANNEL_SMF_FAULT_LATCHED);
+	trip_protection_fault(ch, VC_FAULT_CURRENT);
+}
+
+static void tick_stale_protection(struct vc_channel *ch)
+{
+	if (ch->meas == NULL || !ch->output_enabled || ch->active_fault_cause != 0) {
+		return;
+	}
+	if (ch->config.current_protection_mode != VC_PROTECTION_MODE_APPLY_OUTPUT_ACTION) {
+		return;
+	}
+	if (!is_measurement_stale(ch)) {
+		return;
+	}
+
+	trip_protection_fault(ch, VC_FAULT_STALE);
 }
 
 static void force_safe_state(struct vc_channel *ch)
 {
 	ch->output_enabled = false;
+	ch->hv_keep_on = false;
 	ch->ramping = false;
+	ch->ramp_to_disable = false;
+	ch->ramp_accum_ms = 0;
 	ch->recovering = false;
 	ch->cooldown_remaining_ms = 0;
 	ch->cal_output_enabled = 0;
@@ -390,7 +449,14 @@ static bool is_safe_to_clear_active(const struct vc_channel *ch)
 	const struct vc_channel_config *cfg = &ch->config;
 	int64_t safe_limit;
 
+	if ((ch->active_fault_cause & VC_FAULT_STALE) != 0 &&
+	    ch->meas != NULL && is_measurement_stale(ch)) {
+		return false;
+	}
 	if (ch->active_fault_cause & VC_FAULT_CURRENT) {
+		if (ch->meas != NULL && is_measurement_stale(ch)) {
+			return false;
+		}
 		safe_limit = ((int64_t)cfg->current_limit_threshold *
 			      (100 - (int64_t)cfg->current_safe_band_pct)) / 100;
 		if ((int64_t)ch->measured_current > safe_limit) {
@@ -407,11 +473,11 @@ static bool current_fault_only(const struct vc_channel *ch)
 
 static uint16_t count_active_retries(const struct vc_channel *ch)
 {
-	uint32_t window_ms = (uint32_t)ch->config.auto_retry_window * 1000;
+	uint64_t window_ms = (uint64_t)ch->config.auto_retry_window * 1000ULL;
 	uint16_t count = 0;
 
 	for (uint8_t i = 0; i < ch->retry_timestamp_count; i++) {
-		if (ch->uptime_ref - ch->retry_timestamps_ms[i] <= window_ms) {
+		if ((ch->uptime_ms - ch->retry_timestamps_ms[i]) <= window_ms) {
 			count++;
 		}
 	}
@@ -421,12 +487,12 @@ static uint16_t count_active_retries(const struct vc_channel *ch)
 static void record_retry_attempt(struct vc_channel *ch)
 {
 	if (ch->retry_timestamp_count < CONFIG_VC_MAX_RETRY_HISTORY) {
-		ch->retry_timestamps_ms[ch->retry_timestamp_count++] = ch->uptime_ref;
+		ch->retry_timestamps_ms[ch->retry_timestamp_count++] = ch->uptime_ms;
 		return;
 	}
 	memmove(&ch->retry_timestamps_ms[0], &ch->retry_timestamps_ms[1],
 		sizeof(ch->retry_timestamps_ms[0]) * (CONFIG_VC_MAX_RETRY_HISTORY - 1));
-	ch->retry_timestamps_ms[CONFIG_VC_MAX_RETRY_HISTORY - 1] = ch->uptime_ref;
+	ch->retry_timestamps_ms[CONFIG_VC_MAX_RETRY_HISTORY - 1] = ch->uptime_ms;
 }
 
 static void tick_recovery(struct vc_channel *ch, const struct vc_system_config *sys_cfg,
@@ -490,6 +556,8 @@ static void tick_recovery(struct vc_channel *ch, const struct vc_system_config *
 	ch->recovering = true;
 	ch->recovery_target = (int32_t)target;
 	ch->output_enabled = true;
+	ch->hv_keep_on = false;
+	ch->ramp_accum_ms = 0;
 	apply_hw(ch);
 	update_status_bits(ch);
 }
@@ -559,6 +627,7 @@ void vc_channel_run(struct vc_channel *ch, uint32_t dt_ms,
 		}
 	}
 
+	tick_stale_protection(ch);
 	vc_channel_tick_ramp(ch, dt_ms, sys_cfg);
 	tick_recovery(ch, sys_cfg, dt_ms);
 	update_status_bits(ch);
@@ -621,8 +690,16 @@ enum vc_status vc_channel_set_config(struct vc_channel *ch,
 		return VC_ERR_INVALID_VALUE;
 	}
 	if (!is_valid_protection_mode(cfg->current_protection_mode) ||
-	    !is_valid_protection_output_action(cfg->current_protection_output_action)) {
+	    !is_valid_protection_output_action(cfg->current_protection_output_action) ||
+	    !is_valid_recovery_policy(cfg->recovery_policy_mode) ||
+	    cfg->auto_retry_max_count > CONFIG_VC_MAX_RETRY_HISTORY ||
+	    cfg->current_safe_band_pct > 100U) {
 		return VC_ERR_INVALID_VALUE;
+	}
+
+	if (cfg->ramp_up_interval != ch->config.ramp_up_interval ||
+	    cfg->ramp_down_interval != ch->config.ramp_down_interval) {
+		ch->ramp_accum_ms = 0;
 	}
 
 	ch->config = *cfg;
@@ -671,6 +748,7 @@ enum vc_status vc_channel_set_field(struct vc_channel *ch,
 			return VC_ERR_INVALID_VALUE;
 		}
 		ch->config.ramp_up_interval = (uint16_t)value;
+		ch->ramp_accum_ms = 0;
 		break;
 	case VC_FIELD_RAMP_DOWN_STEP:
 		if (!channel_has_cap(ch, CH_CAP_RAW_OUTPUT_DRIVE)) {
@@ -686,9 +764,10 @@ enum vc_status vc_channel_set_field(struct vc_channel *ch,
 			return VC_ERR_INVALID_VALUE;
 		}
 		ch->config.ramp_down_interval = (uint16_t)value;
+		ch->ramp_accum_ms = 0;
 		break;
 	case VC_FIELD_RECOVERY_POLICY_MODE:
-		if (value > UINT16_MAX) {
+		if (!is_valid_recovery_policy((enum vc_recovery_policy_mode)value)) {
 			return VC_ERR_INVALID_VALUE;
 		}
 		ch->config.recovery_policy_mode =
@@ -713,7 +792,7 @@ enum vc_status vc_channel_set_field(struct vc_channel *ch,
 		ch->config.auto_retry_window = (uint16_t)value;
 		break;
 	case VC_FIELD_CURRENT_SAFE_BAND_PCT:
-		if (value > UINT16_MAX) {
+		if (value > 100U) {
 			return VC_ERR_INVALID_VALUE;
 		}
 		ch->config.current_safe_band_pct = (uint16_t)value;
@@ -785,6 +864,29 @@ void vc_channel_get_snapshot(const struct vc_channel *ch,
 	snap->cal_output_enabled = ch->cal_output_enabled;
 }
 
+uint16_t vc_channel_get_active_retry_count(const struct vc_channel *ch)
+{
+	return ch != NULL ? count_active_retries(ch) : 0U;
+}
+
+enum vc_status vc_channel_reset_to_dt_defaults(struct vc_channel *ch, bool reset_cal)
+{
+	struct vc_channel_config cfg = vc_channel_default_config();
+	struct vc_channel_cal_config cal = default_cal_config();
+
+	if (ch->dev != NULL && ch->dev->api != NULL) {
+		const struct vc_channel_api *api = ch->dev->api;
+
+		if (api->get_dt_defaults) {
+			api->get_dt_defaults(ch->dev, &cfg, &cal);
+		}
+	}
+	if (reset_cal) {
+		ch->cal_config = cal;
+	}
+	return vc_channel_set_config(ch, &cfg);
+}
+
 enum vc_status vc_channel_output_action(struct vc_channel *ch,
 					enum vc_output_action action)
 {
@@ -815,30 +917,44 @@ enum vc_status vc_channel_output_action(struct vc_channel *ch,
 		if (ch->active_fault_cause != 0) {
 			return VC_ERR_UNSAFE_STATE;
 		}
+		if (ch->meas != NULL &&
+		    ch->config.current_protection_mode ==
+			    VC_PROTECTION_MODE_APPLY_OUTPUT_ACTION &&
+		    is_measurement_stale(ch)) {
+			return VC_ERR_UNSAFE_STATE;
+		}
 		ch->output_enabled = true;
+		ch->hv_keep_on = false;
 		ch->ramping = true;
 		ch->ramp_to_disable = false;
+		ch->ramp_accum_ms = 0;
 		set_smf_state(ch, VC_CHANNEL_SMF_RAMPING);
 		break;
 	case VC_OUTPUT_ACTION_DISABLE_GRACEFUL:
 		ch->graceful_ramp_dest = 0;
 		ch->ramp_to_disable = true;
 		ch->output_enabled = true;
+		ch->hv_keep_on = false;
 		ch->ramping = true;
+		ch->ramp_accum_ms = 0;
 		ch->cooldown_remaining_ms = 0;
 		set_smf_state(ch, VC_CHANNEL_SMF_RAMPING);
 		break;
 	case VC_OUTPUT_ACTION_DISABLE_IMMEDIATE:
 		ch->output_enabled = false;
+		ch->hv_keep_on = true;
 		ch->ramping = false;
 		ch->ramp_to_disable = false;
+		ch->ramp_accum_ms = 0;
 		ch->operational_target_voltage = 0;
 		set_smf_state(ch, VC_CHANNEL_SMF_DISABLED_HV_ON);
 		break;
 	case VC_OUTPUT_ACTION_DISABLE_FORCE:
 		ch->output_enabled = false;
+		ch->hv_keep_on = false;
 		ch->ramping = false;
 		ch->ramp_to_disable = false;
+		ch->ramp_accum_ms = 0;
 		ch->operational_target_voltage = 0;
 		set_smf_state(ch, VC_CHANNEL_SMF_DISABLED_SAFE);
 		break;
@@ -866,7 +982,9 @@ enum vc_status vc_channel_fault_command(struct vc_channel *ch,
 			return VC_ERR_UNSAFE_STATE;
 		}
 		ch->active_fault_cause = 0;
+		ch->hv_keep_on = false;
 		set_smf_state(ch, VC_CHANNEL_SMF_DISABLED_SAFE);
+		apply_hw(ch);
 		break;
 	case VC_CHANNEL_FAULT_COMMAND_CLEAR_HISTORY:
 		ch->fault_history_cause = 0;
@@ -911,7 +1029,31 @@ void vc_channel_consume_fault(struct vc_channel *ch, uint16_t fault_cause)
 {
 	ch->active_fault_cause |= fault_cause;
 	ch->fault_history_cause |= fault_cause;
+	ch->last_fault_timestamp = ch->uptime_ref;
 	force_safe_state(ch);
+	update_status_bits(ch);
+}
+
+static void finish_ramp_to_target(struct vc_channel *ch)
+{
+	ch->ramping = false;
+	ch->ramp_accum_ms = 0;
+	if (ch->ramp_to_disable) {
+		ch->ramp_to_disable = false;
+		ch->output_enabled = false;
+		ch->hv_keep_on = false;
+		set_smf_state(ch, ch->active_fault_cause != 0
+			      ? VC_CHANNEL_SMF_FAULT_LATCHED
+			      : VC_CHANNEL_SMF_DISABLED_SAFE);
+		apply_hw(ch);
+	} else {
+		ch->recovering = false;
+		set_smf_state(ch, VC_CHANNEL_SMF_ENABLED_HOLDING);
+		apply_hw(ch);
+		if (ch->has_current_sample) {
+			tick_current_protection(ch);
+		}
+	}
 	update_status_bits(ch);
 }
 
@@ -940,17 +1082,7 @@ void vc_channel_tick_ramp(struct vc_channel *ch, uint32_t dt_ms,
 
 	if (current == target) {
 		if (ch->ramping) {
-			ch->ramping = false;
-			if (ch->ramp_to_disable) {
-				ch->ramp_to_disable = false;
-				ch->output_enabled = false;
-				set_smf_state(ch, VC_CHANNEL_SMF_DISABLED_SAFE);
-				apply_hw(ch);
-				update_status_bits(ch);
-			} else {
-				ch->recovering = false;
-				set_smf_state(ch, VC_CHANNEL_SMF_ENABLED_HOLDING);
-			}
+			finish_ramp_to_target(ch);
 		}
 		return;
 	}
@@ -967,17 +1099,7 @@ void vc_channel_tick_ramp(struct vc_channel *ch, uint32_t dt_ms,
 
 	if (step == 0 || interval == 0) {
 		ch->operational_target_voltage = target;
-		ch->ramping = false;
-		if (ch->ramp_to_disable) {
-			ch->ramp_to_disable = false;
-			ch->output_enabled = false;
-			set_smf_state(ch, VC_CHANNEL_SMF_DISABLED_SAFE);
-		} else {
-			ch->recovering = false;
-			set_smf_state(ch, VC_CHANNEL_SMF_ENABLED_HOLDING);
-		}
-		apply_hw(ch);
-		update_status_bits(ch);
+		finish_ramp_to_target(ch);
 		return;
 	}
 
@@ -999,15 +1121,8 @@ void vc_channel_tick_ramp(struct vc_channel *ch, uint32_t dt_ms,
 
 	ch->operational_target_voltage = current;
 	if (current == target) {
-		ch->ramping = false;
-		if (ch->ramp_to_disable) {
-			ch->ramp_to_disable = false;
-			ch->output_enabled = false;
-			set_smf_state(ch, VC_CHANNEL_SMF_DISABLED_SAFE);
-		} else {
-			ch->recovering = false;
-			set_smf_state(ch, VC_CHANNEL_SMF_ENABLED_HOLDING);
-		}
+		finish_ramp_to_target(ch);
+		return;
 	}
 	apply_hw(ch);
 	update_status_bits(ch);
@@ -1018,7 +1133,10 @@ void vc_channel_tick_ramp(struct vc_channel *ch, uint32_t dt_ms,
 void vc_channel_reset_calibration(struct vc_channel *ch, bool entering)
 {
 	ch->output_enabled = false;
+	ch->hv_keep_on = false;
 	ch->ramping = false;
+	ch->ramp_to_disable = false;
+	ch->recovering = false;
 	ch->ramp_accum_ms = 0;
 	ch->cooldown_remaining_ms = 0;
 	ch->operational_target_voltage = 0;
@@ -1128,6 +1246,21 @@ static bool cal_k_exp_in_range(int16_t exp)
 	return exp >= VC_CAL_K_EXP_MIN && exp <= VC_CAL_K_EXP_MAX;
 }
 
+static bool cal_axis_valid(uint32_t k, int16_t exp)
+{
+	return k >= 1U && k <= VC_CAL_MAX_K && cal_k_exp_in_range(exp);
+}
+
+static bool cal_config_is_valid(const struct vc_channel_cal_config *cal)
+{
+	return cal != NULL &&
+	       cal_axis_valid(cal->output_calib_k, cal->output_calib_k_exp) &&
+	       cal_axis_valid(cal->measured_voltage_calib_k,
+			      cal->measured_voltage_calib_k_exp) &&
+	       cal_axis_valid(cal->measured_current_calib_k,
+			      cal->measured_current_calib_k_exp);
+}
+
 enum vc_status vc_channel_set_cal_field(struct vc_channel *ch,
 					 enum vc_cal_field field, uint32_t value)
 {
@@ -1187,6 +1320,10 @@ enum vc_status vc_channel_set_cal_field(struct vc_channel *ch,
 void vc_channel_load_cal(struct vc_channel *ch,
 			  const struct vc_channel_cal_config *cal)
 {
+	if (!cal_config_is_valid(cal)) {
+		LOG_WRN("ch%u invalid calibration config ignored", ch->index);
+		return;
+	}
 	ch->cal_config = *cal;
 	apply_hw(ch);
 }

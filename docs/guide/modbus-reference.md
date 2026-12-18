@@ -86,7 +86,7 @@ addresses, encoding, and semantics — which is transport-agnostic.
   registers, `_HI` then `_LO`, at addresses `N` and `N+1`: `value = (HI << 16)
   | LO` (sign-extended after combining for `INT32`). When writing a 32-bit
   holding register, use **FC16 (`0x10`)** across `[HI, LO]` (or two sequential
-  FC06 writes strictly `HI` then `LO`, using the firmware word latch).
+  FC06 writes strictly `HI` then `LO` within `100 ms` with no intervening reads or 16-bit writes, using the firmware write latch).
 - **Voltage**: raw 32-bit integer value × **10^Voltage Unit Exp volts/LSB**
   (§6 offset 21, `v4.0+`) — default `-3` (**1 mV/LSB**: raw `800000` =
   `800.000 V`). Applies uniformly to all voltage-flavored registers
@@ -527,7 +527,7 @@ runtime.
 | 4 | 0x0010 | Variant safety interlock |
 | 5 | 0x0020 | Automatic retry budget exhausted |
 | 6 | 0x0040 | Configuration invalid for automatic start |
-| 7 | 0x0080 | Measurement data stale |
+| 7 | 0x0080 | Measurement data stale (`VC_FAULT_STALE` — latched with protection action if ADC goes stale while output is enabled under `APPLY_OUTPUT_ACTION`) |
 
 Bit 0 (`0x0001`) is not currently assigned — earlier protocol drafts used it
 for a voltage-limit fault; only current protection ships today. Multiple

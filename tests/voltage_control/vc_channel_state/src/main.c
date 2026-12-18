@@ -1111,3 +1111,187 @@ ZTEST(vc_channel_no_dac, test_capabilities_reported)
 	vc_channel_get_snapshot(&no_dac_ch, &snap);
 	zassert_equal(snap.channel_capability_flags, LVB_CAPS);
 }
+
+/* ---- Hardening regression tests (overflow, accum, fault SMF, stale protection, bounds) ---- */
+
+ZTEST(vc_channel_state, test_apply_gain_saturation_plus_offset_no_sign_inversion)
+{
+	zassert_equal(vc_channel_set_cal_field(&ch, VC_CAL_FIELD_MEASURED_I_K,
+					       VC_CAL_MAX_K), VC_OK);
+	zassert_equal(vc_channel_set_cal_field(&ch, VC_CAL_FIELD_MEASURED_I_K_EXP,
+					       4), VC_OK);
+	zassert_equal(vc_channel_set_cal_field(&ch, VC_CAL_FIELD_MEASURED_I_B,
+					       500000), VC_OK);
+
+	vc_channel_consume_current(&ch, 100000000);
+	zassert_equal(ch.measured_current, INT32_MAX,
+		      "saturated positive product + positive offset must clamp to INT32_MAX");
+
+	zassert_equal(vc_channel_set_cal_field(&ch, VC_CAL_FIELD_MEASURED_I_B,
+					       (uint32_t)(int32_t)-500000), VC_OK);
+	vc_channel_consume_current(&ch, -100000000);
+	zassert_equal(ch.measured_current, INT32_MIN,
+		      "saturated negative product + negative offset must clamp to INT32_MIN");
+}
+
+ZTEST(vc_channel_state, test_ramp_accum_resets_across_interval_change_and_disable)
+{
+	struct vc_channel_config cfg;
+
+	vc_channel_get_config(&ch, &cfg);
+	cfg.configured_target_voltage = 100000;
+	cfg.ramp_up_step = 1000;
+	cfg.ramp_up_interval = 60;
+	vc_channel_set_config(&ch, &cfg);
+	vc_channel_output_action(&ch, VC_OUTPUT_ACTION_ENABLE);
+
+	/* Accumulate 55 s without stepping yet, then disable and drop interval to 1 s. */
+	vc_channel_run(&ch, 55000, &default_sys);
+	zassert_equal(ch.operational_target_voltage, 0);
+	vc_channel_output_action(&ch, VC_OUTPUT_ACTION_DISABLE_FORCE);
+	zassert_equal(vc_channel_set_field(&ch, VC_FIELD_RAMP_UP_INTERVAL, 1), VC_OK);
+	vc_channel_output_action(&ch, VC_OUTPUT_ACTION_ENABLE);
+
+	vc_channel_run(&ch, 1000, &default_sys);
+	zassert_equal(ch.operational_target_voltage, 1000,
+		      "residual ramp_accum_ms must not fire multiple steps after re-enable");
+}
+
+ZTEST(vc_channel_state, test_protection_disable_immediate_keeps_hv_en_across_apply_hw)
+{
+	const struct device *dev = DEVICE_DT_GET(DT_NODELABEL(vc_ch0));
+	struct vc_stub_data *stub = dev->data;
+	struct vc_channel hw_ch;
+	struct vc_channel_config cfg;
+	struct vc_channel_snapshot snap;
+
+	vc_channel_init(&hw_ch, dev, 0, FULL_CAPS, NULL, NULL, NULL);
+	zassert_equal(vc_channel_set_cal_field(&hw_ch, VC_CAL_FIELD_MEASURED_I_K, 50000), VC_OK);
+	zassert_equal(vc_channel_set_cal_field(&hw_ch, VC_CAL_FIELD_MEASURED_I_K_EXP,
+					       (uint32_t)(int32_t)-6), VC_OK);
+	vc_channel_get_config(&hw_ch, &cfg);
+	cfg.configured_target_voltage = 5000;
+	cfg.ramp_up_step = 0;
+	cfg.current_limit_threshold = 100;
+	cfg.current_protection_mode = VC_PROTECTION_MODE_APPLY_OUTPUT_ACTION;
+	cfg.current_protection_output_action = VC_OUTPUT_ACTION_DISABLE_IMMEDIATE;
+	vc_channel_set_config(&hw_ch, &cfg);
+	vc_channel_output_action(&hw_ch, VC_OUTPUT_ACTION_ENABLE);
+	vc_channel_tick_ramp(&hw_ch, 100, &default_sys);
+
+	vc_channel_consume_current(&hw_ch, 5000);
+	zassert_equal(vc_channel_get_smf_state(&hw_ch), VC_CHANNEL_SMF_FAULT_LATCHED);
+	zassert_true(stub->last_enable);
+	zassert_equal(stub->last_output_code, 0);
+
+	/* Subsequent config write invokes apply_hw(): HV_EN must stay asserted and DAC zero. */
+	zassert_equal(vc_channel_set_field(&hw_ch, VC_FIELD_CURRENT_SAFE_BAND_PCT, 15), VC_OK);
+	zassert_true(stub->last_enable);
+	zassert_equal(stub->last_output_code, 0);
+
+	vc_channel_get_snapshot(&hw_ch, &snap);
+	zassert_true((snap.status_bits & CH_STATUS_ACTIVE_FAULT) != 0U);
+	zassert_false((snap.status_bits & CH_STATUS_OUTPUT_ENABLE_ACTIVE) != 0U);
+}
+
+ZTEST(vc_channel_state, test_protection_graceful_disable_keeps_fault_and_ramping_bits)
+{
+	const struct device *dev = DEVICE_DT_GET(DT_NODELABEL(vc_ch0));
+	struct vc_stub_data *stub = dev->data;
+	struct vc_channel hw_ch;
+	struct vc_channel_config cfg;
+	struct vc_channel_snapshot snap;
+
+	vc_channel_init(&hw_ch, dev, 0, FULL_CAPS, NULL, NULL, NULL);
+	zassert_equal(vc_channel_set_cal_field(&hw_ch, VC_CAL_FIELD_MEASURED_I_K, 50000), VC_OK);
+	zassert_equal(vc_channel_set_cal_field(&hw_ch, VC_CAL_FIELD_MEASURED_I_K_EXP,
+					       (uint32_t)(int32_t)-6), VC_OK);
+	vc_channel_get_config(&hw_ch, &cfg);
+	cfg.configured_target_voltage = 5000;
+	cfg.ramp_up_step = 0;
+	cfg.ramp_down_step = 2500;
+	cfg.ramp_down_interval = 1;
+	cfg.current_limit_threshold = 100;
+	cfg.current_protection_mode = VC_PROTECTION_MODE_APPLY_OUTPUT_ACTION;
+	cfg.current_protection_output_action = VC_OUTPUT_ACTION_DISABLE_GRACEFUL;
+	vc_channel_set_config(&hw_ch, &cfg);
+	vc_channel_output_action(&hw_ch, VC_OUTPUT_ACTION_ENABLE);
+	vc_channel_tick_ramp(&hw_ch, 100, &default_sys);
+
+	vc_channel_consume_current(&hw_ch, 5000);
+	vc_channel_get_snapshot(&hw_ch, &snap);
+	zassert_equal(vc_channel_get_smf_state(&hw_ch), VC_CHANNEL_SMF_RAMPING);
+	zassert_true((snap.status_bits & CH_STATUS_RAMPING_ACTIVE) != 0U);
+	zassert_true((snap.status_bits & CH_STATUS_ACTIVE_FAULT) != 0U);
+
+	vc_channel_tick_ramp(&hw_ch, 2000, &default_sys);
+	vc_channel_get_snapshot(&hw_ch, &snap);
+	zassert_equal(vc_channel_get_smf_state(&hw_ch), VC_CHANNEL_SMF_FAULT_LATCHED);
+	zassert_false(stub->last_enable);
+	zassert_equal(stub->last_output_code, 0);
+	zassert_false((snap.status_bits & CH_STATUS_RAMPING_ACTIVE) != 0U);
+	zassert_true((snap.status_bits & CH_STATUS_ACTIVE_FAULT) != 0U);
+}
+
+ZTEST(vc_channel_state, test_stale_adc_trips_protection_and_blocks_enable_until_fresh)
+{
+	struct vc_channel_buffer meas = { .channel_id = 0 };
+	struct vc_channel stale_ch;
+	struct vc_channel_config cfg;
+	struct vc_channel_snapshot snap;
+
+	vc_channel_init(&stale_ch, NULL, 0, FULL_CAPS, &meas, NULL, NULL);
+	vc_channel_get_config(&stale_ch, &cfg);
+	cfg.current_protection_mode = VC_PROTECTION_MODE_APPLY_OUTPUT_ACTION;
+	cfg.current_protection_output_action = VC_OUTPUT_ACTION_DISABLE_FORCE;
+	vc_channel_set_config(&stale_ch, &cfg);
+
+	zassert_equal(vc_channel_output_action(&stale_ch, VC_OUTPUT_ACTION_ENABLE), VC_OK);
+	vc_channel_run(&stale_ch, CONFIG_VC_MEASUREMENT_STALE_TIMEOUT_MS, &default_sys);
+
+	vc_channel_get_snapshot(&stale_ch, &snap);
+	zassert_true((snap.active_fault_cause & VC_FAULT_STALE) != 0U);
+	zassert_false(stale_ch.output_enabled);
+
+	/* Still stale: clear and re-enable must both be rejected. */
+	zassert_equal(vc_channel_fault_command(&stale_ch,
+					       VC_CHANNEL_FAULT_COMMAND_CLEAR_ACTIVE),
+		      VC_ERR_UNSAFE_STATE);
+
+	/* Publish fresh V+I samples -> stale clears -> CLEAR_ACTIVE and ENABLE succeed. */
+	vc_channel_buffer_publish_voltage(&meas, 100, 100);
+	vc_channel_buffer_publish_current(&meas, 10, 100);
+	vc_channel_run(&stale_ch, 10, &default_sys);
+	zassert_equal(vc_channel_fault_command(&stale_ch,
+					       VC_CHANNEL_FAULT_COMMAND_CLEAR_ACTIVE),
+		      VC_OK);
+	zassert_equal(vc_channel_output_action(&stale_ch, VC_OUTPUT_ACTION_ENABLE), VC_OK);
+}
+
+ZTEST(vc_channel_state, test_config_and_nvs_cal_validation_guards)
+{
+	struct vc_channel_cal_config orig_cal, bad_cal;
+
+	zassert_equal(vc_channel_set_field(&ch, VC_FIELD_CURRENT_SAFE_BAND_PCT, 101U),
+		      VC_ERR_INVALID_VALUE);
+	zassert_equal(vc_channel_set_field(&ch, VC_FIELD_RECOVERY_POLICY_MODE,
+					   VC_RECOVERY_NEVER_RETRY + 1U),
+		      VC_ERR_INVALID_VALUE);
+	zassert_equal(vc_channel_set_field(&ch, VC_FIELD_RECOVERY_POLICY_MODE,
+					   VC_RECOVERY_NEVER_RETRY),
+		      VC_OK);
+
+	vc_channel_get_cal_config(&ch, &orig_cal);
+	bad_cal = orig_cal;
+	bad_cal.measured_current_calib_k_exp = 99;
+	vc_channel_load_cal(&ch, &bad_cal);
+	bad_cal.measured_current_calib_k_exp = orig_cal.measured_current_calib_k_exp;
+	bad_cal.measured_current_calib_k = 0U;
+	vc_channel_load_cal(&ch, &bad_cal);
+
+	struct vc_channel_cal_config after_cal;
+	vc_channel_get_cal_config(&ch, &after_cal);
+	zassert_equal(after_cal.measured_current_calib_k, orig_cal.measured_current_calib_k);
+	zassert_equal(after_cal.measured_current_calib_k_exp,
+		      orig_cal.measured_current_calib_k_exp);
+}

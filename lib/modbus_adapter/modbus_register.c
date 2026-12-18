@@ -4,6 +4,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <zephyr/kernel.h>
+
 #include "modbus_register.h"
 #include "voltage_control/vc_types.h"
 #include "reg_store/reg_catalog.h"
@@ -69,6 +71,10 @@ extern const struct reg_descriptor env_monitor_poll_interval_reg;
 #define VC_GLOBAL_HANDLE(name) \
 	(&vc_catalog_global_regs[REG_VC_GLOBAL_ORD_##name])
 
+#define WRITE_LATCH_EXPIRY_MS 100U
+
+static K_MUTEX_DEFINE(reg_latch_lock);
+
 static struct {
 	reg_id_t id;
 	uint32_t value;
@@ -78,6 +84,7 @@ static struct {
 static struct {
 	reg_id_t id;
 	uint16_t hi;
+	uint32_t ts_ms;
 	bool valid;
 } write_latch;
 
@@ -228,6 +235,47 @@ static bool ch_holding_supported(uint16_t caps, uint16_t off)
 		(enum reg_vc_ordinal)ch_holding_view[off].ordinal, caps);
 }
 
+static enum reg_status read_u16_direct(const struct wire_reg *wire, uint8_t ch,
+				       bool channel, uint16_t *out)
+{
+	const struct reg_descriptor *desc;
+	union reg_value value = {};
+	enum reg_status status;
+
+	if (!wire->mapped) {
+		*out = 0U;
+		return REG_OK;
+	}
+	desc = channel ? reg_vc_channel_handle(ch, wire->ordinal) : wire->handle;
+	if (desc == NULL) {
+		*out = 0U;
+		return REG_OK;
+	}
+	status = reg_read_descriptor(desc, &value);
+	if (status == REG_WRITE_ONLY) {
+		*out = 0U;
+		return REG_OK;
+	}
+	if (status != REG_OK) {
+		return status;
+	}
+
+	switch (desc->type) {
+	case REG_S16:
+		*out = (uint16_t)value.s16;
+		return REG_OK;
+	case REG_U16:
+	case REG_ENUM:
+		*out = value.u16;
+		return REG_OK;
+	case REG_BOOL:
+		*out = value.boolean ? 1U : 0U;
+		return REG_OK;
+	default:
+		return REG_INVALID_VALUE;
+	}
+}
+
 static enum reg_status read_wire(const struct wire_reg *wire, uint8_t ch,
 				bool channel, uint16_t *reg)
 {
@@ -237,11 +285,13 @@ static enum reg_status read_wire(const struct wire_reg *wire, uint8_t ch,
 	uint32_t raw;
 
 	if (!wire->mapped) {
+		word_latch.valid = false;
 		*reg = 0U;
 		return REG_OK;
 	}
 	desc = channel ? reg_vc_channel_handle(ch, wire->ordinal) : wire->handle;
 	if (desc == NULL) {
+		word_latch.valid = false;
 		*reg = 0U;
 		return REG_OK;
 	}
@@ -253,10 +303,12 @@ static enum reg_status read_wire(const struct wire_reg *wire, uint8_t ch,
 	}
 	status = reg_read_descriptor(desc, &value);
 	if (status == REG_WRITE_ONLY) {
+		word_latch.valid = false;
 		*reg = 0U;
 		return REG_OK;
 	}
 	if (status != REG_OK) {
+		word_latch.valid = false;
 		return status;
 	}
 
@@ -276,7 +328,9 @@ static enum reg_status read_wire(const struct wire_reg *wire, uint8_t ch,
 		return REG_OK;
 	case REG_S32: raw = (uint32_t)value.s32; break;
 	case REG_U32: raw = value.u32; break;
-	default: return REG_INVALID_VALUE;
+	default:
+		word_latch.valid = false;
+		return REG_INVALID_VALUE;
 	}
 	if (wire->word == 0U) {
 		word_latch.id = desc->id;
@@ -310,10 +364,12 @@ static enum reg_status write_wire(const struct wire_reg *wire, uint8_t ch,
 		if (wire->word == 0U) {
 			write_latch.id = desc->id;
 			write_latch.hi = reg;
+			write_latch.ts_ms = k_uptime_get_32();
 			write_latch.valid = true;
 			return REG_OK;
 		}
-		if (!write_latch.valid || write_latch.id != desc->id) {
+		if (!write_latch.valid || write_latch.id != desc->id ||
+		    (k_uptime_get_32() - write_latch.ts_ms) > WRITE_LATCH_EXPIRY_MS) {
 			write_latch.valid = false;
 			return REG_INVALID_ARGUMENT;
 		}
@@ -344,28 +400,51 @@ static enum reg_status write_wire(const struct wire_reg *wire, uint8_t ch,
 
 enum reg_status vc_reg_read_sys_input(uint16_t off, uint16_t *reg)
 {
+	enum reg_status status;
+
+	k_mutex_lock(&reg_latch_lock, K_FOREVER);
+	write_latch.valid = false;
 	if (off >= SYS_BLOCK_SIZE) {
+		word_latch.valid = false;
+		k_mutex_unlock(&reg_latch_lock);
 		return REG_INVALID_ARGUMENT;
 	}
-	return read_wire(&sys_input_view[off], 0, false, reg);
+	status = read_wire(&sys_input_view[off], 0, false, reg);
+	k_mutex_unlock(&reg_latch_lock);
+	return status;
 }
 
 enum reg_status vc_reg_read_sys_holding(uint16_t off, uint16_t *reg)
 {
+	enum reg_status status;
+
+	k_mutex_lock(&reg_latch_lock, K_FOREVER);
+	write_latch.valid = false;
 	if (off >= SYS_BLOCK_SIZE) {
+		word_latch.valid = false;
+		k_mutex_unlock(&reg_latch_lock);
 		return REG_INVALID_ARGUMENT;
 	}
-	return read_wire(&sys_holding_view[off], 0, false, reg);
+	status = read_wire(&sys_holding_view[off], 0, false, reg);
+	k_mutex_unlock(&reg_latch_lock);
+	return status;
 }
 
 enum reg_status vc_reg_write_sys_holding(uint16_t off, uint16_t val,
 					k_timeout_t timeout)
 {
+	enum reg_status status;
+
+	k_mutex_lock(&reg_latch_lock, K_FOREVER);
+	word_latch.valid = false;
 	if (off >= SYS_BLOCK_SIZE) {
 		write_latch.valid = false;
+		k_mutex_unlock(&reg_latch_lock);
 		return REG_INVALID_ARGUMENT;
 	}
-	return write_wire(&sys_holding_view[off], 0, false, val, timeout);
+	status = write_wire(&sys_holding_view[off], 0, false, val, timeout);
+	k_mutex_unlock(&reg_latch_lock);
+	return status;
 }
 
 /* ------------------------------------------------------------------ */
@@ -376,38 +455,60 @@ enum reg_status vc_reg_read_ch_input(uint8_t ch, uint16_t off, uint16_t *reg)
 {
 	uint16_t count = 0;
 	uint16_t caps = 0;
+	enum reg_status status;
 
-	(void)read_wire(&sys_input_view[SYS_SUPPORTED_CHANNELS], 0, false, &count);
+	k_mutex_lock(&reg_latch_lock, K_FOREVER);
+	write_latch.valid = false;
+	(void)read_u16_direct(&sys_input_view[SYS_SUPPORTED_CHANNELS], 0, false, &count);
 	if (ch >= count) {
+		word_latch.valid = false;
+		k_mutex_unlock(&reg_latch_lock);
 		return REG_UNSUPPORTED;
 	}
 	if (off >= CH_BLOCK_SIZE) {
+		word_latch.valid = false;
+		k_mutex_unlock(&reg_latch_lock);
 		return REG_INVALID_ARGUMENT;
 	}
-	(void)read_wire(&ch_input_view[CH_CAPABILITY_FLAGS], ch, true, &caps);
+	(void)read_u16_direct(&ch_input_view[CH_CAPABILITY_FLAGS], ch, true, &caps);
 	if (!ch_input_supported(caps, off)) {
+		word_latch.valid = false;
+		k_mutex_unlock(&reg_latch_lock);
 		return REG_UNSUPPORTED;
 	}
-	return read_wire(&ch_input_view[off], ch, true, reg);
+	status = read_wire(&ch_input_view[off], ch, true, reg);
+	k_mutex_unlock(&reg_latch_lock);
+	return status;
 }
 
 enum reg_status vc_reg_read_ch_holding(uint8_t ch, uint16_t off, uint16_t *reg)
 {
 	uint16_t count = 0;
 	uint16_t caps = 0;
+	enum reg_status status;
 
-	(void)read_wire(&sys_input_view[SYS_SUPPORTED_CHANNELS], 0, false, &count);
+	k_mutex_lock(&reg_latch_lock, K_FOREVER);
+	write_latch.valid = false;
+	(void)read_u16_direct(&sys_input_view[SYS_SUPPORTED_CHANNELS], 0, false, &count);
 	if (ch >= count) {
+		word_latch.valid = false;
+		k_mutex_unlock(&reg_latch_lock);
 		return REG_UNSUPPORTED;
 	}
 	if (off >= CH_BLOCK_SIZE) {
+		word_latch.valid = false;
+		k_mutex_unlock(&reg_latch_lock);
 		return REG_INVALID_ARGUMENT;
 	}
-	(void)read_wire(&ch_input_view[CH_CAPABILITY_FLAGS], ch, true, &caps);
+	(void)read_u16_direct(&ch_input_view[CH_CAPABILITY_FLAGS], ch, true, &caps);
 	if (!ch_holding_supported(caps, off)) {
+		word_latch.valid = false;
+		k_mutex_unlock(&reg_latch_lock);
 		return REG_UNSUPPORTED;
 	}
-	return read_wire(&ch_holding_view[off], ch, true, reg);
+	status = read_wire(&ch_holding_view[off], ch, true, reg);
+	k_mutex_unlock(&reg_latch_lock);
+	return status;
 }
 
 enum reg_status vc_reg_write_ch_holding(uint8_t ch, uint16_t off, uint16_t val,
@@ -416,80 +517,105 @@ enum reg_status vc_reg_write_ch_holding(uint8_t ch, uint16_t off, uint16_t val,
 	uint16_t count = 0;
 	uint16_t caps = 0;
 	uint16_t mode = 0;
+	enum reg_status status;
 
-	(void)read_wire(&sys_input_view[SYS_SUPPORTED_CHANNELS], 0, false, &count);
+	k_mutex_lock(&reg_latch_lock, K_FOREVER);
+	word_latch.valid = false;
+	(void)read_u16_direct(&sys_input_view[SYS_SUPPORTED_CHANNELS], 0, false, &count);
 	if (ch >= count) {
 		write_latch.valid = false;
+		k_mutex_unlock(&reg_latch_lock);
 		return REG_UNSUPPORTED;
 	}
-	(void)read_wire(&ch_input_view[CH_CAPABILITY_FLAGS], ch, true, &caps);
+	(void)read_u16_direct(&ch_input_view[CH_CAPABILITY_FLAGS], ch, true, &caps);
 	if (!ch_holding_supported(caps, off)) {
 		write_latch.valid = false;
+		k_mutex_unlock(&reg_latch_lock);
 		return REG_UNSUPPORTED;
 	}
 
 	switch (off) {
 	case CH_OUTPUT_ACTION:
-		return write_wire(&ch_holding_view[off], ch, true, val, timeout);
 	case CH_FAULT_CMD:
-		return write_wire(&ch_holding_view[off], ch, true, val, timeout);
 	case CH_PARAM_ACTION:
-		return write_wire(&ch_holding_view[off], ch, true, val, timeout);
+		status = write_wire(&ch_holding_view[off], ch, true, val, timeout);
+		k_mutex_unlock(&reg_latch_lock);
+		return status;
 	default:
 		break;
 	}
 
-	(void)read_wire(&sys_input_view[SYS_ACTIVE_OPERATING_MODE], 0, false, &mode);
+	(void)read_u16_direct(&sys_input_view[SYS_ACTIVE_OPERATING_MODE], 0, false, &mode);
 
 	if (is_ch_calibration_coefficient_reg(off)) {
-		return write_wire(&ch_holding_view[off], ch, true, val, timeout);
+		status = write_wire(&ch_holding_view[off], ch, true, val, timeout);
+		k_mutex_unlock(&reg_latch_lock);
+		return status;
 	}
 
 	if (is_ch_cal_holding_reg(off)) {
 		if ((enum vc_operating_mode)mode != VC_OPERATING_MODE_CALIBRATION) {
 			write_latch.valid = false;
+			k_mutex_unlock(&reg_latch_lock);
 			return REG_UNSUPPORTED;
 		}
 		switch (off) {
 		case CH_CAL_OUTPUT_ENABLE:
 			if (val > 1) {
 				write_latch.valid = false;
+				k_mutex_unlock(&reg_latch_lock);
 				return REG_INVALID_VALUE;
 			}
-			return write_wire(&ch_holding_view[off], ch, true, val, timeout);
+			status = write_wire(&ch_holding_view[off], ch, true, val, timeout);
+			k_mutex_unlock(&reg_latch_lock);
+			return status;
 		case CH_CAL_DAC_CODE:
-			return write_wire(&ch_holding_view[off], ch, true, val, timeout);
+			status = write_wire(&ch_holding_view[off], ch, true, val, timeout);
+			k_mutex_unlock(&reg_latch_lock);
+			return status;
 		case CH_CAL_SAMPLE_CMD:
 			if (val == CAL_COMMAND_NONE) {
 				write_latch.valid = false;
+				k_mutex_unlock(&reg_latch_lock);
 				return REG_OK;
 			}
 			if (val != CAL_COMMAND_EXECUTE) {
 				write_latch.valid = false;
+				k_mutex_unlock(&reg_latch_lock);
 				return REG_INVALID_VALUE;
 			}
-			return write_wire(&ch_holding_view[off], ch, true, val, timeout);
+			status = write_wire(&ch_holding_view[off], ch, true, val, timeout);
+			k_mutex_unlock(&reg_latch_lock);
+			return status;
 		case CH_CAL_COMMIT_CMD:
 			if (val == CAL_COMMAND_NONE) {
 				write_latch.valid = false;
+				k_mutex_unlock(&reg_latch_lock);
 				return REG_OK;
 			}
 			if (val != CAL_COMMAND_EXECUTE) {
 				write_latch.valid = false;
+				k_mutex_unlock(&reg_latch_lock);
 				return REG_INVALID_VALUE;
 			}
-			return write_wire(&ch_holding_view[off], ch, true, val, timeout);
+			status = write_wire(&ch_holding_view[off], ch, true, val, timeout);
+			k_mutex_unlock(&reg_latch_lock);
+			return status;
 		default:
 			write_latch.valid = false;
+			k_mutex_unlock(&reg_latch_lock);
 			return REG_UNSUPPORTED;
 		}
 	}
 
 	if (off >= ARRAY_SIZE(ch_holding_view)) {
 		write_latch.valid = false;
+		k_mutex_unlock(&reg_latch_lock);
 		return REG_INVALID_ARGUMENT;
 	}
-	return write_wire(&ch_holding_view[off], ch, true, val, timeout);
+	status = write_wire(&ch_holding_view[off], ch, true, val, timeout);
+	k_mutex_unlock(&reg_latch_lock);
+	return status;
 }
 
 /* ------------------------------------------------------------------ */
@@ -502,16 +628,21 @@ enum reg_status vc_reg_write_ext(uint16_t off, uint16_t val,
 	union reg_value value = { .u16 = val };
 	enum reg_status status;
 
+	k_mutex_lock(&reg_latch_lock, K_FOREVER);
+	word_latch.valid = false;
 	write_latch.valid = false;
 	if (off == EXT_CAL_UNLOCK) {
 		status = reg_write(REG_VC_GLOBAL_ID(
 			REG_VC_GLOBAL_FIELD_CAL_UNLOCK), value, timeout);
+		k_mutex_unlock(&reg_latch_lock);
 		return status;
 	}
 	if (off == EXT_CAL_EXIT) {
 		status = reg_write(REG_VC_GLOBAL_ID(
 			REG_VC_GLOBAL_FIELD_CAL_EXIT), value, timeout);
+		k_mutex_unlock(&reg_latch_lock);
 		return status;
 	}
+	k_mutex_unlock(&reg_latch_lock);
 	return REG_UNSUPPORTED;
 }

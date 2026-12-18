@@ -310,6 +310,13 @@ static int hvb_vc_init(const struct device *dev)
 
 	hvb_vc_ensure_workq();
 
+	/* Fail-safe first: force HV enable OFF before probing DAC/ADC devices. */
+	if (!gpio_is_ready_dt(&cfg->enable)) {
+		LOG_ERR("Enable GPIO not ready");
+		return -ENODEV;
+	}
+	gpio_pin_configure_dt(&cfg->enable, GPIO_OUTPUT_INACTIVE);
+
 	if (!device_is_ready(cfg->dac)) {
 		LOG_ERR("DAC not ready");
 		return -ENODEV;
@@ -322,6 +329,8 @@ static int hvb_vc_init(const struct device *dev)
 			LOG_ERR("DAC channel setup failed: %d", ret);
 			return ret;
 		}
+		/* Clear external AD5541 (no hardware /CLR pin across warm MCU resets). */
+		(void)dac_write_value(cfg->dac, 0, 0);
 	}
 	if ((cfg->capabilities & (CH_CAP_VOLTAGE_MEASUREMENT |
 				  CH_CAP_CURRENT_MEASUREMENT)) &&
@@ -329,11 +338,6 @@ static int hvb_vc_init(const struct device *dev)
 		LOG_ERR("ADC not ready");
 		return -ENODEV;
 	}
-	if (!gpio_is_ready_dt(&cfg->enable)) {
-		LOG_ERR("Enable GPIO not ready");
-		return -ENODEV;
-	}
-	gpio_pin_configure_dt(&cfg->enable, GPIO_OUTPUT_INACTIVE);
 
 	data->dev = dev;
 	data->channel = cfg->channel_index;

@@ -25,7 +25,9 @@ static unsigned int rising_edges;
 static unsigned int pwdn_low_edges;
 static unsigned int pwdn_high_edges;
 static uint32_t sample_bits;
+static uint32_t second_sample_bits;
 static bool force_high_after_data;
+static bool reassert_drdy_after_flush;
 
 static void ads_model_sclk_changed(const struct device *port,
 				   struct gpio_callback *cb,
@@ -47,7 +49,19 @@ static void ads_model_sclk_changed(const struct device *port,
 
 		zassert_ok(gpio_emul_input_set(drdy.port, drdy.pin,
 					       (sample_bits >> shift) & 1U));
-	} else if (rising_edges == 25U && force_high_after_data) {
+	} else if (rising_edges == 25U) {
+		if (reassert_drdy_after_flush) {
+			zassert_ok(gpio_emul_input_set(drdy.port, drdy.pin, 0));
+		} else if (force_high_after_data) {
+			zassert_ok(gpio_emul_input_set(drdy.port, drdy.pin, 1));
+		}
+	} else if (reassert_drdy_after_flush && rising_edges <= 49U) {
+		unsigned int shift = 49U - rising_edges;
+
+		zassert_ok(gpio_emul_input_set(drdy.port, drdy.pin,
+					       (second_sample_bits >> shift) & 1U));
+	} else if (reassert_drdy_after_flush && rising_edges == 50U &&
+		   force_high_after_data) {
 		zassert_ok(gpio_emul_input_set(drdy.port, drdy.pin, 1));
 	}
 }
@@ -89,7 +103,9 @@ static void ads1232_before(void *fixture)
 	pwdn_low_edges = 0U;
 	pwdn_high_edges = 0U;
 	sample_bits = 0x123456U;
+	second_sample_bits = 0U;
 	force_high_after_data = true;
+	reassert_drdy_after_flush = false;
 	zassert_ok(gpio_emul_input_set(drdy.port, drdy.pin, 0));
 }
 
@@ -222,6 +238,51 @@ ZTEST(ads1232, test_read_async_normal_cancels_timeout_cleanly)
 	k_poll_signal_check(&sig, &signaled, &result);
 	zassert_equal(signaled, 0U, "cancelled timeout must not fire spuriously");
 	zassert_equal(pwdn_low_edges, 0U, "normal read must not pulse ~PWDN");
+
+	/* Restore MUX to CH0 so subsequent BIT(0) sync tests start on CH0. */
+	rising_edges = 0U;
+	sample_bits = 0x123456U;
+	second_sample_bits = 0x123456U;
+	reassert_drdy_after_flush = true;
+	zassert_ok(gpio_emul_input_set(drdy.port, drdy.pin, 0));
+	sequence.channels = BIT(0);
+	zassert_ok(adc_read(adc, &sequence));
+}
+
+ZTEST(ads1232, test_read_sync_mux_switch_flushes_stale_drdy)
+{
+	struct adc_sequence sequence = { 0 };
+	int32_t sample = 0;
+
+	/* Ensure starting channel is CH0. */
+	sequence.channels = BIT(0);
+	sequence.buffer = &sample;
+	sequence.buffer_size = sizeof(sample);
+	sequence.resolution = 24;
+	zassert_ok(adc_read(adc, &sequence));
+
+	/* Pre-assert stale CH0 DRDY, then switch to CH1: must flush 25 clocks + read 25 clocks. */
+	rising_edges = 0U;
+	sample_bits = 0x111111U;
+	second_sample_bits = 0x654321U;
+	reassert_drdy_after_flush = true;
+	zassert_ok(gpio_emul_input_set(drdy.port, drdy.pin, 0));
+
+	sequence.channels = BIT(1);
+	zassert_ok(adc_read(adc, &sequence));
+	zassert_equal(sample, 0x654321);
+	zassert_equal(rising_edges, 50U);
+
+	/* Switch back CH1 -> CH0 (also verifies reverse flush and leaves MUX on CH0). */
+	rising_edges = 0U;
+	sample_bits = 0x222222U;
+	second_sample_bits = 0x333333U;
+	zassert_ok(gpio_emul_input_set(drdy.port, drdy.pin, 0));
+
+	sequence.channels = BIT(0);
+	zassert_ok(adc_read(adc, &sequence));
+	zassert_equal(sample, 0x333333);
+	zassert_equal(rising_edges, 50U);
 }
 
 static struct k_sem sys_wq_entered;
@@ -281,6 +342,34 @@ ZTEST(ads1232, test_read_async_not_blocked_by_sys_workq)
 
 	k_sem_give(&sys_wq_release);
 	k_msleep(20);
+}
+
+ZTEST(ads1232, test_read_sync_timeout_resets_and_recovers)
+{
+	struct adc_sequence sequence = { 0 };
+	int32_t sample = 0;
+
+	/* Hold DRDY de-asserted (physical HIGH = 1): synchronous adc_read must timeout
+	 * after 600 ms and pulse ~PWDN cleanly to recover. */
+	zassert_ok(gpio_emul_input_set(drdy.port, drdy.pin, 1));
+	pwdn_low_edges = 0U;
+	pwdn_high_edges = 0U;
+
+	sequence.channels = BIT(0);
+	sequence.buffer = &sample;
+	sequence.buffer_size = sizeof(sample);
+	sequence.resolution = 24;
+
+	zassert_equal(adc_read(adc, &sequence), -ETIMEDOUT);
+	zassert_equal(pwdn_low_edges, 1U, "sync timeout must pulse ~PWDN low");
+	zassert_equal(pwdn_high_edges, 1U, "sync timeout must release ~PWDN high");
+
+	rising_edges = 0U;
+	sample_bits = 0x2468ACU;
+	zassert_ok(gpio_emul_input_set(drdy.port, drdy.pin, 0));
+	zassert_ok(adc_read(adc, &sequence));
+	zassert_equal(sample, 0x2468AC);
+	zassert_equal(rising_edges, 25U);
 }
 
 ZTEST_SUITE(ads1232, NULL, ads1232_setup, ads1232_before, NULL, NULL);

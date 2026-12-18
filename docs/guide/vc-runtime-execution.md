@@ -187,7 +187,9 @@ HW Driver (hvb_vc_channel / lvb_vc_channel)   Runtime Worker (vc_channel.c)
 
 The worker thread checks timestamps in the measurement buffer to avoid re-consuming stale data. This decouples hardware timing (e.g., ADS1232 at 10–80 SPS on `jw_hvb`, or 64-sample oversampled STM32 ADC on `jw_lvb`) from policy timing (runtime tick at 100 ms).
 
-On every tick (both in Normal/Automatic mode via `vc_channel_run()` and in Calibration mode via `vc_channel_tick_freshness()`), each channel evaluates capability-aware measurement staleness against `CONFIG_VC_MEASUREMENT_STALE_TIMEOUT_MS` (default `3000 ms`, which comfortably exceeds both `jw_hvb`'s ~802 ms alternating 10 SPS V/I cycle / ~1204 ms offset-cal cycle and `jw_lvb`'s ~1920 ms oversampled cycle). After a boot startup grace window of `CONFIG_VC_MEASUREMENT_STALE_TIMEOUT_MS`, if any supported measurement kind (`CH_CAP_VOLTAGE_MEASUREMENT` / `CH_CAP_CURRENT_MEASUREMENT`) has never arrived or has aged beyond the timeout, `CH_STATUS_MEASUREMENT_STALE` (`0x0040`) is asserted in `status_bits` and clears automatically as soon as fresh samples resume.
+On every tick (both in Normal/Automatic mode via `vc_channel_run()` and in Calibration mode via `vc_channel_tick_freshness()`), each channel evaluates capability-aware measurement staleness against `CONFIG_VC_MEASUREMENT_STALE_TIMEOUT_MS` (default `3000 ms`, which comfortably exceeds both `jw_hvb`'s ~802 ms alternating 10 SPS V/I cycle / ~1204 ms offset-cal cycle and `jw_lvb`'s ~1920 ms oversampled cycle). After a boot startup grace window of `CONFIG_VC_MEASUREMENT_STALE_TIMEOUT_MS`, if any supported measurement kind (`CH_CAP_VOLTAGE_MEASUREMENT` / `CH_CAP_CURRENT_MEASUREMENT`) has never arrived or has aged beyond the timeout, `CH_STATUS_MEASUREMENT_STALE` (`0x0040`) is asserted in `status_bits` and clears automatically as soon as fresh samples resume. On channels backed by a live measurement buffer (`ch->meas != NULL`), if `output_enabled == true` and `current_protection_mode == VC_PROTECTION_MODE_APPLY_OUTPUT_ACTION` while stale, `tick_stale_protection()` latches `VC_FAULT_STALE` (`0x0080`) and runs `apply_protection_action()`, and re-enabling / `CLEAR_ACTIVE` remain rejected until fresh samples clear staleness.
+
+For hardware fail-safety on `psb_controller` targets (`jw_hvb` and `jw_lvb`), `vc_runtime_worker()` arms and periodically feeds the STM32 independent hardware watchdog (`&iwdg`, `5000 ms` timeout, paused while halted under SWD debug), `hvb_vc_init()` drives `enable-gpios` inactive first and writes `DAC = 0` at boot, and both `sys_status_platform_reset()` and `k_sys_fatal_error_handler()` invoke `vc_emergency_shutdown()` before resetting the MCU.
 
 ---
 
@@ -267,10 +269,10 @@ All SMF states use `SMF_CREATE_STATE(NULL, NULL, NULL, NULL, NULL)` — transiti
 | `vc_channel_output_action(DISABLE_GRACEFUL)` | `vc_channel.c` | DAC channels: any → `RAMPING` (`ramp_to_disable = true`, ramps to `0 V` then → `DISABLED_SAFE`); fixed-voltage channels: collapses to `DISABLE_FORCE` → `DISABLED_SAFE` |
 | `vc_channel_output_action(DISABLE_IMMEDIATE)` | `vc_channel.c` | DAC channels: any → `DISABLED_HV_ON` (`DAC = 0`, `HV_EN` kept active); fixed-voltage channels: collapses to `DISABLE_FORCE` → `DISABLED_SAFE` |
 | `vc_channel_output_action(DISABLE_FORCE)` | `vc_channel.c` | any → `DISABLED_SAFE` (`DAC = 0`, `HV_EN` off) |
-| `tick_current_protection()` overcurrent | `vc_channel.c` | `ENABLED_HOLDING` → `FAULT_LATCHED` (after `apply_protection_action()`) |
+| `tick_current_protection()` overcurrent / `tick_stale_protection()` stale ADC | `vc_channel.c` | Non-graceful actions (`DISABLE_IMMEDIATE` / `DISABLE_FORCE`): → `FAULT_LATCHED`; `DISABLE_GRACEFUL`: stays `RAMPING` (`ramp_to_disable = true`) until `0 V` is reached → `FAULT_LATCHED` |
 | `vc_channel_consume_fault(hw/interlock)` | `vc_channel.c` | any → `DISABLED_SAFE` (via `force_safe_state()`) |
-| `vc_channel_fault_command(CLEAR_ACTIVE)` | `vc_channel.c` | `FAULT_LATCHED` / `RETRY_COOLDOWN` → `DISABLED_SAFE` (if `is_safe_to_clear_active()`) |
-| Ramp complete (`current == target`) | `vc_channel.c` | `RAMPING` → `DISABLED_SAFE` (if `ramp_to_disable`) or `ENABLED_HOLDING` (normal / recovery) |
+| `vc_channel_fault_command(CLEAR_ACTIVE)` | `vc_channel.c` | `FAULT_LATCHED` / `RETRY_COOLDOWN` → `DISABLED_SAFE` (`hv_keep_on = false` if `is_safe_to_clear_active()`) |
+| Ramp complete (`current == target`) | `vc_channel.c` | `RAMPING` → `FAULT_LATCHED` (if `ramp_to_disable` & `active_fault_cause != 0`), `DISABLED_SAFE` (if `ramp_to_disable` & clean), or `ENABLED_HOLDING` (normal / recovery, then re-evaluates `tick_current_protection()`) |
 | Auto-retry cooldown entry | `tick_recovery()` in `vc_channel.c` | `FAULT_LATCHED` → `RETRY_COOLDOWN` (`AUTOMATIC` mode, `VC_FAULT_CURRENT` only, `AUTO_RETRY` / `AUTO_DERATE_RETRY`) |
 | Auto-retry attempt / exhaustion | `tick_recovery()` in `vc_channel.c` | `RETRY_COOLDOWN` → `RAMPING` (`recovering = true`, once cooldown=0 & safe band met) or `FAULT_LATCHED` (`VC_FAULT_RETRY_EXHAUST`) |
 | `vc_channel_reset_calibration(true)` | `vc_channel.c` | any → `CALIBRATION_OUTPUT` |
@@ -285,7 +287,7 @@ Computed by `update_status_bits()` in `vc_channel.c`. These bits are visible thr
 | 0x0001 | Drive Nonzero | State is `ENABLED_HOLDING` or `RAMPING`, or non-zero operational target / measured voltage |
 | 0x0002 | Output Enabled | `output_enabled == true` |
 | 0x0004 | Ramping | State is `RAMPING` |
-| 0x0008 | Faulted | State is `FAULT_LATCHED` or `RETRY_COOLDOWN` |
+| 0x0008 | Faulted | State is `FAULT_LATCHED` or `RETRY_COOLDOWN`, or `active_fault_cause != 0` |
 | 0x0010 | Has Fault History | `fault_history_cause != 0` |
 | 0x0020 | Cooldown | State is `RETRY_COOLDOWN` |
 
@@ -343,13 +345,13 @@ On trip (measured_current > current_limit_threshold):
         last_fault_timestamp = uptime_ref
         apply_protection_action(ch, config.current_protection_output_action)
             // (Fixed-voltage channels without CH_CAP_RAW_OUTPUT_DRIVE force DISABLE_FORCE)
-            DISABLE_FORCE     → output_enabled = false, ramping = false,
-                                operational_target = 0, state = DISABLED_SAFE
-            DISABLE_IMMEDIATE → output_enabled = false, ramping = false,
-                                operational_target = 0, state = DISABLED_HV_ON
-            DISABLE_GRACEFUL  → output_enabled = true, ramping = true,
+            DISABLE_FORCE     → output_enabled = false, hv_keep_on = false, ramping = false,
+                                operational_target = 0, state = FAULT_LATCHED
+            DISABLE_IMMEDIATE → output_enabled = false, hv_keep_on = true, ramping = false,
+                                operational_target = 0, state = FAULT_LATCHED (HV_EN kept on)
+            DISABLE_GRACEFUL  → output_enabled = true, hv_keep_on = false, ramping = true,
                                 ramp_to_disable = true, graceful_ramp_dest = 0
-        set_smf_state → FAULT_LATCHED
+                                (stays RAMPING until 0 V reached → FAULT_LATCHED)
 ```
 
 **Safe band**: When clearing a current fault (manually or via `tick_recovery()`), `is_safe_to_clear_active()` in `vc_channel.c` checks that `measured_current <= limit * (100 - safe_band_pct) / 100`, preventing immediate re-trigger on a borderline reading.
@@ -366,7 +368,7 @@ static void apply_hw(struct vc_channel *ch) {
     } else if (ch->output_enabled) {
         enable = true;
         code   = raw_drive_from_target(ch, ch->operational_target_voltage);
-    } else if (vc_channel_get_smf_state(ch) == VC_CHANNEL_SMF_DISABLED_HV_ON) {
+    } else if (ch->hv_keep_on) {
         enable = true;                         // DISABLE_IMMEDIATE keeps HV_EN asserted at DAC=0
         code   = 0;
     } else {

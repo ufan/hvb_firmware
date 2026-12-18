@@ -424,7 +424,7 @@ Calibration 模式后解锁状态同样清零。Calibration 模式本身不落�
 | 4 | `0x0010` | 变体安全联锁（`VC_FAULT_INTERLOCK`） |
 | 5 | `0x0020` | 自动重试次数耗尽（`VC_FAULT_RETRY_EXHAUST`） |
 | 6 | `0x0040` | 自动启动配置无效（`VC_FAULT_CFG_INVALID`） |
-| 7 | `0x0080` | 测量数据陈旧（`VC_FAULT_STALE`） |
+| 7 | `0x0080` | 测量数据陈旧（`VC_FAULT_STALE`——当通道开启且保护模式为 `APPLY_OUTPUT_ACTION` 时若 ADC 数据超时触发保护锁存） |
 
 第 0 位（`0x0001`）当前未分配；多个故障位可同时置位（如 `0x0022` = 过流 + 重试耗尽）。
 

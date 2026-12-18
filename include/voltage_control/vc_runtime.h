@@ -87,4 +87,7 @@ enum vc_status vc_runtime_set_channel_cal_field(struct vc_runtime *runtime,
 						uint32_t value,
 						k_timeout_t timeout);
 
+/* Immediate hardware shutoff safe from thread, ISR, or fatal error handler. */
+void vc_runtime_emergency_shutdown(void);
+
 #endif

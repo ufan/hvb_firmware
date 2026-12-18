@@ -58,6 +58,7 @@ struct ads1232_config {
 struct ads1232_data {
 	struct k_mutex lock;
 	const struct device *dev;
+	int last_ch;
 #ifdef CONFIG_ADS1232_INTERRUPT_DRIVEN
 	struct gpio_callback drdy_cb;
 	struct k_work async_work;
@@ -154,22 +155,48 @@ static int32_t ads1232_bitbang_read(const struct ads1232_config *cfg)
 	return val;
 }
 
-static int ads1232_read_one(const struct ads1232_config *cfg, int ch,
+static void ads1232_hw_reset(const struct ads1232_config *cfg)
+{
+	if (!cfg->pwdn.port) {
+		return;
+	}
+
+	/*
+	 * ADS1232 §7.4.4 / §7.4.5 reset pulse: keep SCLK low, assert ~PWDN
+	 * (physical LOW, logical 1 for GPIO_ACTIVE_LOW) for >= 26 us, then
+	 * release to normal operation (physical HIGH, logical 0).
+	 */
+	gpio_pin_set_dt(&cfg->sclk, 0);
+	gpio_pin_set_dt(&cfg->pwdn, 1);
+	k_busy_wait(30);
+	gpio_pin_set_dt(&cfg->pwdn, 0);
+}
+
+static int ads1232_read_one(struct ads1232_data *data,
+			    const struct ads1232_config *cfg, int ch,
 			    int32_t *out)
 {
 	int timeout;
 
 	if (cfg->a0.port) {
+		bool mux_changed = (data->last_ch != ch);
+
 		gpio_pin_set_dt(&cfg->a0, ch);
+		data->last_ch = ch;
+		if (mux_changed && gpio_pin_get_dt(&cfg->drdy)) {
+			/* Flush stale conversion from previous MUX channel before awaiting settled DRDY. */
+			(void)ads1232_bitbang_read(cfg);
+		}
 	}
 
-	timeout = 420;
+	timeout = 600;
 	while (!gpio_pin_get_dt(&cfg->drdy) && timeout > 0) {
 		k_sleep(K_MSEC(1));
 		timeout--;
 	}
 	if (timeout == 0) {
 		LOG_ERR("ch%d DRDY timeout", ch);
+		ads1232_hw_reset(cfg);
 		return -ETIMEDOUT;
 	}
 
@@ -204,14 +231,14 @@ static int ads1232_read(const struct device *dev,
 #endif
 
 	if (sequence->channels & BIT(0)) {
-		ret = ads1232_read_one(cfg, 0, buf++);
+		ret = ads1232_read_one(data, cfg, 0, buf++);
 		if (ret < 0) {
 			goto unlock;
 		}
 	}
 
 	if (sequence->channels & BIT(1)) {
-		ret = ads1232_read_one(cfg, 1, buf++);
+		ret = ads1232_read_one(data, cfg, 1, buf++);
 		if (ret < 0) {
 			goto unlock;
 		}
@@ -226,23 +253,6 @@ unlock:
 /* ---- Interrupt-driven mode (adc_read_async) ---- */
 
 #ifdef CONFIG_ADS1232_INTERRUPT_DRIVEN
-
-static void ads1232_hw_reset(const struct ads1232_config *cfg)
-{
-	if (!cfg->pwdn.port) {
-		return;
-	}
-
-	/*
-	 * ADS1232 §7.4.4 / §7.4.5 reset pulse: keep SCLK low, assert ~PWDN
-	 * (physical LOW, logical 1 for GPIO_ACTIVE_LOW) for >= 26 us, then
-	 * release to normal operation (physical HIGH, logical 0).
-	 */
-	gpio_pin_set_dt(&cfg->sclk, 0);
-	gpio_pin_set_dt(&cfg->pwdn, 1);
-	k_busy_wait(30);
-	gpio_pin_set_dt(&cfg->pwdn, 0);
-}
 
 static void ads1232_async_work_handler(struct k_work *work)
 {
@@ -358,6 +368,7 @@ static int ads1232_read_async(const struct device *dev,
 	if (cfg->a0.port) {
 		gpio_pin_set_dt(&cfg->a0, ch);
 	}
+	data->last_ch = ch;
 
 	data->async_ch = ch;
 	data->async_signal = async;
@@ -424,6 +435,7 @@ static int ads1232_init(const struct device *dev)
 
 	k_mutex_init(&data->lock);
 	data->dev = dev;
+	data->last_ch = 0;
 #ifdef CONFIG_ADS1232_INTERRUPT_DRIVEN
 	ads1232_ensure_workq();
 	k_work_init(&data->async_work, ads1232_async_work_handler);
@@ -434,8 +446,16 @@ static int ads1232_init(const struct device *dev)
 	data->async_ch = 0;
 #endif
 
-	if (!device_is_ready(cfg->drdy.port)) {
-		LOG_ERR("DRDY GPIO port not ready");
+	if (!gpio_is_ready_dt(&cfg->drdy) || !gpio_is_ready_dt(&cfg->sclk) ||
+	    !gpio_is_ready_dt(&cfg->pwdn)) {
+		LOG_ERR("Required ADS1232 GPIO port not ready");
+		return -ENODEV;
+	}
+	if ((cfg->gain0.port && !gpio_is_ready_dt(&cfg->gain0)) ||
+	    (cfg->gain1.port && !gpio_is_ready_dt(&cfg->gain1)) ||
+	    (cfg->a0.port && !gpio_is_ready_dt(&cfg->a0)) ||
+	    (cfg->a1.port && !gpio_is_ready_dt(&cfg->a1))) {
+		LOG_ERR("Optional ADS1232 GPIO port not ready");
 		return -ENODEV;
 	}
 

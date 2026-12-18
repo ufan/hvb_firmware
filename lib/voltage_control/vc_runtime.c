@@ -27,6 +27,52 @@ LOG_MODULE_REGISTER(vc_runtime, LOG_LEVEL_WRN);
 #include <zephyr/settings/settings.h>
 #endif
 
+#if defined(CONFIG_WATCHDOG) && DT_NODE_EXISTS(DT_NODELABEL(iwdg)) && \
+	DT_NODE_HAS_STATUS(DT_NODELABEL(iwdg), okay)
+#include <zephyr/drivers/watchdog.h>
+#define VC_HAS_HW_IWDG 1
+#define VC_IWDG_TIMEOUT_MS 5000U
+static const struct device *const vc_wdt_dev = DEVICE_DT_GET(DT_NODELABEL(iwdg));
+static int vc_wdt_channel_id = -1;
+
+static void vc_runtime_watchdog_init(void)
+{
+	struct wdt_timeout_cfg cfg = {
+		.window.min = 0U,
+		.window.max = VC_IWDG_TIMEOUT_MS,
+		.callback = NULL,
+		.flags = WDT_FLAG_RESET_SOC,
+	};
+
+	if (!device_is_ready(vc_wdt_dev)) {
+		LOG_ERR("IWDG device not ready");
+		return;
+	}
+	vc_wdt_channel_id = wdt_install_timeout(vc_wdt_dev, &cfg);
+	if (vc_wdt_channel_id < 0) {
+		LOG_ERR("IWDG install timeout failed: %d", vc_wdt_channel_id);
+		return;
+	}
+	int ret = wdt_setup(vc_wdt_dev, WDT_OPT_PAUSE_HALTED_BY_DBG);
+
+	if (ret < 0) {
+		LOG_ERR("IWDG setup failed: %d", ret);
+		vc_wdt_channel_id = -1;
+	}
+}
+
+static void vc_runtime_watchdog_feed(void)
+{
+	if (vc_wdt_channel_id >= 0) {
+		(void)wdt_feed(vc_wdt_dev, vc_wdt_channel_id);
+	}
+}
+#else
+#define VC_HAS_HW_IWDG 0
+static inline void vc_runtime_watchdog_init(void) {}
+static inline void vc_runtime_watchdog_feed(void) {}
+#endif
+
 K_KERNEL_STACK_DEFINE(vc_runtime_stack, CONFIG_VC_RUNTIME_THREAD_STACK_SIZE);
 
 struct vc_runtime_work_item {
@@ -207,7 +253,8 @@ static enum reg_status vc_catalog_read(const struct reg_descriptor *desc,
 	case REG_VC_FIELD_FAULT_HISTORY_CAUSE: value->u16 = ch->fault_history_cause; break;
 	case REG_VC_FIELD_LAST_PROT_OUT_ACTION:
 		value->u16 = (uint16_t)ch->last_protection_output_action; break;
-	case REG_VC_FIELD_AUTO_RETRY_COUNT: value->u16 = 0U; break;
+	case REG_VC_FIELD_AUTO_RETRY_COUNT:
+		value->u16 = vc_channel_get_active_retry_count(ch); break;
 	case REG_VC_FIELD_AUTO_COOLDOWN_REMAINING:
 		value->u16 = (uint16_t)(ch->cooldown_remaining_ms / 1000U); break;
 	case REG_VC_FIELD_LAST_FAULT_TIMESTAMP: value->u32 = ch->last_fault_timestamp; break;
@@ -555,16 +602,17 @@ DT_FOREACH_CHILD_STATUS_OKAY(VC_CONTROLLER_NODE, VC_ASSERT_CONTIGUOUS_CHANNEL)
 #define VC_CH_DESC_SYM_PASTE(ch, field_) vc_ch_reg_##ch##_##field_
 #define VC_CH_DESC_SYM(ch, field_) VC_CH_DESC_SYM_PASTE(ch, field_)
 
-#define VC_NODE_DESCRIPTOR(node_id, field_, semantic_field_, type_, access_, category_) \
+#define VC_NODE_DESCRIPTOR(node_id, field_, semantic_field_, reg_type_, reg_access_, reg_category_) \
 	static REG_DESCRIPTOR_DEFINE_ID( \
 		VC_CH_DESC_SYM(DT_REG_ADDR(node_id), field_), \
 		REG_MODULE_VOLTAGE_CONTROL, DT_REG_ADDR(node_id), semantic_field_, \
-		REG_##type_, REG_##access_, REG_##category_, \
+		reg_type_, reg_access_, reg_category_, \
 		VC_VALUE_##field_(node_id), &vc_catalog_owner);
 
 #define VC_REG16(field_, semantic_field_, type_, access_, category_, cap_gate_) \
 	DT_FOREACH_CHILD_STATUS_OKAY_VARGS(VC_CONTROLLER_NODE, VC_NODE_DESCRIPTOR, \
-					   field_, semantic_field_, type_, access_, category_)
+					   field_, semantic_field_, REG_##type_, \
+					   REG_##access_, REG_##category_)
 #define VC_REG32 VC_REG16
 #include "reg_store/vc_regs.def"
 #undef VC_REG16
@@ -602,14 +650,14 @@ static const reg_handle_t vc_catalog_channel_handles[
 #define VC_GLOBAL_VALUE_CAL_EXIT NULL
 #define VC_GLOBAL_VALUE_CAL_WATCHDOG_REMAINING_S NULL
 
-#define VC_GLOBAL_DESC_INIT(field_, type_, access_, category_) { \
+#define VC_GLOBAL_DESC_INIT(field_, reg_type_, reg_access_, reg_category_) { \
 	.id = REG_VC_GLOBAL_ID(REG_VC_GLOBAL_FIELD_##field_), \
-	.type = REG_##type_, .access = REG_##access_, \
-	.category = REG_##category_, .value = (void *)VC_GLOBAL_VALUE_##field_, \
+	.type = (reg_type_), .access = (reg_access_), \
+	.category = (reg_category_), .value = (void *)VC_GLOBAL_VALUE_##field_, \
 	.owner = &vc_catalog_owner, \
 }
 #define VC_GLOBAL_REG(field_, semantic_field_, type_, access_, category_) \
-	VC_GLOBAL_DESC_INIT(field_, type_, access_, category_),
+	VC_GLOBAL_DESC_INIT(field_, REG_##type_, REG_##access_, REG_##category_),
 const TYPE_SECTION_ITERABLE(
 	struct reg_descriptor,
 	vc_catalog_global_regs[REG_VC_GLOBAL_ORD_COUNT],
@@ -703,7 +751,8 @@ static enum vc_status vc_runtime_cal_sample_fresh(struct vc_runtime *runtime,
 					ch_idx);
 				break;
 			}
-			k_sem_take(&runtime->wake, K_MSEC(remaining));
+			k_sem_take(&runtime->wake, K_MSEC(MIN(remaining, 500)));
+			vc_runtime_watchdog_feed();
 		}
 	}
 
@@ -790,9 +839,12 @@ static void vc_runtime_worker(void *p1, void *p2, void *p3)
 	ARG_UNUSED(p2);
 	ARG_UNUSED(p3);
 
+	vc_runtime_watchdog_init();
+
 	while (atomic_get(&runtime->stop_requested) == 0) {
 		k_sem_take(&runtime->wake,
 			   K_MSEC(CONFIG_VC_RUNTIME_TICK_INTERVAL_MS));
+		vc_runtime_watchdog_feed();
 
 		while (k_msgq_get(&runtime->command_queue, &work, K_NO_WAIT) == 0) {
 			enum vc_status result;
@@ -1012,4 +1064,12 @@ enum vc_status vc_runtime_set_channel_cal_field(struct vc_runtime *runtime,
 	};
 
 	return vc_runtime_submit_command(runtime, &cmd, timeout);
+}
+
+void vc_runtime_emergency_shutdown(void)
+{
+	struct vc_runtime *rt = catalog_runtime;
+
+	vc_controller_emergency_shutdown(
+		rt != NULL ? rt->ctrl : &vc_controller_canonical_state);
 }

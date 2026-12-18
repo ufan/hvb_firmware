@@ -4,8 +4,10 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <zephyr/fatal.h>
 #include <zephyr/kernel.h>
 #include <zephyr/sys/printk.h>
+#include <zephyr/sys/reboot.h>
 
 #include "voltage_control/vc.h"
 
@@ -16,6 +18,21 @@
 #if IS_ENABLED(CONFIG_VC_SHELL)
 #include "voltage_control/vc_shell.h"
 #endif
+
+void sys_status_platform_reset(void)
+{
+	vc_emergency_shutdown();
+	sys_reboot(SYS_REBOOT_COLD);
+}
+
+void k_sys_fatal_error_handler(unsigned int reason, const struct arch_esf *esf)
+{
+	ARG_UNUSED(esf);
+	vc_emergency_shutdown();
+	printk("FATAL error %u: outputs shut down, rebooting\n", reason);
+	sys_reboot(SYS_REBOOT_COLD);
+	CODE_UNREACHABLE;
+}
 
 int main(void)
 {

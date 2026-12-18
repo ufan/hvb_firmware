@@ -391,3 +391,30 @@ ZTEST(vc_controller, test_cal_mode_tracks_measurement_staleness)
 	zassert_true(snap1.status_bits & CH_STATUS_MEASUREMENT_STALE,
 		     "ch1 with no samples must assert MEASUREMENT_STALE in calibration mode");
 }
+
+struct vc_stub_data_inspect {
+	vc_meas_ready_cb_t meas_cb;
+	void *meas_cb_user_data;
+	uint16_t last_output_code;
+	bool last_enable;
+};
+
+ZTEST(vc_controller, test_system_factory_reset_tears_down_active_cal_output)
+{
+	struct vc_stub_data_inspect *stub = ctrl->channels[0].dev->data;
+
+	enter_cal(ctrl);
+	zassert_equal(vc_controller_channel_cal_output_enable(ctrl, 0, true), VC_OK);
+	zassert_equal(vc_controller_channel_cal_raw_dac(ctrl, 0, 1234), VC_OK);
+	zassert_true(stub->last_enable);
+	zassert_equal(stub->last_output_code, 1234U);
+
+	zassert_equal(vc_controller_system_param_action(ctrl,
+		VC_PARAM_ACTION_FACTORY_RESET), VC_OK);
+	zassert_equal(vc_controller_get_operating_mode(ctrl), VC_OPERATING_MODE_NORMAL);
+	zassert_equal(ctrl->channels[0].cal_output_enabled, 0U);
+	zassert_false(stub->last_enable);
+	zassert_equal(stub->last_output_code, 0U);
+	zassert_equal(vc_controller_channel_cal_output_enable(ctrl, 0, true),
+		      VC_ERR_INVALID_COMMAND);
+}

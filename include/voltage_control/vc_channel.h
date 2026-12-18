@@ -42,6 +42,7 @@ struct vc_channel {
 	struct vc_channel_cal_config cal_config;  /* separate from operational config */
 
 	bool output_enabled;
+	bool hv_keep_on;
 	bool ramping;
 	bool ramp_to_disable;
 	int32_t graceful_ramp_dest;   /* runtime-only, not a register */
@@ -49,7 +50,7 @@ struct vc_channel {
 	uint32_t cooldown_remaining_ms;
 	bool recovering;                                             /* auto-retry ramp in progress */
 	int32_t recovery_target;                                     /* ramp target while recovering */
-	uint32_t retry_timestamps_ms[CONFIG_VC_MAX_RETRY_HISTORY];    /* sliding-window retry log */
+	uint64_t retry_timestamps_ms[CONFIG_VC_MAX_RETRY_HISTORY];    /* sliding-window retry log */
 	uint8_t retry_timestamp_count;
 	int32_t operational_target_voltage;
 
@@ -118,6 +119,8 @@ void vc_channel_tick_ramp(struct vc_channel *ch, uint32_t dt_ms,
 
 void vc_channel_get_snapshot(const struct vc_channel *ch,
 			     struct vc_channel_snapshot *snap);
+uint16_t vc_channel_get_active_retry_count(const struct vc_channel *ch);
+enum vc_status vc_channel_reset_to_dt_defaults(struct vc_channel *ch, bool reset_cal);
 
 enum vc_status vc_channel_cal_set_output_enable(struct vc_channel *ch,
 						bool enable);

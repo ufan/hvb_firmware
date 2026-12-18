@@ -67,6 +67,11 @@ config VC_DEFAULT_MEASURED_I_CAL_K_EXP
 config LVB_VC_OVERSAMPLE_COUNT
 	default 64
 
+# 64 x 30 ms oversampling takes ~1920 ms; bump calibration wait above 1920 ms
+# so CH_CAL_SAMPLE_CMD does not time out prematurely on stale samples.
+config VC_CAL_SAMPLE_TIMEOUT_MS
+	default 2500
+
 # The generic VC_DEFAULT_CURRENT_LIMIT default (1000000 = 1 uA) is sized for
 # jw_hvb's pA-scale unit — 6000000 = 6000000 uA (6.000 A) for jw_lvb.
 config VC_DEFAULT_CURRENT_LIMIT

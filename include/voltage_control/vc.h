@@ -26,5 +26,7 @@ struct vc_ctx *vc_init(void);
 void vc_destroy(struct vc_ctx *ctx);
 /* Start channel hw sampling; call once after vc_init. */
 enum vc_status vc_ctx_start(struct vc_ctx *ctx);
+/* Force all channels physically off (fault/reboot safe, no mutex acquisition). */
+void vc_emergency_shutdown(void);
 
 #endif /* VOLTAGE_CONTROL_VC_H */

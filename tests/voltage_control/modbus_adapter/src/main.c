@@ -18,6 +18,7 @@
 #include "reg_store/reg_schema.h"
 #include "modbus_adapter/modbus_adapter.h"
 #include "voltage_control/vc.h"
+#include "voltage_control/vc_controller.h"
 
 static struct vc_ctx *make_ctx(void)
 {
@@ -328,13 +329,20 @@ ZTEST(modbus_adapter, test_ch_holding_write_target_voltage)
 	uint16_t hi, lo;
 
 	zassert_not_null(ctx);
-	/* Atomic 32-bit holding write via HI then LO: 150000 mV (0x000249F0) */
+	/* Staging HI without LO must not commit a half-written target, and any
+	 * intervening read frame must invalidate the staged HI latch. */
 	zassert_equal(vc_mb_holding_wr(mb, CH_BLOCK_BASE(0) + CH_CFG_TARGET_VOLTAGE_HI,
 				       0x0002U), VC_MB_OK);
 	zassert_equal(vc_mb_holding_rd(mb, CH_BLOCK_BASE(0) + CH_CFG_TARGET_VOLTAGE_LO,
 				       &lo), VC_MB_OK);
 	zassert_equal(lo, 0U, "HI write alone must not commit half-written target");
+	zassert_equal(vc_mb_holding_wr(mb, CH_BLOCK_BASE(0) + CH_CFG_TARGET_VOLTAGE_LO,
+				       0x49F0U), VC_MB_ILLEGAL_VALUE,
+		      "intervening read must invalidate staged orphan HI write");
 
+	/* Atomic sequential 32-bit holding write via HI then LO: 150000 mV (0x000249F0) */
+	zassert_equal(vc_mb_holding_wr(mb, CH_BLOCK_BASE(0) + CH_CFG_TARGET_VOLTAGE_HI,
+				       0x0002U), VC_MB_OK);
 	zassert_equal(vc_mb_holding_wr(mb, CH_BLOCK_BASE(0) + CH_CFG_TARGET_VOLTAGE_LO,
 				       0x49F0U), VC_MB_OK);
 	k_msleep(50);
@@ -362,6 +370,37 @@ ZTEST(modbus_adapter, test_ch_holding_write_target_voltage)
 	zassert_equal(vc_mb_holding_rd(mb, CH_BLOCK_BASE(0) + CH_CFG_TARGET_VOLTAGE_LO,
 				       &lo), VC_MB_OK);
 	zassert_equal(((uint32_t)hi << 16) | lo, 150000U);
+
+	destroy_ctx(ctx);
+}
+
+ZTEST(modbus_adapter, test_ch_32bit_read_word_latch_prevents_tearing)
+{
+	struct vc_ctx *ctx = make_ctx();
+	struct vc_mb_adapter *mb = vc_mb_adapter_create();
+	uint16_t hi = 0U, lo = 0U;
+
+	zassert_not_null(ctx);
+	vc_controller_canonical_state.channels[0].measured_current = -5;
+
+	/* Reading HI latches the 32-bit value; internal cap/channel checks for LO must not clobber it. */
+	zassert_equal(vc_mb_input_rd(mb, CH_BLOCK_BASE(0) + CH_MEASURED_CURRENT_HI,
+				     &hi), VC_MB_OK);
+	zassert_equal(hi, 0xFFFFU);
+
+	/* Simulate a zero-crossing sample arrival (-5 -> +3) before LO is fetched. */
+	vc_controller_canonical_state.channels[0].measured_current = 3;
+	zassert_equal(vc_mb_input_rd(mb, CH_BLOCK_BASE(0) + CH_MEASURED_CURRENT_LO,
+				     &lo), VC_MB_OK);
+	zassert_equal((int32_t)(((uint32_t)hi << 16) | lo), -5,
+		      "32-bit channel read tore across zero crossing");
+
+	/* Subsequent HI+LO transaction sees the updated coherent value. */
+	zassert_equal(vc_mb_input_rd(mb, CH_BLOCK_BASE(0) + CH_MEASURED_CURRENT_HI,
+				     &hi), VC_MB_OK);
+	zassert_equal(vc_mb_input_rd(mb, CH_BLOCK_BASE(0) + CH_MEASURED_CURRENT_LO,
+				     &lo), VC_MB_OK);
+	zassert_equal((int32_t)(((uint32_t)hi << 16) | lo), 3);
 
 	destroy_ctx(ctx);
 }

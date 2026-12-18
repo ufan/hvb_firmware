@@ -43,3 +43,8 @@ enum vc_status vc_ctx_start(struct vc_ctx *ctx)
 
 	return vc_runtime_start_sampling(ctx->runtime);
 }
+
+void vc_emergency_shutdown(void)
+{
+	vc_runtime_emergency_shutdown();
+}

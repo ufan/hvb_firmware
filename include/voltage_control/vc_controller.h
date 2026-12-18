@@ -87,6 +87,7 @@ void vc_controller_set_storage_backend(
 	struct vc_controller *ctrl, const struct vc_storage_backend *backend);
 
 enum vc_status vc_controller_start_sampling(struct vc_controller *ctrl);
+void vc_controller_emergency_shutdown(struct vc_controller *ctrl);
 
 size_t vc_controller_channel_count(const struct vc_controller *ctrl);
 
