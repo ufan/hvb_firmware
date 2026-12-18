@@ -207,6 +207,8 @@ struct ChannelInfo {
     uint16_t chCapFlags = 0;
     int32_t rawAdcVoltage = 0;
     int32_t rawAdcCurrent = 0;
+    bool hasRawAdcVoltage = false;
+    bool hasRawAdcCurrent = false;
     /* v3: CH_CAL_SAMPLE_STATUS and CH_RAW_DAC_READBACK removed from FC04 input regs */
 };
 

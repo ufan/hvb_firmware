@@ -314,8 +314,8 @@ power-cycled while calibrating.
 | 9 | Capability Flags | UINT16 | FIXED | — | Read this before touching any guarded register on this channel — see §12.2 |
 | 10 | Measured Voltage | INT16 | REALTIME | VOLTAGE_MEASUREMENT | Calibrated, ×0.1 V |
 | 11 | Measured Current | INT16 | REALTIME | CURRENT_MEASUREMENT | Calibrated; unit is board-specific — see Current Unit Exp (§6 offset 15) |
-| 12–13 | Raw ADC Voltage HI/LO | INT32 | REALTIME | VOLTAGE_MEASUREMENT + Calibration mode | Uncalibrated ADC code. **Readable in Calibration mode only** — FC04 reads outside Calibration mode return exception `0x02` (normal-mode block reads must stop at offset `11`, count `12`) |
-| 14–15 | Raw ADC Current HI/LO | INT32 | REALTIME | CURRENT_MEASUREMENT + Calibration mode | Uncalibrated ADC code. **Readable in Calibration mode only** — FC04 reads outside Calibration mode return exception `0x02` |
+| 12–13 | Raw ADC Voltage HI/LO | INT32 | REALTIME | VOLTAGE_MEASUREMENT | Uncalibrated 24-bit/32-bit signed ADC code; readable in all operating modes (Normal, Automatic, Calibration) when `VOLTAGE_MEASUREMENT` is set |
+| 14–15 | Raw ADC Current HI/LO | INT32 | REALTIME | CURRENT_MEASUREMENT | Uncalibrated 24-bit/32-bit signed ADC code; readable in all operating modes (Normal, Automatic, Calibration) when `CURRENT_MEASUREMENT` is set |
 | 16–39 | Reserved | — | — | — | Read as 0, reject writes |
 
 ## 10. Channel Holding Block (FC03/FC06, base `CH_BASE(ch)`, offsets 0–39)
@@ -610,7 +610,7 @@ time (§5).
 | Code | Name | Returned when |
 |---:|---|---|
 | 0x01 | Illegal Function | Function code other than 0x03/0x04/0x06 |
-| 0x02 | Illegal Data Address | Address outside valid block range, unsupported channel, capability-guarded register on a channel lacking that capability, calibration-only register (`Raw ADC` FC04 `12–15` or `Cal Session` FC06 `30–33`) accessed outside Calibration mode, or read-only/write-only access violation (`REG_NOT_FOUND`, `REG_UNSUPPORTED`, `REG_READ_ONLY`, `REG_WRITE_ONLY`, `VC_ERR_UNSUPPORTED_CHANNEL`, `VC_ERR_UNSUPPORTED_CAPABILITY`) |
+| 0x02 | Illegal Data Address | Address outside valid block range, unsupported channel, capability-guarded register on a channel lacking that capability, calibration-only session register (`Cal Session` FC06 `30–33`) accessed outside Calibration mode, or read-only/write-only access violation (`REG_NOT_FOUND`, `REG_UNSUPPORTED`, `REG_READ_ONLY`, `REG_WRITE_ONLY`, `VC_ERR_UNSUPPORTED_CHANNEL`, `VC_ERR_UNSUPPORTED_CAPABILITY`) |
 | 0x03 | Illegal Data Value | Write to reserved holding offset, out-of-range value, invalid enum, wrong-context Output Action (`Enable` at protection offset 14), unsafe fault clear or `Normal → Automatic` switch while faulted, calibration coefficient write (`20–28`) outside Calibration mode, or channel-level Software Reset (`REG_INVALID_VALUE`, `REG_INVALID_ARGUMENT`, `VC_ERR_INVALID_VALUE`, `VC_ERR_INVALID_COMMAND`, `VC_ERR_UNSAFE_STATE`) |
 | 0x04 | Slave Device Failure | Internal runtime/storage failure — e.g. NVS read/write failure or catalog busy (`REG_IO_ERROR`, `REG_BUSY`, `VC_ERR_STORAGE`) |
 
@@ -670,9 +670,10 @@ is the exception code, Illegal Data Address.)
       channel exists; read each channel's `Capability Flags` before
       touching a guarded register on it.
 - [ ] Treat exception `0x02` on a guarded register as "not supported here,"
-      not as an error to retry — and stop normal-mode Channel Input (FC04)
-      block reads at offset `11` (count `12`), since Raw ADC offsets `12–15`
-      return `0x02` outside Calibration mode (§9).
+      not as an error to retry — and check `Capability Flags` (`VOLTAGE_MEASUREMENT`
+      / `CURRENT_MEASUREMENT`) before reading measured or Raw ADC offsets `10–15`
+      (older pre-Option-C firmware also returned `0x02` on `12–15` outside Calibration
+      mode, so fall back to `10–11` if `0x02` is returned) (§9).
 - [ ] Don't poll `COMMAND`-category registers — they're write-only triggers
       and read back 0 immediately after a successful write (§5).
 - [ ] Apply the correct scale per field: 0.1 V/LSB for voltage (universal),

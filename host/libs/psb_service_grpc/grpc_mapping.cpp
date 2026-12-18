@@ -509,6 +509,8 @@ psb::service::v1::ChannelSnapshot toProto(const ChannelSnapshot& snapshot) {
     out.set_last_fault_timestamp(snapshot.live.lastFaultTimestamp);
     out.set_raw_adc_voltage(snapshot.live.rawAdcVoltage);
     out.set_raw_adc_current(snapshot.live.rawAdcCurrent);
+    out.set_has_raw_adc_voltage(snapshot.live.hasRawAdcVoltage);
+    out.set_has_raw_adc_current(snapshot.live.hasRawAdcCurrent);
     out.set_live_ch_cap_flags(snapshot.live.chCapFlags);
     out.set_updated_at_unix_ms(timePointToUnixMs(snapshot.updatedAt));
     return out;
@@ -537,6 +539,8 @@ ChannelSnapshot fromProto(const psb::service::v1::ChannelSnapshot& snapshot) {
     out.live.lastFaultTimestamp = snapshot.last_fault_timestamp();
     out.live.rawAdcVoltage = snapshot.raw_adc_voltage();
     out.live.rawAdcCurrent = snapshot.raw_adc_current();
+    out.live.hasRawAdcVoltage = snapshot.has_raw_adc_voltage();
+    out.live.hasRawAdcCurrent = snapshot.has_raw_adc_current();
     out.live.chCapFlags = snapshot.live_ch_cap_flags() != 0
                               ? clampUint16(snapshot.live_ch_cap_flags())
                               : out.capabilityFlags;

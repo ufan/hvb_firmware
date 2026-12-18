@@ -788,6 +788,8 @@ message ChannelSnapshot {
   int32 raw_adc_current = 44;
   uint32 live_ch_cap_flags = 45;
   int64 updated_at_unix_ms = 46;
+  bool has_raw_adc_voltage = 47;
+  bool has_raw_adc_current = 48;
 }
 
 message GroupSnapshot {

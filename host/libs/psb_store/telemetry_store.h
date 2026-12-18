@@ -270,6 +270,7 @@ private:
     mutable std::mutex m_writeMutex;
 
     std::unordered_map<std::string, int64_t> m_boardPkCache;
+    std::unordered_map<uint64_t, psb::ChannelCalConfig> m_calCache;
     RetentionConfig m_retention;
     PruneResult m_lastPruneResult;
 
@@ -280,6 +281,7 @@ private:
     sqlite3_stmt* m_stmtSelectBoardPk = nullptr;
     sqlite3_stmt* m_stmtInsertBoardSample = nullptr;
     sqlite3_stmt* m_stmtInsertChannelSample = nullptr;
+    sqlite3_stmt* m_stmtUpsertChannelCal = nullptr;
     sqlite3_stmt* m_stmtUpsertRollup1m = nullptr;
     sqlite3_stmt* m_stmtInsertEvent = nullptr;
 };

@@ -296,3 +296,38 @@ TEST_CASE("readChannelCalConfig merge-on-success — failed exponent read preser
     CHECK(cal.outCalK == 10000);  // re-read succeeded, unchanged
     CHECK(cal.outCalKExp == 3);   // exponent read failed — retains prior value
 }
+
+TEST_CASE("readChannelStatus/readChannelInfo read 24-bit raw ADC in normal mode and fall back on legacy firmware", "[channel-reads][raw-adc]") {
+    uint16_t inputRegs[280] = {};
+    uint16_t holdingRegs[280] = {};
+    fillChannelDefaults(inputRegs, holdingRegs);
+    inputRegs[40 + 10] = 8000;    // CH_MEASURED_VOLTAGE = 800.0 V
+    inputRegs[40 + 11] = 8142;    // CH_MEASURED_CURRENT = 814.2 nA
+    // Raw ADC V = +3349123 (0x00331A83), Raw ADC I = +546123 (0x0008554B)
+    inputRegs[40 + 12] = 0x0033;
+    inputRegs[40 + 13] = 0x1A83;
+    inputRegs[40 + 14] = 0x0008;
+    inputRegs[40 + 15] = 0x554B;
+
+    psb::PsbModbusClient client;
+    client.attachTestArrays(inputRegs, holdingRegs, 280);
+
+    psb::ChannelInfo ci;
+    REQUIRE(client.readChannelStatus(0, 0x000F, ci));
+    CHECK(ci.voltageRaw == 8000);
+    CHECK(ci.currentRaw == 8142);
+    CHECK(ci.hasRawAdcVoltage);
+    CHECK(ci.hasRawAdcCurrent);
+    CHECK(ci.rawAdcVoltage == 3349123);
+    CHECK(ci.rawAdcCurrent == 546123);
+
+    // Simulate legacy pre-Option-C firmware where offsets 0..11 succeed and 12..15 fail
+    psb::PsbModbusClient legacyClient;
+    legacyClient.attachTestArrays(inputRegs, holdingRegs, 40 + 12);
+    psb::ChannelInfo legacyCi;
+    REQUIRE(legacyClient.readChannelStatus(0, 0x000F, legacyCi));
+    CHECK(legacyCi.voltageRaw == 8000);
+    CHECK(legacyCi.currentRaw == 8142);
+    CHECK_FALSE(legacyCi.hasRawAdcVoltage);
+    CHECK_FALSE(legacyCi.hasRawAdcCurrent);
+}

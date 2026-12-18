@@ -189,6 +189,7 @@ void TelemetryStore::finalizePreparedStatements() {
     fin(m_stmtSelectBoardPk);
     fin(m_stmtInsertBoardSample);
     fin(m_stmtInsertChannelSample);
+    fin(m_stmtUpsertChannelCal);
     fin(m_stmtUpsertRollup1m);
     fin(m_stmtInsertEvent);
 }
@@ -201,6 +202,7 @@ void TelemetryStore::closeLocked() {
         m_writer = nullptr;
     }
     m_boardPkCache.clear();
+    m_calCache.clear();
     m_lastPruneResult = PruneResult{};
 }
 
@@ -296,13 +298,31 @@ bool TelemetryStore::open(const std::string& dbPath, std::string& errorOut) {
             op_target_v_raw INTEGER,
             status_flags INTEGER,
             active_fault INTEGER,
-            fault_history INTEGER
+            fault_history INTEGER,
+            raw_adc_v INTEGER,
+            raw_adc_i INTEGER
         );
         CREATE INDEX IF NOT EXISTS idx_ch_samples_pk_ch_ts
             ON channel_samples(board_pk, ch, ts_ms);
         CREATE INDEX IF NOT EXISTS idx_ch_samples_anomaly
             ON channel_samples(board_pk, ch, ts_ms)
             WHERE active_fault != 0 OR (status_flags & 0x0068) != 0;
+
+        CREATE TABLE IF NOT EXISTS channel_cal_configs (
+            board_pk INTEGER NOT NULL,
+            ch INTEGER NOT NULL,
+            updated_ms INTEGER NOT NULL,
+            out_cal_k INTEGER NOT NULL,
+            out_cal_k_exp INTEGER NOT NULL,
+            out_cal_b INTEGER NOT NULL,
+            meas_v_cal_k INTEGER NOT NULL,
+            meas_v_cal_k_exp INTEGER NOT NULL,
+            meas_v_cal_b INTEGER NOT NULL,
+            meas_i_cal_k INTEGER NOT NULL,
+            meas_i_cal_k_exp INTEGER NOT NULL,
+            meas_i_cal_b INTEGER NOT NULL,
+            PRIMARY KEY(board_pk, ch)
+        ) WITHOUT ROWID;
 
         CREATE TABLE IF NOT EXISTS channel_rollup_1m (
             board_pk INTEGER,
@@ -352,6 +372,31 @@ bool TelemetryStore::open(const std::string& dbPath, std::string& errorOut) {
         return false;
     }
 
+    // Idempotent non-destructive migration for existing databases created prior to Option C.
+    {
+        bool hasRawAdcV = false;
+        bool hasRawAdcI = false;
+        sqlite3_stmt* pragmaStmt = nullptr;
+        if (sqlite3_prepare_v2(m_writer, "PRAGMA table_info(channel_samples);", -1, &pragmaStmt, nullptr) == SQLITE_OK) {
+            while (sqlite3_step(pragmaStmt) == SQLITE_ROW) {
+                const unsigned char* colText = sqlite3_column_text(pragmaStmt, 1);
+                if (colText) {
+                    const std::string colName(reinterpret_cast<const char*>(colText));
+                    if (colName == "raw_adc_v") hasRawAdcV = true;
+                    if (colName == "raw_adc_i") hasRawAdcI = true;
+                }
+            }
+            sqlite3_finalize(pragmaStmt);
+        }
+        if ((!hasRawAdcV && !execWriter("ALTER TABLE channel_samples ADD COLUMN raw_adc_v INTEGER;", errorOut)) ||
+            (!hasRawAdcI && !execWriter("ALTER TABLE channel_samples ADD COLUMN raw_adc_i INTEGER;", errorOut))) {
+            closeLocked();
+            m_dbPath.clear();
+            m_isInMemory.store(false);
+            return false;
+        }
+    }
+
     auto prep = [&](const char* sql, sqlite3_stmt*& outStmt) -> bool {
         if (sqlite3_prepare_v2(m_writer, sql, -1, &outStmt, nullptr) != SQLITE_OK) {
             errorOut = sqlite3_errmsg(m_writer);
@@ -383,9 +428,29 @@ bool TelemetryStore::open(const std::string& dbPath, std::string& errorOut) {
         !prep(R"sql(
             INSERT INTO channel_samples(
                 board_pk, ch, ts_ms, online, v_raw, i_raw,
-                target_v_raw, op_target_v_raw, status_flags, active_fault, fault_history
-            ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                target_v_raw, op_target_v_raw, status_flags, active_fault, fault_history,
+                raw_adc_v, raw_adc_i
+            ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
         )sql", m_stmtInsertChannelSample) ||
+        !prep(R"sql(
+            INSERT INTO channel_cal_configs(
+                board_pk, ch, updated_ms,
+                out_cal_k, out_cal_k_exp, out_cal_b,
+                meas_v_cal_k, meas_v_cal_k_exp, meas_v_cal_b,
+                meas_i_cal_k, meas_i_cal_k_exp, meas_i_cal_b
+            ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(board_pk, ch) DO UPDATE SET
+                updated_ms = excluded.updated_ms,
+                out_cal_k = excluded.out_cal_k,
+                out_cal_k_exp = excluded.out_cal_k_exp,
+                out_cal_b = excluded.out_cal_b,
+                meas_v_cal_k = excluded.meas_v_cal_k,
+                meas_v_cal_k_exp = excluded.meas_v_cal_k_exp,
+                meas_v_cal_b = excluded.meas_v_cal_b,
+                meas_i_cal_k = excluded.meas_i_cal_k,
+                meas_i_cal_k_exp = excluded.meas_i_cal_k_exp,
+                meas_i_cal_b = excluded.meas_i_cal_b;
+        )sql", m_stmtUpsertChannelCal) ||
         !prep(R"sql(
             INSERT INTO channel_rollup_1m(
                 board_pk, ch, bucket_ms, sample_count,
@@ -568,10 +633,57 @@ bool TelemetryStore::recordBoardSampleLocked(const psb::svc::BoardSnapshot& boar
         sqlite3_bind_int(m_stmtInsertChannelSample, 9, ch.live.status);
         sqlite3_bind_int(m_stmtInsertChannelSample, 10, ch.live.activeFault);
         sqlite3_bind_int(m_stmtInsertChannelSample, 11, ch.live.faultHistory);
+        if (ch.live.hasRawAdcVoltage) {
+            sqlite3_bind_int(m_stmtInsertChannelSample, 12, ch.live.rawAdcVoltage);
+        } else {
+            sqlite3_bind_null(m_stmtInsertChannelSample, 12);
+        }
+        if (ch.live.hasRawAdcCurrent) {
+            sqlite3_bind_int(m_stmtInsertChannelSample, 13, ch.live.rawAdcCurrent);
+        } else {
+            sqlite3_bind_null(m_stmtInsertChannelSample, 13);
+        }
         const bool chOk = (sqlite3_step(m_stmtInsertChannelSample) == SQLITE_DONE);
         sqlite3_reset(m_stmtInsertChannelSample);
         if (!chOk) {
             return false;
+        }
+
+        const uint64_t calKey = (static_cast<uint64_t>(boardPk) << 16) |
+                                (static_cast<uint64_t>(ch.channelIndex) & 0xFFFFULL);
+        const auto& cal = ch.calibration;
+        auto calIt = m_calCache.find(calKey);
+        const bool calChanged = (calIt == m_calCache.end()) ||
+                                calIt->second.outCalK != cal.outCalK ||
+                                calIt->second.outCalKExp != cal.outCalKExp ||
+                                calIt->second.outCalB != cal.outCalB ||
+                                calIt->second.measVCalK != cal.measVCalK ||
+                                calIt->second.measVCalKExp != cal.measVCalKExp ||
+                                calIt->second.measVCalB != cal.measVCalB ||
+                                calIt->second.measICalK != cal.measICalK ||
+                                calIt->second.measICalKExp != cal.measICalKExp ||
+                                calIt->second.measICalB != cal.measICalB;
+        if (calChanged) {
+            sqlite3_reset(m_stmtUpsertChannelCal);
+            sqlite3_clear_bindings(m_stmtUpsertChannelCal);
+            sqlite3_bind_int64(m_stmtUpsertChannelCal, 1, boardPk);
+            sqlite3_bind_int(m_stmtUpsertChannelCal, 2, ch.channelIndex);
+            sqlite3_bind_int64(m_stmtUpsertChannelCal, 3, tsMs);
+            sqlite3_bind_int(m_stmtUpsertChannelCal, 4, cal.outCalK);
+            sqlite3_bind_int(m_stmtUpsertChannelCal, 5, cal.outCalKExp);
+            sqlite3_bind_int(m_stmtUpsertChannelCal, 6, cal.outCalB);
+            sqlite3_bind_int(m_stmtUpsertChannelCal, 7, cal.measVCalK);
+            sqlite3_bind_int(m_stmtUpsertChannelCal, 8, cal.measVCalKExp);
+            sqlite3_bind_int(m_stmtUpsertChannelCal, 9, cal.measVCalB);
+            sqlite3_bind_int(m_stmtUpsertChannelCal, 10, cal.measICalK);
+            sqlite3_bind_int(m_stmtUpsertChannelCal, 11, cal.measICalKExp);
+            sqlite3_bind_int(m_stmtUpsertChannelCal, 12, cal.measICalB);
+            const bool calOk = (sqlite3_step(m_stmtUpsertChannelCal) == SQLITE_DONE);
+            sqlite3_reset(m_stmtUpsertChannelCal);
+            if (!calOk) {
+                return false;
+            }
+            m_calCache[calKey] = cal;
         }
 
         sqlite3_reset(m_stmtUpsertRollup1m);
@@ -1516,7 +1628,8 @@ std::string TelemetryStore::exportCsv(const std::string& boardId,
                                       int64_t toMs) const {
     std::ostringstream out;
     out << "ts_ms,board_id,ch,online,v_meas_v,v_target_v,op_target_v,i_meas_a,"
-           "v_raw,i_raw,target_v_raw,op_target_v_raw,status_flags,active_fault,fault_history\n";
+           "v_raw,i_raw,target_v_raw,op_target_v_raw,status_flags,active_fault,fault_history,"
+           "raw_adc_v,raw_adc_i\n";
 
     const auto reader = openReaderScope();
     if (!reader.db) {
@@ -1532,7 +1645,7 @@ std::string TelemetryStore::exportCsv(const std::string& boardId,
     if (sqlite3_prepare_v2(
             reader.db,
             "SELECT ts_ms, online, v_raw, i_raw, target_v_raw, op_target_v_raw, "
-            "status_flags, active_fault, fault_history "
+            "status_flags, active_fault, fault_history, raw_adc_v, raw_adc_i "
             "FROM channel_samples "
             "WHERE board_pk = ? AND ch = ? AND ts_ms >= ? AND ts_ms <= ? "
             "ORDER BY ts_ms ASC;",
@@ -1569,7 +1682,15 @@ std::string TelemetryStore::exportCsv(const std::string& boardId,
             << opTvRaw << ','
             << st << ','
             << flt << ','
-            << fltHist << '\n';
+            << fltHist << ',';
+        if (sqlite3_column_type(g.stmt, 9) != SQLITE_NULL) {
+            out << sqlite3_column_int(g.stmt, 9);
+        }
+        out << ',';
+        if (sqlite3_column_type(g.stmt, 10) != SQLITE_NULL) {
+            out << sqlite3_column_int(g.stmt, 10);
+        }
+        out << '\n';
     }
     return out.str();
 }

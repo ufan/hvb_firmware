@@ -280,7 +280,7 @@ vc cal 0 dac 0
 
 ### `vc cal <ch> sample`
 
-Trigger an ADC sample capture (blocking up to `CONFIG_VC_CAL_SAMPLE_TIMEOUT_MS`, default `1000 ms`, for a fresh reading). Prints `dac=`, `raw_v=`, and `raw_i=` values (for capabilities supported by `<ch>`) directly in the shell. Raw ADC values are also exposed in Calibration mode via Modbus input registers `CH_RAW_ADC_VOLTAGE` (offsets 12–13) and `CH_RAW_ADC_CURRENT` (offsets 14–15).
+Trigger an ADC sample capture (blocking up to `CONFIG_VC_CAL_SAMPLE_TIMEOUT_MS`, default `1000 ms`, for a fresh reading). Prints `dac=`, `raw_v=`, and `raw_i=` values (for capabilities supported by `<ch>`) directly in the shell. Raw ADC values are also exposed via Modbus input registers `CH_RAW_ADC_VOLTAGE` (offsets 12–13) and `CH_RAW_ADC_CURRENT` (offsets 14–15) in all operating modes (subject to channel measurement capabilities).
 
 ```
 vc cal 0 sample

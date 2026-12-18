@@ -244,8 +244,8 @@ Calibration 模式后解锁状态同样清零。Calibration 模式本身不落�
 | 9 | Capability Flags | UINT16 | FIXED | — | 访问该通道任何受保护寄存器前务必先读取缓存——见第 12.2 节 |
 | 10 | Measured Voltage | INT16 | REALTIME | `VOLTAGE_MEASUREMENT` | 已校准电压，`×0.1 V` |
 | 11 | Measured Current | INT16 | REALTIME | `CURRENT_MEASUREMENT` | 已校准电流，单位由第 6 节偏移 15 `Current Unit Exp` 决定（`10^exp A/LSB`） |
-| 12–13 | Raw ADC Voltage HI/LO | INT32 | REALTIME | `VOLTAGE_MEASUREMENT`（**且仅限 Calibration 模式**） | 未校准的原始电压 ADC 码。**在非 Calibration 模式下读取偏移 12–15 会直接返回异常 `0x02`**——常规模式批量 FC04 读取必须在偏移 `11`（数量 `12`）截止！ |
-| 14–15 | Raw ADC Current HI/LO | INT32 | REALTIME | `CURRENT_MEASUREMENT`（**且仅限 Calibration 模式**） | 未校准的原始电流 ADC 码。非 Calibration 模式下读取返回异常 `0x02` |
+| 12–13 | Raw ADC Voltage HI/LO | INT32 | REALTIME | `VOLTAGE_MEASUREMENT` | 未校准的原始电压 ADC 有符号码；具备 `VOLTAGE_MEASUREMENT` 能力时在所有运行模式（Normal / Automatic / Calibration）下均可只读访问 |
+| 14–15 | Raw ADC Current HI/LO | INT32 | REALTIME | `CURRENT_MEASUREMENT` | 未校准的原始电流 ADC 有符号码；具备 `CURRENT_MEASUREMENT` 能力时在所有运行模式下均可只读访问 |
 | 16–39 | Reserved | — | — | — | 读回 `0`，拒绝写入（`0x02`） |
 
 ---
@@ -477,7 +477,7 @@ Calibration 模式后解锁状态同样清零。Calibration 模式本身不落�
 | 代码 | 名称 | 返回时机（及对应固件内部状态） |
 |---:|---|---|
 | `0x01` | Illegal Function | 功能码不是 `0x03`/`0x04`/`0x06` |
-| `0x02` | Illegal Data Address | 访问保留寄存器、不存在的通道、当前通道缺少所需能力位的受保护寄存器、在非 Calibration 模式下读取原始 ADC（偏移 12–15），或写入只读寄存器（`REG_NOT_FOUND`、`REG_UNSUPPORTED`、`REG_READ_ONLY`、`VC_ERR_UNSUPPORTED_CHANNEL`、`VC_ERR_UNSUPPORTED_CAPABILITY`） |
+| `0x02` | Illegal Data Address | 访问保留寄存器、不存在的通道、当前通道缺少所需能力位的受保护寄存器、在非 Calibration 模式下写入校准会话寄存器（FC06 偏移 30–33），或写入只读寄存器（`REG_NOT_FOUND`、`REG_UNSUPPORTED`、`REG_READ_ONLY`、`VC_ERR_UNSUPPORTED_CHANNEL`、`VC_ERR_UNSUPPORTED_CAPABILITY`） |
 | `0x03` | Illegal Data Value | 数值超范围、非法枚举、上下文不合法的动作、通道存在故障时切入 Automatic、不安全状态下清除故障、非 Calibration 模式下写校准寄存器、通道级 Software Reset（`REG_INVALID_VALUE`、`VC_ERR_INVALID_VALUE`、`VC_ERR_INVALID_COMMAND`、`VC_ERR_UNSAFE_STATE`） |
 | `0x04` | Slave Device Failure | 内部存储或运行时故障，如 NVS 读写失败（`REG_IO_ERROR`、`VC_ERR_STORAGE`） |
 
@@ -523,7 +523,7 @@ Calibration 模式后解锁状态同样清零。Calibration 模式本身不落�
 
 - [ ] 最先校验 `Protocol Major` == `3`（并按需检查 `Protocol Minor >= 4`）。
 - [ ] 先读 `Supported Channels` / `Active Channel Mask` 再访问通道块；先读并缓存每通道 `Capability Flags`（偏移 9）再按能力裁剪批量读写区间。
-- [ ] 常规模式下通道 FC04 批量读取在偏移 `11`（数量 `12`）截止——偏移 `12–15` 原始 ADC 在非校准模式下会返回 `0x02`。
+- [ ] 按通道能力位读取偏移 `10–15`（测量值与原始 24-bit ADC）；若兼容早期固件并在非校准模式下收到偏移 `12–15` 的 `0x02`，自动回退至仅读偏移 `10–11`。
 - [ ] 切勿轮询 `COMMAND` 类寄存器。
 - [ ] 按字段应用正确比例：电压固定 `0.1 V/LSB`，**电流按偏移 15 `Current Unit Exp`（`10^exp A/LSB`）动态换算**，斜坡间隔与重试延时/窗口及外部环境轮询周期均为整数秒 `1 s/LSB`，外部气压为 `0.1 hPa/LSB`，校准增益为 `K × 10^K_EXP + B`。
 - [ ] 处理环境传感器缺失/故障：既兼容 `0`（无传感器模块），也识别 `0x8000`（温度故障）与 `0xFFFF`（湿度/气压故障）；仅在 `SYS_CAP_EXT_ENV_SENSOR`（`0x0008`）置位时解读偏移 `17–20` 与写保持偏移 `4`。

@@ -365,9 +365,16 @@ ZTEST(modbus_adapter, test_cal_registers_rejected_outside_calibration)
 	uint16_t reg;
 
 	zassert_not_null(ctx);
-	/* Cal input registers (raw ADC) are gated behind calibration mode */
+	/* Raw ADC input registers are read-only telemetry accessible in all operating modes
+	 * (gated only by CH_CAP_VOLTAGE_MEASUREMENT / CH_CAP_CURRENT_MEASUREMENT). */
 	zassert_equal(vc_mb_input_rd(mb, CH_BLOCK_BASE(0) + CH_RAW_ADC_VOLTAGE_HI,
-				     &reg), VC_MB_ILLEGAL_ADDRESS);
+				     &reg), VC_MB_OK);
+	zassert_equal(vc_mb_input_rd(mb, CH_BLOCK_BASE(0) + CH_RAW_ADC_VOLTAGE_LO,
+				     &reg), VC_MB_OK);
+	zassert_equal(vc_mb_input_rd(mb, CH_BLOCK_BASE(0) + CH_RAW_ADC_CURRENT_HI,
+				     &reg), VC_MB_OK);
+	zassert_equal(vc_mb_input_rd(mb, CH_BLOCK_BASE(0) + CH_RAW_ADC_CURRENT_LO,
+				     &reg), VC_MB_OK);
 	/* Cal session holding regs are readable in any mode (FC03 readback) */
 	zassert_equal(vc_mb_holding_rd(mb, CH_BLOCK_BASE(0) + CH_CAL_DAC_CODE, &reg),
 		      VC_MB_OK);

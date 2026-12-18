@@ -1067,3 +1067,87 @@ TEST_CASE("TelemetryStore querySeries null-gaps paused, stale, faulted, and abse
     CHECK_FALSE(ser.env[3].extTempC.has_value());
     CHECK_FALSE(ser.env[3].extPressHpa.has_value());
 }
+
+TEST_CASE("TelemetryStore migrates pre-Option-C schema non-destructively and records 24-bit raw_adc_v/i + channel_cal_configs",
+          "[psb_store][raw_adc]") {
+    const std::string dbPath = psb::test::tempPath("store_legacy_raw_adc_mig.sqlite");
+    std::error_code ec;
+    std::filesystem::remove(dbPath, ec);
+
+    // 1. Create a pre-Option-C database WITHOUT raw_adc_v / raw_adc_i or channel_cal_configs
+    {
+        sqlite3* legacyDb = nullptr;
+        REQUIRE(sqlite3_open(dbPath.c_str(), &legacyDb) == SQLITE_OK);
+        const char* legacySql = R"sql(
+            CREATE TABLE boards (
+                board_pk INTEGER PRIMARY KEY,
+                board_id TEXT UNIQUE NOT NULL,
+                variant_id INTEGER,
+                hw_revision INTEGER,
+                current_unit_exp INTEGER NOT NULL,
+                supported_channels INTEGER
+            );
+            INSERT INTO boards VALUES(1, 'jw_hvb', 1, 1, -10, 2);
+            CREATE TABLE channel_samples (
+                sample_id INTEGER PRIMARY KEY,
+                board_pk INTEGER NOT NULL,
+                ch INTEGER NOT NULL,
+                ts_ms INTEGER NOT NULL,
+                online INTEGER,
+                v_raw INTEGER,
+                i_raw INTEGER,
+                target_v_raw INTEGER,
+                op_target_v_raw INTEGER,
+                status_flags INTEGER,
+                active_fault INTEGER,
+                fault_history INTEGER
+            );
+            INSERT INTO channel_samples VALUES(1, 1, 0, 1700000000000, 1, 8000, 8142, 8000, 8000, 3, 0, 0);
+        )sql";
+        REQUIRE(sqlite3_exec(legacyDb, legacySql, nullptr, nullptr, nullptr) == SQLITE_OK);
+        sqlite3_close(legacyDb);
+    }
+
+    // 2. Open with updated TelemetryStore -> must migrate cleanly and preserve historical row
+    TelemetryStore store;
+    std::string err;
+    REQUIRE(store.open(dbPath, err));
+    REQUIRE(store.totalSampleCount() == 1);
+
+    auto snap = makeSyntheticSnapshot("jw_hvb", 8000, 8142, 8000, 8000, 3, 0);
+    snap.boards[0].channels[0].live.hasRawAdcVoltage = true;
+    snap.boards[0].channels[0].live.hasRawAdcCurrent = true;
+    snap.boards[0].channels[0].live.rawAdcVoltage = 3349123;
+    snap.boards[0].channels[0].live.rawAdcCurrent = -546123;
+    snap.boards[0].channels[0].calibration.measVCalK = 23887;
+    snap.boards[0].channels[0].calibration.measVCalKExp = -8;
+    snap.boards[0].channels[0].calibration.measVCalB = -2;
+    snap.boards[0].channels[0].calibration.measICalK = 14901;
+    snap.boards[0].channels[0].calibration.measICalKExp = -7;
+    snap.boards[0].channels[0].calibration.measICalB = 3;
+    REQUIRE(store.recordSnapshot(snap, 1700000001000LL));
+
+    const std::string csv = store.exportCsv("jw_hvb", 0, 1700000000000LL, 1700000002000LL);
+    CHECK(csv.find(",,\n") != std::string::npos);                 // Historical row has NULL raw_adc_v/i
+    CHECK(csv.find(",3349123,-546123\n") != std::string::npos);   // New row has exact 24-bit counts
+    store.close();
+
+    // 3. Verify channel_cal_configs persisted in SQLite
+    sqlite3* checkDb = nullptr;
+    REQUIRE(sqlite3_open_v2(dbPath.c_str(), &checkDb, SQLITE_OPEN_READONLY, nullptr) == SQLITE_OK);
+    sqlite3_stmt* stmt = nullptr;
+    REQUIRE(sqlite3_prepare_v2(checkDb,
+                               "SELECT meas_v_cal_k, meas_v_cal_k_exp, meas_v_cal_b, "
+                               "meas_i_cal_k, meas_i_cal_k_exp, meas_i_cal_b "
+                               "FROM channel_cal_configs WHERE board_pk=1 AND ch=0;",
+                               -1, &stmt, nullptr) == SQLITE_OK);
+    REQUIRE(sqlite3_step(stmt) == SQLITE_ROW);
+    CHECK(sqlite3_column_int(stmt, 0) == 23887);
+    CHECK(sqlite3_column_int(stmt, 1) == -8);
+    CHECK(sqlite3_column_int(stmt, 2) == -2);
+    CHECK(sqlite3_column_int(stmt, 3) == 14901);
+    CHECK(sqlite3_column_int(stmt, 4) == -7);
+    CHECK(sqlite3_column_int(stmt, 5) == 3);
+    sqlite3_finalize(stmt);
+    sqlite3_close(checkDb);
+}

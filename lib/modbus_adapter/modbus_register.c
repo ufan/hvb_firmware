@@ -14,12 +14,6 @@
 /* Channel calibration guards                                          */
 /* ------------------------------------------------------------------ */
 
-static bool is_ch_cal_input_reg(uint16_t off)
-{
-	/* CH_CAL_SAMPLE_STATUS and CH_RAW_DAC_READBACK removed in v3 */
-	return off >= CH_RAW_ADC_VOLTAGE_HI && off <= CH_RAW_ADC_CURRENT_LO;
-}
-
 static bool is_ch_cal_holding_reg(uint16_t off)
 {
 	return off >= CH_CAL_OUTPUT_ENABLE && off <= CH_CAL_COMMIT_CMD;
@@ -348,7 +342,6 @@ enum reg_status vc_reg_read_ch_input(uint8_t ch, uint16_t off, uint16_t *reg)
 {
 	uint16_t count = 0;
 	uint16_t caps = 0;
-	uint16_t mode = 0;
 
 	(void)read_wire(&sys_input_view[SYS_SUPPORTED_CHANNELS], 0, false, &count);
 	if (ch >= count) {
@@ -359,11 +352,6 @@ enum reg_status vc_reg_read_ch_input(uint8_t ch, uint16_t off, uint16_t *reg)
 	}
 	(void)read_wire(&ch_input_view[CH_CAPABILITY_FLAGS], ch, true, &caps);
 	if (!ch_input_supported(caps, off)) {
-		return REG_UNSUPPORTED;
-	}
-	(void)read_wire(&sys_input_view[SYS_ACTIVE_OPERATING_MODE], 0, false, &mode);
-	if (is_ch_cal_input_reg(off) &&
-	    (enum vc_operating_mode)mode != VC_OPERATING_MODE_CALIBRATION) {
 		return REG_UNSUPPORTED;
 	}
 	return read_wire(&ch_input_view[off], ch, true, reg);
