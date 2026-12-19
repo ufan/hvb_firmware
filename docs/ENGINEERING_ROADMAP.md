@@ -1,7 +1,7 @@
 # Jianwei Power Supply System — Living Engineering Roadmap
 
-**Last Updated:** 2026-12-18<br>
-**Baseline:** `hvb_firmware.git` `main` @ `8863250` (Protocol **v4.0**, Zephyr v3.7.2 T2 west workspace)
+**Last Updated:** 2026-12-19<br>
+**Baseline:** `hvb_firmware.git` `main` @ `79fd03d` (Protocol **v4.0**, Zephyr v3.7.2 T2 west workspace)
 
 ## Role in Workflow
 
