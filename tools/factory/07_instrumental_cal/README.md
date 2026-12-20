@@ -2,7 +2,7 @@
 
 Stage 7 provides two complementary tools for official, instrument-referenced calibration:
 
-1. **Automated `jw_hvb` 2-Step Instrumental Calibration (`jw_hvb_cal.py`)** — automated SCPI (`HDM3065-2000V-50A` over LAN TCP or USB-TMC) or manual DMM calibration of `meas-v`, unloaded `out`, and unloaded `i_cal_b` (keeping factory `0.1%` shunt `i_cal_k = 14901 × 10⁻⁶`), with optional Normal-mode current linearity verification (`--verify-current` / `--verify-current-only`) against `1 GΩ` / `2 GΩ` HV load resistors and traceable JSON + Markdown + SVG calibration certificates.
+1. **Production Calibration Wizard & Headless CLI (`psb-calib` / `psb-calib --headless`)** — single-source C++17 implementation (`host/factory/psb_calib/` + `Psb::Calibration`) for `HDM3065-2000V-50A` (LAN TCP, USBTMC, VISA, WinUSB, Serial, or manual) 2-step calibration of `meas-v`, unloaded `out`, and unloaded `i_cal_b` (keeping factory `0.1%` shunt `i_cal_k = 14901 × 10⁻⁶`), optional Normal-mode current linearity verification (`--verify-loads` / `--verify-only`), and single-page A4 PDF + JSON + `batch_ledger.csv` certificates. **`jw_hvb_cal.py` is now a deprecated thin stdlib-only wrapper forwarding directly to `psb-calib --headless`.**
 2. **Interactive Factory REPL & CLI (`psb-factory`)** — C++17 tool in [`host/factory/`](../../../host/factory/) for manual step-by-step calibration on any Jianwei board (`psb-factory repl` / `psb-factory cli`).
 
 ---
@@ -47,31 +47,30 @@ SYST:ERR?                -> +0,"No error"
 - **Step 1 (`meas-v`)**: Connect **`DMM HI → TP4 (Vout+)`** and **`DMM LO → GND1`** (active channel's isolated `GND1`, e.g., `M1` pin 2 `HGND` or `R23`/`R29` `GND1` pad). **Never** connect `LO` to `TP6 (Vout-)` (drives `R26`/`D1` TVS clamp, corrupting every point by `3.3–5.5 V`) and **never** connect `LO` to digital `GND`.
 - **Step 2 (`out` + `i_cal_b`)**: **Disconnect the DMM leads** (`25.12 MΩ` measured on HDM3065 `2000 V` jack → `-1.57%` / `-31 V` droop @ `2000 V`, or `-3.85%` / `-77 V` for `10 MΩ` DMMs) and any `1 GΩ`/`2 GΩ` load resistor so `TP4` is completely unloaded.
 
-### Install & Run
+### Run (Canonical `psb-calib --headless` or Thin Wrapper `jw_hvb_cal.py`)
+
+No Python virtualenv or `minimalmodbus`/`pyserial` dependencies are required — `jw_hvb_cal.py` uses Python stdlib only and delegates to `host/bin/psb-calib` (override with `PSB_CALIB_BIN`):
 
 ```bash
-python3 -m venv tools/factory/07_instrumental_cal/.venv
-tools/factory/07_instrumental_cal/.venv/bin/pip install -r tools/factory/07_instrumental_cal/requirements.txt
-
 # 1. Dry run (verifies board + HDM3065 SCPI 2000 V range without energizing HV):
-tools/factory/07_instrumental_cal/.venv/bin/python \
-  tools/factory/07_instrumental_cal/jw_hvb_cal.py \
+host/bin/psb-calib --headless --mode instrumental --expect-board hvb \
   --port /dev/ttyACM2 --slave 1 --dmm scpi://192.168.101.9:5025 --dry-run
 
-# 2. Live 2-step calibration (interactive prompts; optional --step1-countdown-s 8 adds countdown + beep):
-tools/factory/07_instrumental_cal/.venv/bin/python \
-  tools/factory/07_instrumental_cal/jw_hvb_cal.py \
+# 2. Live 2-step calibration (interactive barriers or --barrier-cmd; optional --step1-countdown-s 8):
+host/bin/psb-calib --headless --mode instrumental --expect-board hvb \
   --port /dev/ttyACM2 --slave 1 --dmm scpi://192.168.101.9:5025 \
-  --channels 0 --step1-countdown-s 8 --operator yong --serial jw_hvb_revB_01
+  --channels 0 --verify-loads 0:1e9 --step1-countdown-s 8 --operator yong --sn jw_hvb_revB_01
 
 # 3. Standalone Normal-mode current linearity verification (no DMM needed, e.g. CH0=1GΩ, CH1=2GΩ):
-tools/factory/07_instrumental_cal/.venv/bin/python \
-  tools/factory/07_instrumental_cal/jw_hvb_cal.py \
-  --port /dev/ttyACM2 --slave 1 --channels 0,1 \
-  --verify-current-only --verify-current 0:1e9,1:2e9
+host/bin/psb-calib --verify-only \
+  --port /dev/ttyACM2 --slave 1 --channels 0,1 --verify-loads 0:1e9,1:2e9
+
+# Legacy wrapper invocation (identical behavior; prints deprecation notice to stderr):
+python3 tools/factory/07_instrumental_cal/jw_hvb_cal.py \
+  --port /dev/ttyACM2 --slave 1 --dmm scpi://192.168.101.9:5025 --dry-run
 ```
 
-Reports (`.json` + `.md` + per-channel `.svg` graphs) are written to gitignored `tools/factory/07_instrumental_cal/reports/`.
+Single-page A4 `.pdf`, companion `.json`, and `batch_ledger.csv` are written to the station `report_dir` (or `--report-dir`).
 
 ### Unit Tests
 

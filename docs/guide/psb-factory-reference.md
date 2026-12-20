@@ -9,7 +9,8 @@ Technical reference for R&D, hardware bring-up, and CI/test automation engineers
 > | --- | --- | --- | --- |
 > | **`psb-calib`** (`psb-calib.exe`) | Batch factory operators & QC | Full-screen FTXUI guided wizard + fixture prompts + closed-loop self-test + single-page A4 PDF certificate | [`psb-calib-guide.md`](psb-calib-guide.md) |
 > | **`psb-factory`** (`host/factory/`) | R&D & bring-up engineers | Low-level Cisco-style `repl` + scriptable one-shot `cli` verbs (`Psb::Core` + `Psb::Calibration`) | **This reference** |
-> | **`tools/factory/*.py`** | Automation & CI engineers | Headless/scriptable Python calibration (`jw_hvb_cal.py`, `jw_hvb_selfcal.py`, `jw_lvb_calibrate.py`) | **This reference (§5)** |
+> | **`psb-calib --headless`** (`host/factory/psb_calib/`) | Automation & CI engineers | Single-source headless CLI (`Psb::Calibration`) for scripted `jw_hvb` / `jw_lvb` calibration + A4 PDF/JSON/ledger | **This reference (§5)** |
+> | **`tools/factory/*.py`** | Legacy scripts | Thin compatibility wrappers delegating to `psb-calib --headless` | **This reference (§5)** |
 >
 > *Theory, math derivations, and `LO → GND1` / `HDM3065` circuit physics live in [`calibration-theory.md`](calibration-theory.md).*
 
@@ -133,50 +134,38 @@ Trial coefficients edited in Calibration Mode without `cal commit` remain active
 
 ---
 
-## 5. Automated Python Factory Scripts (`tools/factory/`)
+## 5. Headless Calibration CLI (`psb-calib --headless`) & Compatibility Wrappers
 
-### 5.1 Official `jw_hvb` 2-Step Script (`tools/factory/07_instrumental_cal/jw_hvb_cal.py`)
-
-Automates Step 1 (`meas-v` with `HDM3065` `HI → TP4, LO → GND1`), `< 5 V` disconnect barrier, Step 2 (unloaded `out` + `i_cal_b`), soft-reboot NVS verification, optional Normal-mode `1 GΩ` / `2 GΩ` load check (`--verify-current`), and `.json`/`.md`/`.svg` reports:
+`psb-calib --headless` is the single canonical automated calibration engine (sharing `Psb::Calibration` directly with the interactive FTXUI wizard, emitting single-page A4 PDF + companion JSON + `batch_ledger.csv`). The legacy Python scripts under `tools/factory/` are thin stdlib-only compatibility wrappers delegating to `psb-calib --headless` (no duplicate `minimalmodbus`/SCPI/OLS logic):
 
 ```bash
 # 1. Dry-run connectivity & 2000 V range check (LAN or USB):
-tools/factory/07_instrumental_cal/.venv/bin/python \
-  tools/factory/07_instrumental_cal/jw_hvb_cal.py \
+host/bin/psb-calib --headless --mode instrumental --expect-board hvb \
   --port /dev/ttyACM2 --dmm scpi://192.168.101.9:5025 --dry-run
 
-tools/factory/07_instrumental_cal/.venv/bin/python \
-  tools/factory/07_instrumental_cal/jw_hvb_cal.py \
-  --port /dev/ttyACM2 --dmm usb --dry-run
-
-# 2. Live 2-step calibration with --step1-countdown-s 8 for hand-held probes:
-tools/factory/07_instrumental_cal/.venv/bin/python \
-  tools/factory/07_instrumental_cal/jw_hvb_cal.py \
+# 2. Live 2-step instrumental calibration (supports --step1-countdown-s 8 and --barrier-cmd):
+host/bin/psb-calib --headless --mode instrumental --expect-board hvb \
   --port /dev/ttyACM2 --slave 1 --dmm usbtmc://auto \
-  --step1-countdown-s 8 --operator yong --serial jw_hvb_revB_01
+  --verify-loads 0:1e9,1:2e9 --step1-countdown-s 8 --operator yong --sn jw_hvb_revB_01
 
 # 3. Standalone Normal-mode current linearity verification (no DMM):
-tools/factory/07_instrumental_cal/.venv/bin/python \
-  tools/factory/07_instrumental_cal/jw_hvb_cal.py \
-  --port /dev/ttyACM2 --verify-current-only --verify-current 0:1e9,1:2e9
+host/bin/psb-calib --verify-only --port /dev/ttyACM2 --verify-loads 0:1e9,1:2e9
+
+# 4. Official jw_lvb 10-CH zero-offset calibration:
+host/bin/psb-calib --headless --mode self --expect-board lvb --port /dev/ttyACM0
+
+# 5. Fallback jw_hvb self-calibration (only when no 2000 V DMM is available!):
+host/bin/psb-calib --headless --mode self --expect-board hvb --port /dev/ttyACM2 --dry-run
 ```
 
-Supported `--dmm` transports: `scpi://<ip>[:5025]`, `usb`, `usbtmc://auto` (`/dev/usbtmc*` on Linux, runtime `visa64.dll` on Windows), `usbtmc:///dev/usbtmc0`, `serial://<port>?baud=115200`, and `manual`.
+Deprecated Python wrappers (override binary location with `PSB_CALIB_BIN=/path/to/psb-calib`):
+- `tools/factory/07_instrumental_cal/jw_hvb_cal.py` → `psb-calib --headless --mode instrumental --expect-board hvb`
+- `tools/factory/06_self_cal/jw_lvb/jw_lvb_calibrate.py` → `psb-calib --headless --mode self --expect-board lvb` (clamps `--interval < 2.0` up to `2000 ms`)
+- `tools/factory/06_self_cal/jw_hvb/jw_hvb_selfcal.py` → `psb-calib --headless --mode self --expect-board hvb`
 
-### 5.2 Official `jw_lvb` 10-CH Zero-Offset Script (`tools/factory/06_self_cal/jw_lvb/jw_lvb_calibrate.py`)
+Supported `--dmm` transports: `scpi://<ip>[:5025]`, `usb`, `usbtmc://auto` (`/dev/usbtmc*` on Linux, runtime `visa64.dll` / WinUSB on Windows), `usbtmc:///dev/usbtmc0`, `serial://<port>?baud=115200`, `manual`, and `none`.
 
-```bash
-python3 tools/factory/06_self_cal/jw_lvb/jw_lvb_calibrate.py --port /dev/ttyACM0 --dry-run
-python3 tools/factory/06_self_cal/jw_lvb/jw_lvb_calibrate.py --port /dev/ttyACM0
-```
-
-### 5.3 Fallback `jw_hvb` Self-Calibration (`tools/factory/06_self_cal/jw_hvb/jw_hvb_selfcal.py`)
-
-> **Warning:** Fallback only when no `2000 V` DMM is available. Never run *after* `jw_hvb_cal.py` / `psb-calib` instrumental calibration, as it overwrites DMM-referenced `v_cal_*` with a DAC-referenced fit.
-
-```bash
-python3 tools/factory/06_self_cal/jw_hvb/jw_hvb_selfcal.py --port /dev/ttyACM2 --dry-run
-```
+> **Warning:** Fallback `jw_hvb` self-calibration must never be run *after* instrumental calibration, as it overwrites DMM-referenced `v_cal_*` with a DAC-referenced fit.
 
 ---
 

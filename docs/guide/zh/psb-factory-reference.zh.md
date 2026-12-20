@@ -9,7 +9,8 @@
 > | --- | --- | --- | --- |
 > | **`psb-calib`**（`psb-calib.exe`） | 产线校准员 / 质检 | 全屏向导式引导、专用工装提示、闭环自检与单页 A4 PDF 证书导出 | [`psb-calib-guide.zh.md`](psb-calib-guide.zh.md) |
 > | **`psb-factory`**（`host/factory/`） | 研发与调测工程师 | Cisco 风格底层 `repl` 与可脚本化单次命令 `cli`（`Psb::Core` + `Psb::Calibration`） | **本文档** |
-> | **`tools/factory/*.py`** | 自动化与 CI 工程师 | 批处理/流水线 Python 校准脚本（`jw_hvb_cal.py`、`jw_hvb_selfcal.py`、`jw_lvb_calibrate.py`） | **本文档第 5 节** |
+> | **`psb-calib --headless`**（`host/factory/psb_calib/`） | 自动化与 CI 工程师 | 单一权威无界面 CLI（直接基于 `Psb::Calibration`），生成单页 A4 PDF/JSON/台账 | **本文档第 5 节** |
+> | **`tools/factory/*.py`** | 兼容包装脚本 | 仅含标准库的薄包装层，转发至 `psb-calib --headless` | **本文档第 5 节** |
 >
 > *三轴数学推导、`LO → GND1` 电路原理与 `HDM3065` 实测特性见 [`calibration-theory.zh.md`](calibration-theory.zh.md)。*
 
@@ -129,48 +130,38 @@ factory> output off
 
 ---
 
-## 5. Python 自动化校准脚本（`tools/factory/`）
+## 5. 无界面校准 CLI（`psb-calib --headless`）与兼容包装脚本
 
-### 5.1 `jw_hvb` 官方两步仪器校准脚本（`tools/factory/07_instrumental_cal/jw_hvb_cal.py`）
+`psb-calib --headless` 是唯一权威的自动化校准引擎（与交互式 FTXUI 向导共享 `Psb::Calibration`，统一导出单页 A4 PDF + JSON + `batch_ledger.csv`）。`tools/factory/` 下的原 Python 脚本已精简为纯标准库薄包装层，直接转发至 `psb-calib --headless`（不再重复维护 `minimalmodbus`/SCPI/OLS 代码）：
 
 ```bash
 # 1. 预检连通性与 2000 V 档位（支持 LAN TCP 或 USBTMC，不上高压）：
-tools/factory/07_instrumental_cal/.venv/bin/python \
-  tools/factory/07_instrumental_cal/jw_hvb_cal.py \
+host/bin/psb-calib --headless --mode instrumental --expect-board hvb \
   --port /dev/ttyACM2 --dmm scpi://192.168.101.9:5025 --dry-run
 
-tools/factory/07_instrumental_cal/.venv/bin/python \
-  tools/factory/07_instrumental_cal/jw_hvb_cal.py \
-  --port /dev/ttyACM2 --dmm usb --dry-run
-
-# 2. 执行两步自动校准（手动持表笔时可加 --step1-countdown-s 8 蜂鸣倒计时）：
-tools/factory/07_instrumental_cal/.venv/bin/python \
-  tools/factory/07_instrumental_cal/jw_hvb_cal.py \
+# 2. 执行两步自动校准（支持 --step1-countdown-s 8 与 --barrier-cmd）：
+host/bin/psb-calib --headless --mode instrumental --expect-board hvb \
   --port /dev/ttyACM2 --slave 1 --dmm usbtmc://auto \
-  --step1-countdown-s 8 --operator yong --serial jw_hvb_revB_01
+  --verify-loads 0:1e9,1:2e9 --step1-countdown-s 8 --operator yong --sn jw_hvb_revB_01
 
 # 3. 单独执行 Normal 模式 1GΩ / 2GΩ 电流线性度复检：
-tools/factory/07_instrumental_cal/.venv/bin/python \
-  tools/factory/07_instrumental_cal/jw_hvb_cal.py \
-  --port /dev/ttyACM2 --verify-current-only --verify-current 0:1e9,1:2e9
+host/bin/psb-calib --verify-only --port /dev/ttyACM2 --verify-loads 0:1e9,1:2e9
+
+# 4. jw_lvb 10 通道官方零偏校准：
+host/bin/psb-calib --headless --mode self --expect-board lvb --port /dev/ttyACM0
+
+# 5. jw_hvb 无仪表应急自校准（仅无 2000 V 万用表时使用）：
+host/bin/psb-calib --headless --mode self --expect-board hvb --port /dev/ttyACM2 --dry-run
 ```
 
-`--dmm` 支持：`scpi://<ip>[:5025]`、`usb`、`usbtmc://auto`（Linux `/dev/usbtmc*`，Windows 运行时动态加载 `visa64.dll`）、`usbtmc:///dev/usbtmc0`、`serial://<port>?baud=115200` 与 `manual`。
+兼容包装脚本（可通过环境变量 `PSB_CALIB_BIN=/path/to/psb-calib` 指定可执行文件路径）：
+- `tools/factory/07_instrumental_cal/jw_hvb_cal.py` → `psb-calib --headless --mode instrumental --expect-board hvb`
+- `tools/factory/06_self_cal/jw_lvb/jw_lvb_calibrate.py` → `psb-calib --headless --mode self --expect-board lvb`（自动将 `< 2.0 s` 的 `--interval` 钳位至 `2000 ms`）
+- `tools/factory/06_self_cal/jw_hvb/jw_hvb_selfcal.py` → `psb-calib --headless --mode self --expect-board hvb`
 
-### 5.2 `jw_lvb` 10 通道官方零偏脚本（`tools/factory/06_self_cal/jw_lvb/jw_lvb_calibrate.py`）
+`--dmm` 支持：`scpi://<ip>[:5025]`、`usb`、`usbtmc://auto`（Linux `/dev/usbtmc*`，Windows 动态加载 `visa64.dll` / WinUSB）、`usbtmc:///dev/usbtmc0`、`serial://<port>?baud=115200`、`manual` 与 `none`。
 
-```bash
-python3 tools/factory/06_self_cal/jw_lvb/jw_lvb_calibrate.py --port /dev/ttyACM0 --dry-run
-python3 tools/factory/06_self_cal/jw_lvb/jw_lvb_calibrate.py --port /dev/ttyACM0
-```
-
-### 5.3 `jw_hvb` 无仪表应急自校准脚本（`tools/factory/06_self_cal/jw_hvb/jw_hvb_selfcal.py`）
-
-> **注意：** 仅在现场确实无 `2000 V` 万用表时使用；严禁在 `jw_hvb_cal.py` 或 `psb-calib` 仪器校准后运行。
-
-```bash
-python3 tools/factory/06_self_cal/jw_hvb/jw_hvb_selfcal.py --port /dev/ttyACM2 --dry-run
-```
+> **注意：** 应急自校准严禁在 `psb-calib` 仪器校准后运行，否则会用 DAC 自参考结果覆盖已溯源的 `v_cal_*`。
 
 ---
 

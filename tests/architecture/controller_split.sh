@@ -119,3 +119,12 @@ if rg -n '^[[:space:]]*#[[:space:]]*include[[:space:]]*[<"](psb_serial_bus\.h|Mo
 	echo "psb_board_session.cpp must stay decoupled from PsbSerialBus and ModbusLib" >&2
 	exit 1
 fi
+
+# Prevent duplicate Python Modbus calibration implementations from returning
+if rg -n 'minimalmodbus|EXT_CAL_UNLOCK|CH_OUTPUT_CAL_K' \
+	"$repo_root/tools/factory/06_self_cal" \
+	"$repo_root/tools/factory/07_instrumental_cal" \
+	--glob '!**/tests/**' --glob '*.py'; then
+	echo "tools/factory calibration scripts must remain thin wrappers around psb-calib --headless" >&2
+	exit 1
+fi

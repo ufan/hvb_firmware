@@ -144,7 +144,36 @@ The top-half fixture diagram highlights **only the active jacks/switches** for t
 
 ---
 
-## 5. Operator Troubleshooting
+## 5. Scripted / Headless CLI Mode (`psb-calib --headless`)
+
+For automated test stations, CI pipelines, and single-channel rework without FTXUI, invoke `psb-calib --headless` directly (replaces the former standalone Python scripts; `jw_hvb_cal.py`, `jw_hvb_selfcal.py`, and `jw_lvb_calibrate.py` now delegate to this command):
+
+```sh
+# 1. Dry-run connectivity & 2000 V range check (zero writes, zero HV):
+./host/bin/psb-calib --headless --port /dev/ttyACM2 --slave 1 \
+  --dmm scpi://192.168.101.9:5025 --mode instrumental --dry-run
+
+# 2. Full 2-step jw_hvb instrumental calibration (interactive barriers or --barrier-cmd):
+./host/bin/psb-calib --headless --port /dev/ttyACM2 --slave 1 \
+  --dmm usb --mode instrumental --expect-board hvb \
+  --verify-loads 0:1e9,1:2e9 --sn JW-HVB-0001 --operator yong
+
+# 3. Single-channel rework (e.g. CH0 only, skipping a faulted CH1):
+./host/bin/psb-calib --headless --port /dev/ttyACM3 --slave 3 \
+  --dmm scpi://192.168.101.9:5025 --channels 0 --verify-loads 0:1e9 --sn JW-HVB-A-01
+
+# 4. Standalone Normal-mode current verification (no DMM, no Cal Mode):
+./host/bin/psb-calib --verify-only --port /dev/ttyACM2 --verify-loads 0:1e9,1:2e9
+
+# 5. Official 10-channel jw_lvb self-calibration:
+./host/bin/psb-calib --headless --port /dev/ttyACM0 --mode self --expect-board lvb --yes
+```
+
+Non-TTY stdin refuses to energize HV unless `--yes` or `--barrier-cmd <cmd>` is provided (exits `2`). Exit codes: `0` PASS / dry-run OK, `1` FAIL, `2` CLI/safety pre-flight error, `130` aborted (`SIGINT`/`SIGTERM` or barrier cancel after safe ramp-down & exiting Cal Mode). Single-page A4 PDF, companion JSON, and `batch_ledger.csv` are emitted unless `--no-report` / `--no-ledger` are passed.
+
+---
+
+## 6. Operator Troubleshooting
 
 | Symptom | Cause & Action |
 | --- | --- |

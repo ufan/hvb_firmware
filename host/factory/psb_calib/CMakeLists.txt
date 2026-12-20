@@ -5,6 +5,8 @@ add_library(psb_calib_lib STATIC
     cal_station_config.cpp
     batch_ledger.cpp
     cal_report_exporter.cpp
+    cal_run_assembly.cpp
+    headless_runner.cpp
     wizard_app.cpp
 )
 

@@ -115,7 +115,7 @@ catch a genuinely nonlinear channel before spending time calibrating it.
 Branches by board — these are two different tools with two different
 roles, not the same procedure applied twice.
 
-**Production operator recommendation:** For batch calibration on both `jw_lvb` and `jw_hvb`, launch **`host/bin/psb-calib`** (`psb-calib.exe` on Windows) — see [`psb-calib-guide.md`](psb-calib-guide.md) for guided fixture steps, closed-loop self-test, PASS/FAIL verdict, and single-page A4 PDF stamping. The Python scripts below remain documented for headless R&D and CI automation.
+**Production operator & automation CLI:** For batch calibration on both `jw_lvb` and `jw_hvb`, launch **`host/bin/psb-calib`** (`psb-calib.exe` on Windows) — see [`psb-calib-guide.md`](psb-calib-guide.md) for guided fixture steps, closed-loop self-test, PASS/FAIL verdict, and single-page A4 PDF stamping. For headless R&D/CI automation, use **`host/bin/psb-calib --headless`** (the Python scripts below are thin compatibility wrappers delegating to `psb-calib --headless`).
 
 **jw_lvb — this is the normal, complete procedure, not a fallback:**
 
@@ -177,32 +177,20 @@ flowchart TD
 
 > **Pre-Calibration PCBA Shunt Gate (`10 s`, Powered Off):** Because Stage 7 keeps nominal `i_cal_k = 14901 × 10⁻⁶` and `±5%` `RI80` loads cannot catch `1%–2%` wrong-reel shunts inside a `±7%` verify window, measure `TP6–GND1` (`R26`) and `TP20–GND2` (`R64`) powered off before calibration — both must read **`≤ 200.2 kΩ` and match within `0.3%`** (`200 kΩ 0.1%` thin-film `PTFR1206B200KN9` / `TNPW1206200KBEEN`; see [`calibration-theory.md`](calibration-theory.md) §4).
 
-**Automated CLI/Python tool (`jw_hvb_cal.py`):** `tools/factory/07_instrumental_cal/jw_hvb_cal.py`
-— automates the exact 2-step `jw_hvb` voltage calibration (`HI → TP4, LO → GND1`
-`meas-v` fit → interactive DMM disconnect barrier → unloaded `out` + unloaded
-`i_cal_b` fit, preserving factory `0.1%` shunt `i_cal_k = 14901 × 10⁻⁶`),
-supports SCPI (`HDM3065-2000V-50A` over LAN TCP or USB-TMC) or manual DMM entry,
-optional Normal-mode current linearity verification (`--verify-current` /
-`--verify-current-only`), and emits JSON + Markdown + SVG calibration
-certificates. See [`../../tools/factory/07_instrumental_cal/README.md`](../../tools/factory/07_instrumental_cal/README.md)
-and [`calibration-theory.md`](calibration-theory.md) §3–5 for critical HV wiring
-rules (`LO → GND1`, never `TP6`).
+**Headless CLI (`psb-calib --headless`) & compatibility wrapper (`jw_hvb_cal.py`):** `psb-calib --headless` is the single canonical automated engine for the exact 2-step `jw_hvb` voltage calibration (`HI → TP4, LO → GND1` `meas-v` fit → `< 5 V` DMM disconnect barrier → unloaded `out` + unloaded `i_cal_b` fit, preserving factory `0.1%` shunt `i_cal_k = 14901 × 10⁻⁶`), supporting SCPI (`HDM3065-2000V-50A` over LAN/USBTMC/VISA/WinUSB/Serial) or manual DMM entry, optional Normal-mode current linearity verification (`--verify-loads` / `--verify-only`), and single-page A4 PDF + JSON + `batch_ledger.csv` certificates. `tools/factory/07_instrumental_cal/jw_hvb_cal.py` now acts as a thin stdlib-only wrapper forwarding directly to `psb-calib --headless` (see [`../../tools/factory/07_instrumental_cal/README.md`](../../tools/factory/07_instrumental_cal/README.md)).
 
 ```bash
 # Preview plan + verify DMM SCPI connectivity (no HV commanded):
-tools/factory/07_instrumental_cal/.venv/bin/python \
-  tools/factory/07_instrumental_cal/jw_hvb_cal.py \
+host/bin/psb-calib --headless --mode instrumental --expect-board hvb \
   --port <port> --dmm scpi://<dmm-ip>:5025 --dry-run
 
 # Live 2-step instrumental calibration:
-tools/factory/07_instrumental_cal/.venv/bin/python \
-  tools/factory/07_instrumental_cal/jw_hvb_cal.py \
-  --port <port> --dmm scpi://<dmm-ip>:5025 --operator <name> --serial <sn>
+host/bin/psb-calib --headless --mode instrumental --expect-board hvb \
+  --port <port> --dmm scpi://<dmm-ip>:5025 --verify-loads 0:1e9,1:2e9 \
+  --operator <name> --sn <sn>
 
 # Optional standalone Normal-mode current linearity verification (e.g. 1 GΩ / 2 GΩ RI80):
-tools/factory/07_instrumental_cal/.venv/bin/python \
-  tools/factory/07_instrumental_cal/jw_hvb_cal.py \
-  --port <port> --verify-current-only --verify-current 0:1e9,1:2e9
+host/bin/psb-calib --verify-only --port <port> --verify-loads 0:1e9,1:2e9
 ```
 
 **Expert manual REPL alternative (`psb-factory`):** for ad-hoc single-register

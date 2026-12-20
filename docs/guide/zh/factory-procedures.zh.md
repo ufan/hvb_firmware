@@ -83,7 +83,7 @@ tools/factory/05_sweep_test/dac_sweep_test.sh --port <port>
 
 按板卡型号分支——两者的脚本与定位完全不同：
 
-**产线操作员首选：** 无论是 `jw_lvb` 还是 `jw_hvb`，产线批量作业均建议直接运行 **`host/bin/psb-calib`**（Windows 下 `psb-calib.exe`），完整引导流程与单页 A4 盖章报告见 [`psb-calib-guide.zh.md`](psb-calib-guide.zh.md)。下方 Python 脚本保留供研发与自动化流水线使用。
+**产线操作员与自动化 CLI 首选：** 无论是 `jw_lvb` 还是 `jw_hvb`，产线批量作业均直接运行 **`host/bin/psb-calib`**（Windows 下 `psb-calib.exe`），完整引导流程与单页 A4 盖章报告见 [`psb-calib-guide.zh.md`](psb-calib-guide.zh.md)。研发/CI 无界面脚本请直接调用 **`host/bin/psb-calib --headless`**（下方 Python 脚本已收敛为调用 `psb-calib --headless` 的薄兼容包装层）。
 
 **`jw_lvb` —— 这是官方正式且完整的校准流程（非备选）：**
 
@@ -129,23 +129,20 @@ flowchart TD
 
 > **校准前 PCBA 采样电阻必检门禁（`10 s`，整板断电）：** 阶段 7 保留默认增益 `i_cal_k = 14901 × 10⁻⁶`，而 `±5%` `RI80` 自检电阻（`±7%` 门限）无法拦截 `1%–2%` 的错贴厚膜采样电阻。上电校准前请在断电状态下直测 `TP6–GND1`（`R26`）与 `TP20–GND2`（`R64`），确认两路均 **`≤ 200.2 kΩ` 且通道间差值 `≤ 0.3%`**（`200 kΩ 0.1%` 薄膜 `PTFR1206B200KN9` / `TNPW1206200KBEEN`；详见 [`calibration-theory.zh.md`](calibration-theory.zh.md) 第 4 节）。
 
-**专家自动化脚本（`jw_hvb_cal.py`）：** `tools/factory/07_instrumental_cal/jw_hvb_cal.py` —— 自动完成 `jw_hvb` 的标准两步电压校准（`HI → TP4, LO → GND1` 拟合 `meas-v` → 交互式断开万用表屏障 → 空载拟合 `out` 与空载 `i_cal_b`，同时保留板载 `0.1%` 采样电阻 `R26` 的出厂 `i_cal_k = 14901 × 10⁻⁶`），支持 `HDM3065-2000V-50A` SCPI（LAN TCP / USB-TMC）或手动输入、可选的 Normal 模式电流线性度验证（`--verify-current` / `--verify-current-only`），并自动生成 JSON + Markdown + SVG 校准证书。高压接线禁忌（`LO → GND1`，严禁接 `TP6`）详见 [`../../../tools/factory/07_instrumental_cal/README.md`](../../../tools/factory/07_instrumental_cal/README.md) 与 [`calibration-theory.zh.md`](calibration-theory.zh.md) 第 3–5 节。
+**无界面 CLI（`psb-calib --headless`）与兼容包装（`jw_hvb_cal.py`）：** `psb-calib --headless` 是唯一权威的 `jw_hvb` 两步电压校准自动化引擎（`HI → TP4, LO → GND1` 拟合 `meas-v` → `< 5 V` 断开万用表屏障 → 空载拟合 `out` 与空载 `i_cal_b`，保留 `i_cal_k = 14901 × 10⁻⁶`），支持 `HDM3065-2000V-50A` LAN/USBTMC/VISA/WinUSB/Serial 或手动输入、可选 Normal 模式负载复检（`--verify-loads` / `--verify-only`），并导出单页 A4 PDF + JSON + `batch_ledger.csv`。原 `tools/factory/07_instrumental_cal/jw_hvb_cal.py` 现仅作为转发至 `psb-calib --headless` 的薄包装脚本（详见 [`../../../tools/factory/07_instrumental_cal/README.md`](../../../tools/factory/07_instrumental_cal/README.md)）。
 
 ```bash
 # 1. 预检查（校验板卡与万用表 SCPI 2000 V 档位，不输出高压）：
-tools/factory/07_instrumental_cal/.venv/bin/python \
-  tools/factory/07_instrumental_cal/jw_hvb_cal.py \
+host/bin/psb-calib --headless --mode instrumental --expect-board hvb \
   --port <port> --dmm scpi://<dmm-ip>:5025 --dry-run
 
 # 2. 执行正式两步仪器校准（如需手持探头可加 --step1-countdown-s 8 倒计时提示音）：
-tools/factory/07_instrumental_cal/.venv/bin/python \
-  tools/factory/07_instrumental_cal/jw_hvb_cal.py \
-  --port <port> --dmm scpi://<dmm-ip>:5025 --operator <name> --serial <sn>
+host/bin/psb-calib --headless --mode instrumental --expect-board hvb \
+  --port <port> --dmm scpi://<dmm-ip>:5025 --verify-loads 0:1e9,1:2e9 \
+  --operator <name> --sn <sn>
 
 # 3. 可选：独立执行 Normal 模式电流线性度验证（例如 CH0=1GΩ, CH1=2GΩ RI80）：
-tools/factory/07_instrumental_cal/.venv/bin/python \
-  tools/factory/07_instrumental_cal/jw_hvb_cal.py \
-  --port <port> --verify-current-only --verify-current 0:1e9,1:2e9
+host/bin/psb-calib --verify-only --port <port> --verify-loads 0:1e9,1:2e9
 ```
 
 **专家手动 REPL 备选工具（`psb-factory`）：** 如需单寄存器调试或手工录入两点拟合系数，可运行 `host/bin/psb-factory -p <port>`（源码位于 `host/factory/`）。完整 REPL 命令参考见 [`psb-factory-reference.zh.md`](psb-factory-reference.zh.md)，手算原理与示例见 [`calibration-theory.zh.md`](calibration-theory.zh.md) 第 1–2 节。

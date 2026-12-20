@@ -140,7 +140,36 @@ flowchart TD
 
 ---
 
-## 5. 常见故障处理
+## 5. 无界面命令行模式（`psb-calib --headless`）
+
+自动化测试台、批处理脚本或单通道返修可直接调用 `psb-calib --headless`（原独立 Python 校准脚本 `jw_hvb_cal.py` / `jw_hvb_selfcal.py` / `jw_lvb_calibrate.py` 已收敛为调用此命令的薄包装层）：
+
+```sh
+# 1. 预检连通性与 2000 V 档位（无写入、无高压）：
+./host/bin/psb-calib --headless --port /dev/ttyACM2 --slave 1 \
+  --dmm scpi://192.168.101.9:5025 --mode instrumental --dry-run
+
+# 2. jw_hvb 官方两步仪器校准（交互提示或通过 --barrier-cmd 集成夹具控制）：
+./host/bin/psb-calib --headless --port /dev/ttyACM2 --slave 1 \
+  --dmm usb --mode instrumental --expect-board hvb \
+  --verify-loads 0:1e9,1:2e9 --sn JW-HVB-0001 --operator yong
+
+# 3. 单通道返修（例如仅校准 CH0，跳过故障 CH1）：
+./host/bin/psb-calib --headless --port /dev/ttyACM3 --slave 3 \
+  --dmm scpi://192.168.101.9:5025 --channels 0 --verify-loads 0:1e9 --sn JW-HVB-A-01
+
+# 4. 仅执行 Normal 模式带载电流复检（无需万用表与校准模式）：
+./host/bin/psb-calib --verify-only --port /dev/ttyACM2 --verify-loads 0:1e9,1:2e9
+
+# 5. jw_lvb 官方 10 通道自校准：
+./host/bin/psb-calib --headless --port /dev/ttyACM0 --mode self --expect-board lvb --yes
+```
+
+在非 TTY 标准输入环境下，若未传入 `--yes` 或 `--barrier-cmd`，程序将拒绝上高压并返回退出码 `2`。退出码：`0` 合格/预检成功、`1` 失败、`2` 参数或安全预检拒绝、`130` 人工或信号（`SIGINT`/`SIGTERM`）安全降压中止。默认同样生成单页 A4 PDF、配套 JSON 及追加写入 `batch_ledger.csv`（可用 `--no-report` / `--no-ledger` 关闭）。
+
+---
+
+## 6. 常见故障处理
 
 | 异常提示 | 原因与处理 |
 | --- | --- |

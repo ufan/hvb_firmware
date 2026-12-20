@@ -37,17 +37,17 @@ running this.
   single constant `b` can't fully correct for that regardless of which
   point you pick, so seeing the spread explicitly matters here.
 
-## Install
+## Status — Thin Compatibility Wrapper
 
-```bash
-pip install -r tools/factory/06_self_cal/jw_hvb/requirements.txt
-```
+`jw_hvb_selfcal.py` now delegates directly to **`host/bin/psb-calib --headless --mode self --expect-board hvb`** (zero Python dependencies; override binary path via `PSB_CALIB_BIN`). Prefer invoking `psb-calib --headless` directly for new automation.
 
 ## Run
 
 Always preview first:
 
 ```bash
+host/bin/psb-calib --headless --mode self --expect-board hvb --port /dev/ttyUSB0 --dry-run
+# or via legacy wrapper:
 python3 tools/factory/06_self_cal/jw_hvb/jw_hvb_selfcal.py --port /dev/ttyUSB0 --dry-run
 ```
 
@@ -153,4 +153,4 @@ Options:
 
 ## Dependencies
 
-`minimalmodbus` (see `requirements.txt`) — the only third-party dependency.
+None (stdlib-only wrapper around `host/bin/psb-calib`).

@@ -13,15 +13,15 @@ already-calibrated `Measured Current` readings taken under real operating
 conditions, not from Calibration Mode's forced-off state. See the module
 docstring and calibration-theory.md §6 for the rationale.
 
-## Install
+## Status — Thin Compatibility Wrapper
 
-```bash
-pip install -r tools/factory/06_self_cal/jw_lvb/requirements.txt
-```
+`jw_lvb_calibrate.py` now delegates directly to **`host/bin/psb-calib --headless --mode self --expect-board lvb`** (zero Python dependencies; override binary path via `PSB_CALIB_BIN`). Any `--interval < 2.0` is clamped up to `2000 ms` to exceed `jw_lvb`'s `1.92 s` ADC oversample window.
 
 ## Run
 
 ```bash
+host/bin/psb-calib --headless --mode self --expect-board lvb --port /dev/ttyUSB0
+# or via legacy wrapper:
 python3 tools/factory/06_self_cal/jw_lvb/jw_lvb_calibrate.py --port /dev/ttyUSB0
 ```
 
@@ -54,6 +54,4 @@ rerun, or pass `--force-loaded` only if you're certain the flag is wrong.
 
 ## Dependencies
 
-`minimalmodbus` (see `requirements.txt`; also used by
-`tools/factory/04_stress_test/stress_test.py`) — the only third-party dependency,
-so the script itself is otherwise self-contained (stdlib only).
+None (stdlib-only wrapper around `host/bin/psb-calib`).

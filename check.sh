@@ -99,6 +99,12 @@ if grep -q '^BUILD_SERVICE:BOOL=ON' "${HOST_BUILD_DIR}/CMakeCache.txt" 2>/dev/nu
 fi
 ctest --test-dir "$HOST_BUILD_DIR" --output-on-failure
 
+if command -v python3 >/dev/null 2>&1 && [[ -d "${REPO_ROOT}/tools/factory/07_instrumental_cal/tests" ]]; then
+    echo ""
+    echo "== [2b] Factory calibration wrapper unit tests =="
+    python3 -m unittest discover -s "${REPO_ROOT}/tools/factory/07_instrumental_cal/tests" -v
+fi
+
 if [[ "$MODE" == "quick" ]]; then
     echo ""
     echo "== Quick check PASSED =="
