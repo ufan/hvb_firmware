@@ -202,6 +202,15 @@ void GatewayServer::stop() {
 void GatewayServer::installRoutes() {
     auto& app = drogon::app();
 
+    // Intercept OPTIONS before Drogon's built-in permissive CORS preflight handler.
+    app.registerSyncAdvice([this](const drogon::HttpRequestPtr& req) -> drogon::HttpResponsePtr {
+        if (req && req->method() == drogon::Options) {
+            auto uiRes = m_dispatcher->dispatch(convertDrogonRequest(req));
+            return convertUiResponse(std::move(uiRes));
+        }
+        return {};
+    });
+
     app.registerHandler(
         "/api/events/stream",
         [this](const drogon::HttpRequestPtr& req, ResponseCallback&& callback) {
