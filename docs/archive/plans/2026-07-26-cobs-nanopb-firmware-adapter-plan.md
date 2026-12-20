@@ -1,5 +1,7 @@
 # COBS + nanopb Firmware Adapter Implementation Plan
 
+> [!NOTE]
+> **Archived / Superseded (2026-12-20):** COBS + nanopb over RS-485 was retired in favor of keeping **Modbus RTU Protocol v4.0** as the sole RS-485 protocol on current-generation `jw_hvb` (`STM32F429`) and `jw_lvb` (`STM32F103`) boards (which already delivers native 32-bit `1 mV`/`1 pA` precision, `178 Hz` zero-error polling, `reg_ids.h` + `O(log N)` `reg_describe()`, and third-party RS-485 bus sharing via `Psb::Sdk` v2.0 `IModbusTransport`). **CAN-FD** is designated as the next-generation transport for future hardware revisions (`STM32G4`/`STM32H7` FDCAN or `MCP2518FD` + isolated transceiver).
 
 **Goal:** Add a second, build-time-selectable firmware UI adapter — COBS framing + nanopb serialization over the existing RS485 UART — alongside the current Modbus RTU adapter, dispatching into the same protocol-neutral Register Catalog, and layered so a future CAN-FD adapter can reuse the serialization/dispatch layers without rework.
 
