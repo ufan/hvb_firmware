@@ -18,6 +18,7 @@ import {
   isBoardRhValid,
   isBoardTempValid,
   pickCurrentUnit,
+  voltageDecimals,
   type CurrentUnitSpec,
 } from '../format';
 import type { AxisHistogram } from '../types';
@@ -254,7 +255,8 @@ export function HistogramRail() {
     }
   }, [tab, hasBoardEnvTab, hasExtEnvData, board?.boardId]);
 
-  const unitExp = hist?.currentUnitExp ?? board?.system.currentUnitExp ?? -10;
+  const unitExp = hist?.currentUnitExp ?? board?.system.currentUnitExp ?? -12;
+  const vDec = voltageDecimals(hist?.voltageUnitExp ?? board?.system.voltageUnitExp ?? -3);
   const iMaxAbs = hist?.current ? Math.max(Math.abs(hist.current.min), Math.abs(hist.current.max)) : 0;
   const iSpec: CurrentUnitSpec = pickCurrentUnit(unitExp, iMaxAbs);
 
@@ -380,7 +382,7 @@ export function HistogramRail() {
             hist={vHist}
             barColor="var(--trace-v-meas)"
             scale={1}
-            decimals={2}
+            decimals={vDec}
             unit="V"
           />
           <MetricDistPane

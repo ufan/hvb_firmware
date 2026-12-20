@@ -17,6 +17,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <limits>
@@ -1283,23 +1284,35 @@ public:
                                 "telemetry store not configured");
         }
         const uint64_t seq = g_backupCounter.fetch_add(1, std::memory_order_relaxed);
+        std::string dirTemplate =
+            (std::filesystem::temp_directory_path() / "psb_grpc_backup_XXXXXX").string();
+        std::vector<char> tmplBuf(dirTemplate.begin(), dirTemplate.end());
+        tmplBuf.push_back('\0');
+        char* createdDir = ::mkdtemp(tmplBuf.data());
+        if (!createdDir) {
+            return grpc::Status(grpc::StatusCode::INTERNAL,
+                                "failed to create private backup temp directory");
+        }
+        const std::filesystem::path tmpDir(createdDir);
+        (void)::chmod(tmpDir.c_str(), 0700);
         const std::filesystem::path tmpPath =
-            std::filesystem::temp_directory_path() /
-            ("psb_grpc_backup_" + std::to_string(static_cast<long long>(::getpid())) + "_" +
-             std::to_string(seq) + ".sqlite");
+            tmpDir / ("backup_" + std::to_string(seq) + ".sqlite");
         struct TempCleanup {
+            std::filesystem::path dir;
             std::filesystem::path path;
             ~TempCleanup() {
                 std::error_code ec;
                 std::filesystem::remove(path, ec);
+                std::filesystem::remove(dir, ec);
             }
-        } cleanup{tmpPath};
+        } cleanup{tmpDir, tmpPath};
 
         std::string err;
         if (!store->createSnapshotBackup(tmpPath.string(), err)) {
             return grpc::Status(grpc::StatusCode::INTERNAL,
                                 err.empty() ? "sqlite snapshot backup failed" : err);
         }
+        (void)::chmod(tmpPath.c_str(), 0600);
 
         std::ifstream in(tmpPath, std::ios::binary);
         if (!in.is_open()) {
@@ -1560,12 +1573,21 @@ bool GrpcServer::start() {
     }
 
     builder.RegisterService(&m_impl->service);
+    // Avoid a world-accessible window between UDS bind() and chmod().
+    const bool hasUds = !cfg.unixSocketPath.empty();
+    mode_t savedUmask = 0;
+    if (hasUds) {
+        savedUmask = ::umask(0077);
+    }
     m_impl->server = builder.BuildAndStart();
+    if (hasUds) {
+        (void)::umask(savedUmask);
+    }
     if (!m_impl->server) {
         return false;
     }
 
-    if (!cfg.unixSocketPath.empty() && cfg.socketPermissions > 0) {
+    if (hasUds && cfg.socketPermissions > 0) {
         (void)::chmod(cfg.unixSocketPath.c_str(), static_cast<mode_t>(cfg.socketPermissions));
     }
     return true;

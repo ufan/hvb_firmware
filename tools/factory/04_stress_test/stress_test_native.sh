@@ -26,6 +26,7 @@ TIMEOUT_MS=500
 ROUNDS="${ROUNDS:-500}"
 BURST_DURATION="${BURST_DURATION:-10}"
 CLI="${CLI:-$(cd "$(dirname "$0")/../../.." && pwd)/host/bin/psb-factory}"
+ALLOW_NVS_WRITES=0
 REPORT_DIR="${REPORT_DIR:-reports}"
 TIMESTAMP=$(date -u +%Y%m%d_%H%M%S)
 REPORT="${REPORT:-${REPORT_DIR}/stress_test_native_${TIMESTAMP}.md}"
@@ -39,6 +40,7 @@ while [[ $# -gt 0 ]]; do
         --burst)  BURST_DURATION="$2"; shift 2 ;;
         --cli)    CLI="$2"; shift 2 ;;
         --report) REPORT="$2"; shift 2 ;;
+        --allow-nvs-writes) ALLOW_NVS_WRITES=1; shift ;;
         -*) echo "Unknown: $1"; exit 1 ;;
         *)  shift ;;
     esac
@@ -48,8 +50,12 @@ TMPDIR="${TMPDIR:-/tmp}"
 TEMP_FILES=()
 
 new_temp() { local f=$(mktemp "$TMPDIR/stress_native.XXXXXX"); TEMP_FILES+=("$f"); echo "$f"; }
-cleanup() { rm -f "${TEMP_FILES[@]}" 2>/dev/null; }
-trap cleanup EXIT
+cleanup() {
+    "$CLI" cli -p "$PORT" -b "$BAUD" -i "$SLAVE" -t "$TIMEOUT_MS" \
+        raw fc06 40 3 >/dev/null 2>&1 || true
+    rm -f "${TEMP_FILES[@]}" 2>/dev/null
+}
+trap cleanup EXIT INT TERM
 
 # ------------------------------------------------------------------
 # Helpers
@@ -275,11 +281,11 @@ test_cmd_write() {
     echo "TEST 4: CMD WRITE (FC06, self-clearing WO registers)" >&2
     echo "------------------------------------------------------------" >&2
 
-    # 4a: OUTPUT_ACTION
-    echo "  4a: OUTPUT_ACTION (addr=40) — Enable(1)" >&2
+    # 4a: OUTPUT_ACTION — default to safe DisableGraceful (2), never energize HV during stress test
+    echo "  4a: OUTPUT_ACTION (addr=40) — DisableGraceful(2)" >&2
     for ((i=0; i<20; i++)); do
         local elapsed
-        elapsed=$(timed_cli raw fc06 40 1)
+        elapsed=$(timed_cli raw fc06 40 2)
         echo "$elapsed" >> "$oa_file"
         sleep 0.01
     done
@@ -295,9 +301,14 @@ test_cmd_write() {
     done
     print_stats "FAULT_CMD" "$fc_file" "n=20"
 
-    # 4c: PARAM_ACTION
-    echo "  4c: PARAM_ACTION (addr=42) — Save/Load/Factory (NVS ops)" >&2
-    local actions=(1 2 3 1 2 3 1 2 3 1 2 3 1 2 3)
+    # 4c: PARAM_ACTION — non-destructive Load(2) unless --allow-nvs-writes is passed
+    if (( ALLOW_NVS_WRITES )); then
+        echo "  4c: PARAM_ACTION (addr=42) — Save/Load/Factory (NVS endurance)" >&2
+        local actions=(1 2 3 1 2 3 1 2 3 1 2 3 1 2 3)
+    else
+        echo "  4c: PARAM_ACTION (addr=42) — Load(2) only (safe default; pass --allow-nvs-writes for Save/Factory)" >&2
+        local actions=(2 2 2 2 2 2 2 2 2 2 2 2 2 2 2)
+    fi
     for act in "${actions[@]}"; do
         local elapsed
         elapsed=$(timed_cli raw fc06 42 "$act")

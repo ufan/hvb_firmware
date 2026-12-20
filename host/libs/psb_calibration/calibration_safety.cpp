@@ -258,8 +258,33 @@ FuncVerifyResult runFunctionalVerification(
                     continue;
                 }
 
-                const bool settled = interruptibleSleepMs(cfg.settleMs, abortFlag);
+                const int rampTimeoutMs = std::max(2000, cfg.settleMs * 10);
+                const auto rampDeadline =
+                    std::chrono::steady_clock::now() + std::chrono::milliseconds(rampTimeoutMs);
+                bool rampOk = true;
                 ChannelInfo ci;
+                while (true) {
+                    if (abortFlag && abortFlag->load()) {
+                        result.aborted = true;
+                        rampOk = false;
+                        break;
+                    }
+                    if (!session.readChannelInfoChecked(ch, ci)) {
+                        rampOk = false;
+                        break;
+                    }
+                    if ((ci.status & ChStatus::RAMPING_ACTIVE) == 0 ||
+                        std::chrono::steady_clock::now() >= rampDeadline) {
+                        break;
+                    }
+                    if (!interruptibleSleepMs(std::min(50, std::max(1, cfg.settleMs)), abortFlag)) {
+                        result.aborted = true;
+                        rampOk = false;
+                        break;
+                    }
+                }
+
+                const bool settled = rampOk && interruptibleSleepMs(cfg.settleMs, abortFlag);
                 bool readOk = false;
                 if (settled) {
                     readOk = session.readChannelInfoChecked(ch, ci);

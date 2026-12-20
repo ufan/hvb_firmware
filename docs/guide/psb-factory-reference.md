@@ -7,7 +7,7 @@ Technical reference for R&D, hardware bring-up, and CI/test automation engineers
 > **Choosing the Right Calibration Tool:**
 > | Tool | Audience | Purpose | Guide |
 > | --- | --- | --- | --- |
-> | **`psb-cal`** (`psb-cal.exe`) | Batch factory operators & QC | Full-screen FTXUI guided wizard + fixture prompts + closed-loop self-test + single-page A4 PDF certificate | [`psb-cal-guide.md`](psb-cal-guide.md) |
+> | **`psb-calib`** (`psb-calib.exe`) | Batch factory operators & QC | Full-screen FTXUI guided wizard + fixture prompts + closed-loop self-test + single-page A4 PDF certificate | [`psb-calib-guide.md`](psb-calib-guide.md) |
 > | **`psb-factory`** (`host/factory/`) | R&D & bring-up engineers | Low-level Cisco-style `repl` + scriptable one-shot `cli` verbs (`Psb::Core` + `Psb::Calibration`) | **This reference** |
 > | **`tools/factory/*.py`** | Automation & CI engineers | Headless/scriptable Python calibration (`jw_hvb_cal.py`, `jw_hvb_selfcal.py`, `jw_lvb_calibrate.py`) | **This reference (§5)** |
 >
@@ -121,7 +121,7 @@ factory> output off
 
 | Action / Command | Where Exposed | Scope | Effect on `vc/chN/cal` |
 | --- | --- | --- | --- |
-| **`cal commit`** | `psb-factory`, `psb-cal` | `vc/chN/cal` | **Sole NVS write path for calibration coefficients** |
+| **`cal commit`** | `psb-factory`, `psb-calib` | `vc/chN/cal` | **Sole NVS write path for calibration coefficients** |
 | `sys save` | `psb-factory`, Modbus/TUI | `vc/sys` only | Never touches `vc/chN/cal` |
 | `sys load` | `psb-factory`, Modbus/TUI | `vc/sys` + `mb/cfg` | Never touches `vc/chN/cal` |
 | Channel `Save` | Modbus / `psb-tui` / `psb-factory cli` | `vc/chN/cfg` | Never touches `vc/chN/cal` |
@@ -172,7 +172,7 @@ python3 tools/factory/06_self_cal/jw_lvb/jw_lvb_calibrate.py --port /dev/ttyACM0
 
 ### 5.3 Fallback `jw_hvb` Self-Calibration (`tools/factory/06_self_cal/jw_hvb/jw_hvb_selfcal.py`)
 
-> **Warning:** Fallback only when no `2000 V` DMM is available. Never run *after* `jw_hvb_cal.py` / `psb-cal` instrumental calibration, as it overwrites DMM-referenced `v_cal_*` with a DAC-referenced fit.
+> **Warning:** Fallback only when no `2000 V` DMM is available. Never run *after* `jw_hvb_cal.py` / `psb-calib` instrumental calibration, as it overwrites DMM-referenced `v_cal_*` with a DAC-referenced fit.
 
 ```bash
 python3 tools/factory/06_self_cal/jw_hvb/jw_hvb_selfcal.py --port /dev/ttyACM2 --dry-run
@@ -184,7 +184,7 @@ python3 tools/factory/06_self_cal/jw_hvb/jw_hvb_selfcal.py --port /dev/ttyACM2 -
 
 | Symptom | Cause & Fix |
 | --- | --- |
-| `Error: not connected` | Check `-p`/`-b`/`-i` flags and ensure no other tool (`psb-svc`, `psb-cal`) owns the port; relaunch. |
+| `Error: not connected` | Check `-p`/`-b`/`-i` flags and ensure no other tool (`psb-svc`, `psb-calib`) owns the port; relaunch. |
 | `Error: no active channel` | Run `ch <n>` or `cal ch <n>` first. |
 | `cal enable` fails | Another channel still has calibration output active — run `cal disable` on it or `cal safe`. |
 | `cal commit` rejected | Calibration output still enabled or `dac != 0` — always run `cal disable` first. |

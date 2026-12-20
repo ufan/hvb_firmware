@@ -55,6 +55,7 @@ import {
   isBoardTempValid,
   isExtEnvLiveFresh,
   pickCurrentUnit,
+  voltageDecimals,
   type CurrentUnitSpec,
 } from '../format';
 import { EnvStatusPill } from './StatusBar';
@@ -449,7 +450,8 @@ function CompareChannelPane({
   const wrapRef = useRef<HTMLDivElement>(null);
   const plotRef = useRef<uPlot | null>(null);
   const prevSerRef = useRef<SeriesResponse | undefined>(undefined);
-  const iSpecRef = useRef<CurrentUnitSpec>({ unit: 'nA', scale: 1e9, decimals: 2 });
+  const iSpecRef = useRef<CurrentUnitSpec>({ unit: 'nA', scale: 1e9, decimals: 3 });
+  const vDecRef = useRef<number>(3);
   const [showV, setShowV] = useState(true);
   const [showI, setShowI] = useState(true);
   const showVRef = useRef(showV);
@@ -458,7 +460,8 @@ function CompareChannelPane({
   showIRef.current = showI;
 
   const chSnap = board?.channels.find((c) => c.ch === chanRef.ch);
-  const unitExp = series?.currentUnitExp ?? board?.system.currentUnitExp ?? -10;
+  const unitExp = series?.currentUnitExp ?? board?.system.currentUnitExp ?? -12;
+  vDecRef.current = voltageDecimals(series?.voltageUnitExp ?? board?.system.voltageUnitExp ?? -3);
   const builtDual = buildCompareDualSeries(series?.points ?? [], unitExp);
   iSpecRef.current = builtDual.iSpec;
 
@@ -531,7 +534,7 @@ function CompareChannelPane({
 
     let pills: HTMLDivElement[] = [];
     const pillSpecs = [
-      { seriesIdx: 3, scaleKey: 'v', color: cVMeas, format: (v: number) => `${v.toFixed(2)} V` },
+      { seriesIdx: 3, scaleKey: 'v', color: cVMeas, format: (v: number) => `${v.toFixed(vDecRef.current)} V` },
       {
         seriesIdx: 6,
         scaleKey: 'i',
@@ -1432,7 +1435,8 @@ export function TelemetryCharts() {
   chartAnomaliesRef.current = chartAnomalies;
   const spikeCount = chartAnomalies.filter((e) => e.kind === 'spike').length;
 
-  const unitExp = matchedSeries?.currentUnitExp ?? board?.system.currentUnitExp ?? -10;
+  const unitExp = matchedSeries?.currentUnitExp ?? board?.system.currentUnitExp ?? -12;
+  const vDec = voltageDecimals(matchedSeries?.voltageUnitExp ?? board?.system.voltageUnitExp ?? -3);
   const isHvBoard = unitExp <= -7;
   const built = buildAlignedSeries(matchedSeries?.points ?? [], unitExp);
   builtRef.current = built;
@@ -1874,8 +1878,8 @@ export function TelemetryCharts() {
       plugins: [
         makeWheelPlugin(),
         makeCrosshairLabelPlugin([
-          { seriesIdx: 4, scaleKey: 'y', color: cVMeas, format: (v) => `${v.toFixed(2)} V` },
-          { seriesIdx: 3, scaleKey: 'y', color: cVTarget, format: (v) => `Set ${v.toFixed(2)} V` },
+          { seriesIdx: 4, scaleKey: 'y', color: cVMeas, format: (v) => `${v.toFixed(vDec)} V` },
+          { seriesIdx: 3, scaleKey: 'y', color: cVTarget, format: (v) => `Set ${v.toFixed(vDec)} V` },
         ]),
       ],
       hooks: {
@@ -2209,7 +2213,7 @@ export function TelemetryCharts() {
       matchedOverview?.currentUnitExp ??
       matchedSeries?.currentUnitExp ??
       board?.system.currentUnitExp ??
-      -10;
+      -12;
     let maxAbsI = 0;
     for (let i = 0; i < pts.length; i++) {
       const p = pts[i];
@@ -2350,7 +2354,13 @@ export function TelemetryCharts() {
     matchedOverview?.currentUnitExp ??
     matchedSeries?.currentUnitExp ??
     board?.system.currentUnitExp ??
-    -10;
+    -12;
+  const ovVDec = voltageDecimals(
+    matchedOverview?.voltageUnitExp ??
+      matchedSeries?.voltageUnitExp ??
+      board?.system.voltageUnitExp ??
+      -3,
+  );
   let ovIMaxAbs = 0;
   let ovIMinA = Infinity;
   let ovIMaxA = -Infinity;
@@ -2400,7 +2410,7 @@ export function TelemetryCharts() {
     );
   }
   if ((timelineTrace === 'v' || timelineTrace === 'both') && Number.isFinite(ovVMin)) {
-    ovRangeParts.push(`V: ${ovVMin.toFixed(2)}–${ovVMax.toFixed(2)}\u00A0V`);
+    ovRangeParts.push(`V: ${ovVMin.toFixed(ovVDec)}–${ovVMax.toFixed(ovVDec)}\u00A0V`);
   }
   const ovRangeText = ovRangeParts.join('  ·  ');
 
@@ -2983,7 +2993,7 @@ export function TelemetryCharts() {
       const key = channelRefKey(ref.boardId, ref.ch);
       const pb = snap?.boards.find((b) => b.boardId === ref.boardId);
       const ser = pSeriesMap[key];
-      return ser?.currentUnitExp ?? pb?.system.currentUnitExp ?? -10;
+      return ser?.currentUnitExp ?? pb?.system.currentUnitExp ?? -12;
     });
     const reserveMetricRightAxis =
       cmpMetrics.i &&
@@ -3006,7 +3016,7 @@ export function TelemetryCharts() {
           color: OVERLAY_PALETTE[idx % OVERLAY_PALETTE.length],
           scaleKey: 'y',
           unit: 'V',
-          decimals: 2,
+          decimals: voltageDecimals(ser?.voltageUnitExp ?? pb?.system.voltageUnitExp ?? -3),
           points: pts,
           latestVal,
         };
@@ -3034,7 +3044,7 @@ export function TelemetryCharts() {
         const pb = snap?.boards.find((b) => b.boardId === ref.boardId);
         const pch = pb?.channels.find((c) => c.ch === ref.ch);
         const ser = pSeriesMap[key];
-        const unitExp = ser?.currentUnitExp ?? pb?.system.currentUnitExp ?? -10;
+        const unitExp = ser?.currentUnitExp ?? pb?.system.currentUnitExp ?? -12;
         const isHv = unitExp <= -7;
         let maxAbsA = pch ? Math.abs(pch.currentA) : 0;
         for (const p of ser?.points ?? []) {

@@ -29,6 +29,7 @@ struct InfluxSinkStatus {
     bool enabled = false;
     bool connected = false;
     int64_t pushedRows = 0;
+    int64_t droppedRows = 0;
     int64_t lagRows = 0;
     int64_t lastPushMs = 0;
     std::string lastError;
@@ -67,6 +68,8 @@ private:
 
     void workerLoop();
     bool drainOneBatch();
+    void postPayload(const std::string& payload, int& statusCodeOut, std::string& bodySnippetOut,
+                     std::string& errorOut, bool& transportOkOut);
     bool isStopRequested() const;
 
     TelemetryStore& m_store;

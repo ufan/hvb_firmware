@@ -38,7 +38,7 @@ export function SearchPopover() {
   const [loading, setLoading] = useState<boolean>(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  const unitExp = board?.system.currentUnitExp ?? -10;
+  const unitExp = board?.system.currentUnitExp ?? -12;
   const unitSpec = pickCurrentUnit(unitExp);
 
   const runSearch = async () => {

@@ -15,6 +15,7 @@ import {
   setUiMode,
 } from '../store';
 import {
+  currentInputUnitSpec,
   decodeChStatus,
   decodeFaultCause,
   formatCurrentValue,
@@ -22,14 +23,9 @@ import {
   formatFwVersion,
   formatHex16,
   formatSignedVoltage,
+  voltageDecimals,
+  voltageStepString,
 } from '../format';
-
-function currentInputUnit(exp: number): { label: string; scaleFromA: number } {
-  if (exp <= -9) return { label: 'nA', scaleFromA: 1e9 };
-  if (exp <= -6) return { label: 'µA', scaleFromA: 1e6 };
-  if (exp <= -3) return { label: 'mA', scaleFromA: 1e3 };
-  return { label: 'A', scaleFromA: 1 };
-}
 
 export function ExpertPortal() {
   const board = activeBoard.value;
@@ -75,11 +71,12 @@ export function ExpertPortal() {
     board?.extEnv.pollIntervalSec,
   ]);
 
-  const unit = currentInputUnit(board?.system.currentUnitExp ?? -12);
+  const unit = currentInputUnitSpec(board?.system.currentUnitExp ?? -12);
   const lsbA = Math.pow(10, board?.system.currentUnitExp ?? -12);
   const vExp = board?.system.voltageUnitExp ?? -3;
   const lsbV = Math.pow(10, vExp);
-  const vDec = vExp <= -3 ? 3 : 1;
+  const vDec = voltageDecimals(vExp);
+  const vStep = voltageStepString(vExp);
 
   // Sync channel form fields when selected board/channel or its config changes
   useEffect(() => {
@@ -92,7 +89,7 @@ export function ExpertPortal() {
     setIProtMode(ch.config.iProtMode || 'Disabled');
     setIProtAction(ch.config.iProtOutputAction || 'None');
     const physLimit = ch.config.iLimitThresholdA * unit.scaleFromA;
-    setILimitPhys(Number.isFinite(physLimit) ? physLimit.toFixed(1) : '0.0');
+    setILimitPhys(Number.isFinite(physLimit) ? physLimit.toFixed(unit.decimals) : (0).toFixed(unit.decimals));
     setSafeBandPct(String(ch.config.currentSafeBandPct));
     setDerateStepV((ch.config.derateStepRaw * lsbV).toFixed(vDec));
 
@@ -413,7 +410,7 @@ export function ExpertPortal() {
                   <span>Ramp Up Step (V)</span>
                   <input
                     type="number"
-                    step="0.001"
+                    step={vStep}
                     min="0"
                     class="expert-input telemetry-num"
                     value={rampUpStepV}
@@ -436,7 +433,7 @@ export function ExpertPortal() {
                   <span>Ramp Down Step (V)</span>
                   <input
                     type="number"
-                    step="0.001"
+                    step={vStep}
                     min="0"
                     class="expert-input telemetry-num"
                     value={rampDownStepV}
@@ -530,7 +527,7 @@ export function ExpertPortal() {
                   <span>Current Limit ({unit.label})</span>
                   <input
                     type="number"
-                    step="0.1"
+                    step={unit.step}
                     class="expert-input telemetry-num"
                     value={iLimitPhys}
                     onInput={(e) => setILimitPhys((e.currentTarget as HTMLInputElement).value)}
@@ -552,7 +549,7 @@ export function ExpertPortal() {
                   <span>Derate Step (V)</span>
                   <input
                     type="number"
-                    step="0.1"
+                    step={vStep}
                     min="0"
                     class="expert-input telemetry-num"
                     value={derateStepV}

@@ -45,6 +45,7 @@ struct BoardSession {
     std::chrono::steady_clock::time_point connectStart;
 
     ScannedData data;
+    std::mutex dataMutex;
     ConfigInputs inputs;
     std::string statusMsg;
     std::mutex statusMutex;
@@ -142,39 +143,45 @@ inline auto readWithRetry(PsbBoardSession& client, Fn&& fn) -> decltype(fn()) {
 // stale rather than stuck for the whole scan.
 inline void doFullScan(PsbBoardSession& client, std::atomic<bool>& abortConnect,
                        ScannedData& data, ftxui::ScreenInteractive& screen,
-                       std::atomic<bool>& running) {
-    for (int ch = 0; ch < MAX_CHANNELS; ++ch) {
-        data.chLoaded[ch] = false;
-        data.chDetailLoaded[ch] = false;
+                       std::atomic<bool>& running,
+                       std::mutex* dataMutex = nullptr) {
+    auto lockData = [&]() {
+        return dataMutex ? std::unique_lock<std::mutex>(*dataMutex) : std::unique_lock<std::mutex>{};
+    };
+    {
+        auto lk = lockData();
+        for (int ch = 0; ch < MAX_CHANNELS; ++ch) {
+            data.chLoaded[ch] = false;
+            data.chDetailLoaded[ch] = false;
+        }
     }
 
-    data.sysInfo = readWithRetry(client, [&] { return client.readSystemInfo(); });
-    data.lastSysUpdate = std::chrono::steady_clock::now();
-    data.sysCfg  = readWithRetry(client, [&] { return client.readSystemConfig(); });
-    int n = data.numChannels();
-    // Gate on abortConnect, not connected — connected no longer flips true
-    // until *after* this scan succeeds (see each call site), so it can't be
-    // used as an "was this scan invalidated mid-flight" signal anymore.
-    // abortConnect already means exactly that: set true by doDisconnect if
-    // the user bails out of an in-flight connect (board_dashboard.h), left
-    // false throughout for call sites that aren't interruptible.
-    data.valid = !abortConnect.load();
-    data.scanProgress = 0;
+    const auto sysInfo = readWithRetry(client, [&] { return client.readSystemInfo(); });
+    const auto sysCfg  = readWithRetry(client, [&] { return client.readSystemConfig(); });
+    int n = 0;
+    {
+        auto lk = lockData();
+        data.sysInfo = sysInfo;
+        data.lastSysUpdate = std::chrono::steady_clock::now();
+        data.sysCfg = sysCfg;
+        n = data.numChannels();
+        // Gate on abortConnect, not connected — connected no longer flips true
+        // until *after* this scan succeeds (see each call site), so it can't be
+        // used as an "was this scan invalidated mid-flight" signal anymore.
+        data.valid = !abortConnect.load();
+        data.scanProgress = 0;
+    }
     if (running) screen.PostEvent(ftxui::Event::Custom);
 
     psb::ChannelInfo      chInfoStaging[MAX_CHANNELS];
     psb::ChannelConfig    chCfgStaging[MAX_CHANNELS];
     psb::ChannelCalConfig chCalStaging[MAX_CHANNELS];
 
+    psb::SystemInfo liveSys = sysInfo;
     for (int ch = 0; ch < n; ++ch) {
         chInfoStaging[ch] = readWithRetry(client, [&] { return client.readChannelInfo(ch); });
         // Zero capability flags means the connect-time probe itself failed
-        // both of readWithRetry's attempts (readChannelInfo's capability
-        // fetch is one all-or-nothing transaction — no real channel
-        // legitimately reports zero capability bits). Worth fighting harder
-        // for here: getting this wrong silently renders the whole row "n/a"
-        // for the rest of the session (doPollScan's self-heal below covers
-        // the case this still misses).
+        // both of readWithRetry's attempts.
         for (int attempt = 0; attempt < 2 && chInfoStaging[ch].chCapFlags == 0; ++attempt)
             chInfoStaging[ch] = client.readChannelInfo(ch);
         uint16_t caps = chInfoStaging[ch].chCapFlags;
@@ -183,16 +190,26 @@ inline void doFullScan(PsbBoardSession& client, std::atomic<bool>& abortConnect,
         client.readChannelOutputEnabledBlock(ch, caps, chCfgStaging[ch]);
         client.readChannelCalConfig(ch, caps, chCalStaging[ch]);
 
-        data.scanProgress = ch + 1;
-        client.readSystemStatus(data.sysInfo);
+        const bool sysOk = client.readSystemStatus(liveSys);
+        {
+            auto lk = lockData();
+            data.scanProgress = ch + 1;
+            if (sysOk) {
+                data.sysInfo = liveSys;
+                data.lastSysUpdate = std::chrono::steady_clock::now();
+            }
+        }
         if (running) screen.PostEvent(ftxui::Event::Custom);
     }
 
-    for (int ch = 0; ch < n; ++ch) {
-        data.chInfo[ch]   = chInfoStaging[ch];
-        data.chCfg[ch]    = chCfgStaging[ch];
-        data.chCal[ch]    = chCalStaging[ch];
-        data.chLoaded[ch] = true;
+    {
+        auto lk = lockData();
+        for (int ch = 0; ch < n; ++ch) {
+            data.chInfo[ch]   = chInfoStaging[ch];
+            data.chCfg[ch]    = chCfgStaging[ch];
+            data.chCal[ch]    = chCalStaging[ch];
+            data.chLoaded[ch] = true;
+        }
     }
     if (running) screen.PostEvent(ftxui::Event::Custom);
 }
@@ -250,29 +267,40 @@ inline void doPollScan(PsbBoardSession& client, ScannedData& data, ftxui::Screen
                        std::atomic<bool>& running,
                        const std::function<bool()>& hasPendingWork,
                        std::string& statusMsg, std::mutex& statusMutex,
-                       psb::MessageCenter& messages) {
-    int n = data.numChannels();
+                       psb::MessageCenter& messages,
+                       std::mutex* dataMutex = nullptr) {
+    auto lockData = [&]() {
+        return dataMutex ? std::unique_lock<std::mutex>(*dataMutex) : std::unique_lock<std::mutex>{};
+    };
 
-    if (client.readSystemStatus(data.sysInfo, kPollTimeoutMs))
-        data.lastSysUpdate = std::chrono::steady_clock::now();
-    if (running) screen.PostEvent(ftxui::Event::Custom);
-
+    int n = 0;
+    psb::SystemInfo sysStaging{};
     psb::ChannelInfo chStaging[MAX_CHANNELS];
-    for (int ch = 0; ch < n; ++ch) chStaging[ch] = data.chInfo[ch];
+    int failStaging[MAX_CHANNELS]{};
+    bool offlineStaging[MAX_CHANNELS]{};
+    {
+        auto lk = lockData();
+        n = data.numChannels();
+        sysStaging = data.sysInfo;
+        for (int ch = 0; ch < n; ++ch) {
+            chStaging[ch] = data.chInfo[ch];
+            failStaging[ch] = data.chPollFailCount[ch];
+            offlineStaging[ch] = data.chOffline[ch];
+        }
+    }
+
+    if (client.readSystemStatus(sysStaging, kPollTimeoutMs)) {
+        auto lk = lockData();
+        data.sysInfo = sysStaging;
+        data.lastSysUpdate = std::chrono::steady_clock::now();
+    }
+    if (running) screen.PostEvent(ftxui::Event::Custom);
 
     std::vector<int> newlyOffline;
     for (int ch = 0; ch < n; ++ch) {
         if (hasPendingWork()) break;
         if (!shouldPollChannel(ch, n)) continue;
 
-        // Self-heal a channel whose capability flags never got captured
-        // correctly (0 is not a real hardware configuration — every
-        // channel reports at least one bit). doFullScan's connect-time
-        // retries can still miss a persistent glitch; without this, such a
-        // channel is otherwise stuck showing "n/a" everywhere for the rest
-        // of the session, since readChannelStatus only ever reuses the caps
-        // it's handed, never re-derives them. One cheap extra transaction
-        // per affected channel per poll cycle, only while still unknown.
         if (chStaging[ch].chCapFlags == 0) {
             uint16_t caps = 0;
             if (client.readChannelCapabilities(ch, caps, kPollTimeoutMs) && caps != 0)
@@ -281,17 +309,24 @@ inline void doPollScan(PsbBoardSession& client, ScannedData& data, ftxui::Screen
 
         bool ok = client.readChannelStatus(ch, chStaging[ch].chCapFlags, chStaging[ch], kPollTimeoutMs);
         if (ok) {
-            data.chPollFailCount[ch] = 0;
-            data.chOffline[ch] = false;
-        } else if (++data.chPollFailCount[ch] > kChannelOfflineThreshold && !data.chOffline[ch]) {
-            data.chOffline[ch] = true;
+            failStaging[ch] = 0;
+            offlineStaging[ch] = false;
+        } else if (++failStaging[ch] > kChannelOfflineThreshold && !offlineStaging[ch]) {
+            offlineStaging[ch] = true;
             newlyOffline.push_back(ch);
         }
     }
 
     // Publish the channel sweep atomically — a render can never observe a
     // partially-refreshed set of channels.
-    for (int ch = 0; ch < n; ++ch) data.chInfo[ch] = chStaging[ch];
+    {
+        auto lk = lockData();
+        for (int ch = 0; ch < n; ++ch) {
+            data.chInfo[ch] = chStaging[ch];
+            data.chPollFailCount[ch] = failStaging[ch];
+            data.chOffline[ch] = offlineStaging[ch];
+        }
+    }
 
     if (!newlyOffline.empty()) {
         uint64_t action = messages.beginAction("board");

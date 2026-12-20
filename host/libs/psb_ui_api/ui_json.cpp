@@ -77,13 +77,36 @@ Json::Value axisHistogramToJsonValue(const psb::store::AxisHistogram& a) {
     return av;
 }
 
+Json::Value sanitizeJsonFloats(const Json::Value& in) {
+    if (in.isDouble()) {
+        const double d = in.asDouble();
+        return std::isfinite(d) ? in : Json::Value(0.0);
+    }
+    if (in.isArray()) {
+        Json::Value arr(Json::arrayValue);
+        for (const auto& el : in) {
+            arr.append(sanitizeJsonFloats(el));
+        }
+        return arr;
+    }
+    if (in.isObject()) {
+        Json::Value obj(Json::objectValue);
+        for (const auto& key : in.getMemberNames()) {
+            obj[key] = sanitizeJsonFloats(in[key]);
+        }
+        return obj;
+    }
+    return in;
+}
+
 } // namespace
 
 std::string serializeJson(const Json::Value& value) {
     Json::StreamWriterBuilder builder;
     builder["indentation"] = "";
     builder["precision"] = 10;
-    return Json::writeString(builder, value);
+    builder["useSpecialFloats"] = false;
+    return Json::writeString(builder, sanitizeJsonFloats(value));
 }
 
 bool parseJsonObject(std::string_view text, Json::Value& out, std::string* errorOut) {
@@ -397,6 +420,7 @@ Json::Value pruneResultToJsonValue(const psb::store::PruneResult& res,
     v["deletedRollups"] = static_cast<Json::Int64>(res.deletedRollups);
     v["deletedEvents"] = static_cast<Json::Int64>(res.deletedEvents);
     v["totalDeleted"] = static_cast<Json::Int64>(totalDeleted);
+    v["deletedRows"] = static_cast<Json::Int64>(totalDeleted);
     v["dbSizeBytes"] = static_cast<Json::Int64>(dbSizeBytes);
     v["sampleCount"] = static_cast<Json::Int64>(sampleCount);
     return v;

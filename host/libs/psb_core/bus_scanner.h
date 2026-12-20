@@ -6,6 +6,7 @@
 #include "psb_board_session.h"
 #include "psb_serial_bus.h"
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -40,12 +41,16 @@ inline std::vector<DiscoveredBoard> scanBus(std::shared_ptr<PsbSerialBus> bus,
                                             int startId,
                                             int endId,
                                             const std::function<void(int)>& onProgress = {},
-                                            std::mutex* busMutex = nullptr) {
+                                            std::mutex* busMutex = nullptr,
+                                            const std::atomic<bool>* cancelFlag = nullptr) {
     std::vector<DiscoveredBoard> found;
     if (!bus) {
         return found;
     }
     for (int id = startId; id <= endId; ++id) {
+        if (cancelFlag != nullptr && cancelFlag->load(std::memory_order_acquire)) {
+            break;
+        }
         if (onProgress) {
             onProgress(id);
         }
@@ -54,6 +59,9 @@ inline std::vector<DiscoveredBoard> scanBus(std::shared_ptr<PsbSerialBus> bus,
             std::unique_lock<std::mutex> lock;
             if (busMutex != nullptr) {
                 lock = std::unique_lock<std::mutex>(*busMutex);
+            }
+            if (cancelFlag != nullptr && cancelFlag->load(std::memory_order_acquire)) {
+                break;
             }
             PsbBoardSession probe(bus, id);
             if (!probe.verifyProtocol(kScanProbeTimeoutMs)) {

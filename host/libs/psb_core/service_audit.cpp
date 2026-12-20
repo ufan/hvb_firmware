@@ -90,7 +90,8 @@ WriteLeaseDecision ServiceWriteGate::acquire(const ServiceRequestContext& reques
     return m_writeLease.acquire(leaseIdentityFrom(request),
                                 participantId,
                                 std::chrono::system_clock::now(),
-                                kDefaultWriteLeaseTtl);
+                                kDefaultWriteLeaseTtl,
+                                std::chrono::steady_clock::now());
 }
 
 WriteLeaseDecision ServiceWriteGate::renew(const ServiceRequestContext& request,
@@ -100,12 +101,15 @@ WriteLeaseDecision ServiceWriteGate::renew(const ServiceRequestContext& request,
                               participantId,
                               request.expectedLeaseId,
                               std::chrono::system_clock::now(),
-                              kDefaultWriteLeaseTtl);
+                              kDefaultWriteLeaseTtl,
+                              std::chrono::steady_clock::now());
 }
 
 WriteLeaseDecision ServiceWriteGate::release(const ServiceRequestContext& request) {
     std::lock_guard<std::mutex> lock(m_mutex);
-    return m_writeLease.release(leaseIdentityFrom(request), std::chrono::system_clock::now());
+    return m_writeLease.release(leaseIdentityFrom(request),
+                                std::chrono::system_clock::now(),
+                                std::chrono::steady_clock::now());
 }
 
 WriteLeaseDecision ServiceWriteGate::closeParticipant(const ServiceRequestContext& request,
@@ -113,7 +117,8 @@ WriteLeaseDecision ServiceWriteGate::closeParticipant(const ServiceRequestContex
     std::lock_guard<std::mutex> lock(m_mutex);
     return m_writeLease.closeParticipant(leaseIdentityFrom(request),
                                          participantId,
-                                         std::chrono::system_clock::now());
+                                         std::chrono::system_clock::now(),
+                                         std::chrono::steady_clock::now());
 }
 
 WriteLeaseDecision ServiceWriteGate::forceRelease(const ServiceRequestContext& request,
@@ -121,11 +126,12 @@ WriteLeaseDecision ServiceWriteGate::forceRelease(const ServiceRequestContext& r
                                                   EventRing& events) {
     std::lock_guard<std::mutex> lock(m_mutex);
     const auto now = std::chrono::system_clock::now();
+    const auto steadyNow = std::chrono::steady_clock::now();
     if (!hasRole(request, "admin")) {
-        return {false, "admin role required", m_writeLease.status(now)};
+        return {false, "admin role required", m_writeLease.status(now, steadyNow)};
     }
-    const auto previousLease = m_writeLease.status(now);
-    auto decision = m_writeLease.forceRelease(leaseIdentityFrom(request), now, reason);
+    const auto previousLease = m_writeLease.status(now, steadyNow);
+    auto decision = m_writeLease.forceRelease(leaseIdentityFrom(request), now, reason, steadyNow);
     if (decision.allowed && previousLease.held) {
         events.append(ServiceEventKind::MessageRecord,
                       "write-lease",
@@ -139,14 +145,16 @@ WriteLeaseDecision ServiceWriteGate::forceAcquire(const ServiceRequestContext& r
                                                   EventRing& events) {
     std::lock_guard<std::mutex> lock(m_mutex);
     const auto now = std::chrono::system_clock::now();
+    const auto steadyNow = std::chrono::steady_clock::now();
     if (!hasRole(request, "admin")) {
-        return {false, "admin role required", m_writeLease.status(now)};
+        return {false, "admin role required", m_writeLease.status(now, steadyNow)};
     }
-    const auto previousLease = m_writeLease.status(now);
+    const auto previousLease = m_writeLease.status(now, steadyNow);
     auto decision = m_writeLease.forceAcquire(leaseIdentityFrom(request),
                                               now,
                                               kDefaultWriteLeaseTtl,
-                                              reason);
+                                              reason,
+                                              steadyNow);
     if (decision.allowed && previousLease.held) {
         events.append(ServiceEventKind::MessageRecord,
                       "write-lease",
@@ -157,7 +165,8 @@ WriteLeaseDecision ServiceWriteGate::forceAcquire(const ServiceRequestContext& r
 
 WriteLeaseState ServiceWriteGate::status() {
     std::lock_guard<std::mutex> lock(m_mutex);
-    return m_writeLease.status(std::chrono::system_clock::now());
+    return m_writeLease.status(std::chrono::system_clock::now(),
+                               std::chrono::steady_clock::now());
 }
 
 ServiceCommandResult ServiceWriteGate::authorizeMutatingCommand(const ServiceAccessPolicy& policy,
@@ -170,17 +179,19 @@ ServiceCommandResult ServiceWriteGate::authorizeMutatingCommand(const ServiceAcc
 
     std::lock_guard<std::mutex> lock(m_mutex);
     const auto now = std::chrono::system_clock::now();
+    const auto steadyNow = std::chrono::steady_clock::now();
     if (isGatewayWrite(request)) {
         const auto leaseDecision = m_writeLease.checkGatewayWrite(leaseIdentityFrom(request),
                                                                   request.expectedLeaseId,
-                                                                  now);
+                                                                  now,
+                                                                  steadyNow);
         if (!leaseDecision.allowed) {
             return {ServiceCommandStatus::Rejected, false, false, leaseDecision.reason};
         }
     }
 
     ServiceCommandResult result{ServiceCommandStatus::Completed, true, false, ""};
-    const auto lease = m_writeLease.status(now);
+    const auto lease = m_writeLease.status(now, steadyNow);
     if (shouldCaptureLocalOverride(request, lease)) {
         result.overrideMetadata.leaseId = lease.leaseId;
         result.overrideMetadata.previousLeaseOwnerId = lease.ownerId;

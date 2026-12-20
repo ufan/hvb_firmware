@@ -8,16 +8,22 @@ import {
   SYS_CAP,
   computePlotHorizontalInsets,
   computeWaterVaporPressureHpa,
+  currentInputUnitSpec,
+  formatCurrentValue,
+  formatSignedCurrentParts,
   getBoardEnvCapabilities,
   getExtEnvDisplayInfo,
   isBoardRhValid,
   isBoardTempValid,
   isExtEnvLiveFresh,
+  pickCurrentUnit,
+  voltageDecimals,
+  voltageStepString,
 } from '../src/format.ts';
-import type { BoardConnectionState, BoardSnapshot } from '../src/types.ts';
+import type { BoardSnapshot } from '../src/types.ts';
 
 function makeBoard(overrides: {
-  state?: BoardConnectionState;
+  state?: BoardSnapshot['state'];
   sysCapFlags?: number;
   supported?: boolean;
   valid?: boolean;
@@ -37,13 +43,13 @@ function makeBoard(overrides: {
     slaveId: 1,
     state: overrides.state ?? 'online',
     lastError: '',
-    updatedAtMs: 1_700_000_000_000,
     system: {
-      protoMajor: 3,
-      protoMinor: 4,
+      protoMajor: 4,
+      protoMinor: 0,
       variantId: 1,
       variantName: 'jw_hvb',
       hwRevision: 1,
+      hwRevisionLabel: 'Rev B',
       sysCapFlags,
       supportedChannels: 2,
       activeChMask: 3,
@@ -402,4 +408,31 @@ test('computeWaterVaporPressureHpa follows WMO/Sensirion Magnus formula and reje
   assert.equal(computeWaterVaporPressureHpa(22.0, 6553.5), null);
   assert.equal(computeWaterVaporPressureHpa(null, 45.0), null);
   assert.equal(computeWaterVaporPressureHpa(22.0, null), null);
+});
+
+test('Protocol v4.0 and v3.x voltage/current precision helpers match firmware exponents', () => {
+  assert.equal(voltageDecimals(-3), 3);
+  assert.equal(voltageStepString(-3), '0.001');
+  assert.equal(voltageDecimals(-1), 1);
+  assert.equal(voltageStepString(-1), '0.1');
+
+  // jw_hvb v4 (-12 => 1 pA/LSB -> 3 decimals in nA)
+  assert.deepEqual(pickCurrentUnit(-12, 1.234e-9), { unit: 'nA', scale: 1e9, decimals: 3 });
+  assert.equal(formatCurrentValue(1.234e-9, -12), '1.234 nA');
+  assert.deepEqual(formatSignedCurrentParts(-5e-12, -12), { value: '-0.005', unit: 'nA' });
+  assert.deepEqual(currentInputUnitSpec(-12), { label: 'nA', scaleFromA: 1e9, decimals: 3, step: '0.001' });
+
+  // jw_hvb v3 (-10 => 0.1 nA/LSB -> 1 decimal in nA)
+  assert.deepEqual(pickCurrentUnit(-10, 5.2e-9), { unit: 'nA', scale: 1e9, decimals: 1 });
+  assert.deepEqual(currentInputUnitSpec(-10), { label: 'nA', scaleFromA: 1e9, decimals: 1, step: '0.1' });
+
+  // jw_lvb v4 (-6 => 1 uA/LSB -> 0 dec in uA, 3 dec in mA, 6 dec in A)
+  assert.deepEqual(pickCurrentUnit(-6, 42e-6), { unit: 'µA', scale: 1e6, decimals: 0 });
+  assert.deepEqual(pickCurrentUnit(-6, 12.345e-3), { unit: 'mA', scale: 1e3, decimals: 3 });
+  assert.deepEqual(pickCurrentUnit(-6, 1.234567), { unit: 'A', scale: 1, decimals: 6 });
+  assert.deepEqual(currentInputUnitSpec(-6), { label: 'mA', scaleFromA: 1e3, decimals: 3, step: '0.001' });
+
+  // jw_lvb v3 (-3 => 1 mA/LSB)
+  assert.deepEqual(pickCurrentUnit(-3, 0.25), { unit: 'mA', scale: 1e3, decimals: 1 });
+  assert.deepEqual(currentInputUnitSpec(-3), { label: 'mA', scaleFromA: 1e3, decimals: 0, step: '1' });
 });

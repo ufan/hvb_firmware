@@ -1,11 +1,11 @@
-# 产线出厂校准操作手册 — `psb-cal`
+# 产线出厂校准操作手册 — `psb-calib`
 
-*(English version: [../psb-cal-guide.md](../psb-cal-guide.md))*
+*(English version: [../psb-calib-guide.md](../psb-calib-guide.md))*
 
-本文档为工厂产线校准员与质检人员（QC）的标准作业指导书（SOP），用于操作 **`psb-cal`**（Windows 下为 **`psb-cal.exe`**）——面向批量产线的 Tier 1 全屏向导式出厂校准与闭环自检工具，覆盖 `jw_hvb`（高压）与 `jw_lvb`（低压 10 通道）板卡。
+本文档为工厂产线校准员与质检人员（QC）的标准作业指导书（SOP），用于操作 **`psb-calib`**（Windows 下为 **`psb-calib.exe`**）——面向批量产线的 Tier 1 全屏向导式出厂校准与闭环自检工具，覆盖 `jw_hvb`（高压）与 `jw_lvb`（低压 10 通道）板卡。
 
 > **校准工具体系定位分工：**
-> - **产线操作员（`psb-cal`）**：按本文档操作——傻瓜式工装接线向导、准自动扫点、闭环自检 `合格`/`不合格` 判定与单页 A4 PDF 报告导出（无需任何公式计算）。
+> - **产线操作员（`psb-calib`）**：按本文档操作——傻瓜式工装接线向导、准自动扫点、闭环自检 `合格`/`不合格` 判定与单页 A4 PDF 报告导出（无需任何公式计算）。
 > - **校准数学原理、电路禁忌与仪表参数**：见 [`calibration-theory.zh.md`](calibration-theory.zh.md)
 > - **专家 CLI/REPL 与自动化脚本（`psb-factory` / `tools/factory/*.py`）**：见 [`psb-factory-reference.zh.md`](psb-factory-reference.zh.md)
 
@@ -15,7 +15,7 @@
 
 | 物品 | 要求 | 说明 |
 | --- | --- | --- |
-| **上位机校准工具** | `psb-cal`（Linux）或 `psb-cal.exe`（Windows） | 发行包已自带 SIL OFL 开源中文字体目录 `fonts/NotoSansSC-*.otf` |
+| **上位机校准工具** | `psb-calib`（Linux）或 `psb-calib.exe`（Windows） | 发行包已自带 SIL OFL 开源中文字体目录 `fonts/NotoSansSC-*.otf` |
 | **供电与 RS-485 通信** | 24 V 直流供电 + USB 转 RS-485 串口 | 默认 `115200 8N1`、从站地址 `1`；Linux 需加入 `dialout` 用户组 |
 | **专用高压校准工装** | `JW_HVB_CAL_FIXTURE`（详见 [`ref/jw_hvb/cal_fixture_design.md`](../../../ref/jw_hvb/cal_fixture_design.md)） | 带 4 mm 护套插孔 `J_HI0`/`J_GND0`、`J_HI1`/`J_GND1` 及负载开关 `SW_LOAD0`（`1 GΩ`）/ `SW_LOAD1`（`2 GΩ`） |
 | **基准万用表（仅 `jw_hvb`）** | **汉泰 `HDM3065-2000V-50A`** + **`2000 V` 耐压表笔** | 红表笔插面板 **`2000 V DC` HI** 孔（严禁插 1000 V 孔），黑表笔插 **`LO`** 孔 |
@@ -30,7 +30,7 @@
 
 1. **严禁将万用表黑表笔（`LO`）接至 `TP6 (Vout-)` 或 MCU 数字地 `GND`！** 必须插在工装上当前被校通道的黑色隔离地插孔 **`J_GND0`**（CH0）或 **`J_GND1`**（CH1）。
 2. **两次扫描校准期间，负载开关 `SW_LOAD0` / `SW_LOAD1` 必须保持 `断开 (OPEN)`**；仅在最后阶段画面提示进入“闭环带载自检”时才拨至 **`接入 (ON)`**。
-3. **严格执行 Step 2 前 `< 5 V` 拔表笔检查：** 当 `psb-cal` 提示拔除万用表时，必须将红黑表笔彻底从 `J_HIn`/`J_GNDn` 拔出悬空，软件会读取万用表确认电压 `< 5 V` 后才允许进入空载输出校准。
+3. **严格执行 Step 2 前 `< 5 V` 拔表笔检查：** 当 `psb-calib` 提示拔除万用表时，必须将红黑表笔彻底从 `J_HIn`/`J_GNDn` 拔出悬空，软件会读取万用表确认电压 `< 5 V` 后才允许进入空载输出校准。
 
 ### 2.2 汉泰 `HDM3065-2000V-50A` 接口配置（网口 / USB / 串口）
 
@@ -47,8 +47,8 @@
      sudo udevadm control --reload-rules && sudo udevadm trigger
      ```
    - **Windows（官方 VISA 或免 VISA 的 WinUSB）：**
-     - **方式一（官方驱动/VISA）：** 安装汉泰/是德/NI-VISA 驱动，`psb-cal.exe` 运行时自动动态加载 `visa64.dll`（无需额外开发包）。
-     - **方式二（纯绿色免 VISA 方案）：** 若工位电脑未安装庞大 VISA 套件，可用 [Zadig](https://zadig.akeo.ie/) 将 `HDM3065` 设备驱动切换为 `WinUSB`，`psb-cal.exe` 将直接通过 Windows 系统自带 `winusb.dll` + `setupapi.dll` 发送标准 USBTMC 指令。
+     - **方式一（官方驱动/VISA）：** 安装汉泰/是德/NI-VISA 驱动，`psb-calib.exe` 运行时自动动态加载 `visa64.dll`（无需额外开发包）。
+     - **方式二（纯绿色免 VISA 方案）：** 若工位电脑未安装庞大 VISA 套件，可用 [Zadig](https://zadig.akeo.ie/) 将 `HDM3065` 设备驱动切换为 `WinUSB`，`psb-calib.exe` 将直接通过 Windows 系统自带 `winusb.dll` + `setupapi.dll` 发送标准 USBTMC 指令。
    - 也可精确指定设备 URI：`usbtmc:///dev/usbtmc0`、`usbtmc://049f:605e` 或 `usbtmc://USB0::...::INSTR`。
 3. **USB 转串口 SCPI：** `serial:///dev/ttyUSB1?baud=115200`（Linux）或 `serial://COM4?baud=115200`（Windows）。
 4. **手动录入（`manual`）：** 若万用表未接数据线，每个高压稳态平台弹出输入框，由操作员目视万用表输入读数。
@@ -59,17 +59,17 @@
 
 ```sh
 # Linux（桌面发行包目录或仓库根目录执行）：
-./host/bin/psb-cal
+./host/bin/psb-calib
 
 # 可选：只读连通性预检（绝不使能高压输出）：
-./host/bin/psb-cal --port /dev/ttyACM2 --slave 1 --dmm scpi://192.168.101.9:5025 --probe
-./host/bin/psb-cal --port /dev/ttyACM2 --slave 1 --dmm usb --probe
+./host/bin/psb-calib --port /dev/ttyACM2 --slave 1 --dmm scpi://192.168.101.9:5025 --probe
+./host/bin/psb-calib --port /dev/ttyACM2 --slave 1 --dmm usb --probe
 
 # 可选：导出单页 A4 样例 PDF 证书验证排版：
-./host/bin/psb-cal --export-sample-pdf /tmp/sample_hvb.pdf --sample-board hvb
+./host/bin/psb-calib --export-sample-pdf /tmp/sample_hvb.pdf --sample-board hvb
 ```
 
-Windows 下直接双击 **`psb-cal.exe`**，或在终端中运行 `.\psb-cal.exe --port COM3`。
+Windows 下直接双击 **`psb-calib.exe`**，或在终端中运行 `.\psb-calib.exe --port COM3`。
 
 工位配置（串口、波特率、从站号、万用表 URI、操作员/复核员工号、工装编号、面板丝印命名、报告输出目录与 SN 自增计数）会自动保存在 `cal_station.toml`（Linux 为 `~/.config/psb/cal_station.toml`，Windows 为 `%APPDATA%\Jianwei\PSB\cal_station.toml`，亦可用 `--station-config <路径>` 指定）。
 

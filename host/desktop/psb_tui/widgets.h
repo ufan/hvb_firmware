@@ -25,6 +25,8 @@ struct AppState {
     psb::PsbBoardSession&                    client;
     std::atomic<bool>&                       connected;
     ScannedData&                             data;
+    std::mutex&                              dataMutex;    // guards data cross-thread access
+    std::atomic<bool>&                       pendingSync;  // drained on UI thread -> syncDataToInputs
     std::string&                             statusMsg;
     std::mutex&                              statusMutex;  // guards statusMsg
     psb::MessageCenter&                      messages;
@@ -32,7 +34,32 @@ struct AppState {
     std::mutex&                              workMutex;    // guards workQueue
     std::condition_variable&                 workCv;       // wakes modbusWorker
     ftxui::ScreenInteractive&               screen;
+    std::function<void(std::string title,
+                       std::string detail,
+                       std::function<void()> onConfirm,
+                       std::function<void()> onCancel)> requestHvConfirm{};
 };
+
+inline bool isHvBoard(const ScannedData& d) {
+    return d.valid && d.sysInfo.currentUnitExp <= -7;
+}
+
+inline void confirmOrRunHvAction(AppState& s,
+                                 const std::string& title,
+                                 const std::string& detail,
+                                 std::function<void()> onConfirm,
+                                 std::function<void()> onCancel = {}) {
+    bool hv = false;
+    {
+        std::lock_guard<std::mutex> lk(s.dataMutex);
+        hv = isHvBoard(s.data);
+    }
+    if (hv && s.requestHvConfirm) {
+        s.requestHvConfirm(title, detail, std::move(onConfirm), std::move(onCancel));
+    } else {
+        onConfirm();
+    }
+}
 
 // Shared config-input state — single source of truth for all tabs.
 // Populated from ScannedData on connect/refresh/write-success.
@@ -129,9 +156,16 @@ inline void syncDataToInputs(const ScannedData& data, ConfigInputs& cfg) {
         }
 
         // Channel tab extras
-        cfg.ruInt[ch]      = std::to_string(cc.rampUpInterval);
-        cfg.rdInt[ch]      = std::to_string(cc.rampDownInterval);
-        cfg.derateStep[ch] = std::to_string(cc.derateStepRaw);
+        {
+            char buf[24];
+            snprintf(buf, sizeof(buf), "%.1f", reg::intervalToS(cc.rampUpInterval));
+            cfg.ruInt[ch] = buf;
+            snprintf(buf, sizeof(buf), "%.1f", reg::intervalToS(cc.rampDownInterval));
+            cfg.rdInt[ch] = buf;
+            double derV = reg::voltageToV(static_cast<int32_t>(cc.derateStepRaw), data.sysInfo.voltageUnitExp);
+            snprintf(buf, sizeof(buf), "%.*f", vDec, derV);
+            cfg.derateStep[ch] = buf;
+        }
         cfg.iModeIdx[ch]   = static_cast<int>(cc.iProtMode);
         cfg.iActIdx[ch]    = outputActionToIdx(cc.iProtOutputAction);
         cfg.recovIdx[ch]   = static_cast<int>(cc.recoveryPolicyMode);
@@ -144,7 +178,7 @@ inline void syncDataToInputs(const ScannedData& data, ConfigInputs& cfg) {
 
 // Non-blocking write — enqueues a work item on the Modbus worker thread and
 // returns immediately so the FTXUI event loop is never stalled.
-inline void postWrite(AppState& s, ConfigInputs& inputs,
+inline void postWrite(AppState& s, ConfigInputs& /*inputs*/,
                       const std::string& label,
                       std::function<bool()> writeFn,
                       std::function<void()> refreshFn) {
@@ -153,11 +187,11 @@ inline void postWrite(AppState& s, ConfigInputs& inputs,
     { std::lock_guard<std::mutex> lk(s.statusMutex); s.statusMsg.clear(); }
     s.screen.PostEvent(Event::Custom);
 
-    std::function<void()> item = [&s, &inputs, label, writeFn, refreshFn, action] {
+    std::function<void()> item = [&s, label, writeFn, refreshFn, action] {
         bool ok = writeFn();
         if (ok) refreshFn();
         if (ok) {
-            syncDataToInputs(s.data, inputs);
+            s.pendingSync.store(true, std::memory_order_release);
             s.messages.publish(action, psb::MessageSeverity::Success, "board", "OK: " + label);
         } else {
             s.messages.publish(action, psb::MessageSeverity::Error, "board",

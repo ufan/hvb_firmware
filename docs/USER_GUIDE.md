@@ -8,7 +8,7 @@ Quick-start and operational reference for the Jianwei Power Supply System host a
 
 | Tier | Deliverable | Purpose | Platforms |
 |---|---|---|---|
-| **Tier 1** | `psb-cal`, `psb-factory` | Guided factory production calibration TUI + single-page A4 PDF exporter (`psb-cal`), plus expert calibration REPL & scriptable one-shot CLI verbs (`psb-factory`) | Linux, Windows |
+| **Tier 1** | `psb-calib`, `psb-factory` | Guided factory production calibration TUI + single-page A4 PDF exporter (`psb-calib`), plus expert calibration REPL & scriptable one-shot CLI verbs (`psb-factory`) | Linux, Windows |
 | **Tier 2** | `psb-desktop` | Standalone desktop webview dashboard (zero listening ports) with local SQLite WAL history, histograms, and anomaly detection | Linux (WebKit2GTK), Windows (WebView2) |
 | **Tier 2** | `psb-tui` | Standalone interactive terminal dashboard (FTXUI) and topology/group configuration wizard | Linux, Windows |
 | **Tier 3** | `psb-svc`, `psb-gateway`, `psbctl` | Central headless daemon owning RS-485 serial buses, Drogon HTTP/SSE gateway, and local Unix-socket operator CLI | Linux |
@@ -27,7 +27,7 @@ Log out and back in for the new group membership to take effect.
 
 ---
 
-## 3. Desktop Bundle Quick Start (`psb-desktop`, `psb-tui`, `psb-cal`, `psb-factory`)
+## 3. Desktop Bundle Quick Start (`psb-desktop`, `psb-tui`, `psb-calib`, `psb-factory`)
 
 ### 3.1 Desktop GUI (`psb-desktop`)
 
@@ -50,14 +50,14 @@ On Windows, extract the ZIP archive and launch `psb-desktop.exe` (or run from Po
 ./bin/psb-tui --version
 ```
 
-### 3.3 Guided Production Calibration Wizard (`psb-cal`)
+### 3.3 Guided Production Calibration Wizard (`psb-calib`)
 
 For batch factory calibration and QC stamping on `jw_hvb` and `jw_lvb` boards (requires no manual formulas; uses bundled `fonts/NotoSansSC-*.otf` for single-page A4 PDF certificates):
 
 ```sh
-./bin/psb-cal
-./bin/psb-cal --port /dev/ttyACM2 --slave 1 --dmm scpi://192.168.101.9:5025 --probe
-./bin/psb-cal --export-sample-pdf sample.pdf --sample-board hvb
+./bin/psb-calib
+./bin/psb-calib --port /dev/ttyACM2 --slave 1 --dmm scpi://192.168.101.9:5025 --probe
+./bin/psb-calib --export-sample-pdf sample.pdf --sample-board hvb
 ```
 
 ### 3.4 Expert Factory CLI & Calibration REPL (`psb-factory`)
@@ -126,7 +126,7 @@ psbctl status
 ## 5. Additional Documentation
 
 In the source repository under `docs/guide/`:
-- `psb-cal-guide.md` (`zh/psb-cal-guide.zh.md`) — Factory operator SOP for `psb-cal` (`JW_HVB_CAL_FIXTURE`, HDM3065 LAN/USB setup, PASS/FAIL A4 PDF stamping)
+- `psb-calib-guide.md` (`zh/psb-calib-guide.zh.md`) — Factory operator SOP for `psb-calib` (`JW_HVB_CAL_FIXTURE`, HDM3065 LAN/USB setup, PASS/FAIL A4 PDF stamping)
 - `calibration-theory.md` (`zh/calibration-theory.zh.md`) — Calibration math, `LO → GND1` circuit physics, `HDM3065` specs, and NVS persistence
 - `psb-factory-reference.md` (`zh/psb-factory-reference.zh.md`) — Expert `psb-factory repl/cli` command reference and `tools/factory/*.py` automation scripts
 - `psb-tui-guide.md` — Interactive TUI layout and wizards

@@ -5,7 +5,7 @@
 Technical reference for hardware, firmware, and metrology engineers explaining the Jianwei (`jw_hvb` / `jw_lvb`) three-axis linear calibration model, `jw_hvb` high-voltage circuit physics (`LO → GND1` caveat and 2-step DMM droop cancellation), current-shunt gain options, `HDM3065-2000V-50A` characterization, `jw_lvb` relay-ON Hall offset physics, and Flash Bank 2 NVS safety guarantees.
 
 > **Related Docs:**
-> - **Operator SOP (`psb-cal`)**: [`psb-cal-guide.md`](psb-cal-guide.md)
+> - **Operator SOP (`psb-calib`)**: [`psb-calib-guide.md`](psb-calib-guide.md)
 > - **Expert CLI/REPL & Automation (`psb-factory` / `tools/factory/*.py`)**: [`psb-factory-reference.md`](psb-factory-reference.md)
 
 ---
@@ -44,7 +44,7 @@ b = y1 − x1 × k / D
 ```
 
 If fitted `k` falls outside `1..999,999,999`, update `exp` to keep `k` roughly inside `10,000,000..999,999,999`:
-`exp_new ≈ exp_old + floor(log10(k_old / 500_000_000))`, recompute with `D_new = 10^(-exp_new)`, and write all three fields (`k`, `b`, `exp`). Automated tools (`psb-cal`, `jw_hvb_cal.py`) perform multi-point ordinary least squares (`OLS`) across 5 points `{10%, 30%, 50%, 70%, 90%}` with residual gates (`≤ ±5.0 V`).
+`exp_new ≈ exp_old + floor(log10(k_old / 500_000_000))`, recompute with `D_new = 10^(-exp_new)`, and write all three fields (`k`, `b`, `exp`). Automated tools (`psb-calib`, `jw_hvb_cal.py`) perform multi-point ordinary least squares (`OLS`) across 5 points `{10%, 30%, 50%, 70%, 90%}` with residual gates (`≤ ±5.0 V`).
 
 ### Output Axis (`out_cal`)
 | Point | DAC code (`x`) | True unloaded DMM (`V`) | `target` raw (`1 mV/LSB`, `x_t`) |
@@ -152,7 +152,7 @@ Specs below were directly verified against lab unit `Hantek, HDM3065_2000V_50A, 
 
 `jw_lvb` has no DAC (`CH_CAP_RAW_OUTPUT_DRIVE` absent): all 10 channels are fixed-voltage relay/switch channels, and its resistor-divider voltage gain (`45177000 × 10⁻⁷`) is accurate at factory nominal. However, each channel uses an `ACS712` Hall-effect current sensor (`161134000 × 10⁻⁴`, `1 µA/LSB`) whose quiescent `Vout(Q)` shifts both part-to-part and **between relay-open vs relay-closed states** (12 V rail energization, relay coil magnetic bias, and self-heating).
 
-Therefore, **`jw_lvb` zero-offset calibration (`i_cal_b`) MUST sample live `Measured Current` while each channel is genuinely enabled (ON) and unloaded** in Normal mode (`Imeas_avg`), compute `b_new = b_old − round(Imeas_avg)`, and only enter Calibration Mode briefly to write and commit `b_new` to NVS. Both `psb-cal` and `jw_lvb_calibrate.py` enforce a **real-load guard** (`|mean| >= 150 mA` and `stdev / |mean| < 0.2`) to reject loaded channels.
+Therefore, **`jw_lvb` zero-offset calibration (`i_cal_b`) MUST sample live `Measured Current` while each channel is genuinely enabled (ON) and unloaded** in Normal mode (`Imeas_avg`), compute `b_new = b_old − round(Imeas_avg)`, and only enter Calibration Mode briefly to write and commit `b_new` to NVS. Both `psb-calib` and `jw_lvb_calibrate.py` enforce a **real-load guard** (`|mean| >= 150 mA` and `stdev / |mean| < 0.2`) to reject loaded channels.
 
 ---
 

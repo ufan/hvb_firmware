@@ -2,7 +2,7 @@
 
 **Status:** Draft Hardware Specification (for fixture PCB revision replacing `H_DEBUG_1V1` in batch production)  
 **Date:** 2026-12-17  
-**Companion Software:** `psb-cal` (Tier 1 FTXUI production calibration wizard) & `tools/factory/07_instrumental_cal/jw_hvb_cal.py`
+**Companion Software:** `psb-calib` (Tier 1 FTXUI production calibration wizard) & `tools/factory/07_instrumental_cal/jw_hvb_cal.py`
 
 ---
 
@@ -44,7 +44,7 @@ During `jw_hvb` (`0–2000 V DC`, 2 galvanically isolated channels) instrumental
 
 ## 3. Standardized Front-Panel Components & Silkscreen Labels
 
-`psb-cal` guides operators by exact silkscreen designators. Use the standard silkscreen names below on the fixture top overlay (if customized, override in `cal_station.toml`):
+`psb-calib` guides operators by exact silkscreen designators. Use the standard silkscreen names below on the fixture top overlay (if customized, override in `cal_station.toml`):
 
 | Silkscreen Label | Bilingual Legend on PCB | Component Requirement | Function |
 | --- | --- | --- | --- |
@@ -54,7 +54,7 @@ During `jw_hvb` (`0–2000 V DC`, 2 galvanically isolated channels) instrumental
 | **`J_HI1`** | `CH1 高压+ (DMM 2000V HI)` | 4 mm shrouded safety banana jack, **Red**, rated `≥ 2000–3000 V DC` | Connects to `CH1 TP4 (Vout+)` for HDM3065 `2000 V HI` plug |
 | **`J_GND1`** | `CH1 校准地 (DMM LO)` | 4 mm shrouded safety banana jack, **Black**, rated `≥ 1000 V` | Connects to `CH1` isolated `GND1` (via pogo-pin/test pin) — **NOT `TP6`!** |
 | **`SW_LOAD1`** | `CH1 2GΩ 负载 [断开/接入]` | Shrouded 4 mm HV shorting bridge plug **or** HV switch rated `≥ 3.5 kV DC` open-contact standoff | Connects `2 GΩ` (`RI80 2W 2GJ ±5%`) across `CH1 TP4`–`TP6` |
-| **`FIXTURE_ID`** | `工装编号 + 二维码` | Silkscreen + QR sticker (e.g. `FIX-HVB-01`) | Scanned or configured once in `psb-cal` for certificate traceability |
+| **`FIXTURE_ID`** | `工装编号 + 二维码` | Silkscreen + QR sticker (e.g. `FIX-HVB-01`) | Scanned or configured once in `psb-calib` for certificate traceability |
 
 ### Note on `SW_LOADn` Voltage Rating
 Standard low-voltage toggle switches (`250 V`) **will arc internally or leak nanoamps across flux/phenolic bodies at `1800 V`** (corrupting unloaded `i_cal_b` in Step 2!). Prefer **two 4 mm shrouded HV banana jacks spaced 19 mm apart with an insulated 4 mm shorting plug** (or a PTFE/ceramic HV switch / `≥ 3.5 kV` HV reed relay): when the shorting plug is pulled out (`断开`), open-air + PCB slot isolation guarantees **`< 0.05 nA` leakage at `2000 V`**, zero cost, and unmistakable visual state for the operator.

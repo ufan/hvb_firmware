@@ -131,15 +131,17 @@ class MockPhysicsHvb:
     def read_register(self, addr, _dec=0, functioncode=4, signed=False):
         if functioncode == 3:
             return self.holding.get(addr, 0)
+        if addr == cal.SYS_ACTIVE_MODE:
+            return cal.OPERATING_MODE_CALIBRATION
         if addr == cal.CH_CAPABILITIES(0):
             return (cal.CH_CAP_RAW_OUTPUT_DRIVE
                     | cal.CH_CAP_VOLTAGE_MEASUREMENT
                     | cal.CH_CAP_CURRENT_MEASUREMENT)
         if addr == cal.CH_STATUS(0):
             return 0x0001
-        if addr == cal.CH_MEASURED_VOLTAGE(0):
+        if addr == cal.CH_MEASURED_VOLTAGE_HI(0):
             return 0
-        if addr == cal.CH_MEASURED_CURRENT(0):
+        if addr == cal.CH_MEASURED_CURRENT_HI(0):
             return 0
         return 0
 
@@ -296,12 +298,34 @@ class TestJwHvbCal(unittest.TestCase):
 
         plan = cal.calibrate_channel(plant, dmm, 0, args, dry_run=False, input_fn=fake_input)
         self.assertIsNotNone(plan)
-        self.assertTrue(plan["committed_out"])
+        self.assertFalse(plan["committed_out"])
         self.assertFalse(plan["committed_i_b"])
         self.assertFalse(plan["step2_i_offset"]["ok"])
         # i_cal_b must remain untouched (0)
         _, _, ib = plant.decode_axis(cal.CH_MEASURED_I_CAL_K_HI(0))
         self.assertEqual(ib, 0)
+
+        # Explicit opt-in override allows Step 2 out_cal commit while still blocking i_cal_b
+        plant_override = MockPhysicsHvb()
+        plant_override.load_ohms = 1e9
+        dmm_override = MockDmm(plant_override)
+        args_override = _make_fast_args()
+        args_override.allow_loaded_step2_out = True
+
+        def fake_input_override(prompt):
+            if "UNLOADED" in prompt:
+                plant_override.dmm_connected = False
+            return "yes"
+
+        plan_override = cal.calibrate_channel(
+            plant_override, dmm_override, 0, args_override, dry_run=False, input_fn=fake_input_override
+        )
+        self.assertIsNotNone(plan_override)
+        self.assertTrue(plan_override["committed_out"])
+        self.assertFalse(plan_override["committed_i_b"])
+        self.assertFalse(plan_override["step2_i_offset"]["ok"])
+        _, _, ib_override = plant_override.decode_axis(cal.CH_MEASURED_I_CAL_K_HI(0))
+        self.assertEqual(ib_override, 0)
 
     def test_stepped_reverse_ramp_down_on_dmm_error(self):
         plant = MockPhysicsHvb()
@@ -496,6 +520,26 @@ class TestJwHvbCal(unittest.TestCase):
             self.assertEqual(dmm_s.baud, 9600)
             self.assertIn("HDM3065", dmm_s.idn())
             dmm_s.close()
+
+    def test_svg_leakage_scales_with_v4_current_unit_exp(self):
+        plan = {
+            "ch": 0,
+            "current_unit_exp": -12,
+            "step1_points": [],
+            "step2_points": [
+                {"nominal_v": 200.0, "residual_v": 0.01},
+                {"nominal_v": 1000.0, "residual_v": -0.01},
+            ],
+            "step2_out": {"max_resid_v": 0.01},
+            "step2_i_offset": {"implied_b_per_point": [-4200, -4500], "i_spread": 300},
+        }
+        with tempfile.TemporaryDirectory() as td:
+            svg_path = pathlib.Path(td) / "ch0.svg"
+            cal.render_channel_svg(plan, svg_path)
+            svg = svg_path.read_text(encoding="utf-8")
+            # 300 pA = 0.30 nA (NOT 30.0 nA!)
+            self.assertIn("spread 0.30 nA", svg)
+            self.assertNotIn("spread 30.0", svg)
 
 
 if __name__ == "__main__":

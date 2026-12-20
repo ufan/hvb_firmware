@@ -53,7 +53,7 @@ import type {
   UiMode,
   WriteLeaseState,
 } from './types';
-import { isExtEnvLiveFresh } from './format';
+import { isExtEnvLiveFresh, voltageDecimals } from './format';
 
 export const PRESET_DURATION_MS: Record<Exclude<TimePreset, 'custom'>, number> = {
   '5m': 5 * 60 * 1000,
@@ -102,6 +102,13 @@ export const canNormalWrite = computed<boolean>(() => {
     return auth ? auth.allowWrites && auth.canWrite : true;
   }
   return auth.authenticated && auth.allowWrites && auth.canWrite && tabHoldsLease.value;
+});
+export const canEmergencyWrite = computed<boolean>(() => {
+  const auth = authStatus.value;
+  if (!auth || !auth.authRequired) {
+    return auth ? auth.allowWrites && auth.canWrite : true;
+  }
+  return auth.authenticated && auth.allowWrites && auth.canWrite;
 });
 export const normalWriteBlockReason = computed<string>(() => {
   const auth = authStatus.value;
@@ -1385,10 +1392,12 @@ export async function dispatchTargetVoltage(
       },
     );
     await syncAutoLeaseIfNeeded();
+    const targetBoard = snapshot.value?.boards.find((b) => b.boardId === boardId);
+    const vDec = voltageDecimals(targetBoard?.system.voltageUnitExp);
     showToast(
       res.message
-        ? `CH${ch} target ${targetVoltageV.toFixed(1)} V: ${res.message}`
-        : `CH${ch} target set to ${targetVoltageV.toFixed(1)} V`,
+        ? `CH${ch} target ${targetVoltageV.toFixed(vDec)} V: ${res.message}`
+        : `CH${ch} target set to ${targetVoltageV.toFixed(vDec)} V`,
       'ok',
     );
   } catch (err) {
@@ -1803,7 +1812,17 @@ function handleIncomingSnapshot(snap: SnapshotResponse): void {
   snapshot.value = snap;
 
   // Update per-channel live sparklines for every online board/channel (zero extra HTTP calls)
+  // and prune entries belonging to boards removed from snap.boards.
   let sparkUpdated = false;
+  const liveBoardIdSet = new Set(snap.boards.map((b) => b.boardId));
+  for (const k of Object.keys(sparklineBacking)) {
+    const colon = k.indexOf(':');
+    const bId = colon >= 0 ? k.slice(0, colon) : k;
+    if (!liveBoardIdSet.has(bId)) {
+      delete sparklineBacking[k];
+      sparkUpdated = true;
+    }
+  }
   for (const b of snap.boards) {
     if (b.state !== 'online') continue;
     for (const c of b.channels) {

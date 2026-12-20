@@ -42,12 +42,12 @@ Tier 0  host/libs/         Psb::Core, Psb::Store (+ Psb::StoreOpenMetrics),
                            Psb::ServiceGrpcClient / Psb::ServiceGrpc
                            CMake SDK export: find_package(Psb CONFIG REQUIRED)
 
-Tier 1  host/factory/      psb-factory (+ argv[0] symlinks/copies:
-                           psb_demo_cli, psb_factory_tui)
+Tier 1  host/factory/      psb-calib (guided FTXUI wizard + single-page A4 PDF)
+                           psb-factory (CLI + calibration REPL)
                            [SOLE tier permitted to link Psb::Calibration]
 
 Tier 2  host/desktop/      psb-desktop (zero-port native WebView: WebKit2GTK / WebView2)
-                           psb-tui (+ compat symlink/copy: psb_demo_tui)
+                           psb-tui (standalone FTXUI monitor & topology wizard)
 
 Tier 3  host/services/     psb-svc (HTTP-free daemon, UDS + optional TLS/mTLS TCP gRPC)
                            psb-gateway (stateless Drogon HTTP/SSE adapter over gRPC)

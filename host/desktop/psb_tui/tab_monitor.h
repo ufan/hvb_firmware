@@ -138,36 +138,131 @@ inline MonitorRow makeMonitorRow(AppState& s, ConfigInputs& inputs, int ch) {
     // inactive channels (not in activeChMask), so without this a
     // just-disabled channel would stay showing "ON" until the next poll.
     auto refreshStatus = [&s, ch]() {
-        s.client.readChannelStatus(ch, s.data.chInfo[ch].chCapFlags, s.data.chInfo[ch]);
+        uint16_t caps = 0;
+        psb::ChannelInfo ci{};
+        {
+            std::lock_guard<std::mutex> lk(s.dataMutex);
+            caps = s.data.chInfo[ch].chCapFlags;
+            ci = s.data.chInfo[ch];
+        }
+        s.client.readChannelStatus(ch, caps, ci);
+        {
+            std::lock_guard<std::mutex> lk(s.dataMutex);
+            s.data.chInfo[ch] = ci;
+        }
     };
-    auto refreshOutput = [&s, &inputs, ch]() {
-        s.client.readChannelStatus(ch, s.data.chInfo[ch].chCapFlags, s.data.chInfo[ch]);
-        s.client.readChannelOutputBlock(ch, s.data.chInfo[ch].chCapFlags, s.data.chCfg[ch]);
-        syncDataToInputs(s.data, inputs);
+    auto refreshOutput = [&s, ch]() {
+        uint16_t caps = 0;
+        psb::ChannelInfo ci{};
+        psb::ChannelConfig cc{};
+        {
+            std::lock_guard<std::mutex> lk(s.dataMutex);
+            caps = s.data.chInfo[ch].chCapFlags;
+            ci = s.data.chInfo[ch];
+            cc = s.data.chCfg[ch];
+        }
+        s.client.readChannelStatus(ch, caps, ci);
+        s.client.readChannelOutputBlock(ch, caps, cc);
+        {
+            std::lock_guard<std::mutex> lk(s.dataMutex);
+            s.data.chInfo[ch] = ci;
+            s.data.chCfg[ch] = cc;
+        }
+        s.pendingSync.store(true, std::memory_order_release);
     };
-    auto refreshProtection = [&s, &inputs, ch]() {
-        s.client.readChannelStatus(ch, s.data.chInfo[ch].chCapFlags, s.data.chInfo[ch]);
-        s.client.readChannelProtectionBlock(ch, s.data.chInfo[ch].chCapFlags, s.data.chCfg[ch]);
-        syncDataToInputs(s.data, inputs);
+    auto refreshProtection = [&s, ch]() {
+        uint16_t caps = 0;
+        psb::ChannelInfo ci{};
+        psb::ChannelConfig cc{};
+        {
+            std::lock_guard<std::mutex> lk(s.dataMutex);
+            caps = s.data.chInfo[ch].chCapFlags;
+            ci = s.data.chInfo[ch];
+            cc = s.data.chCfg[ch];
+        }
+        s.client.readChannelStatus(ch, caps, ci);
+        s.client.readChannelProtectionBlock(ch, caps, cc);
+        {
+            std::lock_guard<std::mutex> lk(s.dataMutex);
+            s.data.chInfo[ch] = ci;
+            s.data.chCfg[ch] = cc;
+        }
+        s.pendingSync.store(true, std::memory_order_release);
     };
-    auto refreshOutputEnabled = [&s, &inputs, ch]() {
-        s.client.readChannelStatus(ch, s.data.chInfo[ch].chCapFlags, s.data.chInfo[ch]);
-        s.client.readChannelOutputEnabledBlock(ch, s.data.chInfo[ch].chCapFlags, s.data.chCfg[ch]);
-        syncDataToInputs(s.data, inputs);
+    auto refreshOutputEnabled = [&s, ch]() {
+        uint16_t caps = 0;
+        psb::ChannelInfo ci{};
+        psb::ChannelConfig cc{};
+        {
+            std::lock_guard<std::mutex> lk(s.dataMutex);
+            caps = s.data.chInfo[ch].chCapFlags;
+            ci = s.data.chInfo[ch];
+            cc = s.data.chCfg[ch];
+        }
+        s.client.readChannelStatus(ch, caps, ci);
+        s.client.readChannelOutputEnabledBlock(ch, caps, cc);
+        {
+            std::lock_guard<std::mutex> lk(s.dataMutex);
+            s.data.chInfo[ch] = ci;
+            s.data.chCfg[ch] = cc;
+        }
+        s.pendingSync.store(true, std::memory_order_release);
     };
-    auto refreshFull = [&s, &inputs, ch]() {
-        s.client.readChannelStatus(ch, s.data.chInfo[ch].chCapFlags, s.data.chInfo[ch]);
-        s.client.readChannelConfig(ch, s.data.chInfo[ch].chCapFlags, s.data.chCfg[ch]);
-        syncDataToInputs(s.data, inputs);
+    auto refreshFull = [&s, ch]() {
+        uint16_t caps = 0;
+        psb::ChannelInfo ci{};
+        psb::ChannelConfig cc{};
+        {
+            std::lock_guard<std::mutex> lk(s.dataMutex);
+            caps = s.data.chInfo[ch].chCapFlags;
+            ci = s.data.chInfo[ch];
+            cc = s.data.chCfg[ch];
+        }
+        s.client.readChannelStatus(ch, caps, ci);
+        s.client.readChannelConfig(ch, caps, cc);
+        {
+            std::lock_guard<std::mutex> lk(s.dataMutex);
+            s.data.chInfo[ch] = ci;
+            s.data.chCfg[ch] = cc;
+        }
+        s.pendingSync.store(true, std::memory_order_release);
     };
 
     // ---- Vset Input (DAC channels — CH_CAP_RAW_OUTPUT_DRIVE) ----
-    auto vsetInp = CommitInput(&inputs.targetV[ch], "+0.0", [&s, &inputs, ch, refreshOutput] {
+    auto vsetInp = CommitInput(&inputs.targetV[ch], "+0.000", [&s, &inputs, ch, refreshOutput] {
         try {
-            auto raw = reg::voltageFromV(std::stod(inputs.targetV[ch]), s.data.sysInfo.voltageUnitExp);
-            postWrite(s, inputs, "Target V",
-                [&s, ch, raw] { return s.client.writeConfiguredTargetVoltage(ch, raw); },
-                refreshOutput);
+            const double newV = std::stod(inputs.targetV[ch]);
+            int16_t vExp = -3;
+            uint16_t st = 0;
+            double curRefV = 0.0;
+            {
+                std::lock_guard<std::mutex> lk(s.dataMutex);
+                vExp = s.data.sysInfo.voltageUnitExp;
+                st = s.data.chInfo[ch].status;
+                curRefV = reg::voltageToV(s.data.chInfo[ch].operationalTargetVoltageRaw, vExp);
+            }
+            const auto raw = reg::voltageFromV(newV, vExp);
+            auto doWrite = [&s, &inputs, ch, raw, refreshOutput] {
+                postWrite(s, inputs, "Target V",
+                    [&s, ch, raw] { return s.client.writeConfiguredTargetVoltage(ch, raw); },
+                    refreshOutput);
+            };
+            const bool active = (st & (ChStatus::OUTPUT_ENABLE_ACTIVE | ChStatus::OUTPUT_DRIVE_NONZERO |
+                                       ChStatus::RAMPING_ACTIVE)) != 0;
+            if (active && std::abs(newV - curRefV) >= 50.0) {
+                char detail[128];
+                snprintf(detail, sizeof(detail),
+                         "CH%d is energized (%.3f V). Confirm step jump to %.3f V (|dV| = %.3f V).",
+                         ch, curRefV, newV, std::abs(newV - curRefV));
+                confirmOrRunHvAction(
+                    s, "Confirm HV Setpoint Jump", detail, doWrite,
+                    [&s] {
+                        s.pendingSync.store(true, std::memory_order_release);
+                        s.screen.PostEvent(Event::Custom);
+                    });
+            } else {
+                doWrite();
+            }
         } catch (...) { publishActionStatus(s, psb::MessageSeverity::Error, "Error: invalid voltage"); }
     });
 
@@ -221,11 +316,25 @@ inline MonitorRow makeMonitorRow(AppState& s, ConfigInputs& inputs, int ch) {
         const OutputAction outputAction = disabling
             ? OutputAction::DisableGraceful
             : OutputAction::Enable;
-        postWrite(s, inputs, disabling ? "Dis-Grace" : "Enable",
-            [&s, ch, outputAction] {
-                return s.client.sendOutputAction(ch, outputAction);
-            },
-            refreshStatus);
+        auto doWrite = [&s, &inputs, ch, disabling, outputAction, refreshStatus] {
+            postWrite(s, inputs, disabling ? "Dis-Grace" : "Enable",
+                [&s, ch, outputAction] {
+                    return s.client.sendOutputAction(ch, outputAction);
+                },
+                refreshStatus);
+        };
+        if (!disabling) {
+            double tgtV = 0.0;
+            {
+                std::lock_guard<std::mutex> lk(s.dataMutex);
+                tgtV = reg::voltageToV(s.data.chCfg[ch].configuredTargetVRaw, s.data.sysInfo.voltageUnitExp);
+            }
+            char detail[128];
+            snprintf(detail, sizeof(detail), "Confirm enabling HV output on CH%d (target %.3f V).", ch, tgtV);
+            confirmOrRunHvAction(s, "Confirm HV Output Enable", detail, doWrite);
+        } else {
+            doWrite();
+        }
     }, bopt);
 
     // ---- Ramp Up Input ----

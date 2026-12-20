@@ -2,7 +2,7 @@
 
 An inventory of the verification scripts, test suites, and simulator apps across
 the repository whose job is validating firmware or host-tool behavior, rather
-than being an operator application itself (`psb-desktop`, `psb-tui`, `psb-cal`,
+than being an operator application itself (`psb-desktop`, `psb-tui`, `psb-calib`,
 `psb-factory`, `psb-svc` / `psb-gateway` /
 `psbctl` — see [`build-tools.md`](build-tools.md) for those). For the full 4-tier test pyramid
 (`L0..L3`), hardware rig topologies, and local `tests/bench.local.md` inventory
@@ -11,7 +11,7 @@ setup, see [`../../tests/README.md`](../../tests/README.md).
 | Tool | Location | Answers | Needs real hardware? |
 |---|---|---|---|
 | `./check.sh` | Repo root | Does the whole repository pass architecture guards, all host/service CTest suites, Zephyr Twister unit tests, and `jw_hvb`/`jw_lvb` compile checks? | No |
-| Host CTest (`psb_*_tests`) | `host/**/tests/` (`ctest --test-dir host/build/linux-service`) | Do `Psb::Core`, `Psb::Store`, `Psb::Calibration`, `Psb::UiApi`, `psb-factory`, `psb-cal`, `psb-tui`, `psb-desktop`, `Psb::ServiceGrpc`, `psbctl`, `psb-gateway`, and the `find_package(Psb)` SDK behave correctly in isolation? | No (mock virtual boards / UDS sockets / Xvfb) |
+| Host CTest (`psb_*_tests`) | `host/**/tests/` (`ctest --test-dir host/build/linux-service`) | Do `Psb::Core`, `Psb::Store`, `Psb::Calibration`, `Psb::UiApi`, `psb-factory`, `psb-calib`, `psb-tui`, `psb-desktop`, `Psb::ServiceGrpc`, `psbctl`, `psb-gateway`, and the `find_package(Psb)` SDK behave correctly in isolation? | No (mock virtual boards / UDS sockets / Xvfb) |
 | `demos/modbus_sim` | `demos/modbus_sim/` | Can host tools, `psb-desktop`, `psb-svc`, or `psb-gateway` exercise the full Modbus RTU v3.4 register catalog with noisy synthetic V/I telemetry without energizing real HV stages? | MCU dev board only (no HV stage) |
 | `board_test.sh` | `tools/factory/03_feature_test/` | Does `psb-factory cli`'s whole command surface and capability-gating logic work against this board, right now? | Yes |
 | `factory_bringup.sh` | `tools/factory/02_bringup/` | Does this uncalibrated board come up at its true, clean factory-default state after a firmware change? | Yes (+ SWD: J-Link or CMSIS-DAP) |
@@ -137,7 +137,7 @@ self-tests covering all four host tiers — no hardware or physical serial port 
 - `psb_calibration_tests` (`host/libs/psb_calibration/tests/`) — OLS linear fit math, sweep runner, stepped HV ramp-down safety
 - `psb_ui_api_tests` (`host/libs/psb_ui_api/tests/`) — `PsbUiDispatcher`, `InProcessUiBackend`, embedded asset serving, lease-exempt `all-off`
 - `psb_factory_tests` (`host/factory/tests/`) — `psb-factory` dispatch and CLI/REPL verification
-- `psb_cal_tests` (`host/factory/psb_cal/tests/`) — `CalStationConfig` TOML, `batch_ledger.csv` escaping, single-page A4 `PDF-Writer` certificates (`jw_hvb`/`jw_lvb` PASS/FAIL), and `.json`/`.md` fail-safe
+- `psb_calib_tests` (`host/factory/psb_calib/tests/`) — `CalStationConfig` TOML, `batch_ledger.csv` escaping, single-page A4 `PDF-Writer` certificates (`jw_hvb`/`jw_lvb` PASS/FAIL), and `.json`/`.md` fail-safe
 - `psb_tui_tests` (`host/desktop/psb_tui/tests/`) — TUI formatting, capability status policy, Modbus settings helpers, widget & wizard scan logic
 - `psb_desktop_self_test` (`host/desktop/psb_desktop/`) — headless WebView bridge (`origin=psb://app`, `window.psbInvoke`, `/api/bootstrap`, `/api/health`) and zero-INET-socket audit
 - `psb_service_grpc_tests` (`host/libs/psb_service_grpc/tests/`) — UDS/TCP gRPC server/client round-trips, pre-dispatch auth guard, and `SIGKILL` subchannel recovery
@@ -179,7 +179,7 @@ stages:
 
 - [`build-tools.md`](build-tools.md) — building the host applications these tools drive or link against
 - [`flashing-and-debug-guide.md`](flashing-and-debug-guide.md) — getting firmware onto the board in the first place (J-Link or CMSIS-DAP/OpenOCD), which every real-hardware tool here assumes has already happened
-- [`psb-cal-guide.md`](psb-cal-guide.md) — production factory calibration SOP (`psb-cal`, `JW_HVB_CAL_FIXTURE`, PASS/FAIL A4 PDF certificates)
+- [`psb-calib-guide.md`](psb-calib-guide.md) — production factory calibration SOP (`psb-calib`, `JW_HVB_CAL_FIXTURE`, PASS/FAIL A4 PDF certificates)
 - [`calibration-theory.md`](calibration-theory.md) — calibration math, `LO → GND1` physics, `HDM3065` specs, and NVS persistence
 - [`psb-factory-reference.md`](psb-factory-reference.md) — expert `psb-factory repl/cli` & `tools/factory/*.py` reference
 - [`channel-capability-model.md`](channel-capability-model.md) — the `CH_CAP_*` semantics `board_test.sh`'s capability-branch checks verify against

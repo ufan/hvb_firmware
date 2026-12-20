@@ -255,16 +255,6 @@ std::vector<int> samplesForPoints(const std::vector<double>& fractions,
     return out;
 }
 
-std::vector<double> computeFitResiduals(const std::vector<double>& x,
-                                        const std::vector<double>& y,
-                                        const LinearFitResult& fit) {
-    std::vector<double> res(x.size(), 0.0);
-    for (size_t i = 0; i < x.size(); ++i) {
-        res[i] = y[i] - (fit.slope * x[i] + fit.intercept);
-    }
-    return res;
-}
-
 std::string formatDoubleFixed(double v, int decimals) {
     char buf[64];
     std::snprintf(buf, sizeof(buf), "%.*f", decimals, v);
@@ -374,7 +364,16 @@ AxisCoeffRegisters encodeGainWithExpHint(double gain, int16_t kExpHint) {
 
     kExp = std::clamp(kExp, kMinCalKExp, kMaxCalKExp);
     const double d = std::pow(10.0, static_cast<double>(-kExp));
-    const long long k = std::clamp<long long>(std::llround(gain * d), 1LL, kMaxCalK);
+    const double scaled = gain * d;
+    if (!std::isfinite(scaled) || scaled < 0.5 || scaled > static_cast<double>(kMaxCalK) + 0.5) {
+        out.valid = false;
+        return out;
+    }
+    const long long k = std::llround(scaled);
+    if (k < 1LL || k > kMaxCalK) {
+        out.valid = false;
+        return out;
+    }
     out.k = static_cast<uint32_t>(k);
     out.kExp = static_cast<int16_t>(kExp);
     out.valid = true;
@@ -412,14 +411,22 @@ HvbFitResult fitHvbMeasV(const std::vector<double>& rawVMeans,
     }
 
     AxisCoeffRegisters coeffs = encodeGainWithExpHint(lin.slope, vKExpHint);
+    if (!coeffs.valid) {
+        res.error = "meas-v gain out of representable 9-digit range";
+        return res;
+    }
     coeffs.b = static_cast<int32_t>(roundedB);
 
-    const std::vector<double> resRaw = computeFitResiduals(rawVMeans, dmmVRaw, lin);
-    res.residualsV.reserve(resRaw.size());
-    for (double r : resRaw) {
+    const double qSlope = static_cast<double>(coeffs.k) * std::pow(10.0, static_cast<double>(coeffs.kExp));
+    double maxAbsResidRaw = 0.0;
+    res.residualsV.reserve(rawVMeans.size());
+    for (size_t i = 0; i < rawVMeans.size(); ++i) {
+        const double pred = rawVMeans[i] * qSlope + static_cast<double>(coeffs.b);
+        const double r = dmmVRaw[i] - pred;
+        maxAbsResidRaw = std::max(maxAbsResidRaw, std::abs(r));
         res.residualsV.push_back(r * unitV);
     }
-    res.maxResidualV = lin.maxAbsResidual * unitV;
+    res.maxResidualV = maxAbsResidRaw * unitV;
     res.coeffs = coeffs;
 
     if (!std::isfinite(res.maxResidualV) || res.maxResidualV > maxAllowedResidualV) {
@@ -461,15 +468,23 @@ HvbFitResult fitHvbOutCal(const std::vector<double>& unloadedTrueVRaw,
     }
 
     AxisCoeffRegisters coeffs = encodeGainWithExpHint(lin.slope, outKExpHint);
+    if (!coeffs.valid) {
+        res.error = "out gain out of representable 9-digit range";
+        return res;
+    }
     coeffs.b = static_cast<int32_t>(roundedB);
 
     const double unitV = std::pow(10.0, static_cast<double>(voltageUnitExp));
-    const std::vector<double> resDac = computeFitResiduals(unloadedTrueVRaw, dacDoubles, lin);
-    res.residualsV.reserve(resDac.size());
-    for (double r : resDac) {
-        res.residualsV.push_back((r / lin.slope) * unitV);
+    const double qSlope = static_cast<double>(coeffs.k) * std::pow(10.0, static_cast<double>(coeffs.kExp));
+    double maxAbsResidDac = 0.0;
+    res.residualsV.reserve(unloadedTrueVRaw.size());
+    for (size_t i = 0; i < unloadedTrueVRaw.size(); ++i) {
+        const double predDac = unloadedTrueVRaw[i] * qSlope + static_cast<double>(coeffs.b);
+        const double rDac = dacDoubles[i] - predDac;
+        maxAbsResidDac = std::max(maxAbsResidDac, std::abs(rDac));
+        res.residualsV.push_back((rDac / qSlope) * unitV);
     }
-    res.maxResidualV = (lin.maxAbsResidual / lin.slope) * unitV;
+    res.maxResidualV = (maxAbsResidDac / qSlope) * unitV;
     res.coeffs = coeffs;
 
     if (!std::isfinite(res.maxResidualV) || res.maxResidualV > maxAllowedResidualV) {
@@ -1603,6 +1618,32 @@ ClosedLoopSelfTestReport runClosedLoopSelfTest(psb::PsbBoardSession& session,
                 (void)session.sendOutputAction(ch, OutputAction::DisableImmediate);
             }
             (void)session.writeConfiguredTargetVoltage(ch, 0);
+            {
+                const auto chOffDeadline = std::chrono::steady_clock::now() +
+                                           std::chrono::milliseconds(std::max(100, cfg.rampWaitTimeoutMs));
+                ChannelInfo offCi;
+                while (std::chrono::steady_clock::now() < chOffDeadline) {
+                    if (abortFlag && abortFlag->load()) {
+                        report.aborted = true;
+                        break;
+                    }
+                    if (!session.readChannelInfoChecked(ch, offCi)) {
+                        break;
+                    }
+                    const double vNow = psb::reg::voltageToV(offCi.voltageRaw, liveSys.voltageUnitExp);
+                    if ((offCi.status & ChStatus::RAMPING_ACTIVE) == 0 &&
+                        std::abs(vNow) <= cfg.safeDischargeMaxV) {
+                        break;
+                    }
+                    if (!interruptibleSleepMs(cfg.rampPollMs, abortFlag)) {
+                        report.aborted = true;
+                        break;
+                    }
+                }
+                if (std::chrono::steady_clock::now() >= chOffDeadline) {
+                    (void)session.sendOutputAction(ch, OutputAction::DisableImmediate);
+                }
+            }
 
             chRes.pass = chPass && !report.aborted;
             if (!chRes.pass && chRes.detail.empty()) {

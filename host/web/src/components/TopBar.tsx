@@ -9,6 +9,7 @@ import {
   authBusy,
   authError,
   authStatus,
+  canEmergencyWrite,
   canNormalWrite,
   dispatchAllHvOff,
   dispatchAllHvOn,
@@ -144,6 +145,7 @@ export function TopBar() {
   const lease = leaseState.value;
   const holdsLease = tabHoldsLease.value;
   const writeEnabled = canNormalWrite.value;
+  const emergencyWriteEnabled = canEmergencyWrite.value;
   const writeBlockReason = normalWriteBlockReason.value;
   const isBusyAuth = authBusy.value;
 
@@ -554,7 +556,12 @@ export function TopBar() {
           <button
             type="button"
             class="btn-hv-alloff"
-            title="Gracefully ramp down all active HV channels (1-click, no modal)"
+            disabled={!emergencyWriteEnabled}
+            title={
+              !emergencyWriteEnabled
+                ? writeBlockReason
+                : 'Gracefully ramp down all active HV channels (1-click, no modal)'
+            }
             onClick={() => {
               void dispatchAllHvOff(false);
             }}
@@ -565,9 +572,14 @@ export function TopBar() {
           <button
             type="button"
             class="btn-hv-kill-trigger"
+            disabled={!emergencyWriteEnabled}
             popoverTarget="hv-emergency-kill-popover"
             aria-label="Open Emergency Immediate Kill menu"
-            title="Emergency immediate cutoff menu"
+            title={
+              !emergencyWriteEnabled
+                ? writeBlockReason
+                : 'Emergency immediate cutoff menu'
+            }
           >
             <IconChevronDown size={13} />
           </button>
@@ -583,6 +595,7 @@ export function TopBar() {
             <button
               type="button"
               class="btn-emergency-kill"
+              disabled={!emergencyWriteEnabled}
               onClick={() => {
                 const el = document.getElementById('hv-emergency-kill-popover') as HTMLElement & {
                   hidePopover?: () => void;

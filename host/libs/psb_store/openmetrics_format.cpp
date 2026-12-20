@@ -61,7 +61,6 @@ std::string formatOpenMetrics(const psb::svc::ServiceSnapshot& snap,
 
     for (const auto& b : snap.boards) {
         const std::string bid = escapePromLabel(b.boardId);
-        const double iScale = std::pow(10.0, static_cast<double>(b.systemInfo.currentUnitExp));
         out << "psb_board_online{board=\"" << bid << "\"} "
             << (b.state == psb::svc::BoardConnectionState::Online ? 1 : 0) << "\n";
         out << "psb_board_temperature_celsius{board=\"" << bid << "\"} "

@@ -12,7 +12,7 @@ truth; this document should never drift from them.
 *(中文版本: [zh/modbus-reference.zh.md](zh/modbus-reference.zh.md))*
 
 Related documents, once you have a working connection:
-[`psb-cal-guide.md`](psb-cal-guide.md) / [`calibration-theory.md`](calibration-theory.md) /
+[`psb-calib-guide.md`](psb-calib-guide.md) / [`calibration-theory.md`](calibration-theory.md) /
 [`psb-factory-reference.md`](psb-factory-reference.md) (factory calibration),
 [`operating-mode-guide.md`](operating-mode-guide.md) (Normal vs.
 Automatic mode, protection/recovery semantics),
@@ -386,7 +386,7 @@ calibration walkthrough & principles: [`calibration-theory.md`](calibration-theo
 
 Behavioral differences between Normal and Automatic are in
 [`operating-mode-guide.md`](operating-mode-guide.md); Calibration is
-covered in [`psb-cal-guide.md`](psb-cal-guide.md) and [`psb-factory-reference.md`](psb-factory-reference.md).
+covered in [`psb-calib-guide.md`](psb-calib-guide.md) and [`psb-factory-reference.md`](psb-factory-reference.md).
 
 ### 11.2 Output Action
 

@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "grpc_client.h"
+#include "topology_config.h"
 
 #include <drogon/HttpResponse.h>
 #include <grpcpp/client_context.h>
@@ -29,13 +30,20 @@ std::string formatLiveSnapshotFrame(psb::svc::GrpcClient& client);
 
 class GatewayEventRelay {
 public:
-    explicit GatewayEventRelay(std::shared_ptr<psb::svc::GrpcClient> client);
+    static constexpr size_t kDefaultMaxSubscribers = 64;
+
+    explicit GatewayEventRelay(std::shared_ptr<psb::svc::GrpcClient> client,
+                               size_t maxSubscribers = kDefaultMaxSubscribers);
     ~GatewayEventRelay();
 
     void start();
     void stop();
 
-    void addSubscriber(drogon::ResponseStreamPtr stream,
+    bool canAcceptSubscriber() const;
+    size_t subscriberCount() const;
+    std::string buildLiveSnapshotFrame();
+
+    bool addSubscriber(drogon::ResponseStreamPtr stream,
                        uint64_t lastSequence,
                        const std::string& initialPayload,
                        SseStreamMode mode = SseStreamMode::LegacyEvents);
@@ -55,6 +63,7 @@ private:
     void broadcastKeepalive();
 
     std::shared_ptr<psb::svc::GrpcClient> m_client;
+    size_t m_maxSubscribers = kDefaultMaxSubscribers;
     std::atomic<bool> m_stopping{false};
     bool m_started = false;
 
@@ -62,9 +71,14 @@ private:
     grpc::ClientContext* m_activeCtx = nullptr;
     std::condition_variable m_stopCv;
 
-    std::mutex m_subMutex;
+    mutable std::mutex m_subMutex;
     std::vector<Subscriber> m_subscribers;
     std::atomic<bool> m_hasLiveSubscribers{false};
+
+    std::mutex m_topoMutex;
+    bool m_hasCachedTopo = false;
+    uint64_t m_cachedTopoRev = 0;
+    psb::TopologyConfig m_cachedTopo;
 
     std::mutex m_snapMutex;
     std::condition_variable m_snapCv;

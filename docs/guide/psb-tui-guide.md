@@ -4,7 +4,7 @@ A quick-start reference for `psb-tui`, the Tier 2 interactive terminal dashboard
 live monitoring and control of one or more Jianwei voltage-control boards over
 Modbus RTU. This is an **engineering / bring-up / SSH terminal tool**, not the
 factory calibration tool — it has no calibration-mode UI. For calibrating a
-board, use [`psb-cal`](psb-cal-guide.md) (or [`psb-factory-reference.md`](psb-factory-reference.md)); for the full desktop
+board, use [`psb-calib`](psb-calib-guide.md) (or [`psb-factory-reference.md`](psb-factory-reference.md)); for the full desktop
 graphical monitor with SQLite history and charts, see
 [`psb-monitor-guide.md`](psb-monitor-guide.md).
 
@@ -501,7 +501,7 @@ Bring channel 0 up to 500 V on a `jw_hvb` board, watch it, then take it back dow
 |---|---|---|
 | Terminal TUI (this guide) | `psb-tui` | Interactive terminal monitoring/control & topology authoring (FTXUI) |
 | Desktop Monitor GUI | `psb-desktop` | Zero-port standalone WebView monitor with SQLite history & charts — see [`psb-monitor-guide.md`](psb-monitor-guide.md) |
-| Production Calibration Wizard | `psb-cal` | Guided FTXUI production calibration wizard, `JW_HVB_CAL_FIXTURE` prompts & A4 PDF certificates — see [`psb-cal-guide.md`](psb-cal-guide.md) |
+| Production Calibration Wizard | `psb-calib` | Guided FTXUI production calibration wizard, `JW_HVB_CAL_FIXTURE` prompts & A4 PDF certificates — see [`psb-calib-guide.md`](psb-calib-guide.md) |
 | Factory CLI & REPL | `psb-factory` (`cli` / `repl`) | Scriptable one-shot CLI verbs & expert calibration REPL — see [`psb-factory-reference.md`](psb-factory-reference.md) |
 | Central Service Stack | `psb-svc`, `psb-gateway`, `psbctl` | Headless RS-485 owner daemon, HTTP/SSE web gateway, and gRPC operator CLI |
 

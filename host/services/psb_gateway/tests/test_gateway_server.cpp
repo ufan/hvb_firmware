@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "gateway_config.h"
+#include "gateway_event_relay.h"
 #include "grpc_client.h"
 #include "grpc_server.h"
 #include "grpc_ui_backend.h"
@@ -509,6 +510,16 @@ baud_rate = 115200
                     "",
                     R"({"channelAliases":["ShouldConflict"]})"));
         CHECK(conflict.status == 409);
+
+        psb::gateway::GatewayEventRelay relay(client, 2);
+        CHECK(relay.canAcceptSubscriber());
+        CHECK(relay.subscriberCount() == 0);
+        const std::string f1 = relay.buildLiveSnapshotFrame();
+        const std::string f2 = relay.buildLiveSnapshotFrame();
+        CHECK(f1.rfind("event: snapshot\ndata: ", 0) == 0);
+        CHECK(f2.rfind("event: snapshot\ndata: ", 0) == 0);
+        CHECK(f1.find("hvb-1") != std::string::npos);
+        CHECK(f2.find("hvb-1") != std::string::npos);
     }
 
     grpcServer.stop();

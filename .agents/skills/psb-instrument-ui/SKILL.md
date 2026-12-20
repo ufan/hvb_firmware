@@ -24,7 +24,7 @@ Execute in this order when building or modifying web UI:
 Keep the default operator surface calm, uncluttered, and legible across a lab bench:
 
 - **Normal Operation Mode (Default)**:
-  - **Physical units only**: Voltage in `V` (`0.1 V` resolution); current auto-scaled from firmware `Current Unit Exp` (`0.1 nA/LSB` → `nA`/`µA` on `jw_hvb`; `1 mA/LSB` → `mA`/`A` on `jw_lvb`); environment in `°C`, `%RH`, `hPa`.
+  - **Physical units only**: Voltage in `V` (Protocol v4.0 dynamic `voltageUnitExp`: `0.001 V` = `1 mV` on v4 boards, `0.1 V` on legacy v3); current auto-scaled from firmware `Current Unit Exp` (`1 pA/LSB` → `nA` `3` dec / `µA` / `mA` on `jw_hvb` v4, `0.1 nA/LSB` on v3; `1 µA/LSB` → `µA` / `mA` `3` dec / `A` on `jw_lvb` v4, `1 mA/LSB` on v3); environment in `°C`, `%RH`, `hPa`.
   - **Safe primary controls only**: Configured target voltage setter, `Enable` (ramp up), `Graceful Disable` (ramp down), board/group selector, time-window presets (`5m`, `1h`, `6h`, `24h`, `7d`, `Live`), `Ctrl+K` Search & Locate anomaly bar, and top-bar `GLOBAL HV ALL-OFF`.
   - **Synchronized visual core**: Stacked `uPlot` `V(t)`, `I(t)`, and collapsible `Env(t)` panels (`[min, max]` spark envelope + average line + overview minimap brush) paired with active-window `V` ripple and `I` leakage histograms ($\mu, \sigma, \text{min}, \text{max}, P_{99}$).
 - **Debug & Export Mode (Explicit Toggle / Drawer)**:

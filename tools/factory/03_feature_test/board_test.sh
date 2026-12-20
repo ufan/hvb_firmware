@@ -101,6 +101,18 @@ mkdir -p "$(dirname "$REPORT")"
 BODY="$(mktemp)"
 OUTF="$(mktemp)"
 ERRF="$(mktemp)"
+EXERCISED_OFF_CHANNELS=()
+
+_cleanup_board_test() {
+    local ch
+    for ch in "${EXERCISED_OFF_CHANNELS[@]:-}"; do
+        [[ -z "$ch" ]] && continue
+        "$CLI" cli -p "$PORT" -b "$BAUD" -i "$SLAVE" -t "$TIMEOUT_MS" \
+            channel "$ch" output DISABLE-IMMEDIATE >/dev/null 2>&1 || true
+    done
+    rm -f "$BODY" "$OUTF" "$ERRF"
+}
+trap _cleanup_board_test EXIT INT TERM
 
 PASS=0
 FAIL=0
@@ -617,12 +629,12 @@ for ((ch = 0; ch < channel_count; ch++)); do
     fi
 
     # ---- prot-i: CURRENT_MEASUREMENT only ----
-    if holding_words "$((base + 18))" 4; then
-        pi_mode=${WD[0]}; pi_act=${WD[1]}
-        pi_thr=$(s32_from_words "${WD[2]}" "${WD[3]}")
-        pi_mode_name=$(protection_mode_name "$pi_mode")
-        pi_act_name=$(protection_action_name "$pi_act")
-        if (( has_i )); then
+    if (( has_i )); then
+        if holding_words "$((base + 18))" 4; then
+            pi_mode=${WD[0]}; pi_act=${WD[1]}
+            pi_thr=$(s32_from_words "${WD[2]}" "${WD[3]}")
+            pi_mode_name=$(protection_mode_name "$pi_mode")
+            pi_act_name=$(protection_action_name "$pi_act")
             rt_ok=0
             for attempt in 1 2; do
                 if (( pi_thr < 0 )); then
@@ -641,19 +653,15 @@ for ((ch = 0; ch < channel_count; ch++)); do
                 fail "ch$ch prot-i: round-trip mismatch"
             fi
         else
-            if (( pi_thr < 0 )); then
-                cli channel "$ch" prot-i "$pi_mode_name" "$pi_act_name" -- "$pi_thr"
-            else
-                cli channel "$ch" prot-i "$pi_mode_name" "$pi_act_name" "$pi_thr"
-            fi
-            if [[ "$LAST_OUT" != "OK" ]]; then
-                pass "ch$ch prot-i: correctly rejected by firmware (no CURRENT_MEASUREMENT)"
-            else
-                fail "ch$ch prot-i: expected firmware rejection, got OK"
-            fi
+            fail "ch$ch prot-i: could not read baseline"
         fi
     else
-        fail "ch$ch prot-i: could not read baseline"
+        cli channel "$ch" prot-i DISABLED NONE 0
+        if [[ "$LAST_OUT" != "OK" ]]; then
+            pass "ch$ch prot-i: correctly rejected by firmware (no CURRENT_MEASUREMENT)"
+        else
+            fail "ch$ch prot-i: expected firmware rejection, got OK"
+        fi
     fi
 
     # ---- derate step: RAW_OUTPUT_DRIVE + VOLTAGE_MEASUREMENT only ----
@@ -702,13 +710,25 @@ for ((ch = 0; ch < channel_count; ch++)); do
     fi
     if (( has_en )); then
         if (( EXERCISE_OUTPUTS )); then
-            cli channel "$ch" output DISABLE-GRACEFUL; d_out="$LAST_OUT"
-            sleep 0.3
-            cli channel "$ch" output ENABLE; e_out="$LAST_OUT"
-            if [[ "$d_out" == "OK" && "$e_out" == "OK" ]]; then
-                pass "ch$ch output DISABLE-GRACEFUL/ENABLE: accepted + restored (switchable channel)"
+            if (( en_before == 1 )); then
+                cli channel "$ch" output DISABLE-GRACEFUL; d_out="$LAST_OUT"
+                sleep 0.3
+                cli channel "$ch" output ENABLE; e_out="$LAST_OUT"
+                if [[ "$d_out" == "OK" && "$e_out" == "OK" ]]; then
+                    pass "ch$ch output DISABLE-GRACEFUL/ENABLE: accepted + restored ON"
+                else
+                    fail "ch$ch output toggle: disable='$d_out' enable='$e_out'"
+                fi
             else
-                fail "ch$ch output toggle: disable='$d_out' enable='$e_out'"
+                EXERCISED_OFF_CHANNELS+=("$ch")
+                cli channel "$ch" output ENABLE; e_out="$LAST_OUT"
+                sleep 0.3
+                cli channel "$ch" output DISABLE-GRACEFUL; d_out="$LAST_OUT"
+                if [[ "$e_out" == "OK" && "$d_out" == "OK" ]]; then
+                    pass "ch$ch output ENABLE/DISABLE-GRACEFUL: accepted + restored OFF"
+                else
+                    fail "ch$ch output toggle: enable='$e_out' disable='$d_out'"
+                fi
             fi
         else
             skip "ch$ch output DISABLE/ENABLE toggle: switchable channel, skipped (pass --exercise-outputs to test live toggle)"

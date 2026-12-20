@@ -40,61 +40,198 @@ inline Component makeChannelTab(AppState& s, ConfigInputs& inputs, GetBoardNickn
     // everything after every click. See the identical pattern (with more
     // detail) in tab_monitor.h.
     auto refreshStatus = [&s, ch]() {
-        s.client.readChannelStatus(ch, s.data.chInfo[ch].chCapFlags, s.data.chInfo[ch]);
+        uint16_t caps = 0;
+        psb::ChannelInfo ci{};
+        {
+            std::lock_guard<std::mutex> lk(s.dataMutex);
+            caps = s.data.chInfo[ch].chCapFlags;
+            ci = s.data.chInfo[ch];
+        }
+        s.client.readChannelStatus(ch, caps, ci);
+        {
+            std::lock_guard<std::mutex> lk(s.dataMutex);
+            s.data.chInfo[ch] = ci;
+        }
     };
-    auto refreshOutput = [&s, &inputs, ch]() {
-        s.client.readChannelStatus(ch, s.data.chInfo[ch].chCapFlags, s.data.chInfo[ch]);
-        s.client.readChannelOutputBlock(ch, s.data.chInfo[ch].chCapFlags, s.data.chCfg[ch]);
-        syncDataToInputs(s.data, inputs);
+    auto refreshOutput = [&s, ch]() {
+        uint16_t caps = 0;
+        psb::ChannelInfo ci{};
+        psb::ChannelConfig cc{};
+        {
+            std::lock_guard<std::mutex> lk(s.dataMutex);
+            caps = s.data.chInfo[ch].chCapFlags;
+            ci = s.data.chInfo[ch];
+            cc = s.data.chCfg[ch];
+        }
+        s.client.readChannelStatus(ch, caps, ci);
+        s.client.readChannelOutputBlock(ch, caps, cc);
+        {
+            std::lock_guard<std::mutex> lk(s.dataMutex);
+            s.data.chInfo[ch] = ci;
+            s.data.chCfg[ch] = cc;
+        }
+        s.pendingSync.store(true, std::memory_order_release);
     };
-    auto refreshOutputEnabled = [&s, &inputs, ch]() {
-        s.client.readChannelStatus(ch, s.data.chInfo[ch].chCapFlags, s.data.chInfo[ch]);
-        s.client.readChannelOutputEnabledBlock(ch, s.data.chInfo[ch].chCapFlags, s.data.chCfg[ch]);
-        syncDataToInputs(s.data, inputs);
+    auto refreshOutputEnabled = [&s, ch]() {
+        uint16_t caps = 0;
+        psb::ChannelInfo ci{};
+        psb::ChannelConfig cc{};
+        {
+            std::lock_guard<std::mutex> lk(s.dataMutex);
+            caps = s.data.chInfo[ch].chCapFlags;
+            ci = s.data.chInfo[ch];
+            cc = s.data.chCfg[ch];
+        }
+        s.client.readChannelStatus(ch, caps, ci);
+        s.client.readChannelOutputEnabledBlock(ch, caps, cc);
+        {
+            std::lock_guard<std::mutex> lk(s.dataMutex);
+            s.data.chInfo[ch] = ci;
+            s.data.chCfg[ch] = cc;
+        }
+        s.pendingSync.store(true, std::memory_order_release);
     };
-    auto refreshProtection = [&s, &inputs, ch]() {
-        s.client.readChannelStatus(ch, s.data.chInfo[ch].chCapFlags, s.data.chInfo[ch]);
-        s.client.readChannelProtectionBlock(ch, s.data.chInfo[ch].chCapFlags, s.data.chCfg[ch]);
-        syncDataToInputs(s.data, inputs);
+    auto refreshProtection = [&s, ch]() {
+        uint16_t caps = 0;
+        psb::ChannelInfo ci{};
+        psb::ChannelConfig cc{};
+        {
+            std::lock_guard<std::mutex> lk(s.dataMutex);
+            caps = s.data.chInfo[ch].chCapFlags;
+            ci = s.data.chInfo[ch];
+            cc = s.data.chCfg[ch];
+        }
+        s.client.readChannelStatus(ch, caps, ci);
+        s.client.readChannelProtectionBlock(ch, caps, cc);
+        {
+            std::lock_guard<std::mutex> lk(s.dataMutex);
+            s.data.chInfo[ch] = ci;
+            s.data.chCfg[ch] = cc;
+        }
+        s.pendingSync.store(true, std::memory_order_release);
     };
-    auto refreshRecovery = [&s, &inputs, ch]() {
-        s.client.readChannelStatus(ch, s.data.chInfo[ch].chCapFlags, s.data.chInfo[ch]);
-        s.client.readChannelRecoveryBlock(ch, s.data.chCfg[ch]);
-        syncDataToInputs(s.data, inputs);
+    auto refreshRecovery = [&s, ch]() {
+        uint16_t caps = 0;
+        psb::ChannelInfo ci{};
+        psb::ChannelConfig cc{};
+        {
+            std::lock_guard<std::mutex> lk(s.dataMutex);
+            caps = s.data.chInfo[ch].chCapFlags;
+            ci = s.data.chInfo[ch];
+            cc = s.data.chCfg[ch];
+        }
+        s.client.readChannelStatus(ch, caps, ci);
+        s.client.readChannelRecoveryBlock(ch, cc);
+        {
+            std::lock_guard<std::mutex> lk(s.dataMutex);
+            s.data.chInfo[ch] = ci;
+            s.data.chCfg[ch] = cc;
+        }
+        s.pendingSync.store(true, std::memory_order_release);
     };
-    auto refreshDerate = [&s, &inputs, ch]() {
-        s.client.readChannelStatus(ch, s.data.chInfo[ch].chCapFlags, s.data.chInfo[ch]);
-        s.client.readChannelDerateBlock(ch, s.data.chInfo[ch].chCapFlags, s.data.chCfg[ch]);
-        syncDataToInputs(s.data, inputs);
+    auto refreshDerate = [&s, ch]() {
+        uint16_t caps = 0;
+        psb::ChannelInfo ci{};
+        psb::ChannelConfig cc{};
+        {
+            std::lock_guard<std::mutex> lk(s.dataMutex);
+            caps = s.data.chInfo[ch].chCapFlags;
+            ci = s.data.chInfo[ch];
+            cc = s.data.chCfg[ch];
+        }
+        s.client.readChannelStatus(ch, caps, ci);
+        s.client.readChannelDerateBlock(ch, caps, cc);
+        {
+            std::lock_guard<std::mutex> lk(s.dataMutex);
+            s.data.chInfo[ch] = ci;
+            s.data.chCfg[ch] = cc;
+        }
+        s.pendingSync.store(true, std::memory_order_release);
     };
-    auto refreshFull = [&s, &inputs, ch]() {
-        s.client.readChannelStatus(ch, s.data.chInfo[ch].chCapFlags, s.data.chInfo[ch]);
-        s.client.readChannelConfig(ch, s.data.chInfo[ch].chCapFlags, s.data.chCfg[ch]);
-        syncDataToInputs(s.data, inputs);
+    auto refreshFull = [&s, ch]() {
+        uint16_t caps = 0;
+        psb::ChannelInfo ci{};
+        psb::ChannelConfig cc{};
+        {
+            std::lock_guard<std::mutex> lk(s.dataMutex);
+            caps = s.data.chInfo[ch].chCapFlags;
+            ci = s.data.chInfo[ch];
+            cc = s.data.chCfg[ch];
+        }
+        s.client.readChannelStatus(ch, caps, ci);
+        s.client.readChannelConfig(ch, caps, cc);
+        {
+            std::lock_guard<std::mutex> lk(s.dataMutex);
+            s.data.chInfo[ch] = ci;
+            s.data.chCfg[ch] = cc;
+        }
+        s.pendingSync.store(true, std::memory_order_release);
     };
 
     // ---- Output / Control ----
     auto onTarget = [&s, &inputs, refreshOutput, ch] {
         try {
-            auto raw = reg::voltageFromV(std::stod(inputs.targetV[ch]), s.data.sysInfo.voltageUnitExp);
-            postWrite(s, inputs, "Target V",
-                [&s, ch, raw] { return s.client.writeConfiguredTargetVoltage(ch, raw); }, refreshOutput);
+            const double newV = std::stod(inputs.targetV[ch]);
+            int16_t vExp = -3;
+            uint16_t st = 0;
+            double curRefV = 0.0;
+            {
+                std::lock_guard<std::mutex> lk(s.dataMutex);
+                vExp = s.data.sysInfo.voltageUnitExp;
+                st = s.data.chInfo[ch].status;
+                curRefV = reg::voltageToV(s.data.chInfo[ch].operationalTargetVoltageRaw, vExp);
+            }
+            const auto raw = reg::voltageFromV(newV, vExp);
+            auto doWrite = [&s, &inputs, refreshOutput, ch, raw] {
+                postWrite(s, inputs, "Target V",
+                    [&s, ch, raw] { return s.client.writeConfiguredTargetVoltage(ch, raw); }, refreshOutput);
+            };
+            const bool active = (st & (ChStatus::OUTPUT_ENABLE_ACTIVE | ChStatus::OUTPUT_DRIVE_NONZERO |
+                                       ChStatus::RAMPING_ACTIVE)) != 0;
+            if (active && std::abs(newV - curRefV) >= 50.0) {
+                char detail[128];
+                snprintf(detail, sizeof(detail),
+                         "CH%d is energized (%.3f V). Confirm step jump to %.3f V (|dV| = %.3f V).",
+                         ch, curRefV, newV, std::abs(newV - curRefV));
+                confirmOrRunHvAction(
+                    s, "Confirm HV Setpoint Jump", detail, doWrite,
+                    [&s] {
+                        s.pendingSync.store(true, std::memory_order_release);
+                        s.screen.PostEvent(Event::Custom);
+                    });
+            } else {
+                doWrite();
+            }
         } catch (...) { publishActionStatus(s, psb::MessageSeverity::Error, "Error: invalid voltage"); }
     };
     auto onRampUp = [&s, &inputs, refreshOutput, ch] {
         try {
-            auto stepRaw = static_cast<uint32_t>(std::max<int32_t>(
-                0, reg::voltageFromV(std::stod(inputs.ruStep[ch]), s.data.sysInfo.voltageUnitExp)));
-            auto iv = s.data.chCfg[ch].rampUpInterval;
+            int16_t vExp = -3;
+            {
+                std::lock_guard<std::mutex> lk(s.dataMutex);
+                vExp = s.data.sysInfo.voltageUnitExp;
+            }
+            const double stepV = std::stod(inputs.ruStep[ch]);
+            const double ivS = std::stod(inputs.ruInt[ch]);
+            if (stepV < 0.0 || ivS < 0.0) throw std::invalid_argument("negative ramp");
+            auto stepRaw = static_cast<uint32_t>(std::max<int32_t>(0, reg::voltageFromV(stepV, vExp)));
+            auto iv = reg::intervalFromS(ivS);
             postWrite(s, inputs, "Ramp Up",
                 [&s, ch, stepRaw, iv] { return s.client.writeRampUp(ch, stepRaw, iv); }, refreshOutput);
         } catch (...) { publishActionStatus(s, psb::MessageSeverity::Error, "Error: invalid ramp value"); }
     };
     auto onRampDown = [&s, &inputs, refreshOutput, ch] {
         try {
-            auto stepRaw = static_cast<uint32_t>(std::max<int32_t>(
-                0, reg::voltageFromV(std::stod(inputs.rdStep[ch]), s.data.sysInfo.voltageUnitExp)));
-            auto iv = s.data.chCfg[ch].rampDownInterval;
+            int16_t vExp = -3;
+            {
+                std::lock_guard<std::mutex> lk(s.dataMutex);
+                vExp = s.data.sysInfo.voltageUnitExp;
+            }
+            const double stepV = std::stod(inputs.rdStep[ch]);
+            const double ivS = std::stod(inputs.rdInt[ch]);
+            if (stepV < 0.0 || ivS < 0.0) throw std::invalid_argument("negative ramp");
+            auto stepRaw = static_cast<uint32_t>(std::max<int32_t>(0, reg::voltageFromV(stepV, vExp)));
+            auto iv = reg::intervalFromS(ivS);
             postWrite(s, inputs, "Ramp Down",
                 [&s, ch, stepRaw, iv] { return s.client.writeRampDown(ch, stepRaw, iv); }, refreshOutput);
         } catch (...) { publishActionStatus(s, psb::MessageSeverity::Error, "Error: invalid ramp value"); }
@@ -115,9 +252,11 @@ inline Component makeChannelTab(AppState& s, ConfigInputs& inputs, GetBoardNickn
                                         *groupAlias = currentMembership->alias;
                                     }
                                 });
-    auto tgtInp    = CommitInput(&inputs.targetV[ch],   "+0.0", onTarget);
-    auto ruStepInp = CommitInput(&inputs.ruStep[ch],    "0.0",  onRampUp);
-    auto rdStepInp = CommitInput(&inputs.rdStep[ch],    "0.0",  onRampDown);
+    auto tgtInp    = CommitInput(&inputs.targetV[ch],   "+0.000", onTarget);
+    auto ruStepInp = CommitInput(&inputs.ruStep[ch],    "0.000",  onRampUp);
+    auto ruIntInp  = CommitInput(&inputs.ruInt[ch],     "0.0",    onRampUp);
+    auto rdStepInp = CommitInput(&inputs.rdStep[ch],    "0.000",  onRampDown);
+    auto rdIntInp  = CommitInput(&inputs.rdInt[ch],     "0.0",    onRampDown);
 
     // Fixed-voltage channel counterpart to tgtInp (CH_CAP_OUTPUT_ENABLE
     // without CH_CAP_RAW_OUTPUT_DRIVE — no DAC, no ramp, just on/off).
@@ -130,7 +269,17 @@ inline Component makeChannelTab(AppState& s, ConfigInputs& inputs, GetBoardNickn
         onOutputEnabledCfg, /*autoCommit=*/true);
 
     auto bEnable  = ActionButton("Enable",    [&s, &inputs, refreshStatus, ch]{
-        postWrite(s, inputs, "Enable", [&s, ch]{ return s.client.sendOutputAction(ch, OutputAction::Enable); }, refreshStatus); });
+        double tgtV = 0.0;
+        {
+            std::lock_guard<std::mutex> lk(s.dataMutex);
+            tgtV = reg::voltageToV(s.data.chCfg[ch].configuredTargetVRaw, s.data.sysInfo.voltageUnitExp);
+        }
+        char detail[128];
+        snprintf(detail, sizeof(detail), "Confirm enabling HV output on CH%d (target %.3f V).", ch, tgtV);
+        confirmOrRunHvAction(s, "Confirm HV Output Enable", detail, [&s, &inputs, refreshStatus, ch] {
+            postWrite(s, inputs, "Enable", [&s, ch]{ return s.client.sendOutputAction(ch, OutputAction::Enable); }, refreshStatus);
+        });
+    });
     auto bDisGra  = ActionButton("Disable",   [&s, &inputs, refreshStatus, ch]{
         postWrite(s, inputs, "Disable", [&s, ch]{ return s.client.sendOutputAction(ch, OutputAction::DisableGraceful); }, refreshStatus); });
     auto bKill    = ActionButton("Kill",      [&s, &inputs, refreshStatus, ch]{
@@ -167,7 +316,14 @@ inline Component makeChannelTab(AppState& s, ConfigInputs& inputs, GetBoardNickn
     };
     auto onDerate = [&s, &inputs, refreshDerate, ch] {
         try {
-            auto step = (uint16_t)std::stoul(inputs.derateStep[ch]);
+            int16_t vExp = -3;
+            {
+                std::lock_guard<std::mutex> lk(s.dataMutex);
+                vExp = s.data.sysInfo.voltageUnitExp;
+            }
+            const int32_t rawSigned = reg::voltageFromV(std::stod(inputs.derateStep[ch]), vExp);
+            if (rawSigned < 0) throw std::invalid_argument("negative derate step");
+            const uint32_t step = static_cast<uint32_t>(rawSigned);
             postWrite(s, inputs, "Derate",
                 [&s, ch, step] { return s.client.writeDerateStep(ch, step); }, refreshDerate);
         } catch (...) { publishActionStatus(s, psb::MessageSeverity::Error, "Error: invalid derate step"); }
@@ -223,8 +379,8 @@ inline Component makeChannelTab(AppState& s, ConfigInputs& inputs, GetBoardNickn
     auto outputControls = Container::Horizontal({bEnable, bDisGra, bKill});
     auto visibleOutputControls = Maybe(outputControls, hasOutput);
     auto visibleTgtInp = Maybe(tgtInp, hasDrive);
-    auto visibleRuStepInp = Maybe(ruStepInp, hasDrive);
-    auto visibleRdStepInp = Maybe(rdStepInp, hasDrive);
+    auto visibleRuRow = Maybe(Container::Horizontal({ruStepInp, ruIntInp}), hasDrive);
+    auto visibleRdRow = Maybe(Container::Horizontal({rdStepInp, rdIntInp}), hasDrive);
     auto visibleOutputEnabledCyc = Maybe(outputEnabledCyc, hasFixedOutputCfg);
     auto protectionControls = Container::Vertical({
         iModeC, iActC, iThrInp, bClrAct, bClrHist,
@@ -254,7 +410,7 @@ inline Component makeChannelTab(AppState& s, ConfigInputs& inputs, GetBoardNickn
         visibleOutputControls,
         visibleGroupControls,
         visibleTgtInp,
-        visibleRuStepInp, visibleRdStepInp, visibleOutputEnabledCyc,
+        visibleRuRow, visibleRdRow, visibleOutputEnabledCyc,
         visibleProtectionControls,
         recovC, delayInp, maxInp, winInp, derInp, iBandInp,
         bSave, bLoad, bFactory,
@@ -264,19 +420,23 @@ inline Component makeChannelTab(AppState& s, ConfigInputs& inputs, GetBoardNickn
         if (s.data.valid && ch >= s.data.numChannels())
             return text(" CH" + std::to_string(ch) + " not present on this device ") | dim | center;
 
-        // Recovery-policy and derate-step fields are deliberately left out
-        // of the connect scan (doFullScan() in tui/main.cpp only fetches
-        // what Monitor displays) — fetch them here, once, the first time
-        // this channel's tab is actually opened. FTXUI's Container::Tab
-        // only renders the active tab, so this fires at most once per
-        // channel per session, never for tabs the user never visits.
         if (s.data.valid && ch < s.data.numChannels() && !s.data.chDetailLoaded[ch]) {
             s.data.chDetailLoaded[ch] = true;
-            std::function<void()> item = [&s, &inputs, ch] {
-                uint16_t caps = s.data.chInfo[ch].chCapFlags;
-                s.client.readChannelRecoveryBlock(ch, s.data.chCfg[ch]);
-                s.client.readChannelDerateBlock(ch, caps, s.data.chCfg[ch]);
-                syncDataToInputs(s.data, inputs);
+            std::function<void()> item = [&s, ch] {
+                uint16_t caps = 0;
+                psb::ChannelConfig cc{};
+                {
+                    std::lock_guard<std::mutex> lk(s.dataMutex);
+                    caps = s.data.chInfo[ch].chCapFlags;
+                    cc = s.data.chCfg[ch];
+                }
+                s.client.readChannelRecoveryBlock(ch, cc);
+                s.client.readChannelDerateBlock(ch, caps, cc);
+                {
+                    std::lock_guard<std::mutex> lk(s.dataMutex);
+                    s.data.chCfg[ch] = cc;
+                }
+                s.pendingSync.store(true, std::memory_order_release);
                 s.screen.PostEvent(Event::Custom);
             };
             { std::lock_guard<std::mutex> lk(s.workMutex); s.workQueue.push(std::move(item)); }
@@ -355,9 +515,30 @@ inline Component makeChannelTab(AppState& s, ConfigInputs& inputs, GetBoardNickn
         // Control panel
         Elements controlRows;
         if (hasDrive()) {
+            auto fmtSlew = [](uint32_t stepRaw, uint16_t ivRaw, int16_t vExp) -> std::string {
+                if (stepRaw == 0 || ivRaw == 0) return "instant";
+                const double stepV = reg::voltageToV(static_cast<int32_t>(stepRaw), vExp);
+                const double ivS = reg::intervalToS(ivRaw);
+                if (ivS <= 0.0) return "instant";
+                char buf[32];
+                snprintf(buf, sizeof(buf), "%.2f V/s", stepV / ivS);
+                return buf;
+            };
+            std::string ruSlewTxt = "instant";
+            std::string rdSlewTxt = "instant";
+            if (s.data.valid) {
+                std::lock_guard<std::mutex> lk(s.dataMutex);
+                const auto& cc = s.data.chCfg[ch];
+                ruSlewTxt = fmtSlew(cc.rampUpStepRaw, cc.rampUpInterval, s.data.sysInfo.voltageUnitExp);
+                rdSlewTxt = fmtSlew(cc.rampDownStepRaw, cc.rampDownInterval, s.data.sysInfo.voltageUnitExp);
+            }
             controlRows.push_back(hbox({ text("Vset    : "), tgtInp->Render() | flex, text(" V") }));
-            controlRows.push_back(hbox({ text("Ramp up : "), ruStepInp->Render() | flex, text(" V/s") }));
-            controlRows.push_back(hbox({ text("Ramp dn : "), rdStepInp->Render() | flex, text(" V/s") }));
+            controlRows.push_back(hbox({ text("Ramp up : "), ruStepInp->Render() | flex, text(" V / "),
+                                         ruIntInp->Render() | size(WIDTH, EQUAL, 6), text(" s ("),
+                                         text(ruSlewTxt) | dim, text(")") }));
+            controlRows.push_back(hbox({ text("Ramp dn : "), rdStepInp->Render() | flex, text(" V / "),
+                                         rdIntInp->Render() | size(WIDTH, EQUAL, 6), text(" s ("),
+                                         text(rdSlewTxt) | dim, text(")") }));
         } else if (hasFixedOutputCfg()) {
             controlRows.push_back(hbox({ text("Startup : "), outputEnabledCyc->Render() | flex,
                                          text(" (AUTOMATIC-mode desired state)") }));
@@ -392,7 +573,7 @@ inline Component makeChannelTab(AppState& s, ConfigInputs& inputs, GetBoardNickn
             hbox({ text("Max    : "), maxInp->Render() | flex,
                    text("  Win: "), winInp->Render() | flex, text(" s") }),
             hbox({ text("Delay  : "), delayInp->Render() | flex, text(" s") }),
-            hbox({ text("Derate : "), derInp->Render() | flex, text(" LSB") }),
+            hbox({ text("Derate : "), derInp->Render() | flex, text(" V") }),
             hbox({ text("Band   : "), iBandInp->Render() | flex, text(" %") }),
         }));
 

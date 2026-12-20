@@ -9,7 +9,7 @@
 
 *(English version: [../modbus-reference.md](../modbus-reference.md))*
 
-建立连接后可进一步参考：[`psb-cal-guide.zh.md`](psb-cal-guide.zh.md) /
+建立连接后可进一步参考：[`psb-calib-guide.zh.md`](psb-calib-guide.zh.md) /
 [`calibration-theory.zh.md`](calibration-theory.zh.md) /
 [`psb-factory-reference.zh.md`](psb-factory-reference.zh.md)
 （出厂校准流程与原理）、[`../operating-mode-guide.md`](../operating-mode-guide.md)

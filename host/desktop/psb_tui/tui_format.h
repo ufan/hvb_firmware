@@ -1,6 +1,7 @@
 #pragma once
 #include "types.h"
 #include "register_map.h"
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -119,10 +120,9 @@ inline std::string fmtCurrentAuto(int32_t raw, int16_t unitExp) {
 struct CurrentUnit { const char* label; double scale; };  // scale: amps -> displayed unit
 
 inline CurrentUnit currentUnitFor(int16_t unitExp) {
-    double mag = std::pow(10.0, unitExp);
-    if (mag >= 1.0)       return {"A",  1.0};
-    if (mag >= 1e-3)      return {"mA", 1e3};
-    if (mag >= 1e-6)      return {"uA", 1e6};
+    if (unitExp >= 0)  return {"A",  1.0};
+    if (unitExp >= -3) return {"mA", 1e3};
+    if (unitExp >= -6) return {"uA", 1e6};
     return {"nA", 1e9};
 }
 
@@ -132,7 +132,11 @@ inline std::string fmtCurrentBare(int32_t raw, int16_t unitExp) {
     CurrentUnit u = currentUnitFor(unitExp);
     double amps = psb::reg::currentToA(raw, unitExp);
     char buf[32];
-    const int decimals = (unitExp <= -12) ? 3 : 1;
+    const int baseExp = (unitExp >= 0) ? 0
+                      : (unitExp >= -3) ? -3
+                      : (unitExp >= -6) ? -6
+                      : -9;
+    const int decimals = std::clamp(baseExp - static_cast<int>(unitExp), 0, 6);
     snprintf(buf, sizeof(buf), "%+.*f", decimals, amps * u.scale);
     return buf;
 }

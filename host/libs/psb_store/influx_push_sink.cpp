@@ -571,11 +571,16 @@ std::string InfluxPushSink::extractBaseUrl(const std::string& fullUrl) {
 std::string InfluxPushSink::escapeTagValue(const std::string& val) {
     std::string out;
     out.reserve(val.size() + 4);
-    for (char c : val) {
-        if (c == ',' || c == '=' || c == ' ') {
+    for (unsigned char uc : val) {
+        const char c = static_cast<char>(uc);
+        if (uc < 0x20 || uc == 0x7f) {
+            out.push_back('_');
+        } else if (c == '\\' || c == ',' || c == '=' || c == ' ') {
             out.push_back('\\');
+            out.push_back(c);
+        } else {
+            out.push_back(c);
         }
-        out.push_back(c);
     }
     return out;
 }
@@ -749,39 +754,15 @@ void InfluxPushSink::workerLoop() {
     }
 }
 
-bool InfluxPushSink::drainOneBatch() {
-    if (isStopRequested() || !m_store.isOpen() || !m_transport->parsedUrl.valid) {
-        return false;
-    }
-
-    const int batchSize = std::max(1, m_config.batchSize);
-    auto chRows = m_store.readUnpushedChannelBatch(m_config.sinkName, batchSize);
-    auto bdRows = m_store.readUnpushedBoardBatch(m_config.sinkName, batchSize);
-
-    if (chRows.empty() && bdRows.empty()) {
-        std::lock_guard<std::mutex> lock(m_statusMutex);
-        m_status.lagRows = 0;
-        return false;
-    }
-
-    std::string payload;
-    payload.reserve((chRows.size() + bdRows.size()) * 140);
-    int64_t maxChId = 0;
-    for (const auto& r : chRows) {
-        payload += formatChannelLine(r);
-        payload.push_back('\n');
-        if (r.sampleId > maxChId) maxChId = r.sampleId;
-    }
-    int64_t maxBdId = 0;
-    for (const auto& r : bdRows) {
-        payload += formatBoardLine(r);
-        payload.push_back('\n');
-        if (r.sampleId > maxBdId) maxBdId = r.sampleId;
-    }
-
-    const int64_t batchRowCount = static_cast<int64_t>(chRows.size() + bdRows.size());
-    const bool hitBatchLimit = (static_cast<int>(chRows.size()) >= batchSize) ||
-                               (static_cast<int>(bdRows.size()) >= batchSize);
+void InfluxPushSink::postPayload(const std::string& payload,
+                                 int& statusCodeOut,
+                                 std::string& bodySnippetOut,
+                                 std::string& errorOut,
+                                 bool& transportOkOut) {
+    statusCodeOut = 0;
+    bodySnippetOut.clear();
+    errorOut.clear();
+    transportOkOut = false;
 
     const ParsedHttpUrl& url = m_transport->parsedUrl;
     std::ostringstream req;
@@ -1022,18 +1003,64 @@ bool InfluxPushSink::drainOneBatch() {
         }
     }
 
+    statusCodeOut = postRes.statusCode;
+    bodySnippetOut = std::move(postRes.bodySnippet);
+    errorOut = std::move(postRes.error);
+    transportOkOut = postRes.ok;
+}
+
+bool InfluxPushSink::drainOneBatch() {
+    if (isStopRequested() || !m_store.isOpen() || !m_transport->parsedUrl.valid) {
+        return false;
+    }
+
+    const int batchSize = std::max(1, m_config.batchSize);
+    auto chRows = m_store.readUnpushedChannelBatch(m_config.sinkName, batchSize);
+    auto bdRows = m_store.readUnpushedBoardBatch(m_config.sinkName, batchSize);
+
+    if (chRows.empty() && bdRows.empty()) {
+        std::lock_guard<std::mutex> lock(m_statusMutex);
+        m_status.lagRows = 0;
+        return false;
+    }
+
+    std::string payload;
+    payload.reserve((chRows.size() + bdRows.size()) * 140);
+    int64_t maxChId = 0;
+    for (const auto& r : chRows) {
+        payload += formatChannelLine(r);
+        payload.push_back('\n');
+        if (r.sampleId > maxChId) maxChId = r.sampleId;
+    }
+    int64_t maxBdId = 0;
+    for (const auto& r : bdRows) {
+        payload += formatBoardLine(r);
+        payload.push_back('\n');
+        if (r.sampleId > maxBdId) maxBdId = r.sampleId;
+    }
+
+    const int64_t batchRowCount = static_cast<int64_t>(chRows.size() + bdRows.size());
+    const bool hitBatchLimit = (static_cast<int>(chRows.size()) >= batchSize) ||
+                               (static_cast<int>(bdRows.size()) >= batchSize);
+
+    int statusCode = 0;
+    std::string bodySnippet;
+    std::string postError;
+    bool transportOk = false;
+    postPayload(payload, statusCode, bodySnippet, postError, transportOk);
+
     if (isStopRequested()) {
         return false;
     }
 
-    if (!postRes.ok) {
+    if (!transportOk) {
         std::lock_guard<std::mutex> lock(m_statusMutex);
         m_status.connected = false;
-        m_status.lastError = postRes.error;
+        m_status.lastError = postError;
         return false;
     }
 
-    if (postRes.statusCode == 200 || postRes.statusCode == 204) {
+    if (statusCode == 200 || statusCode == 204) {
         const int64_t nowMs = detail::nowEpochMs();
         const auto cur = m_store.getSinkCursor(m_config.sinkName);
         const int64_t nextChId = std::max(cur.lastSampleId, maxChId);
@@ -1050,11 +1077,105 @@ bool InfluxPushSink::drainOneBatch() {
         return hitBatchLimit;
     }
 
+    // Permanent schema/line-protocol rejection (HTTP 400 / 422): isolate and quarantine
+    // poison rows so valid siblings still push and sink_cursors never stall forever.
+    if (statusCode == 400 || statusCode == 422) {
+        int64_t pushed = 0;
+        int64_t dropped = 0;
+        std::string lastDropErr;
+        auto cur = m_store.getSinkCursor(m_config.sinkName);
+        int64_t nextChId = cur.lastSampleId;
+        int64_t nextBdId = cur.lastBoardSampleId;
+        bool abortedByTransient = false;
+
+        for (const auto& r : chRows) {
+            if (isStopRequested()) {
+                abortedByTransient = true;
+                break;
+            }
+            std::string singleLine = formatChannelLine(r);
+            singleLine.push_back('\n');
+            int sc = 0;
+            std::string snip;
+            std::string perr;
+            bool ok = false;
+            postPayload(singleLine, sc, snip, perr, ok);
+            if (!ok || (sc != 200 && sc != 204 && sc != 400 && sc != 422)) {
+                abortedByTransient = true;
+                std::lock_guard<std::mutex> lock(m_statusMutex);
+                m_status.connected = false;
+                m_status.lastError = !ok ? perr : ("InfluxDB HTTP " + std::to_string(sc));
+                break;
+            }
+            if (sc == 200 || sc == 204) {
+                ++pushed;
+            } else {
+                ++dropped;
+                lastDropErr = "Quarantined channel row id=" + std::to_string(r.sampleId) +
+                              " (HTTP " + std::to_string(sc) +
+                              (snip.empty() ? ")" : (": " + snip + ")"));
+            }
+            if (r.sampleId > nextChId) nextChId = r.sampleId;
+        }
+
+        if (!abortedByTransient) {
+            for (const auto& r : bdRows) {
+                if (isStopRequested()) {
+                    abortedByTransient = true;
+                    break;
+                }
+                std::string singleLine = formatBoardLine(r);
+                singleLine.push_back('\n');
+                int sc = 0;
+                std::string snip;
+                std::string perr;
+                bool ok = false;
+                postPayload(singleLine, sc, snip, perr, ok);
+                if (!ok || (sc != 200 && sc != 204 && sc != 400 && sc != 422)) {
+                    abortedByTransient = true;
+                    std::lock_guard<std::mutex> lock(m_statusMutex);
+                    m_status.connected = false;
+                    m_status.lastError = !ok ? perr : ("InfluxDB HTTP " + std::to_string(sc));
+                    break;
+                }
+                if (sc == 200 || sc == 204) {
+                    ++pushed;
+                } else {
+                    ++dropped;
+                    lastDropErr = "Quarantined board row id=" + std::to_string(r.sampleId) +
+                                  " (HTTP " + std::to_string(sc) +
+                                  (snip.empty() ? ")" : (": " + snip + ")"));
+                }
+                if (r.sampleId > nextBdId) nextBdId = r.sampleId;
+            }
+        }
+
+        const int64_t nowMs = detail::nowEpochMs();
+        if (nextChId > cur.lastSampleId || nextBdId > cur.lastBoardSampleId) {
+            m_store.advanceSinkCursor(m_config.sinkName, nextChId, nextBdId, nowMs);
+        }
+        {
+            std::lock_guard<std::mutex> lock(m_statusMutex);
+            if (!abortedByTransient) {
+                m_status.connected = true;
+            }
+            m_status.pushedRows += pushed;
+            m_status.droppedRows += dropped;
+            if (pushed > 0) {
+                m_status.lastPushMs = nowMs;
+            }
+            if (dropped > 0 && !abortedByTransient) {
+                m_status.lastError = lastDropErr;
+            }
+        }
+        return !abortedByTransient && hitBatchLimit;
+    }
+
     {
         std::lock_guard<std::mutex> lock(m_statusMutex);
         m_status.connected = false;
-        m_status.lastError = "InfluxDB HTTP " + std::to_string(postRes.statusCode) +
-                             (postRes.bodySnippet.empty() ? "" : (": " + postRes.bodySnippet));
+        m_status.lastError = "InfluxDB HTTP " + std::to_string(statusCode) +
+                             (bodySnippet.empty() ? "" : (": " + bodySnippet));
     }
     return false;
 }

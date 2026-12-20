@@ -448,7 +448,7 @@ std::string buildFixtureDiagramText(const CalStationConfig& cfg, RunPhase phase,
 } // namespace
 
 int runNonInteractiveProbe(const CalStationConfig& cfg, bool probeDmm) {
-    std::cout << "=== psb-cal --probe ===\n";
+    std::cout << "=== psb-calib --probe ===\n";
     std::cout << "Serial Port : " << cfg.port << " @ " << cfg.baud << " bps, Slave ID " << cfg.slaveId << "\n";
     std::cout << "DMM URI     : " << cfg.dmmUri << "\n\n";
 
@@ -680,8 +680,18 @@ int runCalWizard(const WizardLaunchOptions& launch) {
         std::string snapSn = st->snStr.empty() ? snapCfg.formatCurrentSn() : st->snStr;
         bool snapInst = (st->modeIdx == 0);
 
+        psb::SystemInfo snapSys{};
+        std::map<int, ChannelCalTriplet> snapBeforeCal;
+        std::map<int, ChannelCalTriplet> snapAfterCal;
+        std::map<int, std::vector<HvbPointRecord>> snapPointsPerCh;
+        std::map<int, double> snapMaxResPerCh;
         {
             std::lock_guard<std::mutex> lk(st->mu);
+            snapSys = st->probedSys;
+            snapBeforeCal = st->cachedBeforeCal;
+            snapAfterCal = st->cachedAfterCal;
+            snapPointsPerCh = st->cachedStepPoints;
+            snapMaxResPerCh = st->cachedMaxResidualV;
             st->abortFlag.store(false);
             st->screen = WizardScreen::GuidedRun;
             st->runPhase = RunPhase::RunningStep1;
@@ -693,14 +703,15 @@ int runCalWizard(const WizardLaunchOptions& launch) {
             st->statusBanner = "正在连接板卡并初始化校准会话...";
         }
 
-        workerThread = std::thread([st, snapCfg, snapSn, snapInst, channelsToRun, &screen]() {
+        workerThread = std::thread([st, snapCfg, snapSn, snapInst, channelsToRun, &screen,
+                                    snapSys, snapBeforeCal, snapAfterCal, snapPointsPerCh, snapMaxResPerCh]() mutable {
             std::vector<std::string> failures;
-            psb::SystemInfo sys = st->probedSys;
+            psb::SystemInfo sys = std::move(snapSys);
             std::string dmmIdn;
-            std::map<int, ChannelCalTriplet> beforeCal = st->cachedBeforeCal;
-            std::map<int, ChannelCalTriplet> afterCal = st->cachedAfterCal;
-            std::map<int, std::vector<HvbPointRecord>> pointsPerCh = st->cachedStepPoints;
-            std::map<int, double> maxResPerCh = st->cachedMaxResidualV;
+            std::map<int, ChannelCalTriplet> beforeCal = std::move(snapBeforeCal);
+            std::map<int, ChannelCalTriplet> afterCal = std::move(snapAfterCal);
+            std::map<int, std::vector<HvbPointRecord>> pointsPerCh = std::move(snapPointsPerCh);
+            std::map<int, double> maxResPerCh = std::move(snapMaxResPerCh);
             std::vector<LvbZeroOffsetChannelResult> lvbResults;
             ClosedLoopSelfTestReport selfTestReport;
 
@@ -1330,7 +1341,7 @@ int runCalWizard(const WizardLaunchOptions& launch) {
         }
 
         auto titleBar = hbox({
-            text(" 健为 PSB 出厂生产校准向导  psb-cal " + launch.toolVersion + " ") | bold | color(Color::White) | bgcolor(Color::Blue),
+            text(" 健为 PSB 出厂生产校准向导  psb-calib " + launch.toolVersion + " ") | bold | color(Color::White) | bgcolor(Color::Blue),
             filler(),
             text(" [1] 工位接入  >  [2] 接线与校准  >  [3] 闭环自检与报告 ") | color(Color::GrayLight),
         });

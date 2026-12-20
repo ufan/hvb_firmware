@@ -35,6 +35,7 @@ for obsolete_dir in \
 	host/libs/psb_modbus_core \
 	host/libs/psb_service_core \
 	host/services/psb_monitor \
+	host/factory/psb_cal \
 	tools/psb_web_demo \
 	host/apps; do
 	if [ -e "$repo_root/$obsolete_dir" ]; then
@@ -83,9 +84,11 @@ if rg -n 'Psb::Store|telemetry_store\.h|sqlite3' \
 	exit 1
 fi
 
-if rg -n 'psb_demo_cli|psb_factory_tui|psb_demo_tui' \
+if rg -n 'psb_demo_cli|psb_factory_tui|psb_demo_tui|psb-cal([^i]|$)|psb_cal([^i]|$)' \
+	"$repo_root/host/CMakeLists.txt" \
+	"$repo_root/check.sh" \
 	"$repo_root/host/factory/CMakeLists.txt" \
-	"$repo_root/host/factory/psb_cal/CMakeLists.txt" \
+	"$repo_root/host/factory/psb_calib/CMakeLists.txt" \
 	"$repo_root/host/desktop/psb_tui/CMakeLists.txt" \
 	"$repo_root/host/package_release.sh"; then
 	echo "retired legacy binary aliases must not remain in host build/packaging files" >&2

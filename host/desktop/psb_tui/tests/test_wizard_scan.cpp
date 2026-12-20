@@ -49,3 +49,23 @@ TEST_CASE("scanBus — empty range with nothing attached finds nothing", "[wizar
     auto bus = std::make_shared<psb::PsbSerialBus>();
     CHECK(scanBus(bus, 1, 5).empty());
 }
+
+TEST_CASE("scanBus — cancelFlag stops address sweep immediately", "[wizard_scan]") {
+    auto bus = std::make_shared<psb::PsbSerialBus>();
+    uint16_t input[280] = {}, holding[280] = {};
+    input[SYS_PROTOCOL_MAJOR] = VC_PROTOCOL_MAJOR;
+    input[SYS_PROTOCOL_MINOR] = VC_PROTOCOL_MINOR;
+    bus->attachTestArrays(1, input, holding, 280);
+    bus->attachTestArrays(5, input, holding, 280);
+
+    std::atomic<bool> cancel{false};
+    std::vector<int> probed;
+    auto found = scanBus(bus, 1, 10, [&](int id) {
+        probed.push_back(id);
+        if (id == 2) cancel.store(true);
+    }, nullptr, &cancel);
+
+    CHECK(probed == std::vector<int>{1, 2});
+    REQUIRE(found.size() == 1);
+    CHECK(found[0].slaveId == 1);
+}

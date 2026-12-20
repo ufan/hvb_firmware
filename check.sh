@@ -47,9 +47,16 @@ echo "== [1] Architecture boundary check =="
 "${REPO_ROOT}/tests/architecture/controller_split.sh"
 echo "   PASS: controller_split.sh"
 
-if command -v node >/dev/null 2>&1 && [[ -d "${REPO_ROOT}/host/web/tests" ]]; then
+if command -v python3 >/dev/null 2>&1 && [[ -f "${REPO_ROOT}/host/web/pack_assets.py" ]]; then
     echo ""
-    echo "== [1b] Web frontend TypeScript unit tests =="
+    echo "== [1b] Web frontend asset sync, typecheck & unit tests =="
+    python3 "${REPO_ROOT}/host/web/pack_assets.py" --check-sources
+    if [[ -x "${REPO_ROOT}/host/web/node_modules/.bin/tsc" && -f "${REPO_ROOT}/host/web/tsconfig.check.json" ]]; then
+        (cd "${REPO_ROOT}/host/web" && ./node_modules/.bin/tsc -p tsconfig.check.json --noEmit)
+    fi
+fi
+
+if command -v node >/dev/null 2>&1 && [[ -d "${REPO_ROOT}/host/web/tests" ]]; then
     (cd "${REPO_ROOT}/host/web" && node --test tests/*.test.ts)
 fi
 
@@ -77,7 +84,7 @@ if grep -q '^BUILD_FACTORY:BOOL=ON' "${HOST_BUILD_DIR}/CMakeCache.txt" 2>/dev/nu
     cmake --build "$HOST_BUILD_DIR" --target psb-factory psb_factory_tests -j"$(nproc)" >/dev/null
 fi
 if grep -q '^BUILD_FACTORY_TUI:BOOL=ON' "${HOST_BUILD_DIR}/CMakeCache.txt" 2>/dev/null; then
-    cmake --build "$HOST_BUILD_DIR" --target psb-cal psb_cal_tests -j"$(nproc)" >/dev/null
+    cmake --build "$HOST_BUILD_DIR" --target psb-calib psb_calib_tests -j"$(nproc)" >/dev/null
 fi
 if grep -q '^BUILD_DESKTOP_TUI:BOOL=ON' "${HOST_BUILD_DIR}/CMakeCache.txt" 2>/dev/null; then
     cmake --build "$HOST_BUILD_DIR" --target psb-tui psb_tui_tests -j"$(nproc)" >/dev/null

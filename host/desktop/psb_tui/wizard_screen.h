@@ -44,6 +44,37 @@ struct ScanUpdate {
     std::string status;
 };
 
+struct WizardScanRunner {
+    std::atomic<bool> cancel{false};
+    std::mutex mu;
+    std::thread worker;
+
+    void start(std::function<void()> fn) {
+        stopAndJoin();
+        cancel.store(false, std::memory_order_release);
+        std::lock_guard<std::mutex> lk(mu);
+        worker = std::thread(std::move(fn));
+    }
+
+    void stopAndJoin() {
+        cancel.store(true, std::memory_order_release);
+        std::thread toJoin;
+        {
+            std::lock_guard<std::mutex> lk(mu);
+            if (worker.joinable()) {
+                toJoin = std::move(worker);
+            }
+        }
+        if (toJoin.joinable()) {
+            toJoin.join();
+        }
+    }
+
+    ~WizardScanRunner() {
+        stopAndJoin();
+    }
+};
+
 // Builds the Topology wizard's Component — a bus/board list plus Add Bus, Add
 // Board (Manual or Scan), Remove, Save/Save As, and Connect Now/Done.
 // Reused unmodified as both `main()`'s standalone pre-dashboard root (Task
@@ -176,6 +207,7 @@ inline Component makeWizardScreen(WizardState& s, ScreenInteractive& screen,
     auto scanMutex = std::make_shared<std::mutex>();
     auto scanStaged = std::make_shared<ScanUpdate>();
     auto scanUpdateReady = std::make_shared<std::atomic<bool>>(false);
+    auto scanRunner = std::make_shared<WizardScanRunner>();
 
     // Removes already-added boards from the candidate list, keeping
     // scanResults/scanResultLabels in sync and scanResultIdx clamped into
@@ -237,7 +269,7 @@ inline Component makeWizardScreen(WizardState& s, ScreenInteractive& screen,
 
     auto bStartScan = ActionButton("Start Scan", [&s, scanStart, scanEnd, scanning,
                                                    scanProgress, scanMutex, scanStaged,
-                                                   scanUpdateReady, &screen, scanViaLiveBus] {
+                                                   scanUpdateReady, scanRunner, &screen, scanViaLiveBus] {
         if (scanning->load() || s.selectedBus < 0) return;
         int start = 1, end = 32;
         try { start = std::stoi(*scanStart); } catch (...) {}
@@ -295,22 +327,31 @@ inline Component makeWizardScreen(WizardState& s, ScreenInteractive& screen,
             return;
         }
 
-        std::thread([&screen, scanProgress, port, baud, start, end, stageResult] {
+        scanRunner->start([&screen, scanProgress, scanRunner, scanning, port, baud, start, end, stageResult] {
             auto scanBusHandle = std::make_shared<PsbSerialBus>();
             if (!scanBusHandle->connect(port, baud, 500)) {
-                stageResult({}, "Error: " + scanBusHandle->lastError());
+                if (!scanRunner->cancel.load(std::memory_order_acquire)) {
+                    stageResult({}, "Error: " + scanBusHandle->lastError());
+                } else {
+                    scanning->store(false);
+                }
                 return;
             }
             auto results = scanBus(scanBusHandle, start, end, [&](int id) {
+                if (scanRunner->cancel.load(std::memory_order_acquire)) return;
                 scanProgress->store(id);
                 screen.PostEvent(Event::Custom);
-            });
+            }, nullptr, &scanRunner->cancel);
             scanBusHandle->disconnect();
+            if (scanRunner->cancel.load(std::memory_order_acquire)) {
+                scanning->store(false);
+                return;
+            }
             std::string status = results.empty()
                 ? "No boards found in range."
                 : std::to_string(results.size()) + " board(s) found.";
             stageResult(std::move(results), std::move(status));
-        }).detach();
+        });
     });
 
     auto bUseScanResult = ActionButton("Use Selected", [scanResults, scanResultIdx,
@@ -322,7 +363,9 @@ inline Component makeWizardScreen(WizardState& s, ScreenInteractive& screen,
         screen.PostEvent(Event::Custom);
     });
 
-    auto bAddBoardCancel = ActionButton("Cancel", [showAddBoardPtr, &screen] {
+    auto bAddBoardCancel = ActionButton("Cancel", [showAddBoardPtr, scanRunner, scanning, &screen] {
+        scanRunner->stopAndJoin();
+        scanning->store(false);
         *showAddBoardPtr = false; screen.PostEvent(Event::Custom);
     });
 
@@ -490,21 +533,28 @@ inline Component makeWizardScreen(WizardState& s, ScreenInteractive& screen,
     // rather than starting one. Using allowScan here was the bug — mid-
     // session gained allowScan=true when scan routing was added, which
     // silently mislabeled this button "Connect Now" instead of "Apply".
-    auto bConnectNow = ActionButton(isLaunchFlow ? "Connect Now" : "Apply", [&s, onFinish] {
+    auto bConnectNow = ActionButton(isLaunchFlow ? "Connect Now" : "Apply", [scanRunner, onFinish] {
+        scanRunner->stopAndJoin();
         onFinish(WizardOutcome::ConnectNow);
     });
     // "Exit" only during the launch flow (leaving here with no topology
     // exits the whole app — see main.cpp's topology-resolution loop);
     // "Cancel" mid-session, where backing out just closes this modal and
     // the dashboard keeps running underneath.
-    auto bCancel = ActionButton(isLaunchFlow ? "Exit" : "Cancel", [onFinish] { onFinish(WizardOutcome::Cancelled); });
+    auto bCancel = ActionButton(isLaunchFlow ? "Exit" : "Cancel", [scanRunner, onFinish] {
+        scanRunner->stopAndJoin();
+        onFinish(WizardOutcome::Cancelled);
+    });
     // Only shown during the launch flow — returns to main()'s mode-
     // selection popup. Mid-session has no mode selection to go back to, so
     // this is never added to mainContainer or rendered there (the exact
     // technique allowScan already uses above to gate the scan-related
     // Components: excluded at container construction, not just hidden in
     // the Renderer).
-    auto bBack = ActionButton("Back", [onFinish] { onFinish(WizardOutcome::Back); });
+    auto bBack = ActionButton("Back", [scanRunner, onFinish] {
+        scanRunner->stopAndJoin();
+        onFinish(WizardOutcome::Back);
+    });
 
     Components mainChildren = {
         busMenu, bAddBus, busSelectable,
@@ -519,7 +569,7 @@ inline Component makeWizardScreen(WizardState& s, ScreenInteractive& screen,
                                          boardMenu, addBoardEnabled, boardSelectable,
                                          topologyPathInp, bBrowsePath, bLoadTopology,
                                          bSave, bConnectNow, bCancel, bBack, isLaunchFlow,
-                                         rebuildBusNames, rebuildBoardNames] {
+                                         rebuildBusNames, rebuildBoardNames, scanRunner] {
         // Re-derive busNames/boardNames from s.topo on every render rather
         // than relying solely on the wizard's own Add/Remove/Load handlers
         // to keep them in sync. Those handlers are the only writers when the

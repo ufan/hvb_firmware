@@ -241,3 +241,23 @@ TEST_CASE("WriteLeaseManager - force acquire rejects non-positive ttl without ch
     CHECK(negative.state.leaseId == leaseId);
     CHECK_FALSE(negative.state.forceAcquired);
 }
+
+TEST_CASE("WriteLeaseManager - steady_clock expiry ignores NTP wall-clock jumps", "[write_lease][monotonic]") {
+    psb::svc::WriteLeaseManager leases;
+    const auto wall0 = std::chrono::system_clock::now();
+    const auto mono0 = std::chrono::steady_clock::now();
+
+    auto acquired = leases.acquire(op("alice"), "tab-a", wall0, 30s, mono0);
+    REQUIRE(acquired.allowed);
+    const auto leaseId = acquired.state.leaseId;
+
+    // Wall clock jumps +1 hour forward while monotonic clock advances only +5 s: still held!
+    auto checkFwd = leases.checkGatewayWrite(op("alice"), leaseId, wall0 + 3600s, mono0 + 5s);
+    CHECK(checkFwd.allowed);
+    CHECK(checkFwd.state.held);
+
+    // Wall clock jumps -1 hour backward while monotonic clock advances +31 s: expires cleanly!
+    auto checkExpired = leases.checkGatewayWrite(op("alice"), leaseId, wall0 - 3600s, mono0 + 31s);
+    CHECK_FALSE(checkExpired.allowed);
+    CHECK_FALSE(checkExpired.state.held);
+}

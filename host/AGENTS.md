@@ -12,7 +12,7 @@ Scoped rules for C++17 host-side software under `host/` (inherits repo-wide work
   - **`libs/psb_service_grpc/` (`Psb::ServiceGrpcClient`, `Psb::ServiceGrpc`)**: Protobuf/gRPC contract (`proto/psb_service.proto`). `Psb::ServiceGrpcClient` stays free of `Psb::Store`/`SQLite3` for stateless downstream clients; `Psb::ServiceGrpc` attaches `GrpcServer` + `TelemetryStore` for `psb-svc`.
 - **Tier 1 — `factory/`**:
   - **`psb-factory`**: Unified direct-Modbus CLI & calibration REPL (`BUILD_FACTORY=ON`), dispatching via subcommands (`cli` / `repl`) used by `../tools/factory/`. Never add full-chip erase to post-calibration steps.
-  - **`psb_cal/` (`psb-cal`)**: Guided FTXUI batch production calibration TUI & single-page A4 `PDF-Writer` certificate exporter (`BUILD_FACTORY_TUI=ON`; links `Psb::Calibration` + `Psb::Core` + `FTXUI` + `PDF-Writer`), with bundled SIL OFL `fonts/NotoSansSC-*.otf` staged into `host/bin/fonts/`.
+  - **`psb_calib/` (`psb-calib`)**: Guided FTXUI batch production calibration TUI & single-page A4 `PDF-Writer` certificate exporter (`BUILD_FACTORY_TUI=ON`; links `Psb::Calibration` + `Psb::Core` + `FTXUI` + `PDF-Writer`), with bundled SIL OFL `fonts/NotoSansSC-*.otf` staged into `host/bin/fonts/`.
 - **Tier 2 — `desktop/`**:
   - **`desktop/psb_desktop/` (`psb-desktop`)**: Standalone zero-port native WebView monitor (`BUILD_DESKTOP_GUI=ON`) built on `IPsbWebViewShell` (`WebKit2GTK-4.1` `psb://app` on Linux, `ICoreWebView2` `https://psb.local` on Windows/MinGW) over `Psb::UiInProcess` + `Psb::UiApi`.
   - **`desktop/psb_tui/` (`psb-tui`)**: Standalone FTXUI terminal dashboard & Topology/Group wizard (`BUILD_DESKTOP_TUI=ON`) linking `Psb::Core` + `FTXUI` + `CLI11` only (zero `Psb::Store`/`sqlite3`, zero gRPC/Drogon).
@@ -38,7 +38,7 @@ Scoped rules for C++17 host-side software under `host/` (inherits repo-wide work
 - **Standard C++17**, `-Wall -Wextra`, static linking (`BUILD_SHARED_LIBS=OFF`), Catch2 v3 for unit tests.
 - Keep all CMake build trees inside `host/build/<preset>` (`host/CMakePresets.json`); binaries emit to `host/bin/` and release archives to `host/deploy/`.
 - **Presets** (from repo root):
-  - `linux-service`: `BUILD_SERVICE=ON`, `BUILD_DESKTOP_GUI=ON`, `BUILD_DESKTOP_TUI=ON`, `BUILD_FACTORY=ON`, `BUILD_FACTORY_TUI=ON`, `BUILD_SDK_INSTALL=ON` (full build + all Catch2, lifecycle, WebView self-test, `psb_cal_tests`, and SDK consumer CTests).
+  - `linux-service`: `BUILD_SERVICE=ON`, `BUILD_DESKTOP_GUI=ON`, `BUILD_DESKTOP_TUI=ON`, `BUILD_FACTORY=ON`, `BUILD_FACTORY_TUI=ON`, `BUILD_SDK_INSTALL=ON` (full build + all Catch2, lifecycle, WebView self-test, `psb_calib_tests`, and SDK consumer CTests).
   - `linux-service-only`: `BUILD_SERVICE=ON`, `BUILD_FACTORY=ON`, `BUILD_FACTORY_TUI=OFF`, `BUILD_DESKTOP_GUI=OFF`, `BUILD_DESKTOP_TUI=OFF`, `BUILD_SDK_INSTALL=ON` (lean headless edge SBC build skipping FTXUI, PDF-Writer, and WebKit2GTK).
   - `linux-desktop` (and `linux-release` / `linux-debug`): `BUILD_SERVICE=OFF`, `BUILD_DESKTOP_GUI=ON`, `BUILD_DESKTOP_TUI=ON`, `BUILD_FACTORY=ON`, `BUILD_FACTORY_TUI=ON`, `BUILD_SDK_INSTALL=ON`.
   - `mingw-release` / `win-release`: `BUILD_SERVICE=OFF`, `BUILD_DESKTOP_GUI=ON`, `BUILD_DESKTOP_TUI=ON`, `BUILD_FACTORY=ON`, `BUILD_FACTORY_TUI=ON`, `BUILD_SDK_INSTALL=OFF` (MinGW produces standalone static `.exe` binaries embedding `WebView2LoaderStatic.cpp` and bundled `fonts/`).

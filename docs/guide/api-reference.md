@@ -744,6 +744,6 @@ VC_SYS_PARAM_HOOK_DEFINE(env_monitor_param_hook, env_monitor_on_sys_param_action
 - **VC Runtime & Channel Execution**: `docs/guide/vc-runtime-execution.md` — worker thread, SMF state machine, mode logic, writing HW drivers
 - **Shell Reference**: `docs/guide/shell-reference.md` — complete `vc`, `mb`, `ss` command tree
 - **Modbus Register Map**: `docs/guide/modbus-reference.md` — protocol v4.0 register layout
-- **Calibration Docs**: `docs/guide/psb-cal-guide.md` (factory operator SOP), `docs/guide/calibration-theory.md` (math & circuit physics), `docs/guide/psb-factory-reference.md` (expert CLI/REPL)
+- **Calibration Docs**: `docs/guide/psb-calib-guide.md` (factory operator SOP), `docs/guide/calibration-theory.md` (math & circuit physics), `docs/guide/psb-factory-reference.md` (expert CLI/REPL)
 - **PSB TUI Guide**: `docs/guide/psb-tui-guide.md` — interactive monitoring/control dashboard user guide
 - **Operating Mode Guide**: `docs/guide/operating-mode-guide.md` — Normal vs. Automatic mode, protection and recovery policy

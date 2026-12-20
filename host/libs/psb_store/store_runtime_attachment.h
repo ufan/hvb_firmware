@@ -27,6 +27,7 @@ public:
 
     // Thread-safe runtime swap for backends that dynamically reconfigure InfluxPushSink.
     void setSink(std::shared_ptr<InfluxPushSink> sink, std::string sinkName = "influxdb_v2");
+    void setMaxUnpushedHoldDays(int days);
 
     void startPruneTimer(std::chrono::seconds interval = std::chrono::seconds(3600));
     void stopPruneTimer();
@@ -46,6 +47,7 @@ private:
     std::shared_ptr<InfluxPushSink> m_ownedSink;
     InfluxPushSink* m_sink = nullptr;
     std::string m_sinkName;
+    int m_maxUnpushedHoldDays = 0; // 0 = auto: max(2 * rawRetentionDays, 14)
 
     mutable std::mutex m_pruneMutex;
     std::condition_variable m_pruneCv;

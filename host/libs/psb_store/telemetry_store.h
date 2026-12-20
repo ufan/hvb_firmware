@@ -110,10 +110,10 @@ struct UnpushedChannelRow {
     int voltageUnitExp = -3;
     int currentUnitExp = -12;
     int online = 0;
-    int vRaw = 0;
-    int iRaw = 0;
-    int targetVRaw = 0;
-    int opTargetVRaw = 0;
+    int64_t vRaw = 0;
+    int64_t iRaw = 0;
+    int64_t targetVRaw = 0;
+    int64_t opTargetVRaw = 0;
     int statusFlags = 0;
     int activeFault = 0;
     int faultHistory = 0;
@@ -219,6 +219,8 @@ public:
                            int64_t lastBoardSampleId,
                            int64_t updatedMs);
     int64_t unpushedRowCount(const std::string& sinkName) const;
+    int64_t maxChannelSampleIdBefore(int64_t cutoffMs) const;
+    int64_t maxBoardSampleIdBefore(int64_t cutoffMs) const;
 
     int64_t totalSampleCount() const;
     int64_t dbFileSizeBytes() const;
@@ -273,7 +275,7 @@ private:
     sqlite3* m_writer = nullptr;
     mutable std::mutex m_writeMutex;
 
-    std::unordered_map<std::string, int64_t> m_boardPkCache;
+    std::unordered_map<std::string, BoardMeta> m_boardMetaCache;
     std::unordered_map<uint64_t, psb::ChannelCalConfig> m_calCache;
     RetentionConfig m_retention;
     PruneResult m_lastPruneResult;

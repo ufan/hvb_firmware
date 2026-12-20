@@ -207,13 +207,21 @@ export function formatHex16(v: number): string {
   return '0x' + ((v >>> 0) & 0xffff).toString(16).toUpperCase().padStart(4, '0');
 }
 
-export function formatSignedVoltage(v: number, decimals = 2): string {
+export function voltageDecimals(voltageUnitExp = -3): number {
+  return voltageUnitExp <= -3 ? 3 : 1;
+}
+
+export function voltageStepString(voltageUnitExp = -3): string {
+  return voltageUnitExp <= -3 ? '0.001' : '0.1';
+}
+
+export function formatSignedVoltage(v: number, decimals = 3): string {
   if (!Number.isFinite(v)) return '—';
   const sign = v < 0 ? '-' : '+';
   return `${sign}${Math.abs(v).toFixed(decimals)}`;
 }
 
-export function formatVoltagePlain(v: number, decimals = 2): string {
+export function formatVoltagePlain(v: number, decimals = 3): string {
   if (!Number.isFinite(v)) return '—';
   return `${v.toFixed(decimals)} V`;
 }
@@ -224,13 +232,40 @@ export interface CurrentUnitSpec {
   decimals: number;
 }
 
+export interface CurrentInputUnitSpec {
+  label: 'nA' | 'µA' | 'mA' | 'A';
+  scaleFromA: number;
+  decimals: number;
+  step: string;
+}
+
+export function currentInputUnitSpec(currentUnitExp = -12): CurrentInputUnitSpec {
+  if (currentUnitExp <= -11) return { label: 'nA', scaleFromA: 1e9, decimals: 3, step: '0.001' };
+  if (currentUnitExp <= -7)  return { label: 'nA', scaleFromA: 1e9, decimals: 1, step: '0.1' };
+  if (currentUnitExp <= -5)  return { label: 'mA', scaleFromA: 1e3, decimals: 3, step: '0.001' };
+  if (currentUnitExp <= -2)  return { label: 'mA', scaleFromA: 1e3, decimals: 0, step: '1' };
+  return { label: 'A', scaleFromA: 1, decimals: 3, step: '0.001' };
+}
+
 export function pickCurrentUnit(currentUnitExp: number, maxAbsA?: number): CurrentUnitSpec {
-  // Firmware currentUnitExp: -10 => 0.1 nA/LSB (jw_hvb), -3 => 1 mA/LSB (jw_lvb)
+  // Firmware currentUnitExp:
+  //   v4: -12 => 1 pA/LSB (jw_hvb), -6 => 1 µA/LSB (jw_lvb)
+  //   v3: -10 => 0.1 nA/LSB (jw_hvb), -3 => 1 mA/LSB (jw_lvb)
   const mag = maxAbsA !== undefined && Number.isFinite(maxAbsA) ? Math.abs(maxAbsA) : 0;
+  if (currentUnitExp <= -11) {
+    if (mag >= 1e-3) return { unit: 'mA', scale: 1e3, decimals: 3 };
+    if (mag >= 1e-6) return { unit: 'µA', scale: 1e6, decimals: 3 };
+    return { unit: 'nA', scale: 1e9, decimals: 3 };
+  }
   if (currentUnitExp <= -7) {
     if (mag >= 1e-3) return { unit: 'mA', scale: 1e3, decimals: 2 };
     if (mag >= 1e-6) return { unit: 'µA', scale: 1e6, decimals: 2 };
-    return { unit: 'nA', scale: 1e9, decimals: 2 };
+    return { unit: 'nA', scale: 1e9, decimals: 1 };
+  }
+  if (currentUnitExp <= -5) {
+    if (mag >= 1.0) return { unit: 'A', scale: 1, decimals: 6 };
+    if (mag >= 1e-3) return { unit: 'mA', scale: 1e3, decimals: 3 };
+    return { unit: 'µA', scale: 1e6, decimals: 0 };
   }
   if (mag >= 1.0) return { unit: 'A', scale: 1, decimals: 3 };
   return { unit: 'mA', scale: 1e3, decimals: 1 };

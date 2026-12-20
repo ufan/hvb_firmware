@@ -42,6 +42,24 @@ TEST_CASE("fmtCurrentAuto is variant-aware via the unitExp parameter") {
     CHECK(fmtCurrentAuto(5, -1)   == "+500.000 mA");
 }
 
+TEST_CASE("currentUnitFor and fmtCurrentBare use exact integer thresholds and v4 decimals") {
+    CHECK(std::string(currentUnitFor(-12).label) == "nA");
+    CHECK(fmtCurrentBare(1234, -12) == "+1.234");
+    CHECK(fmtCurrentBare(-5, -12) == "-0.005");
+
+    CHECK(std::string(currentUnitFor(-10).label) == "nA");
+    CHECK(fmtCurrentBare(1234, -10) == "+123.4");
+
+    CHECK(std::string(currentUnitFor(-6).label) == "uA");
+    CHECK(fmtCurrentBare(42, -6) == "+42");
+
+    CHECK(std::string(currentUnitFor(-3).label) == "mA");
+    CHECK(fmtCurrentBare(150, -3) == "+150");
+
+    CHECK(std::string(currentUnitFor(0).label) == "A");
+    CHECK(fmtCurrentBare(2, 0) == "+2");
+}
+
 TEST_CASE("fmtInterval") {
     CHECK(fmtInterval(0)   == "0.0 s");
     CHECK(fmtInterval(10)  == "1.0 s");

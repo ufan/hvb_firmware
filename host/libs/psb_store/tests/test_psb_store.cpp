@@ -22,6 +22,7 @@
 #include <chrono>
 #include <cstring>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <sqlite3.h>
@@ -34,10 +35,10 @@ using namespace psb::store;
 namespace {
 
 psb::svc::ServiceSnapshot makeSyntheticSnapshot(const std::string& boardId,
-                                                int16_t vRaw,
-                                                int16_t iRaw,
-                                                int16_t targetVRaw,
-                                                int16_t opTargetVRaw,
+                                                int32_t vRaw,
+                                                int32_t iRaw,
+                                                int32_t targetVRaw,
+                                                int32_t opTargetVRaw,
                                                 uint16_t status,
                                                 uint16_t activeFault,
                                                 int16_t boardTempRaw = 254,
@@ -138,6 +139,10 @@ public:
 
     int port() const { return m_port; }
     void setStatusCode(int code) { m_statusCode.store(code); }
+    void setRequestHandler(std::function<int(const std::string& body)> fn) {
+        std::lock_guard<std::mutex> lock(m_mu);
+        m_handler = std::move(fn);
+    }
 
     std::vector<std::string> acceptedBodies() const {
         std::lock_guard<std::mutex> lock(m_mu);
@@ -206,9 +211,17 @@ private:
             return;
         }
         m_totalRequests.fetch_add(1);
-        const int code = m_statusCode.load();
         const std::string headers = raw.substr(0, headerEnd);
         const std::string body = raw.substr(headerEnd + 4, contentLen);
+        int code = m_statusCode.load();
+        std::function<int(const std::string&)> handlerCopy;
+        {
+            std::lock_guard<std::mutex> lock(m_mu);
+            handlerCopy = m_handler;
+        }
+        if (handlerCopy) {
+            code = handlerCopy(body);
+        }
         {
             std::lock_guard<std::mutex> lock(m_mu);
             m_requestHeaders.push_back(headers);
@@ -219,6 +232,8 @@ private:
 
         const std::string statusText = (code == 204) ? "No Content"
                                      : (code == 200) ? "OK"
+                                     : (code == 400) ? "Bad Request"
+                                     : (code == 422) ? "Unprocessable Entity"
                                                      : "Service Unavailable";
         const std::string resp =
             "HTTP/1.1 " + std::to_string(code) + " " + statusText + "\r\n"
@@ -236,6 +251,7 @@ private:
     mutable std::mutex m_mu;
     std::vector<std::string> m_acceptedBodies;
     std::vector<std::string> m_requestHeaders;
+    std::function<int(const std::string&)> m_handler;
 };
 
 psb::svc::ServiceAccessPolicy allowLocalWrites() {
@@ -1234,4 +1250,163 @@ TEST_CASE("TelemetryStore serves v4 32-bit high-res voltage/current across serie
     // 6. OpenMetrics / Prometheus uses native v4 V and I
     const std::string prom = formatOpenMetrics(snap, InfluxSinkStatus{}, 1, t0);
     CHECK(prom.find("800.037") != std::string::npos);
+}
+
+TEST_CASE("TelemetryStore atomically rescales history on v3<->v4 unit-exponent transitions",
+          "[psb_store][v4][rescale]") {
+    const std::string dbPath = psb::test::tempPath("store_rescale_v3_v4.sqlite");
+    TelemetryStore store;
+    std::string err;
+    REQUIRE(store.open(dbPath, err));
+
+    const int64_t t0 = 1700030040000LL;
+    // Seed HVB v3 row (-1 / -10) and LVB v3 row (-1 / -3)
+    auto hvbV3 = makeSyntheticSnapshot("jw_hvb", 8005, 8142, 8000, 8000,
+                                       psb::ChStatus::OUTPUT_ENABLE_ACTIVE | psb::ChStatus::OUTPUT_DRIVE_NONZERO, 0);
+    hvbV3.boards[0].systemInfo.voltageUnitExp = -1;
+    hvbV3.boards[0].systemInfo.currentUnitExp = -10;
+    hvbV3.boards[0].channels[0].live.hasRawAdcVoltage = true;
+    hvbV3.boards[0].channels[0].live.rawAdcVoltage = 3350094;
+    hvbV3.boards[0].channels[0].live.hasRawAdcCurrent = true;
+    hvbV3.boards[0].channels[0].live.rawAdcCurrent = 546236;
+    REQUIRE(store.recordSnapshot(hvbV3, t0));
+
+    auto lvbV3 = makeSyntheticSnapshot("jw_lvb", 123, 456, 120, 120,
+                                       psb::ChStatus::OUTPUT_ENABLE_ACTIVE, 0);
+    lvbV3.boards[0].systemInfo.voltageUnitExp = -1;
+    lvbV3.boards[0].systemInfo.currentUnitExp = -3;
+    REQUIRE(store.recordSnapshot(lvbV3, t0));
+
+    // Close and reopen so cache miss exercises DB-backed exponent transition detection
+    store.close();
+    REQUIRE(store.open(dbPath, err));
+
+    // Upgrade HVB to v4 (-3 / -12) and LVB to v4 (-3 / -6)
+    auto hvbV4 = makeSyntheticSnapshot("jw_hvb", 800537, 814246, 800000, 800000,
+                                       psb::ChStatus::OUTPUT_ENABLE_ACTIVE | psb::ChStatus::OUTPUT_DRIVE_NONZERO, 0);
+    hvbV4.boards[0].systemInfo.voltageUnitExp = -3;
+    hvbV4.boards[0].systemInfo.currentUnitExp = -12;
+    REQUIRE(store.recordSnapshot(hvbV4, t0 + 1000LL));
+
+    auto lvbV4 = makeSyntheticSnapshot("jw_lvb", 12345, 456789, 12000, 12000,
+                                       psb::ChStatus::OUTPUT_ENABLE_ACTIVE, 0);
+    lvbV4.boards[0].systemInfo.voltageUnitExp = -3;
+    lvbV4.boards[0].systemInfo.currentUnitExp = -6;
+    REQUIRE(store.recordSnapshot(lvbV4, t0 + 1000LL));
+
+    // Verify raw series preserves physical values for both old and new samples
+    const auto hvbRaw = store.querySeries("jw_hvb", 0, t0 - 1000, t0 + 2000, 100);
+    CHECK(hvbRaw.voltageUnitExp == -3);
+    CHECK(hvbRaw.currentUnitExp == -12);
+    REQUIRE(hvbRaw.points.size() == 2);
+    CHECK(hvbRaw.points[0].vAvg == Catch::Approx(800.5).epsilon(1e-6));
+    CHECK(hvbRaw.points[0].iAvgA == Catch::Approx(814.2e-9).epsilon(1e-6));
+    CHECK(hvbRaw.points[1].vAvg == Catch::Approx(800.537).epsilon(1e-6));
+    CHECK(hvbRaw.points[1].iAvgA == Catch::Approx(814.246e-9).epsilon(1e-6));
+
+    // Verify 1m rollup rescaled cleanly (span > 6h forces rollup_1m)
+    const auto hvbRollup = store.querySeries("jw_hvb", 0, t0 - 1000, t0 + 8LL * 3600LL * 1000LL, 100);
+    REQUIRE(hvbRollup.points.size() == 1);
+    CHECK(hvbRollup.points[0].vAvg == Catch::Approx((800.5 + 800.537) * 0.5).epsilon(1e-6));
+    CHECK(hvbRollup.points[0].iAvgA == Catch::Approx((814.2e-9 + 814.246e-9) * 0.5).epsilon(1e-6));
+
+    // Verify LVB (-3 -> -6, x1000) rescaled cleanly
+    const auto lvbRaw = store.querySeries("jw_lvb", 0, t0 - 1000, t0 + 2000, 100);
+    REQUIRE(lvbRaw.points.size() == 2);
+    CHECK(lvbRaw.points[0].vAvg == Catch::Approx(12.3).epsilon(1e-6));
+    CHECK(lvbRaw.points[0].iAvgA == Catch::Approx(0.456).epsilon(1e-6));
+    CHECK(lvbRaw.points[1].vAvg == Catch::Approx(12.345).epsilon(1e-6));
+    CHECK(lvbRaw.points[1].iAvgA == Catch::Approx(0.456789).epsilon(1e-6));
+
+    // Verify raw_adc_* untouched and Influx batch carries rescaled v4 integers
+    const auto csv = store.exportCsv("jw_hvb", 0, t0 - 1000, t0 + 2000);
+    CHECK(csv.find("3350094,546236") != std::string::npos);
+    const auto batch = store.readUnpushedChannelBatch("rescale_test", 10);
+    REQUIRE(batch.size() == 4);
+    CHECK(batch[0].vRaw == 800500);
+    CHECK(batch[0].iRaw == 814200);
+    CHECK(batch[1].vRaw == 12300);
+    CHECK(batch[1].iRaw == 456000);
+
+    // Downscale round-trip: HVB back to v3 (-1 / -10) rounds symmetrically without throwing
+    auto hvbBack = makeSyntheticSnapshot("jw_hvb", 8005, 8142, 8000, 8000, 0, 0);
+    hvbBack.boards[0].systemInfo.voltageUnitExp = -1;
+    hvbBack.boards[0].systemInfo.currentUnitExp = -10;
+    REQUIRE(store.recordSnapshot(hvbBack, t0 + 2000LL));
+    const auto hvbDown = store.querySeries("jw_hvb", 0, t0 - 1000, t0 + 3000, 100);
+    CHECK(hvbDown.voltageUnitExp == -1);
+    CHECK(hvbDown.currentUnitExp == -10);
+    REQUIRE(hvbDown.points.size() == 3);
+    CHECK(hvbDown.points[0].vAvg == Catch::Approx(800.5).epsilon(1e-6));
+    CHECK(hvbDown.points[1].vAvg == Catch::Approx(800.5).epsilon(1e-6)); // 800537 -> 8005
+    CHECK(hvbDown.points[1].iAvgA == Catch::Approx(814.2e-9).epsilon(1e-6));
+}
+
+TEST_CASE("InfluxPushSink escapes tags, quarantines HTTP 400 poison rows, and enforces retention safety floor",
+          "[psb_store][influx][retention]") {
+    REQUIRE(InfluxPushSink::escapeTagValue("a\\b,c=d e\r\n\t") == "a\\\\b\\,c\\=d\\ e___");
+
+    const std::string dbPath = psb::test::tempPath("store_influx_poison.sqlite");
+    TelemetryStore store;
+    std::string err;
+    REQUIRE(store.open(dbPath, err));
+
+    const int64_t t0 = 1700040000000LL;
+    REQUIRE(store.recordSnapshot(makeSyntheticSnapshot("good_board", 100, 10, 100, 100, 3, 0), t0));
+    REQUIRE(store.recordSnapshot(makeSyntheticSnapshot("poison_board", 200, 20, 200, 200, 3, 0), t0 + 1000));
+    REQUIRE(store.recordSnapshot(makeSyntheticSnapshot("good_board", 300, 30, 300, 300, 3, 0), t0 + 2000));
+
+    MockInfluxServer server;
+    REQUIRE(server.start());
+    server.setRequestHandler([](const std::string& body) {
+        return (body.find("poison_board") != std::string::npos) ? 400 : 204;
+    });
+
+    InfluxSinkConfig cfg;
+    cfg.url = "http://127.0.0.1:" + std::to_string(server.port());
+    cfg.batchSize = 10;
+    cfg.intervalMs = 60;
+    cfg.requestTimeoutSec = 2.0;
+    cfg.sinkName = "poison_sink";
+
+    InfluxPushSink sink(store, cfg);
+    sink.start();
+    for (int i = 0; i < 60 && store.unpushedRowCount(cfg.sinkName) > 0; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+    sink.stop();
+    server.stop();
+
+    REQUIRE(store.unpushedRowCount(cfg.sinkName) == 0);
+    const auto st = sink.status();
+    CHECK(st.connected);
+    CHECK(st.pushedRows == 4);  // 2 good channel + 2 good board rows
+    CHECK(st.droppedRows == 2); // 1 poison channel + 1 poison board row
+
+    // Verify StoreRuntimeAttachment::pruneNow() enforces retention safety floor on stalled cursor
+    const int64_t nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                              std::chrono::system_clock::now().time_since_epoch())
+                              .count();
+    constexpr int64_t kDayMs = 86400000LL;
+    const std::string floorDbPath = psb::test::tempPath("store_retention_floor.sqlite");
+    TelemetryStore floorStore;
+    REQUIRE(floorStore.open(floorDbPath, err));
+    RetentionConfig rcfg;
+    rcfg.rawRetentionDays = 7;
+    rcfg.rollupRetentionDays = 90;
+    REQUIRE(floorStore.setRetentionConfig(rcfg, err));
+
+    REQUIRE(floorStore.recordSnapshot(makeSyntheticSnapshot("jw_hvb", 100, 10, 100, 100, 3, 0), nowMs - 20LL * kDayMs));
+    REQUIRE(floorStore.recordSnapshot(makeSyntheticSnapshot("jw_hvb", 200, 20, 200, 200, 3, 0), nowMs - 10LL * kDayMs));
+    REQUIRE(floorStore.recordSnapshot(makeSyntheticSnapshot("jw_hvb", 300, 30, 300, 300, 3, 0), nowMs - 1LL * kDayMs));
+
+    InfluxSinkConfig stalledCfg;
+    stalledCfg.url = "http://127.0.0.1:1"; // unreachable/enabled sink, cursor remains at 0
+    stalledCfg.sinkName = "stalled_sink";
+    InfluxPushSink stalledSink(floorStore, stalledCfg);
+    StoreRuntimeAttachment attach(floorStore, &stalledSink, stalledCfg.sinkName);
+    const auto pruned = attach.pruneNow();
+    CHECK(pruned.deletedChannelSamples == 1); // 20d (> 14d ceiling) pruned; 10d and 1d preserved
+    CHECK(pruned.deletedBoardSamples == 1);
+    CHECK(floorStore.totalSampleCount() == 2);
 }

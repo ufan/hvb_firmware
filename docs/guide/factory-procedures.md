@@ -26,13 +26,13 @@ flowchart TD
     S4["Stage 4: Stress Test (04_stress_test/stress_test.py --mode qa)"]
     B{"Board Variant?"}
 
-    LVB6["Stage 6: jw_lvb Self-Cal (psb-cal Self-Cal or jw_lvb_calibrate.py - Official 10-CH)"]
+    LVB6["Stage 6: jw_lvb Self-Cal (psb-calib Self-Cal or jw_lvb_calibrate.py - Official 10-CH)"]
     LVB_DONE["jw_lvb PASS A4 PDF Stamped / Ready"]
 
     HVB5["Stage 5: DAC Linearity Sweep (05_sweep_test/dac_sweep_test.sh)"]
     DMM{"2000 V DMM Available? (e.g. HDM3065)"}
-    HVB7["Stage 7: Official 2-Step Instrumental Cal (psb-cal + JW_HVB_CAL_FIXTURE, or jw_hvb_cal.py) - SKIP Stage 6"]
-    HVB6["Stage 6: Fallback Self-Cal ONLY (psb-cal Self-Cal or jw_hvb_selfcal.py) - Never run after Stage 7"]
+    HVB7["Stage 7: Official 2-Step Instrumental Cal (psb-calib + JW_HVB_CAL_FIXTURE, or jw_hvb_cal.py) - SKIP Stage 6"]
+    HVB6["Stage 6: Fallback Self-Cal ONLY (psb-calib Self-Cal or jw_hvb_selfcal.py) - Never run after Stage 7"]
     HVB_DONE["jw_hvb PASS A4 PDF Stamped / Ready"]
 
     S1 --> S2 --> S3 --> S4 --> B
@@ -115,7 +115,7 @@ catch a genuinely nonlinear channel before spending time calibrating it.
 Branches by board — these are two different tools with two different
 roles, not the same procedure applied twice.
 
-**Production operator recommendation:** For batch calibration on both `jw_lvb` and `jw_hvb`, launch **`host/bin/psb-cal`** (`psb-cal.exe` on Windows) — see [`psb-cal-guide.md`](psb-cal-guide.md) for guided fixture steps, closed-loop self-test, PASS/FAIL verdict, and single-page A4 PDF stamping. The Python scripts below remain documented for headless R&D and CI automation.
+**Production operator recommendation:** For batch calibration on both `jw_lvb` and `jw_hvb`, launch **`host/bin/psb-calib`** (`psb-calib.exe` on Windows) — see [`psb-calib-guide.md`](psb-calib-guide.md) for guided fixture steps, closed-loop self-test, PASS/FAIL verdict, and single-page A4 PDF stamping. The Python scripts below remain documented for headless R&D and CI automation.
 
 **jw_lvb — this is the normal, complete procedure, not a fallback:**
 
@@ -173,7 +173,7 @@ flowchart TD
     PRE --> S1_WIRE --> S1_RUN --> S1_FIT --> BARRIER --> S2_RUN --> S2_FIT --> S2_COM --> S3 --> CERT
 ```
 
-**Primary factory operator wizard (`psb-cal`):** Use **`host/bin/psb-cal`** (`psb-cal.exe`) together with the dedicated `JW_HVB_CAL_FIXTURE` (`J_HI0`/`J_GND0`, `J_HI1`/`J_GND1`, `SW_LOAD0/1`) for guided per-channel calibration, `< 5 V` DMM unplug verification, soft-reboot NVS readback, `1 GΩ` / `2 GΩ` closed-loop self-test, PASS/FAIL banner, `batch_ledger.csv`, and single-page A4 PDF certificates ([`psb-cal-guide.md`](psb-cal-guide.md)).
+**Primary factory operator wizard (`psb-calib`):** Use **`host/bin/psb-calib`** (`psb-calib.exe`) together with the dedicated `JW_HVB_CAL_FIXTURE` (`J_HI0`/`J_GND0`, `J_HI1`/`J_GND1`, `SW_LOAD0/1`) for guided per-channel calibration, `< 5 V` DMM unplug verification, soft-reboot NVS readback, `1 GΩ` / `2 GΩ` closed-loop self-test, PASS/FAIL banner, `batch_ledger.csv`, and single-page A4 PDF certificates ([`psb-calib-guide.md`](psb-calib-guide.md)).
 
 > **Pre-Calibration PCBA Shunt Gate (`10 s`, Powered Off):** Because Stage 7 keeps nominal `i_cal_k = 14901 × 10⁻⁶` and `±5%` `RI80` loads cannot catch `1%–2%` wrong-reel shunts inside a `±7%` verify window, measure `TP6–GND1` (`R26`) and `TP20–GND2` (`R64`) powered off before calibration — both must read **`≤ 200.2 kΩ` and match within `0.3%`** (`200 kΩ 0.1%` thin-film `PTFR1206B200KN9` / `TNPW1206200KBEEN`; see [`calibration-theory.md`](calibration-theory.md) §4).
 
@@ -237,7 +237,7 @@ python3 tools/factory/06_self_cal/jw_lvb/jw_lvb_calibrate.py --port <port>  # of
 
 ## Related docs
 
-- [`psb-cal-guide.md`](psb-cal-guide.md) — factory operator SOP for `psb-cal` (steps 6–7 production workflow + A4 PDF stamping)
+- [`psb-calib-guide.md`](psb-calib-guide.md) — factory operator SOP for `psb-calib` (steps 6–7 production workflow + A4 PDF stamping)
 - [`calibration-theory.md`](calibration-theory.md) — calibration math, `LO → GND1` circuit physics, and `HDM3065` metrology specs
 - [`psb-factory-reference.md`](psb-factory-reference.md) — expert `psb-factory repl/cli` & `tools/factory/*.py` automation reference
 - [`test-tools.md`](test-tools.md) — deeper detail on steps 2-5

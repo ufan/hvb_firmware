@@ -15,29 +15,66 @@ std::string WriteLeaseManager::nextLeaseId() {
     return out.str();
 }
 
-void WriteLeaseManager::expireIfNeeded(std::chrono::system_clock::time_point now) {
-    if (m_state.held && now >= m_state.expiresAt) {
-        m_state = {};
-        m_participants.clear();
+void WriteLeaseManager::clearState() {
+    m_state = {};
+    m_hasSteadyExpiry = false;
+    m_steadyExpiresAt = {};
+    m_participants.clear();
+}
+
+void WriteLeaseManager::setExpiry(std::chrono::system_clock::time_point now,
+                                  std::chrono::milliseconds ttl,
+                                  std::chrono::steady_clock::time_point steadyNow) {
+    m_state.ttl = ttl;
+    m_state.expiresAt = now + ttl;
+    if (steadyNow != std::chrono::steady_clock::time_point{}) {
+        m_hasSteadyExpiry = true;
+        m_steadyExpiresAt = steadyNow + ttl;
+    } else {
+        m_hasSteadyExpiry = false;
+        m_steadyExpiresAt = {};
     }
 }
 
-WriteLeaseState WriteLeaseManager::status(std::chrono::system_clock::time_point now) {
-    expireIfNeeded(now);
-    m_state.participantCount = static_cast<int>(m_participants.size());
-    return m_state;
+void WriteLeaseManager::expireIfNeeded(std::chrono::system_clock::time_point now,
+                                       std::chrono::steady_clock::time_point steadyNow) {
+    if (!m_state.held) {
+        return;
+    }
+    if (m_hasSteadyExpiry && steadyNow != std::chrono::steady_clock::time_point{}) {
+        if (steadyNow >= m_steadyExpiresAt) {
+            clearState();
+        }
+        return;
+    }
+    if (now >= m_state.expiresAt) {
+        clearState();
+    }
+}
+
+WriteLeaseState WriteLeaseManager::status(std::chrono::system_clock::time_point now,
+                                          std::chrono::steady_clock::time_point steadyNow) {
+    expireIfNeeded(now, steadyNow);
+    WriteLeaseState out = m_state;
+    out.participantCount = static_cast<int>(m_participants.size());
+    if (out.held && m_hasSteadyExpiry && steadyNow != std::chrono::steady_clock::time_point{}) {
+        const auto rem = m_steadyExpiresAt - steadyNow;
+        out.expiresAt = now + std::chrono::duration_cast<std::chrono::system_clock::duration>(rem);
+    }
+    return out;
 }
 
 WriteLeaseDecision WriteLeaseManager::acquire(const OperatorLeaseIdentity& owner,
                                               const std::string& participantId,
                                               std::chrono::system_clock::time_point now,
-                                              std::chrono::milliseconds ttl) {
-    expireIfNeeded(now);
+                                              std::chrono::milliseconds ttl,
+                                              std::chrono::steady_clock::time_point steadyNow) {
+    expireIfNeeded(now, steadyNow);
     if (isInvalidTtl(ttl)) {
-        return {false, "invalid lease ttl", status(now)};
+        return {false, "invalid lease ttl", status(now, steadyNow)};
     }
     if (m_state.held && m_state.ownerId != owner.operatorId) {
-        return {false, "lease held by another operator", status(now)};
+        return {false, "lease held by another operator", status(now, steadyNow)};
     }
 
     if (!m_state.held) {
@@ -53,22 +90,22 @@ WriteLeaseDecision WriteLeaseManager::acquire(const OperatorLeaseIdentity& owner
     if (!participantId.empty()) {
         m_participants.insert(participantId);
     }
-    m_state.ttl = ttl;
-    m_state.expiresAt = now + ttl;
-    return {true, {}, status(now)};
+    setExpiry(now, ttl, steadyNow);
+    return {true, {}, status(now, steadyNow)};
 }
 
 WriteLeaseDecision WriteLeaseManager::renew(const OperatorLeaseIdentity& owner,
                                             const std::string& participantId,
                                             const std::string& expectedLeaseId,
                                             std::chrono::system_clock::time_point now,
-                                            std::chrono::milliseconds ttl) {
-    expireIfNeeded(now);
+                                            std::chrono::milliseconds ttl,
+                                            std::chrono::steady_clock::time_point steadyNow) {
+    expireIfNeeded(now, steadyNow);
     if (isInvalidTtl(ttl)) {
-        return {false, "invalid lease ttl", status(now)};
+        return {false, "invalid lease ttl", status(now, steadyNow)};
     }
 
-    auto check = checkGatewayWrite(owner, expectedLeaseId, now);
+    auto check = checkGatewayWrite(owner, expectedLeaseId, now, steadyNow);
     if (!check.allowed) {
         return check;
     }
@@ -76,57 +113,58 @@ WriteLeaseDecision WriteLeaseManager::renew(const OperatorLeaseIdentity& owner,
     if (!participantId.empty()) {
         m_participants.insert(participantId);
     }
-    m_state.ttl = ttl;
-    m_state.expiresAt = now + ttl;
-    return {true, {}, status(now)};
+    setExpiry(now, ttl, steadyNow);
+    return {true, {}, status(now, steadyNow)};
 }
 
 WriteLeaseDecision WriteLeaseManager::release(const OperatorLeaseIdentity& owner,
-                                              std::chrono::system_clock::time_point now) {
-    expireIfNeeded(now);
+                                              std::chrono::system_clock::time_point now,
+                                              std::chrono::steady_clock::time_point steadyNow) {
+    expireIfNeeded(now, steadyNow);
     if (!m_state.held) {
-        return {true, {}, status(now)};
+        return {true, {}, status(now, steadyNow)};
     }
     if (m_state.ownerId != owner.operatorId) {
-        return {false, "lease held by another operator", status(now)};
+        return {false, "lease held by another operator", status(now, steadyNow)};
     }
 
-    m_state = {};
-    m_participants.clear();
-    return {true, {}, status(now)};
+    clearState();
+    return {true, {}, status(now, steadyNow)};
 }
 
 WriteLeaseDecision WriteLeaseManager::closeParticipant(const OperatorLeaseIdentity& owner,
                                                        const std::string& participantId,
-                                                       std::chrono::system_clock::time_point now) {
-    expireIfNeeded(now);
+                                                       std::chrono::system_clock::time_point now,
+                                                       std::chrono::steady_clock::time_point steadyNow) {
+    expireIfNeeded(now, steadyNow);
     if (!m_state.held || m_state.ownerId != owner.operatorId) {
-        return {true, {}, status(now)};
+        return {true, {}, status(now, steadyNow)};
     }
 
     m_participants.erase(participantId);
     if (!m_state.forceAcquired && m_participants.empty()) {
-        m_state = {};
+        clearState();
     }
-    return {true, {}, status(now)};
+    return {true, {}, status(now, steadyNow)};
 }
 
 WriteLeaseDecision WriteLeaseManager::forceRelease(const OperatorLeaseIdentity&,
                                                    std::chrono::system_clock::time_point now,
-                                                   const std::string&) {
-    expireIfNeeded(now);
-    m_state = {};
-    m_participants.clear();
-    return {true, {}, status(now)};
+                                                   const std::string&,
+                                                   std::chrono::steady_clock::time_point steadyNow) {
+    expireIfNeeded(now, steadyNow);
+    clearState();
+    return {true, {}, status(now, steadyNow)};
 }
 
 WriteLeaseDecision WriteLeaseManager::forceAcquire(const OperatorLeaseIdentity& admin,
                                                    std::chrono::system_clock::time_point now,
                                                    std::chrono::milliseconds ttl,
-                                                   const std::string&) {
-    expireIfNeeded(now);
+                                                   const std::string&,
+                                                   std::chrono::steady_clock::time_point steadyNow) {
+    expireIfNeeded(now, steadyNow);
     if (isInvalidTtl(ttl)) {
-        return {false, "invalid lease ttl", status(now)};
+        return {false, "invalid lease ttl", status(now, steadyNow)};
     }
 
     m_participants.clear();
@@ -137,25 +175,25 @@ WriteLeaseDecision WriteLeaseManager::forceAcquire(const OperatorLeaseIdentity& 
     m_state.credentialType = admin.credentialType;
     m_state.scope = "service_instance";
     m_state.forceAcquired = true;
-    m_state.ttl = ttl;
-    m_state.expiresAt = now + ttl;
-    return {true, {}, status(now)};
+    setExpiry(now, ttl, steadyNow);
+    return {true, {}, status(now, steadyNow)};
 }
 
 WriteLeaseDecision WriteLeaseManager::checkGatewayWrite(const OperatorLeaseIdentity& owner,
                                                         const std::string& expectedLeaseId,
-                                                        std::chrono::system_clock::time_point now) {
-    expireIfNeeded(now);
+                                                        std::chrono::system_clock::time_point now,
+                                                        std::chrono::steady_clock::time_point steadyNow) {
+    expireIfNeeded(now, steadyNow);
     if (!m_state.held) {
-        return {false, "write lease required", status(now)};
+        return {false, "write lease required", status(now, steadyNow)};
     }
     if (expectedLeaseId.empty() || m_state.leaseId != expectedLeaseId) {
-        return {false, "lease precondition failed", status(now)};
+        return {false, "lease precondition failed", status(now, steadyNow)};
     }
     if (m_state.ownerId != owner.operatorId) {
-        return {false, "lease held by another operator", status(now)};
+        return {false, "lease held by another operator", status(now, steadyNow)};
     }
-    return {true, {}, status(now)};
+    return {true, {}, status(now, steadyNow)};
 }
 
 } // namespace psb::svc

@@ -126,8 +126,8 @@ struct HvbSelfCalOutcome {
 
 struct LvbCalibrationConfig {
     std::vector<int> channels; // empty = all supported channels
-    int samplesPerChannel = 20;
-    int interSampleMs = 50;
+    int samplesPerChannel = 6;
+    int interSampleMs = 2000;
     double absLoadMeanThresholdMa = 150.0;
     double maxLoadRelNoise = 0.2;
     bool forceLoaded = false;

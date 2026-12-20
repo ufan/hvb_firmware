@@ -915,3 +915,13 @@ TEST_CASE("PtyVirtualBoardServer — atomic FC16 axis write and default SYS_PARA
     server.stop();
 }
 #endif
+
+TEST_CASE("encodeGainWithExpHint rejects out-of-range gains instead of clamping", "[psb_calibration][encode]") {
+    CHECK_FALSE(psb::cal::encodeGainWithExpHint(1e15, 4).valid);
+    CHECK_FALSE(psb::cal::encodeGainWithExpHint(1e-14, -12).valid);
+    CHECK_FALSE(psb::cal::encodeGainWithExpHint(std::numeric_limits<double>::quiet_NaN(), -9).valid);
+    const auto ok = psb::cal::encodeGainWithExpHint(0.239869926, -9);
+    REQUIRE(ok.valid);
+    CHECK(ok.k == 239869926U);
+    CHECK(ok.kExp == -9);
+}

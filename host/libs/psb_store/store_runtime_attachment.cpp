@@ -42,6 +42,11 @@ void StoreRuntimeAttachment::setSink(std::shared_ptr<InfluxPushSink> sink, std::
     m_sinkName = sinkName.empty() ? std::string("influxdb_v2") : std::move(sinkName);
 }
 
+void StoreRuntimeAttachment::setMaxUnpushedHoldDays(int days) {
+    std::lock_guard<std::mutex> lock(m_sinkMutex);
+    m_maxUnpushedHoldDays = std::max(0, days);
+}
+
 void StoreRuntimeAttachment::startPruneTimer(std::chrono::seconds interval) {
     std::lock_guard<std::mutex> lock(m_pruneMutex);
     if (m_pruneRunning) {
@@ -97,16 +102,29 @@ PruneResult StoreRuntimeAttachment::pruneNow() {
     std::shared_ptr<InfluxPushSink> ownedPin;
     InfluxPushSink* sinkPtr = nullptr;
     std::string sinkNameCopy;
+    int maxHoldDaysCopy = 0;
     {
         std::lock_guard<std::mutex> lock(m_sinkMutex);
         ownedPin = m_ownedSink;
         sinkPtr = m_sink;
         sinkNameCopy = m_sinkName;
+        maxHoldDaysCopy = m_maxUnpushedHoldDays;
     }
     if (sinkPtr != nullptr && sinkPtr->status().enabled) {
         const auto cur = m_store.getSinkCursor(sinkNameCopy);
-        maxChId = cur.lastSampleId;
-        maxBdId = cur.lastBoardSampleId;
+        const auto ret = m_store.getRetentionConfig();
+        if (ret.rawRetentionDays > 0) {
+            const int holdDays = (maxHoldDaysCopy > 0)
+                ? maxHoldDaysCopy
+                : std::max(ret.rawRetentionDays * 2, 14);
+            constexpr int64_t kDayMs = 86400000LL;
+            const int64_t emergencyCutoffMs = nowMs - static_cast<int64_t>(holdDays) * kDayMs;
+            maxChId = std::max(cur.lastSampleId, m_store.maxChannelSampleIdBefore(emergencyCutoffMs));
+            maxBdId = std::max(cur.lastBoardSampleId, m_store.maxBoardSampleIdBefore(emergencyCutoffMs));
+        } else {
+            maxChId = cur.lastSampleId;
+            maxBdId = cur.lastBoardSampleId;
+        }
     }
     return m_store.pruneOldData(nowMs, maxChId, maxBdId, true);
 }

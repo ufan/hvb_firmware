@@ -83,8 +83,55 @@ std::string formatLiveSnapshotFrame(psb::svc::GrpcClient& client) {
     return "event: snapshot\ndata: " + json + "\n\n";
 }
 
-GatewayEventRelay::GatewayEventRelay(std::shared_ptr<psb::svc::GrpcClient> client)
-    : m_client(std::move(client)) {}
+GatewayEventRelay::GatewayEventRelay(std::shared_ptr<psb::svc::GrpcClient> client,
+                                     size_t maxSubscribers)
+    : m_client(std::move(client)),
+      m_maxSubscribers(maxSubscribers > 0 ? maxSubscribers : 1) {}
+
+bool GatewayEventRelay::canAcceptSubscriber() const {
+    std::lock_guard<std::mutex> lock(m_subMutex);
+    return m_subscribers.size() < m_maxSubscribers;
+}
+
+size_t GatewayEventRelay::subscriberCount() const {
+    std::lock_guard<std::mutex> lock(m_subMutex);
+    return m_subscribers.size();
+}
+
+std::string GatewayEventRelay::buildLiveSnapshotFrame() {
+    const auto protoSnap = m_client->snapshot();
+    const auto snap = psb::svc::grpcmap::fromProto(protoSnap);
+    psb::store::InfluxSinkStatus influx;
+    try {
+        influx = psb::svc::grpcmap::fromProto(m_client->getStorageHealth().influx());
+    } catch (const std::exception&) {
+    }
+    psb::TopologyConfig topoCopy;
+    bool hasTopo = false;
+    {
+        std::lock_guard<std::mutex> lock(m_topoMutex);
+        if (m_hasCachedTopo && m_cachedTopoRev == snap.topologyRevision) {
+            topoCopy = m_cachedTopo;
+            hasTopo = true;
+        }
+    }
+    if (!hasTopo) {
+        try {
+            if (auto parsed = psb::TopologyConfig::parseToml(m_client->exportTopologyToml().toml())) {
+                std::lock_guard<std::mutex> lock(m_topoMutex);
+                m_cachedTopo = *parsed;
+                m_cachedTopoRev = snap.topologyRevision;
+                m_hasCachedTopo = true;
+                topoCopy = std::move(*parsed);
+                hasTopo = true;
+            }
+        } catch (const std::exception&) {
+        }
+    }
+    const std::string json =
+        psb::ui::snapshotToJson(snap, nowEpochMs(), influx, hasTopo ? &topoCopy : nullptr);
+    return "event: snapshot\ndata: " + json + "\n\n";
+}
 
 GatewayEventRelay::~GatewayEventRelay() { stop(); }
 
@@ -137,7 +184,7 @@ void GatewayEventRelay::stop() {
     m_started = false;
 }
 
-void GatewayEventRelay::addSubscriber(drogon::ResponseStreamPtr stream,
+bool GatewayEventRelay::addSubscriber(drogon::ResponseStreamPtr stream,
                                       uint64_t lastSequence,
                                       const std::string& initialPayload,
                                       SseStreamMode mode) {
@@ -145,22 +192,23 @@ void GatewayEventRelay::addSubscriber(drogon::ResponseStreamPtr stream,
         if (stream) {
             stream->close();
         }
-        return;
+        return false;
     }
     auto sharedStream = std::shared_ptr<drogon::ResponseStream>(std::move(stream));
     std::lock_guard<std::mutex> lock(m_subMutex);
-    if (m_stopping.load(std::memory_order_relaxed)) {
+    if (m_stopping.load(std::memory_order_relaxed) || m_subscribers.size() >= m_maxSubscribers) {
         sharedStream->close();
-        return;
+        return false;
     }
     if (!initialPayload.empty() && !sharedStream->send(initialPayload)) {
         sharedStream->close();
-        return;
+        return false;
     }
     m_subscribers.push_back(Subscriber{std::move(sharedStream), lastSequence, mode});
     if (mode == SseStreamMode::LiveBundle) {
         m_hasLiveSubscribers.store(true, std::memory_order_relaxed);
     }
+    return true;
 }
 
 void GatewayEventRelay::broadcastEvent(const psb::service::v1::ServiceEvent& event) {
@@ -348,7 +396,7 @@ void GatewayEventRelay::runSnapshotLoop() {
         }
         if (shouldPush) {
             try {
-                const std::string frame = formatLiveSnapshotFrame(*m_client);
+                const std::string frame = buildLiveSnapshotFrame();
                 broadcastSnapshotFrame(frame);
                 lastPush = std::chrono::steady_clock::now();
             } catch (const std::exception&) {

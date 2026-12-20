@@ -155,6 +155,23 @@ inline Component makeGroupDashboard(const std::string& groupName,
     auto tableContainer = Container::Vertical(rowComps);
 
     return Renderer(tableContainer, [=] {
+        // Drain pending UI input syncs for member boards even while the group
+        // dashboard is active instead of each board's own dashboard.
+        for (const auto& mr : *memberRows) {
+            if (mr.board && mr.board->pendingSync.exchange(false, std::memory_order_acq_rel)) {
+                std::lock_guard<std::mutex> lk(mr.board->dataMutex);
+                if (mr.board->connected.load() && mr.board->data.valid) {
+                    int nc = mr.board->pendingChannelCount.exchange(-1, std::memory_order_acq_rel);
+                    if (nc >= 0) {
+                        rebuildChannelTitles(mr.board->tabTitles, nc);
+                        int maxTab = static_cast<int>(mr.board->tabTitles.size()) - 1;
+                        if (mr.board->activeTab > maxTab) mr.board->activeTab = maxTab;
+                    }
+                    syncDataToInputs(mr.board->data, mr.board->inputs);
+                }
+            }
+        }
+
         // Header labels are capability-derived (see monitorHeaderLabels) —
         // use whichever member's board happens to be connected first as the
         // source; if none are connected right now, the generic "Vset/En"

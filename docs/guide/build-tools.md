@@ -6,7 +6,7 @@ This guide covers building the Four-Tier C++17 host software stack under
 - **Tier 0 (`host/libs/`)**: Installable C++17 SDK (`find_package(Psb)` →
   `Psb::Core`, `Psb::Store`, `Psb::StoreOpenMetrics`), plus internal libraries
   (`Psb::Calibration`, `Psb::UiApi`, `Psb::UiInProcess`, `Psb::ServiceGrpc`).
-- **Tier 1 (`host/factory/`)**: Guided production calibration TUI + single-page A4 PDF exporter (`psb-cal`) and expert CLI/REPL (`psb-factory cli` / `repl`).
+- **Tier 1 (`host/factory/`)**: Guided production calibration TUI + single-page A4 PDF exporter (`psb-calib`) and expert CLI/REPL (`psb-factory cli` / `repl`).
 - **Tier 2 (`host/desktop/`)**: Standalone zero-port `psb-desktop` native
   WebView GUI (`WebKit2GTK-4.1` on Linux, `WebView2` on Windows) and `psb-tui`
   FTXUI terminal dashboard.
@@ -23,7 +23,7 @@ The 7-stage factory automation scripts remain under `tools/factory/`.
 
 | Target | Tier | Source Directory | Built When | Purpose |
 |---|---|---|---|---|
-| `psb-cal` | Tier 1 | `host/factory/psb_cal/` | `BUILD_FACTORY=ON` and `BUILD_FACTORY_TUI=ON` | Guided production calibration FTXUI wizard (`jw_hvb`/`jw_lvb`), USB/LAN SCPI DMM, closed-loop self-test, single-page A4 PDF + `batch_ledger.csv` |
+| `psb-calib` | Tier 1 | `host/factory/psb_calib/` | `BUILD_FACTORY=ON` and `BUILD_FACTORY_TUI=ON` | Guided production calibration FTXUI wizard (`jw_hvb`/`jw_lvb`), USB/LAN SCPI DMM, closed-loop self-test, single-page A4 PDF + `batch_ledger.csv` |
 | `psb-factory` | Tier 1 | `host/factory/` | `BUILD_FACTORY=ON` | Unified factory CLI & calibration REPL (`Psb::Core` + `Psb::Calibration`) |
 | `psb-desktop` | Tier 2 | `host/desktop/psb_desktop/` | `BUILD_DESKTOP_GUI=ON` | Zero-port standalone desktop WebView monitor (SQLite WAL, HV close guard) |
 | `psb-tui` | Tier 2 | `host/desktop/psb_tui/` | `BUILD_DESKTOP_TUI=ON` | Interactive FTXUI terminal dashboard & topology/group wizard |
@@ -53,7 +53,7 @@ The 7-stage factory automation scripts remain under `tools/factory/`.
 | `psb_calibration_tests` | `host/libs/psb_calibration/tests/` | Always |
 | `psb_ui_api_tests` | `host/libs/psb_ui_api/tests/` | Always |
 | `psb_factory_tests` | `host/factory/tests/` | `BUILD_FACTORY=ON` |
-| `psb_cal_tests` | `host/factory/psb_cal/tests/` | `BUILD_FACTORY=ON` and `BUILD_FACTORY_TUI=ON` |
+| `psb_calib_tests` | `host/factory/psb_calib/tests/` | `BUILD_FACTORY=ON` and `BUILD_FACTORY_TUI=ON` |
 | `psb_tui_tests` | `host/desktop/psb_tui/tests/` | `BUILD_DESKTOP_TUI=ON` |
 | `psb_desktop_self_test` | `host/desktop/psb_desktop/` | `BUILD_DESKTOP_GUI=ON` (Linux, runs under `xvfb-run` when headless) |
 | `psb_service_grpc_tests` | `host/libs/psb_service_grpc/tests/` | `BUILD_SERVICE=ON` (Linux) |
@@ -85,8 +85,8 @@ CMake pulls these C++ libraries via `FetchContent` (resolved offline in ~1–2 s
 | [zlib](https://github.com/madler/zlib) | v1.3.1 (fallback if system `ZLIB` absent / MinGW) | `Psb::UiApi`, `Drogon` |
 | [SQLite3](https://www.sqlite.org/) | system `libsqlite3-dev` or amalgamation `3.47.2` (MinGW) | `Psb::Store`, `Psb::UiApi` |
 | [Catch2](https://github.com/catchorg/Catch2) | v3.7.1 | All CTest suites |
-| [FTXUI](https://github.com/ArthurSonzogni/FTXUI) | v5.0.0 | `psb-tui`, `psb-cal` (`BUILD_DESKTOP_TUI=ON` or `BUILD_FACTORY_TUI=ON`) |
-| [PDF-Writer (PDFHummus)](https://github.com/galkahana/PDF-Writer) | v4.9.2 (bundled FreeType/Zlib) | `psb-cal` (`BUILD_FACTORY_TUI=ON`) |
+| [FTXUI](https://github.com/ArthurSonzogni/FTXUI) | v5.0.0 | `psb-tui`, `psb-calib` (`BUILD_DESKTOP_TUI=ON` or `BUILD_FACTORY_TUI=ON`) |
+| [PDF-Writer (PDFHummus)](https://github.com/galkahana/PDF-Writer) | v4.9.2 (bundled FreeType/Zlib) | `psb-calib` (`BUILD_FACTORY_TUI=ON`) |
 | [daniele77/cli](https://github.com/daniele77/cli) | v2.2.0 | `psb-factory` (`BUILD_FACTORY=ON`) |
 | [Drogon](https://github.com/drogonframework/drogon) | v1.9.11 | `psb-gateway` (`BUILD_SERVICE=ON`) |
 
@@ -100,7 +100,7 @@ executables are emitted into `host/bin/`.
 |---|---|---|---|---|---|---|---|---|
 | `linux-service` | `host/build/linux-service` | Release | ON | ON | ON | **ON** | ON | Full Linux build: all Tier 0–3 targets (`BUILD_FACTORY_TUI=ON`) and all 13 CTest suites |
 | `linux-service-only` | `host/build/linux-service-only` | Release | ON | OFF | OFF | **ON** | ON | Headless edge SBC/server build (`psb-svc`, `psb-gateway`, `psbctl`, `psb-factory`; `BUILD_FACTORY_TUI=OFF`, 10 CTest suites, skips WebKit2GTK, FTXUI & PDF-Writer) |
-| `linux-desktop` | `host/build/linux-desktop` | Release | ON | **ON** | **ON** | OFF | ON | Desktop + factory build (`psb-desktop`, `psb-tui`, `psb-cal`, `psb-factory`; 9 CTest suites, no gRPC/Drogon) |
+| `linux-desktop` | `host/build/linux-desktop` | Release | ON | **ON** | **ON** | OFF | ON | Desktop + factory build (`psb-desktop`, `psb-tui`, `psb-calib`, `psb-factory`; 9 CTest suites, no gRPC/Drogon) |
 | `linux-release` | `host/build/linux-release` | Release | ON | ON | ON | OFF | ON | Release desktop + factory build (same options as `linux-desktop`) |
 | `linux-debug` | `host/build/linux-debug` | Debug | ON | ON | ON | OFF | ON | Debug symbols for desktop + factory development |
 | `mingw-release` | `host/build/mingw-release` | Release | ON | **ON** | **ON** | OFF | OFF | Linux → Windows x86_64 `.exe` cross-compile (`toolchain-mingw64.cmake`, stock Win32 DLLs only) |
@@ -124,7 +124,7 @@ cmake --build host/build/linux-desktop -j"$(nproc)"
 ctest --test-dir host/build/linux-desktop --output-on-failure
 ```
 
-Output binaries in `host/bin/`: `psb-desktop`, `psb-tui`, `psb-cal` (with `fonts/NotoSansSC-*.otf`), `psb-factory`.
+Output binaries in `host/bin/`: `psb-desktop`, `psb-tui`, `psb-calib` (with `fonts/NotoSansSC-*.otf`), `psb-factory`.
 
 ### Headless Edge SBC / Server (`linux-service-only`, no WebKit2GTK/FTXUI)
 
@@ -179,7 +179,7 @@ cmake --preset mingw-release -S host
 cmake --build host/build/mingw-release -j"$(nproc)"
 ```
 
-Produces self-contained `psb-desktop.exe`, `psb-tui.exe`, `psb-cal.exe` (with `fonts/NotoSansSC-*.otf`), and `psb-factory.exe`
+Produces self-contained `psb-desktop.exe`, `psb-tui.exe`, `psb-calib.exe` (with `fonts/NotoSansSC-*.otf`), and `psb-factory.exe`
 in `host/bin/` linking only stock
 Win32 OS DLLs (verified by `host/package_release.sh`).
 
@@ -205,15 +205,15 @@ All distributable archives are built and verified by one unified script into
 
 | Archive in `host/deploy/` | Contents |
 |---|---|
-| `psb-desktop-<ver>-linux-x86_64.tar.gz` | `bin/{psb-desktop,psb-tui,psb-cal,psb-factory}`, `bin/fonts/*`, `config/topology.example.toml`, `docs/USER_GUIDE.md` |
-| `psb-desktop-<ver>-windows-x86_64.zip` | `{psb-desktop,psb-tui,psb-cal,psb-factory}.exe`, `fonts/*`, `config/topology.example.toml`, `USER_GUIDE.md` |
+| `psb-desktop-<ver>-linux-x86_64.tar.gz` | `bin/{psb-desktop,psb-tui,psb-calib,psb-factory}`, `bin/fonts/*`, `config/topology.example.toml`, `docs/USER_GUIDE.md` |
+| `psb-desktop-<ver>-windows-x86_64.zip` | `{psb-desktop,psb-tui,psb-calib,psb-factory}.exe`, `fonts/*`, `config/topology.example.toml`, `USER_GUIDE.md` |
 | `psb-service-<ver>-linux-x86_64.tar.gz` | `bin/{psb-svc,psb-gateway,psbctl,psb-factory}`, `config/{psb-svc,psb-gateway,topology}.example.toml`, `systemd/*.service`, `docs/USER_GUIDE.md` |
 
 ## Running
 
 - **Desktop GUI**: `host/bin/psb-desktop` (or `--port /dev/ttyUSB0 --slave 1`, `--portable`, `--ephemeral`, `--self-test`) — see [`psb-monitor-guide.md`](psb-monitor-guide.md).
 - **Terminal TUI**: `host/bin/psb-tui` — see [`psb-tui-guide.md`](psb-tui-guide.md).
-- **Guided Production Calibration (`psb-cal`)**: `host/bin/psb-cal` — see [`psb-cal-guide.md`](psb-cal-guide.md).
+- **Guided Production Calibration (`psb-calib`)**: `host/bin/psb-calib` — see [`psb-calib-guide.md`](psb-calib-guide.md).
 - **Factory CLI & Calibration REPL (`psb-factory`)**: `host/bin/psb-factory` (`psb-factory cli` / `psb-factory repl`) — see [`psb-factory-reference.md`](psb-factory-reference.md), [`calibration-theory.md`](calibration-theory.md), and [`../USER_GUIDE.md`](../USER_GUIDE.md).
 - **Tests & Local Gate**:
   ```sh
@@ -226,7 +226,7 @@ All distributable archives are built and verified by one unified script into
 | Option | Default | Description |
 |---|---|---|
 | `BUILD_FACTORY` | `ON` | Build Tier 1 `psb-factory` (`cli` / `repl`) and `psb_factory_tests` |
-| `BUILD_FACTORY_TUI` | `ON` (`OFF` in `linux-service-only`) | Build Tier 1 `psb-cal` FTXUI wizard + `PDF-Writer` certificate exporter and `psb_cal_tests` |
+| `BUILD_FACTORY_TUI` | `ON` (`OFF` in `linux-service-only`) | Build Tier 1 `psb-calib` FTXUI wizard + `PDF-Writer` certificate exporter and `psb_calib_tests` |
 | `BUILD_DESKTOP_GUI` | `ON` | Build Tier 2 `psb-desktop` native WebView shell and `psb_desktop_self_test` |
 | `BUILD_DESKTOP_TUI` | `ON` | Build Tier 2 `psb-tui` FTXUI dashboard and `psb_tui_tests` |
 | `BUILD_SERVICE` | `ON` | Build Tier 3 Linux services (`psb-svc`, `psb-gateway`, `psbctl`) and `Psb::ServiceGrpc` (ignored on Windows) |
@@ -252,7 +252,7 @@ host/
 │   ├── psb_calibration/            # Tier 1 only: OLS calibration math, SCPI DMM, workflows, HV ramp-down (+ tests/)
 │   ├── psb_ui_api/                 # Transport-free IPsbUiBackend, PsbUiDispatcher, embedded_assets.h (+ tests/)
 │   └── psb_service_grpc/           # Tier 3: UDS/TCP gRPC proto, server & client (+ tests/)
-├── factory/                        # Tier 1: psb-factory CLI+REPL & psb_cal/ (`psb-cal` wizard + PDF exporter) (+ tests/)
+├── factory/                        # Tier 1: psb-factory CLI+REPL & psb_calib/ (`psb-calib` wizard + PDF exporter) (+ tests/)
 ├── desktop/
 │   ├── psb_desktop/                # Tier 2: zero-port WebKit2GTK-4.1 / Win32 WebView2 shell
 │   └── psb_tui/                    # Tier 2: FTXUI terminal dashboard (+ tests/)

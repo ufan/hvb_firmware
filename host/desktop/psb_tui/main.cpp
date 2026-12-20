@@ -71,6 +71,7 @@ struct Runtime {
     std::function<std::string(const std::string&, int, const std::string&)> saveGroupAlias;
     psb::tui::SaveGroupName saveGroupName;
     psb::tui::SaveBoardName saveBoardName;
+    std::function<void(std::string, std::string, std::function<void()>, std::function<void()>)> requestHvConfirm;
 };
 
 // The single reconciliation point for group dashboards — called any time
@@ -152,7 +153,7 @@ void runBusWorkerLoop(psb::tui::BusWorker& bw, ScreenInteractive& screen, std::a
                     return !bw.workQueue.empty();
                 };
                 psb::tui::doPollScan(*b->client, b->data, screen, running, hasPendingWork,
-                                      b->statusMsg, b->statusMutex, b->messages);
+                                      b->statusMsg, b->statusMutex, b->messages, &b->dataMutex);
                 b->data.valid = b->connected.load() && b->client->isConnected();
             }
         }
@@ -347,8 +348,9 @@ void buildRuntime(Runtime& rt, const psb::TopologyConfig& topo, ScreenInteractiv
             b->baudVal = std::to_string(busCfg.baudRate);
             b->slaveVal = std::to_string(boardCfg.slaveId);
             b->appState = std::unique_ptr<psb::tui::AppState>(new psb::tui::AppState{
-                *b->client, b->connected, b->data, b->statusMsg, b->statusMutex,
-                b->messages, bw->workQueue, bw->workMutex, bw->workCv, screen});
+                *b->client, b->connected, b->data, b->dataMutex, b->pendingSync,
+                b->statusMsg, b->statusMutex, b->messages,
+                bw->workQueue, bw->workMutex, bw->workCv, screen, rt.requestHvConfirm});
             b->dashboard = psb::tui::makeBoardDashboard(*b, *bw, screen, running, timeoutMs, openSetup,
                 [&rt, &screen, &running, bPtr = b.get()] { removeBoardLive(rt, screen, running, bPtr); },
                 globalQuit, globalSetup, globalGroup, globalPreferences, [&rt] { return rt.boards.size(); },
@@ -398,9 +400,12 @@ void buildRuntime(Runtime& rt, const psb::TopologyConfig& topo, ScreenInteractiv
                     // in-progress, and would make Abort unreachable during
                     // that window.
                     if (ok) {
-                        psb::tui::doFullScan(*b->client, b->abortConnect, b->data, screen, running);
-                        ok = b->data.allChannelsLoaded() && !b->abortConnect;
-                        b->pendingChannelCount.store(b->data.numChannels(), std::memory_order_release);
+                        psb::tui::doFullScan(*b->client, b->abortConnect, b->data, screen, running, &b->dataMutex);
+                        {
+                            std::lock_guard<std::mutex> lk(b->dataMutex);
+                            ok = b->data.allChannelsLoaded() && !b->abortConnect;
+                            b->pendingChannelCount.store(b->data.numChannels(), std::memory_order_release);
+                        }
                         b->pendingSync.store(true, std::memory_order_release);
                     }
                     b->connected = ok;
@@ -495,8 +500,9 @@ void applyNewBoardsLive(Runtime& rt, const psb::TopologyConfig& newTopo,
             b->baudVal = std::to_string(busCfg.baudRate);
             b->slaveVal = std::to_string(boardCfg.slaveId);
             b->appState = std::unique_ptr<psb::tui::AppState>(new psb::tui::AppState{
-                *b->client, b->connected, b->data, b->statusMsg, b->statusMutex,
-                b->messages, targetBw->workQueue, targetBw->workMutex, targetBw->workCv, screen});
+                *b->client, b->connected, b->data, b->dataMutex, b->pendingSync,
+                b->statusMsg, b->statusMutex, b->messages,
+                targetBw->workQueue, targetBw->workMutex, targetBw->workCv, screen, rt.requestHvConfirm});
             b->dashboard = psb::tui::makeBoardDashboard(*b, *targetBw, screen, running, timeoutMs, openSetup,
                 [&rt, &screen, &running, bPtr = b.get()] { removeBoardLive(rt, screen, running, bPtr); },
                 globalQuit, globalSetup, globalGroup, globalPreferences, [&rt] { return rt.boards.size(); },
@@ -521,9 +527,12 @@ void applyNewBoardsLive(Runtime& rt, const psb::TopologyConfig& newTopo,
                   bool ok = bPtr->client->verifyProtocol();
                   if (bPtr->abortConnect) ok = false;
                   if (ok) {
-                      psb::tui::doFullScan(*bPtr->client, bPtr->abortConnect, bPtr->data, screen, running);
-                      ok = bPtr->data.allChannelsLoaded() && !bPtr->abortConnect;
-                      bPtr->pendingChannelCount.store(bPtr->data.numChannels(), std::memory_order_release);
+                      psb::tui::doFullScan(*bPtr->client, bPtr->abortConnect, bPtr->data, screen, running, &bPtr->dataMutex);
+                      {
+                          std::lock_guard<std::mutex> lk(bPtr->dataMutex);
+                          ok = bPtr->data.allChannelsLoaded() && !bPtr->abortConnect;
+                          bPtr->pendingChannelCount.store(bPtr->data.numChannels(), std::memory_order_release);
+                      }
                       bPtr->pendingSync.store(true, std::memory_order_release);
                   }
                   bPtr->connected = ok;
@@ -731,12 +740,201 @@ int main(int argc, char** argv) {
 
     Runtime rt;
 
-    // Constructed once, not once per board — Quit notifies every bus's
-    // worker (not just one board's, unlike the old per-board version this
-    // replaces), so quitting wakes every bus thread immediately rather
-    // than letting some wait out their idle poll interval. Setup reuses
-    // the existing openSetup closure unchanged.
-    auto bGlobalQuit = psb::tui::ActionButton("Quit", [&running, &rt, &screen] {
+    // ---- HV Confirmation Modal (initial focus strictly on Cancel) ----
+    auto showHvConfirm = std::make_shared<bool>(false);
+    auto hvConfirmTitle = std::make_shared<std::string>();
+    auto hvConfirmDetail = std::make_shared<std::string>();
+    auto hvConfirmAction = std::make_shared<std::function<void()>>();
+    auto hvCancelAction = std::make_shared<std::function<void()>>();
+
+    auto hvConfirmCancelBtn = psb::tui::ActionButton("Cancel", [showHvConfirm, hvConfirmAction, hvCancelAction, &screen] {
+        *showHvConfirm = false;
+        auto cb = std::move(*hvCancelAction);
+        *hvConfirmAction = {};
+        *hvCancelAction = {};
+        if (cb) cb();
+        screen.PostEvent(Event::Custom);
+    });
+    auto hvConfirmProceedBtn = psb::tui::ActionButton("Confirm", [showHvConfirm, hvConfirmAction, hvCancelAction, &screen] {
+        *showHvConfirm = false;
+        auto cb = std::move(*hvConfirmAction);
+        *hvConfirmAction = {};
+        *hvCancelAction = {};
+        if (cb) cb();
+        screen.PostEvent(Event::Custom);
+    });
+    auto hvConfirmButtons = Container::Horizontal({hvConfirmCancelBtn, hvConfirmProceedBtn});
+    auto hvConfirmModal = Renderer(hvConfirmButtons, [hvConfirmTitle, hvConfirmDetail, hvConfirmCancelBtn, hvConfirmProceedBtn] {
+        return vbox({
+            text(" " + *hvConfirmTitle + " ") | bold | color(Color::Yellow) | center,
+            separator(),
+            text(" " + *hvConfirmDetail + " "),
+            separator(),
+            hbox({ hvConfirmCancelBtn->Render(), text("   "), hvConfirmProceedBtn->Render() }) | center,
+        }) | border | size(WIDTH, GREATER_THAN, 56);
+    }) | CatchEvent([showHvConfirm, hvConfirmAction, hvCancelAction, &screen](Event e) {
+        if (*showHvConfirm && e == Event::Escape) {
+            *showHvConfirm = false;
+            auto cb = std::move(*hvCancelAction);
+            *hvConfirmAction = {};
+            *hvCancelAction = {};
+            if (cb) cb();
+            screen.PostEvent(Event::Custom);
+            return true;
+        }
+        return false;
+    });
+
+    rt.requestHvConfirm = [showHvConfirm, hvConfirmTitle, hvConfirmDetail,
+                           hvConfirmAction, hvCancelAction, hvConfirmCancelBtn, &screen]
+                          (std::string title, std::string detail,
+                           std::function<void()> onConfirm, std::function<void()> onCancel) {
+        *hvConfirmTitle = std::move(title);
+        *hvConfirmDetail = std::move(detail);
+        *hvConfirmAction = std::move(onConfirm);
+        *hvCancelAction = std::move(onCancel);
+        *showHvConfirm = true;
+        hvConfirmCancelBtn->TakeFocus();
+        screen.PostEvent(Event::Custom);
+    };
+
+    // ---- HV Quit Guard Modal (initial focus strictly on Cancel) ----
+    auto showHvQuit = std::make_shared<bool>(false);
+    auto hvQuitLines = std::make_shared<std::vector<std::string>>();
+    auto shutdownAllActiveHvAndQuit = [&rt, &running, &screen, showHvQuit](psb::OutputAction action) {
+        struct Target { psb::tui::BoardSession* board; int ch; };
+        std::vector<Target> targets;
+        {
+            std::lock_guard<std::mutex> lk(rt.boardsMutex);
+            for (auto& b : rt.boards) {
+                if (!b->connected.load()) continue;
+                std::lock_guard<std::mutex> dlk(b->dataMutex);
+                if (!psb::tui::isHvBoard(b->data)) continue;
+                int n = b->data.numChannels();
+                for (int ch = 0; ch < n; ++ch) {
+                    const uint16_t st = b->data.chInfo[ch].status;
+                    if ((st & (psb::ChStatus::OUTPUT_ENABLE_ACTIVE |
+                               psb::ChStatus::OUTPUT_DRIVE_NONZERO |
+                               psb::ChStatus::RAMPING_ACTIVE)) != 0) {
+                        targets.push_back({b.get(), ch});
+                    }
+                }
+            }
+        }
+
+        auto doneMu = std::make_shared<std::mutex>();
+        auto doneCv = std::make_shared<std::condition_variable>();
+        auto remaining = std::make_shared<int>(0);
+        for (const auto& t : targets) {
+            psb::tui::BusWorker* owningBw = nullptr;
+            for (auto& bwPtr : rt.busWorkers) {
+                std::lock_guard<std::mutex> lk(bwPtr->workMutex);
+                for (auto* member : bwPtr->boards) {
+                    if (member == t.board) { owningBw = bwPtr.get(); break; }
+                }
+                if (owningBw) break;
+            }
+            if (!owningBw) continue;
+            {
+                std::lock_guard<std::mutex> dlk(*doneMu);
+                ++(*remaining);
+            }
+            {
+                std::lock_guard<std::mutex> lk(owningBw->workMutex);
+                owningBw->workQueue.push([board = t.board, ch = t.ch, action, doneMu, doneCv, remaining] {
+                    board->client->sendOutputAction(ch, action);
+                    {
+                        std::lock_guard<std::mutex> dlk(*doneMu);
+                        --(*remaining);
+                    }
+                    doneCv->notify_all();
+                });
+            }
+            owningBw->workCv.notify_one();
+        }
+        {
+            std::unique_lock<std::mutex> dlk(*doneMu);
+            doneCv->wait_for(dlk, std::chrono::seconds(5), [&] { return *remaining <= 0; });
+        }
+        *showHvQuit = false;
+        running = false;
+        for (auto& bw : rt.busWorkers) bw->workCv.notify_all();
+        screen.ExitLoopClosure()();
+    };
+
+    auto hvQuitCancelBtn = psb::tui::ActionButton("Cancel (Stay)", [showHvQuit, &screen] {
+        *showHvQuit = false;
+        screen.PostEvent(Event::Custom);
+    });
+    auto hvQuitGracefulBtn = psb::tui::ActionButton("Graceful All-Off & Quit", [shutdownAllActiveHvAndQuit] {
+        shutdownAllActiveHvAndQuit(psb::OutputAction::DisableGraceful);
+    });
+    auto hvQuitKillBtn = psb::tui::ActionButton("Immediate Kill & Quit", [shutdownAllActiveHvAndQuit] {
+        shutdownAllActiveHvAndQuit(psb::OutputAction::DisableImmediate);
+    });
+    auto hvQuitDetachBtn = psb::tui::ActionButton("Detach (Keep HV On)", [showHvQuit, &running, &rt, &screen] {
+        *showHvQuit = false;
+        running = false;
+        for (auto& bw : rt.busWorkers) bw->workCv.notify_all();
+        screen.ExitLoopClosure()();
+    });
+    auto hvQuitButtons = Container::Horizontal({hvQuitCancelBtn, hvQuitGracefulBtn, hvQuitKillBtn, hvQuitDetachBtn});
+    auto hvQuitModal = Renderer(hvQuitButtons, [hvQuitLines, hvQuitCancelBtn, hvQuitGracefulBtn, hvQuitKillBtn, hvQuitDetachBtn] {
+        Elements rows = {
+            text(" Active HV Outputs Detected on Quit ") | bold | color(Color::Red) | center,
+            separator(),
+            text(" The following HV channel(s) are currently energized or ramping:"),
+        };
+        for (const auto& line : *hvQuitLines) {
+            rows.push_back(text("  - " + line) | color(Color::Yellow));
+        }
+        rows.push_back(separator());
+        rows.push_back(hbox({
+            hvQuitCancelBtn->Render(), text("  "),
+            hvQuitGracefulBtn->Render(), text("  "),
+            hvQuitKillBtn->Render(), text("  "),
+            hvQuitDetachBtn->Render(),
+        }) | center);
+        return vbox(std::move(rows)) | border | size(WIDTH, GREATER_THAN, 84);
+    }) | CatchEvent([showHvQuit, &screen](Event e) {
+        if (*showHvQuit && e == Event::Escape) {
+            *showHvQuit = false;
+            screen.PostEvent(Event::Custom);
+            return true;
+        }
+        return false;
+    });
+
+    // Constructed once, not once per board — checks for energized HV outputs
+    // before exiting; if any are active, opens hvQuitModal with Cancel focused.
+    auto bGlobalQuit = psb::tui::ActionButton("Quit", [&running, &rt, &screen, showHvQuit, hvQuitLines, hvQuitCancelBtn] {
+        std::vector<std::string> active;
+        {
+            std::lock_guard<std::mutex> lk(rt.boardsMutex);
+            for (auto& b : rt.boards) {
+                if (!b->connected.load()) continue;
+                std::lock_guard<std::mutex> dlk(b->dataMutex);
+                if (!psb::tui::isHvBoard(b->data)) continue;
+                const int n = b->data.numChannels();
+                const int16_t vExp = b->data.sysInfo.voltageUnitExp;
+                for (int ch = 0; ch < n; ++ch) {
+                    const auto& ci = b->data.chInfo[ch];
+                    if ((ci.status & (psb::ChStatus::OUTPUT_ENABLE_ACTIVE |
+                                      psb::ChStatus::OUTPUT_DRIVE_NONZERO |
+                                      psb::ChStatus::RAMPING_ACTIVE)) != 0) {
+                        active.push_back(b->nickname + " CH" + std::to_string(ch) +
+                                         " (" + psb::tui::fmtVoltage(ci.voltageRaw, vExp) + ")");
+                    }
+                }
+            }
+        }
+        if (!active.empty()) {
+            *hvQuitLines = std::move(active);
+            *showHvQuit = true;
+            hvQuitCancelBtn->TakeFocus();
+            screen.PostEvent(Event::Custom);
+            return;
+        }
         running = false;
         for (auto& bw : rt.busWorkers) bw->workCv.notify_all();
         screen.ExitLoopClosure()();
@@ -966,7 +1164,9 @@ int main(int argc, char** argv) {
         return rt.switcher.root->Render();
     }) | Modal(midSessionWizardRoot, showSetup.get())
        | Modal(groupWizardRoot, showGroupSetup.get())
-       | Modal(prefsDialog.root, showPreferences.get());
+       | Modal(prefsDialog.root, showPreferences.get())
+       | Modal(hvConfirmModal, showHvConfirm.get())
+       | Modal(hvQuitModal, showHvQuit.get());
 
     screen.Loop(rootWithSetup);
     joinRuntime(rt, running);

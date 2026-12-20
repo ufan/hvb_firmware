@@ -18,13 +18,13 @@ flowchart TD
     S4["阶段 4：压力测试 (04_stress_test/stress_test.py --mode qa)"]
     B{"板卡型号?"}
 
-    LVB6["阶段 6：jw_lvb 自校准 (psb-cal 自校准 或 jw_lvb_calibrate.py - 官方正式流程)"]
+    LVB6["阶段 6：jw_lvb 自校准 (psb-calib 自校准 或 jw_lvb_calibrate.py - 官方正式流程)"]
     LVB_DONE["jw_lvb 合格单页 A4 PDF 盖章留档"]
 
     HVB5["阶段 5：DAC 线性度扫描 (05_sweep_test/dac_sweep_test.sh)"]
     DMM{"现场是否有 2000 V 万用表? (如 HDM3065)"}
-    HVB7["阶段 7：官方两步仪器校准 (psb-cal + 专用校准板，或 jw_hvb_cal.py) - 跳过阶段 6"]
-    HVB6["阶段 6：仅作应急备选的自校准 (psb-cal 自校准 或 jw_hvb_selfcal.py) - 严禁在阶段 7 后执行"]
+    HVB7["阶段 7：官方两步仪器校准 (psb-calib + 专用校准板，或 jw_hvb_cal.py) - 跳过阶段 6"]
+    HVB6["阶段 6：仅作应急备选的自校准 (psb-calib 自校准 或 jw_hvb_selfcal.py) - 严禁在阶段 7 后执行"]
     HVB_DONE["jw_hvb 合格单页 A4 PDF 盖章留档"]
 
     S1 --> S2 --> S3 --> S4 --> B
@@ -83,7 +83,7 @@ tools/factory/05_sweep_test/dac_sweep_test.sh --port <port>
 
 按板卡型号分支——两者的脚本与定位完全不同：
 
-**产线操作员首选：** 无论是 `jw_lvb` 还是 `jw_hvb`，产线批量作业均建议直接运行 **`host/bin/psb-cal`**（Windows 下 `psb-cal.exe`），完整引导流程与单页 A4 盖章报告见 [`psb-cal-guide.zh.md`](psb-cal-guide.zh.md)。下方 Python 脚本保留供研发与自动化流水线使用。
+**产线操作员首选：** 无论是 `jw_lvb` 还是 `jw_hvb`，产线批量作业均建议直接运行 **`host/bin/psb-calib`**（Windows 下 `psb-calib.exe`），完整引导流程与单页 A4 盖章报告见 [`psb-calib-guide.zh.md`](psb-calib-guide.zh.md)。下方 Python 脚本保留供研发与自动化流水线使用。
 
 **`jw_lvb` —— 这是官方正式且完整的校准流程（非备选）：**
 
@@ -125,7 +125,7 @@ flowchart TD
     PRE --> S1_WIRE --> S1_RUN --> S1_FIT --> BARRIER --> S2_RUN --> S2_FIT --> S2_COM --> S3 --> CERT
 ```
 
-**产线向导工具（推荐大批量生产）：** 使用 **`host/bin/psb-cal`**（`psb-cal.exe`）配合专用校准板 `JW_HVB_CAL_FIXTURE`，引导完成 `CH0/CH1` 两步扫描、`< 5 V` 拔表防呆、软重启 NVS 回读、`1 GΩ`/`2 GΩ` 闭环自检、`合格`/`不合格` 判定与单页 A4 PDF 报告导出（详见 [`psb-cal-guide.zh.md`](psb-cal-guide.zh.md)）。
+**产线向导工具（推荐大批量生产）：** 使用 **`host/bin/psb-calib`**（`psb-calib.exe`）配合专用校准板 `JW_HVB_CAL_FIXTURE`，引导完成 `CH0/CH1` 两步扫描、`< 5 V` 拔表防呆、软重启 NVS 回读、`1 GΩ`/`2 GΩ` 闭环自检、`合格`/`不合格` 判定与单页 A4 PDF 报告导出（详见 [`psb-calib-guide.zh.md`](psb-calib-guide.zh.md)）。
 
 > **校准前 PCBA 采样电阻必检门禁（`10 s`，整板断电）：** 阶段 7 保留默认增益 `i_cal_k = 14901 × 10⁻⁶`，而 `±5%` `RI80` 自检电阻（`±7%` 门限）无法拦截 `1%–2%` 的错贴厚膜采样电阻。上电校准前请在断电状态下直测 `TP6–GND1`（`R26`）与 `TP20–GND2`（`R64`），确认两路均 **`≤ 200.2 kΩ` 且通道间差值 `≤ 0.3%`**（`200 kΩ 0.1%` 薄膜 `PTFR1206B200KN9` / `TNPW1206200KBEEN`；详见 [`calibration-theory.zh.md`](calibration-theory.zh.md) 第 4 节）。
 
@@ -177,7 +177,7 @@ python3 tools/factory/06_self_cal/jw_lvb/jw_lvb_calibrate.py --port <port>      
 
 ## 相关文档
 
-- [`psb-cal-guide.zh.md`](psb-cal-guide.zh.md) —— 产线操作员校准 SOP（`psb-cal` 向导与单页 A4 打印盖章）
+- [`psb-calib-guide.zh.md`](psb-calib-guide.zh.md) —— 产线操作员校准 SOP（`psb-calib` 向导与单页 A4 打印盖章）
 - [`calibration-theory.zh.md`](calibration-theory.zh.md) —— 三轴数学模型、`LO → GND1` 电路原理与 `HDM3065` 规格
 - [`psb-factory-reference.zh.md`](psb-factory-reference.zh.md) —— 专家 `psb-factory repl/cli` 与脚本参考
 - [`../test-tools.md`](../test-tools.md) —— 阶段 2–5 测试工具详解

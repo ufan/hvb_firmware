@@ -15,6 +15,7 @@ import {
   formatDateTimeShort,
   formatDurationMs,
   formatSignedVoltage,
+  voltageDecimals,
 } from '../format';
 import { IconClose } from '../icons';
 import type { SearchEpisode } from '../types';
@@ -32,15 +33,15 @@ function kindLabel(kind: string): string {
   return kind.toUpperCase();
 }
 
-function metricSummary(ep: SearchEpisode, unitExp: number): string {
+function metricSummary(ep: SearchEpisode, unitExp: number, vDec: number): string {
   if (ep.kind === 'spike') {
     return `Peak ${formatCurrentValue(ep.peakIA, unitExp)}`;
   }
   if (ep.kind === 'tracking') {
-    return `ΔV ${ep.maxVErrV.toFixed(1)} V`;
+    return `ΔV ${ep.maxVErrV.toFixed(vDec)} V`;
   }
   if (ep.kind === 'fault') {
-    return `${formatSignedVoltage(ep.peakV)} V · ${formatCurrentValue(ep.peakIA, unitExp)}`;
+    return `${formatSignedVoltage(ep.peakV, vDec)} V · ${formatCurrentValue(ep.peakIA, unitExp)}`;
   }
   return '—';
 }
@@ -50,7 +51,8 @@ export function AnomaliesDrawer() {
 
   const board = activeBoard.value;
   const selCh = selectedChannel.value;
-  const unitExp = board?.system.currentUnitExp ?? -10;
+  const unitExp = board?.system.currentUnitExp ?? -12;
+  const vDec = voltageDecimals(board?.system.voltageUnitExp ?? -3);
 
   const [filter, setFilter] = useState<AnomalyFilter>('all');
 
@@ -162,7 +164,7 @@ export function AnomaliesDrawer() {
                   {formatDurationMs(ep.durationMs)}
                 </span>
                 <span class="anom-metric telemetry-num">
-                  {metricSummary(ep, unitExp)}
+                  {metricSummary(ep, unitExp, vDec)}
                 </span>
                 <span class="anom-summary">
                   {ep.summary || `${kindLabel(ep.kind)} episode (${ep.sampleCount} samples)`}

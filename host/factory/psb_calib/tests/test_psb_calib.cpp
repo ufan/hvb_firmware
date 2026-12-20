@@ -37,7 +37,7 @@ psb::cal::app::CalExportOptions makeBaseExportOpts(const std::string& dir) {
 
 } // namespace
 
-TEST_CASE("CalStationConfig TOML persistence round-trip and SN auto-increment", "[psb_cal][config]") {
+TEST_CASE("CalStationConfig TOML persistence round-trip and SN auto-increment", "[psb_calib][config]") {
     const fs::path tmpDir = psb::test::processTempDir() / "cfg_test";
     const std::string cfgPath = (tmpDir / "nested" / "cal_station.toml").string();
 
@@ -95,7 +95,7 @@ TEST_CASE("CalStationConfig TOML persistence round-trip and SN auto-increment", 
     CHECK(def.swLoad0 == "SW_LOAD0");
 }
 
-TEST_CASE("BatchLedger CSV creates header once and escapes commas and quotes", "[psb_cal][ledger]") {
+TEST_CASE("BatchLedger CSV creates header once and escapes commas and quotes", "[psb_calib][ledger]") {
     const std::string csvPath = (psb::test::processTempDir() / "ledger" / "batch_ledger.csv").string();
 
     psb::cal::app::BatchLedgerRow r1;
@@ -143,7 +143,7 @@ TEST_CASE("BatchLedger CSV creates header once and escapes commas and quotes", "
     CHECK(lines[2].find("\"CH0 load \"\"outlier\"\", check SW_LOAD0\"") != std::string::npos);
 }
 
-TEST_CASE("PdfWriterReportExporter emits valid single-page A4 certificates across HVB/LVB PASS/FAIL", "[psb_cal][pdf]") {
+TEST_CASE("PdfWriterReportExporter emits valid single-page A4 certificates across HVB/LVB PASS/FAIL", "[psb_calib][pdf]") {
     const std::string outDir = (psb::test::processTempDir() / "pdfs").string();
     psb::cal::app::PdfWriterReportExporter exporter;
 
@@ -180,7 +180,7 @@ TEST_CASE("PdfWriterReportExporter emits valid single-page A4 certificates acros
     }
 }
 
-TEST_CASE("PdfWriterReportExporter degrades cleanly to P3 JSON+MD when no valid CJK font exists", "[psb_cal][pdf][fallback]") {
+TEST_CASE("PdfWriterReportExporter degrades cleanly to P3 JSON+MD when no valid CJK font exists", "[psb_calib][pdf][fallback]") {
     const std::string outDir = (psb::test::processTempDir() / "pdf_fallback").string();
     psb::cal::app::PdfWriterReportExporter exporter;
     const auto cert = psb::cal::app::makeSampleHvbCertificate(true, true);
@@ -202,6 +202,10 @@ TEST_CASE("PdfWriterReportExporter degrades cleanly to P3 JSON+MD when no valid 
     const std::string md = readFileBytes(out.fallbackMdPath);
     CHECK(md.find(cert.boardSn) != std::string::npos);
     CHECK(md.find("合格") != std::string::npos);
+    // Verify Protocol v4.0 9-digit calibration triples are never truncated
+    CHECK(md.find("239869926") != std::string::npos);
+    CHECK(md.find("149086155") != std::string::npos);
+    CHECK(md.find("...") == std::string::npos);
     const std::string js = readFileBytes(out.jsonPath);
     CHECK(js.find("HDM3065_2000V_50A") != std::string::npos);
 }

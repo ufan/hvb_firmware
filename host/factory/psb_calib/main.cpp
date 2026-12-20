@@ -14,8 +14,8 @@
 int main(int argc, char* argv[]) {
     using namespace psb::cal::app;
 
-    CLI::App app{"psb-cal — Jianwei PSB Production Calibration TUI & Single-Page A4 PDF Exporter"};
-    app.set_version_flag("-v,--version", std::string("psb-cal ") + TOOL_VERSION_STRING);
+    CLI::App app{"psb-calib — Jianwei PSB Production Calibration TUI & Single-Page A4 PDF Exporter"};
+    app.set_version_flag("-v,--version", std::string("psb-calib ") + TOOL_VERSION_STRING);
 
     std::string configPath = defaultCalStationConfigPath();
     std::string portOpt;

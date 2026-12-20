@@ -344,8 +344,8 @@ def ci_cmd_write(instr, channel=0, capabilities=0):
     """
     base = CH_BLOCK_BASE(channel)
     errors = 0
-    output_action_val = 3 if chan_has(capabilities, CH_CAP_OUTPUT_ENABLE) else 1
-    cmd_values = {0: output_action_val, 1: 1, 2: 1}  # off -> value
+    output_action_val = 2 if chan_has(capabilities, CH_CAP_OUTPUT_ENABLE) else 1
+    cmd_values = {0: output_action_val, 1: 1, 2: 2}  # safe DisableGraceful / Clear / Load
     for off in [0, 1, 2]:  # OUTPUT_ACTION, FAULT_CMD, PARAM_ACTION
         addr = base + off
         _, ok = write_reg_fc06(instr, addr, cmd_values[off])
@@ -449,8 +449,10 @@ def qa_system_holding(instr, qa):
         except Exception:
             qa.add(f"  addr={addr} (reserved) — exception (expected)", True)
 
-    # Write OPERATING_MODE (0=Normal, 1=Auto, 2=Cal)
-    for mode in [0, 1, 0]:  # cycle back to Normal
+    # Write OPERATING_MODE (0=Normal, 1=Auto, 2=Cal) and restore original mode
+    _, orig_mode = read_reg_fc03(instr, SYS_OPERATING_MODE)
+    restore_mode = orig_mode if orig_mode in (0, 1) else 0
+    for mode in [0, 1, restore_mode]:
         _, ok = write_reg_fc06(instr, SYS_OPERATING_MODE, mode)
         time.sleep(0.01)
         _, rb = read_reg_fc03(instr, SYS_OPERATING_MODE)
@@ -464,7 +466,7 @@ def qa_system_holding(instr, qa):
         except Exception:
             qa.add(f"  addr={addr} (reserved) write — rejected", True)
 
-def qa_channel(instr, qa, ch, capabilities):
+def qa_channel(instr, qa, ch, capabilities, allow_nvs_writes=False):
     """Exhaustive test of all registers for one channel."""
     base = CH_BLOCK_BASE(ch)
     label = f"ch{ch} (base={base})"
@@ -605,7 +607,8 @@ def qa_channel(instr, qa, ch, capabilities):
     has_output_enable = chan_has(capabilities, CH_CAP_OUTPUT_ENABLE)
     for off, action_name in [(0, "OUTPUT_ACTION"), (1, "FAULT_CMD"), (2, "PARAM_ACTION")]:
         addr = base + off
-        for cmd_val in [1, 2]:
+        cmd_vals = [2] if (off == 0 and has_output_enable) else ([2] if (off == 2 and not allow_nvs_writes) else [1, 2])
+        for cmd_val in cmd_vals:
             if off == 0 and cmd_val == 2 and not has_output_enable:
                 _, ok = write_reg_fc06(instr, addr, cmd_val)
                 qa.add(f"{label} {action_name} write {cmd_val} (DISABLE) — "
@@ -617,9 +620,10 @@ def qa_channel(instr, qa, ch, capabilities):
             qa.add(f"{label} {action_name} write {cmd_val} -> self-clear",
                    ok and rb == 0, f"readback={rb}")
 
-    # PARAM_ACTION Save/Load/Factory — ungated
+    # PARAM_ACTION: non-destructive Load(2) only unless --allow-nvs-writes is passed
     addr_pa = base + 2
-    for pa in [1, 2]:  # Save, Load
+    pa_vals = [1, 2] if allow_nvs_writes else [2]
+    for pa in pa_vals:
         _, ok = write_reg_fc06(instr, addr_pa, pa)
         time.sleep(0.05)  # NVS needs settle
         _, rb = read_reg_fc03(instr, addr_pa)
@@ -804,6 +808,8 @@ def main():
     parser.add_argument("--rounds", type=int, default=2000, help="Rounds for read tests (CI mode)")
     parser.add_argument("--burst-duration", type=int, default=30, help="Sustained burst duration (s)")
     parser.add_argument("--skip-estimate", action="store_true", help="Skip theoretical estimate")
+    parser.add_argument("--allow-nvs-writes", action="store_true",
+                        help="Allow destructive PARAM_ACTION Save(1) writes during stress tests")
     parser.add_argument("--report", default=None, help="Report output path")
     args = parser.parse_args()
 
@@ -813,67 +819,81 @@ def main():
     print(f"Mode: {args.mode.upper()}")
     print()
 
-    if args.mode == "ci":
-        # --- CI Mode: minimal, fast, exit-code driven ---
-        ci_checks = []
+    orig_mode_main = None
+    try:
+        _, orig_mode_main = read_reg_fc03(instr, SYS_OPERATING_MODE)
+        if args.mode == "ci":
+            # --- CI Mode: minimal, fast, exit-code driven ---
+            ci_checks = []
 
-        ok, _, _, _, _ = ci_connectivity(instr)
-        ci_checks.append(("connectivity", ok, f"v{major}.{minor} ch={channels}"))
+            ok, _, _, _, _ = ci_connectivity(instr)
+            ci_checks.append(("connectivity", ok, f"v{major}.{minor} ch={channels}"))
 
-        ok, sr_samples, sr_err = ci_single_read(instr, rounds=args.rounds)
-        avg = statistics.mean(sr_samples) if sr_samples else 0
-        ci_checks.append(("single_read", ok, f"{len(sr_samples)} reads, avg={avg:.0f}us, {sr_err} err"))
+            ok, sr_samples, sr_err = ci_single_read(instr, rounds=args.rounds)
+            avg = statistics.mean(sr_samples) if sr_samples else 0
+            ci_checks.append(("single_read", ok, f"{len(sr_samples)} reads, avg={avg:.0f}us, {sr_err} err"))
 
-        ok, br_samples, br_err = ci_block_read(instr, rounds=max(args.rounds // 2, 50))
-        avg = statistics.mean(br_samples) if br_samples else 0
-        ci_checks.append(("block_read", ok, f"{len(br_samples)} reads, avg={avg:.0f}us, {br_err} err"))
+            ok, br_samples, br_err = ci_block_read(instr, rounds=max(args.rounds // 2, 50))
+            avg = statistics.mean(br_samples) if br_samples else 0
+            ci_checks.append(("block_read", ok, f"{len(br_samples)} reads, avg={avg:.0f}us, {br_err} err"))
 
-        test_channel = present_channels[0] if present_channels else 0
-        _, ch_caps = read_reg_fc04(instr, CH_BLOCK_BASE(test_channel) + 10)  # CAPABILITY_FLAGS
-        ch_caps = ch_caps or 0
+            test_channel = present_channels[0] if present_channels else 0
+            _, ch_caps = read_reg_fc04(instr, CH_BLOCK_BASE(test_channel) + 10)  # CAPABILITY_FLAGS
+            ch_caps = ch_caps or 0
 
-        ok, cw_err = ci_config_write(instr, channel=test_channel, capabilities=ch_caps)
-        ci_checks.append(("config_write", ok, f"{cw_err} errors"))
+            ok, cw_err = ci_config_write(instr, channel=test_channel, capabilities=ch_caps)
+            ci_checks.append(("config_write", ok, f"{cw_err} errors"))
 
-        ok, cmd_err = ci_cmd_write(instr, channel=test_channel, capabilities=ch_caps)
-        ci_checks.append(("cmd_write", ok, f"{cmd_err} errors"))
+            ok, cmd_err = ci_cmd_write(instr, channel=test_channel, capabilities=ch_caps)
+            ci_checks.append(("cmd_write", ok, f"{cmd_err} errors"))
 
-        ok, bust_samples, bust_err = ci_burst(instr, duration_s=args.burst_duration)
-        hz = len(bust_samples) / args.burst_duration if args.burst_duration > 0 else 0
-        ci_checks.append(("burst", ok, f"{hz:.0f} Hz, {bust_err} errors"))
+            ok, bust_samples, bust_err = ci_burst(instr, duration_s=args.burst_duration)
+            hz = len(bust_samples) / args.burst_duration if args.burst_duration > 0 else 0
+            ci_checks.append(("burst", ok, f"{hz:.0f} Hz, {bust_err} errors"))
 
-        overall = all(ok for _, ok, _ in ci_checks)
-        results = {"overall_pass": overall, "ci_checks": ci_checks}
+            overall = all(ok for _, ok, _ in ci_checks)
+            results = {"overall_pass": overall, "ci_checks": ci_checks}
 
-        print()
-        print(f"CI RESULT: {'PASS' if overall else 'FAIL'}")
+            print()
+            print(f"CI RESULT: {'PASS' if overall else 'FAIL'}")
 
-    else:
-        # --- QA Mode: exhaustive, all channels, all registers ---
-        qa = QAResults()
+        else:
+            # --- QA Mode: exhaustive, all channels, all registers ---
+            qa = QAResults()
 
-        # System-level tests
-        qa_system_input(instr, qa)
-        qa_system_holding(instr, qa)
-        qa_extension(instr, qa)
+            # System-level tests
+            qa_system_input(instr, qa)
+            qa_system_holding(instr, qa)
+            qa_extension(instr, qa)
 
-        # Per-channel tests
-        for ch in present_channels:
-            # Read channel capability flags
-            _, cap_flags = read_reg_fc04(instr, CH_BLOCK_BASE(ch) + 10)
-            qa.add(f"ch{ch} CAPABILITY_FLAGS read", cap_flags is not None,
-                   f"0x{cap_flags:04X}" if cap_flags else "None")
-            qa_channel(instr, qa, ch, cap_flags or 0)
+            # Per-channel tests
+            for ch in present_channels:
+                # Read channel capability flags
+                _, cap_flags = read_reg_fc04(instr, CH_BLOCK_BASE(ch) + 10)
+                qa.add(f"ch{ch} CAPABILITY_FLAGS read", cap_flags is not None,
+                       f"0x{cap_flags:04X}" if cap_flags else "None")
+                qa_channel(instr, qa, ch, cap_flags or 0, allow_nvs_writes=args.allow_nvs_writes)
 
-        # Sustained burst
-        qa_burst(instr, qa, duration_s=args.burst_duration)
+            # Sustained burst
+            qa_burst(instr, qa, duration_s=args.burst_duration)
 
-        overall = qa.all_pass()
-        results = {"qa": qa}
+            overall = qa.all_pass()
+            results = {"qa": qa}
 
-        print()
-        print(f"QA RESULT: {'PASS' if overall else 'FAIL'} "
-              f"({sum(1 for _, p, _ in qa.checks if p)}/{len(qa.checks)} checks passed)")
+            print()
+            print(f"QA RESULT: {'PASS' if overall else 'FAIL'} "
+                  f"({sum(1 for _, p, _ in qa.checks if p)}/{len(qa.checks)} checks passed)")
+    finally:
+        try:
+            for ch in present_channels:
+                _, cap_flags = read_reg_fc04(instr, CH_BLOCK_BASE(ch) + 10)
+                if chan_has(cap_flags or 0, CH_CAP_OUTPUT_ENABLE):
+                    write_reg_fc06(instr, CH_BLOCK_BASE(ch) + 0, 2)
+            if orig_mode_main in (0, 1):
+                write_reg_fc06(instr, SYS_OPERATING_MODE, orig_mode_main)
+        except Exception:
+            pass
+        instr.serial.close()
 
     ended_at = datetime.now(timezone.utc)
 
@@ -890,7 +910,6 @@ def main():
         overall = report_qa(args, results, started_at, ended_at, major, minor,
                            channels, active_mask, present_channels, report_path)
 
-    instr.serial.close()
     sys.exit(0 if overall else 1)
 
 

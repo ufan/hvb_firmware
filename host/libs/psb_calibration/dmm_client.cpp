@@ -86,18 +86,14 @@ bool parseDoubleStrict(const std::string& raw, double& out) {
     if (t.empty()) {
         return false;
     }
-    char* endPtr = nullptr;
-    const double val = std::strtod(t.c_str(), &endPtr);
-    if (endPtr == t.c_str()) {
+    std::istringstream iss(t);
+    iss.imbue(std::locale::classic());
+    double val = 0.0;
+    if (!(iss >> val)) {
         return false;
     }
-    while (*endPtr != '\0') {
-        if (!std::isspace(static_cast<unsigned char>(*endPtr))) {
-            return false;
-        }
-        ++endPtr;
-    }
-    if (!std::isfinite(val)) {
+    iss >> std::ws;
+    if (!iss.eof() || !std::isfinite(val)) {
         return false;
     }
     out = val;
@@ -106,6 +102,7 @@ bool parseDoubleStrict(const std::string& raw, double& out) {
 
 std::string formatCompactDouble(double v) {
     std::ostringstream oss;
+    oss.imbue(std::locale::classic());
     oss << v;
     return oss.str();
 }
@@ -248,10 +245,26 @@ public:
                     ::close(s);
                     continue;
                 }
-                struct pollfd pfd{};
-                pfd.fd = s;
-                pfd.events = POLLOUT;
-                const int prc = ::poll(&pfd, 1, m_timeoutMs);
+                const auto connectDeadline =
+                    std::chrono::steady_clock::now() + std::chrono::milliseconds(m_timeoutMs);
+                int prc = 0;
+                while (true) {
+                    const auto remMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                           connectDeadline - std::chrono::steady_clock::now())
+                                           .count();
+                    if (remMs <= 0) {
+                        prc = 0;
+                        break;
+                    }
+                    struct pollfd pfd{};
+                    pfd.fd = s;
+                    pfd.events = POLLOUT;
+                    prc = ::poll(&pfd, 1, static_cast<int>(std::max<long long>(1, remMs)));
+                    if (prc < 0 && errno == EINTR) {
+                        continue;
+                    }
+                    break;
+                }
                 if (prc <= 0) {
                     lastErr = "SCPI TCP connect timed out (" + m_host + ":" + portStr + ")";
                     ::close(s);
@@ -340,11 +353,22 @@ protected:
     }
 
     bool queryLine(const std::string& line, std::string& replyOut, std::string* errorOut) override {
+#if !defined(_WIN32)
+        // Drain any stale unread bytes before transmitting a new query.
+        if (m_fd >= 0) {
+            char drain[256];
+            while (::recv(m_fd, drain, sizeof(drain), MSG_DONTWAIT) > 0) {}
+        }
+#endif
         if (!writeLine(line, errorOut)) {
             return false;
         }
         std::string buf;
         char chunk[1024];
+#if !defined(_WIN32)
+        const auto deadline =
+            std::chrono::steady_clock::now() + std::chrono::milliseconds(m_timeoutMs);
+#endif
         while (buf.find('\n') == std::string::npos) {
 #if defined(_WIN32)
             const int n = ::recv(m_sock, chunk, sizeof(chunk), 0);
@@ -357,13 +381,33 @@ protected:
                 return false;
             }
 #else
+            const auto remMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                   deadline - std::chrono::steady_clock::now())
+                                   .count();
+            if (remMs <= 0) {
+                setErr(errorOut, "SCPI TCP timeout waiting for " + line);
+                return false;
+            }
+            struct pollfd pfd{};
+            pfd.fd = m_fd;
+            pfd.events = POLLIN;
+            const int prc = ::poll(&pfd, 1, static_cast<int>(std::max<long long>(1, remMs)));
+            if (prc == 0) {
+                setErr(errorOut, "SCPI TCP timeout waiting for " + line);
+                return false;
+            }
+            if (prc < 0) {
+                if (errno == EINTR) continue;
+                setErr(errorOut, std::string("SCPI TCP poll failed: ") + std::strerror(errno));
+                return false;
+            }
             const ssize_t n = ::recv(m_fd, chunk, sizeof(chunk), 0);
             if (n == 0) {
                 setErr(errorOut, "SCPI TCP connection closed waiting for " + line);
                 return false;
             }
             if (n < 0) {
-                if (errno == EINTR) continue;
+                if (errno == EINTR || errno == EAGAIN) continue;
                 setErr(errorOut, std::string("SCPI TCP recv failed: ") + std::strerror(errno));
                 return false;
             }
@@ -562,6 +606,15 @@ protected:
     }
 
     bool queryLine(const std::string& line, std::string& replyOut, std::string* errorOut) override {
+#if !defined(_WIN32)
+        if (m_fd >= 0) {
+            char drain[256];
+            struct pollfd dpfd{m_fd, POLLIN, 0};
+            while (::poll(&dpfd, 1, 0) > 0 && (dpfd.revents & POLLIN)) {
+                if (::read(m_fd, drain, sizeof(drain)) <= 0) break;
+            }
+        }
+#endif
         if (!writeLine(line, errorOut)) {
             return false;
         }
@@ -784,6 +837,15 @@ protected:
     }
 
     bool queryLine(const std::string& line, std::string& replyOut, std::string* errorOut) override {
+#if !defined(_WIN32)
+        if (m_fd >= 0) {
+            char drain[256];
+            struct pollfd dpfd{m_fd, POLLIN, 0};
+            while (::poll(&dpfd, 1, 0) > 0 && (dpfd.revents & POLLIN)) {
+                if (::read(m_fd, drain, sizeof(drain)) <= 0) break;
+            }
+        }
+#endif
         if (!writeLine(line, errorOut)) {
             return false;
         }

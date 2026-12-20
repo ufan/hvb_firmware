@@ -205,7 +205,7 @@ void TelemetryStore::closeLocked() {
         sqlite3_close_v2(m_writer);
         m_writer = nullptr;
     }
-    m_boardPkCache.clear();
+    m_boardMetaCache.clear();
     m_calCache.clear();
     m_lastPruneResult = PruneResult{};
 }
@@ -579,14 +579,113 @@ bool TelemetryStore::commitOrRollbackLocked(bool ok) {
 }
 
 int64_t TelemetryStore::upsertBoardLocked(const psb::svc::BoardSnapshot& board) {
+    const int newIExp = board.systemInfo.currentUnitExp;
+    const int newVExp = board.systemInfo.voltageUnitExp;
+
+    auto scaleColumnExpr = [](const char* col, int delta) -> std::string {
+        if (delta == 0) {
+            return col;
+        }
+        int64_t factor = 1;
+        const int mag = std::abs(delta);
+        for (int i = 0; i < mag; ++i) {
+            factor *= 10;
+        }
+        if (delta > 0) {
+            const int64_t lim = std::numeric_limits<int64_t>::max() / factor;
+            std::ostringstream oss;
+            oss << "CASE WHEN " << col << " > " << lim << " THEN " << std::numeric_limits<int64_t>::max()
+                << " WHEN " << col << " < -" << lim << " THEN -" << std::numeric_limits<int64_t>::max()
+                << " ELSE " << col << " * " << factor << " END";
+            return oss.str();
+        }
+        const int64_t half = factor / 2;
+        std::ostringstream oss;
+        oss << "CASE WHEN " << col << " >= 0 THEN (" << col << " + " << half << ") / " << factor
+            << " ELSE (" << col << " - " << half << ") / " << factor << " END";
+        return oss.str();
+    };
+
+    auto runRescaleUpdate = [&](const std::string& sql, int64_t boardPk) -> bool {
+        StmtGuard upd;
+        if (sqlite3_prepare_v2(m_writer, sql.c_str(), -1, &upd.stmt, nullptr) != SQLITE_OK) {
+            return false;
+        }
+        sqlite3_bind_int64(upd.stmt, 1, boardPk);
+        return sqlite3_step(upd.stmt) == SQLITE_DONE;
+    };
+
+    auto it = m_boardMetaCache.find(board.boardId);
+    std::optional<BoardMeta> existingMeta;
+    if (it != m_boardMetaCache.end()) {
+        existingMeta = it->second;
+    } else {
+        existingMeta = lookupBoardMeta(m_writer, board.boardId);
+    }
+
+    if (existingMeta.has_value()) {
+        const int oldIExp = existingMeta->currentUnitExp;
+        const int oldVExp = existingMeta->voltageUnitExp;
+        if (oldVExp != newVExp || oldIExp != newIExp) {
+            auto inRange = [](int e) { return e >= -18 && e <= 6; };
+            const int deltaV = oldVExp - newVExp;
+            const int deltaI = oldIExp - newIExp;
+            if (!inRange(oldVExp) || !inRange(newVExp) ||
+                !inRange(oldIExp) || !inRange(newIExp) ||
+                std::abs(deltaV) > 12 || std::abs(deltaI) > 12) {
+                return 0;
+            }
+            if (deltaV != 0 || deltaI != 0) {
+                std::ostringstream chSql;
+                chSql << "UPDATE channel_samples SET ";
+                bool first = true;
+                if (deltaV != 0) {
+                    chSql << "v_raw = " << scaleColumnExpr("v_raw", deltaV)
+                          << ", target_v_raw = " << scaleColumnExpr("target_v_raw", deltaV)
+                          << ", op_target_v_raw = " << scaleColumnExpr("op_target_v_raw", deltaV);
+                    first = false;
+                }
+                if (deltaI != 0) {
+                    if (!first) chSql << ", ";
+                    chSql << "i_raw = " << scaleColumnExpr("i_raw", deltaI);
+                }
+                chSql << " WHERE board_pk = ?;";
+                if (!runRescaleUpdate(chSql.str(), existingMeta->boardPk)) {
+                    return 0;
+                }
+
+                std::ostringstream ruSql;
+                ruSql << "UPDATE channel_rollup_1m SET ";
+                first = true;
+                if (deltaV != 0) {
+                    ruSql << "v_min = " << scaleColumnExpr("v_min", deltaV)
+                          << ", v_max = " << scaleColumnExpr("v_max", deltaV)
+                          << ", v_sum = " << scaleColumnExpr("v_sum", deltaV)
+                          << ", target_v_last = " << scaleColumnExpr("target_v_last", deltaV);
+                    first = false;
+                }
+                if (deltaI != 0) {
+                    if (!first) ruSql << ", ";
+                    ruSql << "i_min = " << scaleColumnExpr("i_min", deltaI)
+                          << ", i_max = " << scaleColumnExpr("i_max", deltaI)
+                          << ", i_sum = " << scaleColumnExpr("i_sum", deltaI);
+                }
+                ruSql << " WHERE board_pk = ?;";
+                if (!runRescaleUpdate(ruSql.str(), existingMeta->boardPk)) {
+                    return 0;
+                }
+            }
+        }
+    }
+
     sqlite3_reset(m_stmtUpsertBoard);
     sqlite3_clear_bindings(m_stmtUpsertBoard);
     sqlite3_bind_text(m_stmtUpsertBoard, 1, board.boardId.c_str(),
                       static_cast<int>(board.boardId.size()), SQLITE_TRANSIENT);
     sqlite3_bind_int(m_stmtUpsertBoard, 2, board.systemInfo.variantId);
     sqlite3_bind_int(m_stmtUpsertBoard, 3, board.systemInfo.boardHwRevision);
-    sqlite3_bind_int(m_stmtUpsertBoard, 4, board.systemInfo.currentUnitExp);
-    sqlite3_bind_int(m_stmtUpsertBoard, 5, board.systemInfo.voltageUnitExp);
+    sqlite3_bind_int(m_stmtUpsertBoard, 4, newIExp);
+    sqlite3_bind_int(m_stmtUpsertBoard, 5, newVExp);
     sqlite3_bind_int(m_stmtUpsertBoard, 6, board.systemInfo.supportedChannels);
     const bool upsertOk = (sqlite3_step(m_stmtUpsertBoard) == SQLITE_DONE);
     sqlite3_reset(m_stmtUpsertBoard);
@@ -594,9 +693,11 @@ int64_t TelemetryStore::upsertBoardLocked(const psb::svc::BoardSnapshot& board) 
         return 0;
     }
 
-    auto it = m_boardPkCache.find(board.boardId);
-    if (it != m_boardPkCache.end()) {
-        return it->second;
+    if (existingMeta.has_value()) {
+        existingMeta->currentUnitExp = newIExp;
+        existingMeta->voltageUnitExp = newVExp;
+        m_boardMetaCache[board.boardId] = *existingMeta;
+        return existingMeta->boardPk;
     }
 
     sqlite3_reset(m_stmtSelectBoardPk);
@@ -606,7 +707,7 @@ int64_t TelemetryStore::upsertBoardLocked(const psb::svc::BoardSnapshot& board) 
     int64_t pk = 0;
     if (sqlite3_step(m_stmtSelectBoardPk) == SQLITE_ROW) {
         pk = sqlite3_column_int64(m_stmtSelectBoardPk, 0);
-        m_boardPkCache[board.boardId] = pk;
+        m_boardMetaCache[board.boardId] = BoardMeta{pk, newIExp, newVExp};
     }
     sqlite3_reset(m_stmtSelectBoardPk);
     return pk;
@@ -846,7 +947,7 @@ bool TelemetryStore::renameBoard(const std::string& previousBoardId,
 
     const auto prevPk = lookupBoardPkLocked(previousBoardId);
     if (!prevPk.has_value()) {
-        m_boardPkCache.erase(previousBoardId);
+        m_boardMetaCache.erase(previousBoardId);
         return true;
     }
     const auto nextPk = lookupBoardPkLocked(nextBoardId);
@@ -873,8 +974,18 @@ bool TelemetryStore::renameBoard(const std::string& previousBoardId,
         return false;
     }
 
-    m_boardPkCache.erase(previousBoardId);
-    m_boardPkCache[nextBoardId] = *prevPk;
+    auto prevMetaIt = m_boardMetaCache.find(previousBoardId);
+    BoardMeta movedMeta{};
+    bool hasMovedMeta = (prevMetaIt != m_boardMetaCache.end());
+    if (hasMovedMeta) {
+        movedMeta = prevMetaIt->second;
+        m_boardMetaCache.erase(prevMetaIt);
+    }
+    if (hasMovedMeta) {
+        m_boardMetaCache[nextBoardId] = movedMeta;
+    } else if (auto meta = lookupBoardMeta(m_writer, nextBoardId)) {
+        m_boardMetaCache[nextBoardId] = *meta;
+    }
     return true;
 }
 
@@ -1234,7 +1345,10 @@ std::vector<SearchEpisode> TelemetryStore::searchEpisodes(const std::string& boa
 
     const bool wantAll = kind.empty() || kind == "all";
     const bool wantAnomalies = kind == "anomalies";
-    const auto meta = boardId.empty() ? std::nullopt : lookupBoardMeta(reader.db, boardId);
+    std::optional<BoardMeta> meta;
+    if (!boardId.empty()) {
+        meta = lookupBoardMeta(reader.db, boardId);
+    }
 
     auto runChannelEpisodeQuery = [&](const std::string& epKind, const char* whereExtra, int bindExtraVal) {
         if (!meta.has_value()) {
@@ -1812,10 +1926,10 @@ std::vector<UnpushedChannelRow> TelemetryStore::readUnpushedChannelBatch(
         r.voltageUnitExp = sqlite3_column_int(g.stmt, 4);
         r.currentUnitExp = sqlite3_column_int(g.stmt, 5);
         r.online = sqlite3_column_int(g.stmt, 6);
-        r.vRaw = sqlite3_column_int(g.stmt, 7);
-        r.iRaw = sqlite3_column_int(g.stmt, 8);
-        r.targetVRaw = sqlite3_column_int(g.stmt, 9);
-        r.opTargetVRaw = sqlite3_column_int(g.stmt, 10);
+        r.vRaw = sqlite3_column_int64(g.stmt, 7);
+        r.iRaw = sqlite3_column_int64(g.stmt, 8);
+        r.targetVRaw = sqlite3_column_int64(g.stmt, 9);
+        r.opTargetVRaw = sqlite3_column_int64(g.stmt, 10);
         r.statusFlags = sqlite3_column_int(g.stmt, 11);
         r.activeFault = sqlite3_column_int(g.stmt, 12);
         r.faultHistory = sqlite3_column_int(g.stmt, 13);
@@ -1926,6 +2040,42 @@ int64_t TelemetryStore::unpushedRowCount(const std::string& sinkName) const {
         }
     }
     return total;
+}
+
+int64_t TelemetryStore::maxChannelSampleIdBefore(int64_t cutoffMs) const {
+    const auto reader = openReaderScope();
+    if (!reader.db) {
+        return 0;
+    }
+    StmtGuard g;
+    if (sqlite3_prepare_v2(reader.db,
+                           "SELECT COALESCE(MAX(sample_id), 0) FROM channel_samples WHERE ts_ms < ?;",
+                           -1, &g.stmt, nullptr) != SQLITE_OK) {
+        return 0;
+    }
+    sqlite3_bind_int64(g.stmt, 1, cutoffMs);
+    if (sqlite3_step(g.stmt) == SQLITE_ROW) {
+        return sqlite3_column_int64(g.stmt, 0);
+    }
+    return 0;
+}
+
+int64_t TelemetryStore::maxBoardSampleIdBefore(int64_t cutoffMs) const {
+    const auto reader = openReaderScope();
+    if (!reader.db) {
+        return 0;
+    }
+    StmtGuard g;
+    if (sqlite3_prepare_v2(reader.db,
+                           "SELECT COALESCE(MAX(sample_id), 0) FROM board_samples WHERE ts_ms < ?;",
+                           -1, &g.stmt, nullptr) != SQLITE_OK) {
+        return 0;
+    }
+    sqlite3_bind_int64(g.stmt, 1, cutoffMs);
+    if (sqlite3_step(g.stmt) == SQLITE_ROW) {
+        return sqlite3_column_int64(g.stmt, 0);
+    }
+    return 0;
 }
 
 int64_t TelemetryStore::totalSampleCount() const {

@@ -201,9 +201,12 @@ inline Component makeBoardDashboard(BoardSession& board, BusWorker& busWorker,
               // "connected" while still mid-scan. board.connected is set
               // exactly once, below, from this fuller ok.
               if (ok) {
-                  doFullScan(*board.client, board.abortConnect, board.data, screen, running);
-                  ok = board.data.allChannelsLoaded() && !board.abortConnect;
-                  board.pendingChannelCount.store(board.data.numChannels(), std::memory_order_release);
+                  doFullScan(*board.client, board.abortConnect, board.data, screen, running, &board.dataMutex);
+                  {
+                      std::lock_guard<std::mutex> lk(board.dataMutex);
+                      ok = board.data.allChannelsLoaded() && !board.abortConnect;
+                      board.pendingChannelCount.store(board.data.numChannels(), std::memory_order_release);
+                  }
                   board.pendingSync.store(true, std::memory_order_release);
               }
               board.connected = ok;
@@ -340,7 +343,10 @@ inline Component makeBoardDashboard(BoardSession& board, BusWorker& busWorker,
 
     // ---- SysConfig popup ----
     auto bSysCfg = ActionButton("Setting", [&board, &screen] {
-        if (!board.showSysCfg && board.data.valid) syncDataToInputs(board.data, board.inputs);
+        if (!board.showSysCfg) {
+            std::lock_guard<std::mutex> lk(board.dataMutex);
+            if (board.data.valid) syncDataToInputs(board.data, board.inputs);
+        }
         board.showSysCfg = !board.showSysCfg; screen.PostEvent(Event::Custom);
     });
 
@@ -349,12 +355,20 @@ inline Component makeBoardDashboard(BoardSession& board, BusWorker& busWorker,
     auto scOpMode  = InlineCycler(kOpModes, &board.inputs.opModeIdx, [&board] {
         postWrite(*board.appState, board.inputs, "OpMode",
             [&board] { return board.client->writeOperatingMode(static_cast<OpMode>(board.inputs.opModeIdx)); },
-            [&board] { board.data.sysCfg = board.client->readSystemConfig(); });
+            [&board] {
+                const auto cfg = board.client->readSystemConfig();
+                std::lock_guard<std::mutex> lk(board.dataMutex);
+                board.data.sysCfg = cfg;
+            });
     }, /*autoCommit=*/true);
     auto scStartup = InlineCycler(kStartPol, &board.inputs.startupIdx, [&board] {
         postWrite(*board.appState, board.inputs, "StartupPol",
             [&board] { return board.client->writeStartupChannelPolicy((uint16_t)board.inputs.startupIdx); },
-            [&board] { board.data.sysCfg = board.client->readSystemConfig(); });
+            [&board] {
+                const auto cfg = board.client->readSystemConfig();
+                std::lock_guard<std::mutex> lk(board.dataMutex);
+                board.data.sysCfg = cfg;
+            });
     });
     auto scSlave = Input(&board.inputs.slaveAddr, "1-247");
     auto scBaud = InlineCycler(kBaudNames, &board.inputs.baudIdx, [] {});
@@ -386,8 +400,12 @@ inline Component makeBoardDashboard(BoardSession& board, BusWorker& busWorker,
                 [&board](uint16_t value) { return board.client->writeBaudRateCode(value); });
 
             if (result == ModbusSettingsSaveResult::Success) {
-                board.data.sysCfg = board.client->readSystemConfig();
-                syncDataToInputs(board.data, board.inputs);
+                const auto cfg = board.client->readSystemConfig();
+                {
+                    std::lock_guard<std::mutex> lk(board.dataMutex);
+                    board.data.sysCfg = cfg;
+                }
+                board.pendingSync.store(true, std::memory_order_release);
             }
             std::string resultMessage = modbusSettingsStatusMessage(result, board.client->lastError());
             board.messages.publish(modbusAction,
@@ -414,7 +432,11 @@ inline Component makeBoardDashboard(BoardSession& board, BusWorker& busWorker,
         }
         postWrite(*board.appState, board.inputs, "ExtEnvPoll",
             [&board, sec] { return board.client->setExtEnvPollInterval(sec); },
-            [&board] { board.data.sysInfo = board.client->readSystemInfo(); });
+            [&board] {
+                const auto si = board.client->readSystemInfo();
+                std::lock_guard<std::mutex> lk(board.dataMutex);
+                board.data.sysInfo = si;
+            });
     });
 
     auto saveSystemConfig = [&board] {
@@ -499,11 +521,14 @@ inline Component makeBoardDashboard(BoardSession& board, BusWorker& busWorker,
     auto root = Renderer(mainContainer, [&board, &screen, boardName, boardNameInp, boardNameBox, bConnToggle, bRemove,
                                          tabBar, tabContent, bSysCfg, liveBoardCount] {
         if (board.pendingSync.exchange(false, std::memory_order_acq_rel)) {
+            std::lock_guard<std::mutex> lk(board.dataMutex);
             if (board.connected.load() && board.data.valid) {
-                int nc = board.pendingChannelCount.load(std::memory_order_acquire);
-                rebuildChannelTitles(board.tabTitles, nc);
-                int maxTab = static_cast<int>(board.tabTitles.size()) - 1;
-                if (board.activeTab > maxTab) board.activeTab = maxTab;
+                int nc = board.pendingChannelCount.exchange(-1, std::memory_order_acq_rel);
+                if (nc >= 0) {
+                    rebuildChannelTitles(board.tabTitles, nc);
+                    int maxTab = static_cast<int>(board.tabTitles.size()) - 1;
+                    if (board.activeTab > maxTab) board.activeTab = maxTab;
+                }
                 syncDataToInputs(board.data, board.inputs);
             }
         }

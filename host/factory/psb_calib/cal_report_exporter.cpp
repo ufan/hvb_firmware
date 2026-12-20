@@ -97,7 +97,7 @@ std::string sanitizeTextSymbols(const std::string& text, const GlyphCapabilities
 
 std::string formatCoeffTriplet(const AxisCoeffRegisters& c) {
     char buf[64];
-    std::snprintf(buf, sizeof(buf), "(%u, %d, %+d)",
+    std::snprintf(buf, sizeof(buf), "(%u,%d,%+d)",
                   static_cast<unsigned>(c.k),
                   static_cast<int>(c.kExp),
                   static_cast<int>(c.b));
@@ -207,12 +207,20 @@ void drawTextAligned(PageContentContext* ctx,
                      double boxW,
                      int align /*0=left,1=center,2=right*/,
                      const std::string& text,
-                     const GlyphCapabilities& caps) {
+                     const GlyphCapabilities& caps,
+                     double minAutoFitPt = 0.0) {
     const std::string clean = sanitizeTextSymbols(text, caps);
-    const std::string fitted = elideUtf8ToWidth(font, clean, fontSize, boxW);
+    double effectiveSize = fontSize;
+    if (minAutoFitPt > 0.0 && minAutoFitPt < fontSize) {
+        while (effectiveSize > minAutoFitPt &&
+               measureTextWidth(font, clean, effectiveSize) > boxW) {
+            effectiveSize = std::max(minAutoFitPt, effectiveSize - 0.3);
+        }
+    }
+    const std::string fitted = elideUtf8ToWidth(font, clean, effectiveSize, boxW);
     double drawX = x;
     if (align != 0) {
-        const double w = measureTextWidth(font, fitted, fontSize);
+        const double w = measureTextWidth(font, fitted, effectiveSize);
         if (align == 1) {
             drawX = x + (boxW - w) * 0.5;
         } else if (align == 2) {
@@ -221,7 +229,7 @@ void drawTextAligned(PageContentContext* ctx,
     }
     ctx->WriteText(
         drawX, y, fitted,
-        AbstractContentContext::TextOptions(font, fontSize, AbstractContentContext::eRGB, rgb));
+        AbstractContentContext::TextOptions(font, effectiveSize, AbstractContentContext::eRGB, rgb));
 }
 
 void drawSolidLine(PageContentContext* ctx,
@@ -528,7 +536,7 @@ bool writeFallbackMarkdown(const CalCertificateRecord& rec,
             ofs << "| CH" << ch.ch
                 << " | " << ch.bOld
                 << " | " << ch.bNew
-                << " | " << std::fixed << std::setprecision(2) << ch.meanMa
+                << " | " << std::fixed << std::setprecision(3) << ch.meanMa
                 << " | " << ch.stdevMa
                 << " | " << (chPass ? "合格" : "不合格") << " |\n";
         }
@@ -552,7 +560,7 @@ void drawHvbTableAndChart(PageContentContext* ctx,
                     "一、校准系数与闭环自检汇总 (Calibration Coefficients & Closed-Loop Self-Test)",
                     caps);
 
-    const std::vector<double> colW = {36.0, 90.0, 90.0, 92.0, 56.0, 109.0, 50.0};
+    const std::vector<double> colW = {32.0, 104.0, 104.0, 104.0, 48.0, 91.0, 40.0};
     const std::vector<std::string> headers = {
         "通道", "输出 out (k,exp,b)", "电压 meas-v", "电流 meas-i", "拟合残差", "负载/功能复检", "判定"
     };
@@ -593,8 +601,9 @@ void drawHvbTableAndChart(PageContentContext* ctx,
                 cellColor = ch.channelPass ? 0x1A7F37 : 0xCF222E;
             }
             const int align = (c == 0 || c == colW.size() - 1) ? 1 : 0;
+            const double minPt = (c >= 1 && c <= 3) ? 6.2 : 0.0;
             drawTextAligned(ctx, c == colW.size() - 1 ? fontBold : fontReg, 8.0, cellColor,
-                            cx + 4.0, curY + 6.5, colW[c] - 8.0, align, cells[c], caps);
+                            cx + 4.0, curY + 6.5, colW[c] - 8.0, align, cells[c], caps, minPt);
             cx += colW[c];
         }
     }
@@ -796,12 +805,12 @@ void drawLvbTableAndChart(PageContentContext* ctx,
         const bool chPass = (i < rec.lvbPostVerifyPass.size()) ? rec.lvbPostVerifyPass[i] : (ch.committed && !ch.skipped);
 
         std::ostringstream meanOss, sdOss, postOss;
-        meanOss << std::fixed << std::setprecision(1) << ch.meanMa;
-        sdOss << std::fixed << std::setprecision(1) << ch.stdevMa;
+        meanOss << std::fixed << std::setprecision(3) << ch.meanMa;
+        sdOss << std::fixed << std::setprecision(3) << ch.stdevMa;
         if (ch.skipped) {
             postOss << "跳过 (" << ch.skipReason << ")";
         } else {
-            postOss << std::fixed << std::setprecision(1) << postMa << " mA (<=50)";
+            postOss << std::fixed << std::setprecision(3) << postMa << " mA (<=50)";
         }
 
         const std::vector<std::string> cells = {
@@ -1132,7 +1141,7 @@ CalCertificateRecord makeSampleHvbCertificate(bool pass, bool instrumental) {
     rec.isHvb = true;
     rec.instrumentalMode = instrumental;
     rec.boardLabel = "jw_hvb (rev B)";
-    rec.fwProtoLabel = "FW v0.92.0 (Proto 3.4)";
+    rec.fwProtoLabel = "FW v0.94.0 (Proto 4.0)";
     rec.fixtureId = instrumental ? "FIX-HVB-01" : "UNLOADED";
     rec.operatorId = "yong";
     rec.reviewerId = "qc01";
@@ -1151,12 +1160,12 @@ CalCertificateRecord makeSampleHvbCertificate(bool pass, bool instrumental) {
 
     HvbChannelCertSummary ch0;
     ch0.ch = 0;
-    ch0.beforeCal.out = {32300, -4, -10, true};
-    ch0.beforeCal.measV = {2380, -6, 12, true};
-    ch0.beforeCal.measI = {14901, -6, -15, true};
-    ch0.afterCal.out = {32437, -4, -4, true};
-    ch0.afterCal.measV = {2399, -6, -2, true};
-    ch0.afterCal.measI = {14901, -6, -23, true};
+    ch0.beforeCal.out = {32300120, -4, -100, true};
+    ch0.beforeCal.measV = {238012345, -9, 120, true};
+    ch0.beforeCal.measI = {149086155, -8, -1500, true};
+    ch0.afterCal.out = {32437250, -4, -40, true};
+    ch0.afterCal.measV = {239869926, -9, -241, true};
+    ch0.afterCal.measI = {149086155, -8, -2302, true};
     ch0.maxResidualV = 0.166;
     ch0.loadVerifySummary = pass ? (instrumental ? "1833.9 nA (+1.92%)" : "1799.8 V (空载OK)")
                                  : "2012.0 nA (+11.8%)";
@@ -1171,12 +1180,12 @@ CalCertificateRecord makeSampleHvbCertificate(bool pass, bool instrumental) {
 
     HvbChannelCertSummary ch1;
     ch1.ch = 1;
-    ch1.beforeCal.out = {32280, -4, 4, true};
-    ch1.beforeCal.measV = {2375, -6, 8, true};
-    ch1.beforeCal.measI = {14901, -6, -10, true};
-    ch1.afterCal.out = {32421, -4, 8, true};
-    ch1.afterCal.measV = {2385, -6, -2, true};
-    ch1.afterCal.measI = {14901, -6, -18, true};
+    ch1.beforeCal.out = {32280100, -4, 40, true};
+    ch1.beforeCal.measV = {237512300, -9, 80, true};
+    ch1.beforeCal.measI = {146881825, -8, -1000, true};
+    ch1.afterCal.out = {32421400, -4, 80, true};
+    ch1.afterCal.measV = {238512400, -9, -210, true};
+    ch1.afterCal.measI = {146881825, -8, -1800, true};
     ch1.maxResidualV = 0.161;
     ch1.loadVerifySummary = instrumental ? "937.0 nA (+4.13%)" : "1800.1 V (空载OK)";
     ch1.channelPass = true;
@@ -1210,7 +1219,7 @@ CalCertificateRecord makeSampleLvbCertificate(bool pass) {
     rec.isHvb = false;
     rec.instrumentalMode = false;
     rec.boardLabel = "jw_lvb (rev A, 10-CH)";
-    rec.fwProtoLabel = "FW v0.92.0 (Proto 3.4)";
+    rec.fwProtoLabel = "FW v0.94.0 (Proto 4.0)";
     rec.fixtureId = "LVB-OPEN-BENCH";
     rec.operatorId = "yong";
     rec.reviewerId = "qc01";
@@ -1228,10 +1237,10 @@ CalCertificateRecord makeSampleLvbCertificate(bool pass) {
     for (int ch = 0; ch < 10; ++ch) {
         LvbZeroOffsetChannelResult item;
         item.ch = ch;
-        item.bOld = static_cast<int16_t>(-10 + ch);
-        item.meanMa = (ch % 2 == 0 ? 1.0 : -1.0) * (82.0 + ch * 7.5);
-        item.stdevMa = 4.2;
-        item.bNew = static_cast<int16_t>(item.bOld - static_cast<int>(std::llround(item.meanMa)));
+        item.bOld = static_cast<int32_t>((-10 + ch) * 1000);
+        item.meanMa = (ch % 2 == 0 ? 1.0 : -1.0) * (82.125 + ch * 7.5);
+        item.stdevMa = 4.215;
+        item.bNew = static_cast<int32_t>(item.bOld - static_cast<int32_t>(std::llround(item.meanMa * 1000.0)));
         item.committed = true;
         item.sampleCount = 20;
         rec.lvbChannels.push_back(item);

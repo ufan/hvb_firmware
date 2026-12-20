@@ -28,10 +28,13 @@ import {
 } from '../store';
 import {
   channelStateLabel,
+  currentInputUnitSpec,
   formatCurrentValue,
   formatSignedCurrentParts,
   formatSignedVoltage,
   getChannelDisplayState,
+  voltageDecimals,
+  voltageStepString,
   type ChannelDisplayState,
 } from '../format';
 import {
@@ -85,13 +88,6 @@ function compactStatePillText(
   return channelStateLabel(state);
 }
 
-function ocpUnit(exp: number): { label: string; scaleFromA: number } {
-  if (exp <= -9) return { label: 'nA', scaleFromA: 1e9 };
-  if (exp <= -6) return { label: 'µA', scaleFromA: 1e6 };
-  if (exp <= -3) return { label: 'mA', scaleFromA: 1e3 };
-  return { label: 'A', scaleFromA: 1 };
-}
-
 function resolveChannelAlias(
   snap: SnapshotResponse | null,
   board: BoardSnapshot,
@@ -120,7 +116,8 @@ function SingleChannelControlCard({
   ch: ChannelSnapshot;
   groupAlias?: string;
 }) {
-  const vDecimals = (board.system.voltageUnitExp ?? -3) <= -3 ? 3 : 1;
+  const vDecimals = voltageDecimals(board.system.voltageUnitExp);
+  const vStep = voltageStepString(board.system.voltageUnitExp);
   const vChangeThresh = (board.system.voltageUnitExp ?? -3) <= -3 ? 0.0005 : 0.05;
   const [draftV, setDraftV] = useState<string>(ch.targetVoltageV.toFixed(vDecimals));
   const [editing, setEditing] = useState<boolean>(false);
@@ -131,7 +128,7 @@ function SingleChannelControlCard({
   const [ocpLimitPhys, setOcpLimitPhys] = useState<string>('0.0');
   const [ocpBusy, setOcpBusy] = useState<boolean>(false);
 
-  const unit = ocpUnit(board.system.currentUnitExp);
+  const unit = currentInputUnitSpec(board.system.currentUnitExp);
   const lsbA = Math.pow(10, board.system.currentUnitExp);
 
   useEffect(() => {
@@ -151,7 +148,7 @@ function SingleChannelControlCard({
       setOcpMode(ch.config.iProtMode || 'Disabled');
       setOcpAction(ch.config.iProtOutputAction || 'None');
       const phys = ch.config.iLimitThresholdA * unit.scaleFromA;
-      setOcpLimitPhys(Number.isFinite(phys) ? phys.toFixed(1) : '0.0');
+      setOcpLimitPhys(Number.isFinite(phys) ? phys.toFixed(unit.decimals) : (0).toFixed(unit.decimals));
     }
   }, [
     ocpOpen,
@@ -159,6 +156,7 @@ function SingleChannelControlCard({
     ch.config.iProtOutputAction,
     ch.config.iLimitThresholdA,
     unit.scaleFromA,
+    unit.decimals,
   ]);
 
   const isHvBoard = board.system.currentUnitExp <= -7;
@@ -309,7 +307,7 @@ function SingleChannelControlCard({
         {isActivelyRamping && (
           <div class="ctrl-readout-row">
             <span class="ctrl-readout-label">Ramp Target</span>
-            <span class="ch-ramp-chip telemetry-num">→ {ch.opTargetVoltageV.toFixed(1)}&nbsp;V</span>
+            <span class="ch-ramp-chip telemetry-num">→ {ch.opTargetVoltageV.toFixed(vDecimals)}&nbsp;V</span>
           </div>
         )}
       </div>
@@ -325,7 +323,7 @@ function SingleChannelControlCard({
               name={`target_v_${board.boardId}_${ch.ch}`}
               type="number"
               inputMode="decimal"
-              step="0.1"
+              step={vStep}
               autocomplete="off"
               class="v-input telemetry-num"
               aria-label={`CH${ch.ch} target voltage in Volts`}
@@ -397,7 +395,7 @@ function SingleChannelControlCard({
               <span>Limit ({unit.label})</span>
               <input
                 type="number"
-                step="0.1"
+                step={unit.step}
                 class="ocp-pop-input telemetry-num"
                 value={ocpLimitPhys}
                 onInput={(e) => setOcpLimitPhys((e.currentTarget as HTMLInputElement).value)}
@@ -462,7 +460,8 @@ function CompareChannelControlCard({
   isFocused: boolean;
 }) {
   const vChangeThresh = (board.system.voltageUnitExp ?? -3) <= -3 ? 0.0005 : 0.05;
-  const vDecimals = (board.system.voltageUnitExp ?? -3) <= -3 ? 3 : 1;
+  const vDecimals = voltageDecimals(board.system.voltageUnitExp);
+  const vStep = voltageStepString(board.system.voltageUnitExp);
   const [draftV, setDraftV] = useState<string>(ch.targetVoltageV.toFixed(vDecimals));
   const [editing, setEditing] = useState<boolean>(false);
 
@@ -570,7 +569,7 @@ function CompareChannelControlCard({
 
       <div class={`ctrl-compact-vals telemetry-num${isStaleOrOffline ? ' is-dimmed' : ''}`}>
         <span class={ch.isOn ? 'is-v-live' : ''}>
-          {formatSignedVoltage(ch.voltageV, 2)}&nbsp;V
+          {formatSignedVoltage(ch.voltageV, vDecimals)}&nbsp;V
         </span>
         <span class="ctrl-compact-sep">·</span>
         <span class={ch.isOn ? 'is-i-live' : ''}>
@@ -583,7 +582,7 @@ function CompareChannelControlCard({
           <input
             type="number"
             inputMode="decimal"
-            step="0.1"
+            step={vStep}
             autocomplete="off"
             class="v-input v-input--sm telemetry-num"
             aria-label={`${safetyChannelName} target voltage in Volts`}

@@ -67,13 +67,49 @@ public:
         m_portName = portName;
         return true;
 #else
-        const char* dir = "/tmp/psb-serial-locks";
-        if (::mkdir(dir, 0775) != 0 && errno != EEXIST) {
+        std::string dir = "/tmp/psb-serial-locks";
+        if (::mkdir(dir.c_str(), 01777) == 0) {
+            // Best-effort chmod so process umask does not strip write/sticky bits.
+            (void)::chmod(dir.c_str(), 01777);
+        } else if (errno == EEXIST) {
+            struct stat st{};
+            if (::stat(dir.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) {
+                if (st.st_uid == ::geteuid() && (st.st_mode & 01777) != 01777) {
+                    (void)::chmod(dir.c_str(), 01777);
+                }
+            }
+        } else {
             errorText = "failed to create serial port lock directory";
             return false;
         }
-        const auto path = std::string(dir) + "/" + serialLockName(portName) + ".lock";
-        m_fd = ::open(path.c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0664);
+        if (::access(dir.c_str(), W_OK | X_OK) != 0) {
+            dir = "/tmp/psb-serial-locks-" + std::to_string(static_cast<unsigned long>(::geteuid()));
+            if (::mkdir(dir.c_str(), 0700) != 0 && errno != EEXIST) {
+                errorText = "failed to create user serial port lock directory";
+                return false;
+            }
+        }
+        const auto path = dir + "/" + serialLockName(portName) + ".lock";
+        // Avoid Linux fs.protected_regular=2 EACCES when opening an existing lock
+        // owned by another UID inside a sticky directory: try without O_CREAT first.
+        m_fd = -1;
+        for (int attempt = 0; attempt < 3; ++attempt) {
+            m_fd = ::open(path.c_str(), O_RDWR | O_CLOEXEC);
+            if (m_fd >= 0) {
+                break;
+            }
+            if (errno == ENOENT) {
+                m_fd = ::open(path.c_str(), O_CREAT | O_EXCL | O_RDWR | O_CLOEXEC, 0666);
+                if (m_fd >= 0) {
+                    (void)::fchmod(m_fd, 0666);
+                    break;
+                }
+                if (errno == EEXIST) {
+                    continue;
+                }
+            }
+            break;
+        }
         if (m_fd < 0) {
             errorText = "failed to open serial port lock";
             return false;

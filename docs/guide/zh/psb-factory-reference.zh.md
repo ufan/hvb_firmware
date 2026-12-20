@@ -7,7 +7,7 @@
 > **三类校准工具定位对照：**
 > | 工具 | 目标用户 | 用途定位 | 参考文档 |
 > | --- | --- | --- | --- |
-> | **`psb-cal`**（`psb-cal.exe`） | 产线校准员 / 质检 | 全屏向导式引导、专用工装提示、闭环自检与单页 A4 PDF 证书导出 | [`psb-cal-guide.zh.md`](psb-cal-guide.zh.md) |
+> | **`psb-calib`**（`psb-calib.exe`） | 产线校准员 / 质检 | 全屏向导式引导、专用工装提示、闭环自检与单页 A4 PDF 证书导出 | [`psb-calib-guide.zh.md`](psb-calib-guide.zh.md) |
 > | **`psb-factory`**（`host/factory/`） | 研发与调测工程师 | Cisco 风格底层 `repl` 与可脚本化单次命令 `cli`（`Psb::Core` + `Psb::Calibration`） | **本文档** |
 > | **`tools/factory/*.py`** | 自动化与 CI 工程师 | 批处理/流水线 Python 校准脚本（`jw_hvb_cal.py`、`jw_hvb_selfcal.py`、`jw_lvb_calibrate.py`） | **本文档第 5 节** |
 >
@@ -119,7 +119,7 @@ factory> output off
 
 | 操作 / 命令 | 暴露入口 | 作用范围 | 对 `vc/chN/cal` 的影响 |
 | --- | --- | --- | --- |
-| **`cal commit`** | `psb-factory`、`psb-cal` | `vc/chN/cal` | **`vc/chN/cal` 的唯一 NVS 写入路径** |
+| **`cal commit`** | `psb-factory`、`psb-calib` | `vc/chN/cal` | **`vc/chN/cal` 的唯一 NVS 写入路径** |
 | `sys save` | `psb-factory`、Modbus/TUI | 仅 `vc/sys` | 绝不写入校准系数 |
 | `sys load` | `psb-factory`、Modbus/TUI | `vc/sys` + `mb/cfg` | 绝不影响校准系数 |
 | 通道 `Save` | Modbus / `psb-tui` / `psb-factory cli` | `vc/chN/cfg` | 绝不写入校准系数 |
@@ -166,7 +166,7 @@ python3 tools/factory/06_self_cal/jw_lvb/jw_lvb_calibrate.py --port /dev/ttyACM0
 
 ### 5.3 `jw_hvb` 无仪表应急自校准脚本（`tools/factory/06_self_cal/jw_hvb/jw_hvb_selfcal.py`）
 
-> **注意：** 仅在现场确实无 `2000 V` 万用表时使用；严禁在 `jw_hvb_cal.py` 或 `psb-cal` 仪器校准后运行。
+> **注意：** 仅在现场确实无 `2000 V` 万用表时使用；严禁在 `jw_hvb_cal.py` 或 `psb-calib` 仪器校准后运行。
 
 ```bash
 python3 tools/factory/06_self_cal/jw_hvb/jw_hvb_selfcal.py --port /dev/ttyACM2 --dry-run
@@ -178,7 +178,7 @@ python3 tools/factory/06_self_cal/jw_hvb/jw_hvb_selfcal.py --port /dev/ttyACM2 -
 
 | 现象 | 原因与处理 |
 | --- | --- |
-| `Error: not connected` | 检查 `-p`/`-b`/`-i` 并确认串口未被 `psb-svc` / `psb-cal` 占用，然后重连。 |
+| `Error: not connected` | 检查 `-p`/`-b`/`-i` 并确认串口未被 `psb-svc` / `psb-calib` 占用，然后重连。 |
 | `Error: no active channel` | 先执行 `ch <n>` 或 `cal ch <n>`。 |
 | `cal enable` 失败 | 其他通道仍使能或 DAC 非零——先 `cal disable` 或执行 `cal safe`。 |
 | `cal commit` 被拒 | 输出仍开启或 DAC 未清零——务必先 `cal disable`。 |

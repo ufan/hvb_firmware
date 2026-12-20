@@ -3,7 +3,7 @@
 `psb-tui` 是面向工程调试、上电联调与 SSH 终端控制的
 Tier 2 交互式终端面板，支持通过 Modbus RTU 同时监控和控制一块或多块 Jianwei 电压
 控制板（`jw_hvb` / `jw_lvb`）。它**不是**出厂校准工具，不包含校准模式界面；产线校准请使用
-`psb-cal`（[`psb-cal-guide.zh.md`](psb-cal-guide.zh.md)），底层命令行与原理请参阅
+`psb-calib`（[`psb-calib-guide.zh.md`](psb-calib-guide.zh.md)），底层命令行与原理请参阅
 [`psb-factory-reference.zh.md`](psb-factory-reference.zh.md) 与 [`calibration-theory.zh.md`](calibration-theory.zh.md)；需要本地图表与
 SQLite 历史记录的图形界面请使用 `psb-desktop`（参见 [`../psb-monitor-guide.md`](../psb-monitor-guide.md)）。
 
@@ -387,7 +387,7 @@ psbctl health
 | 工具 | 可执行文件 | 用途 |
 |---|---|---|
 | Terminal TUI（本文档） | `psb-tui` | 交互式多板监控、控制与拓扑/分组可视化编排 |
-| Production Calibration Wizard | `psb-cal` | 产线全屏向导、工装提示、闭环自检与单页 A4 PDF 证书导出 — 见 [`psb-cal-guide.zh.md`](psb-cal-guide.zh.md) |
+| Production Calibration Wizard | `psb-calib` | 产线全屏向导、工装提示、闭环自检与单页 A4 PDF 证书导出 — 见 [`psb-calib-guide.zh.md`](psb-calib-guide.zh.md) |
 | Factory CLI & REPL | `psb-factory` (`cli` / `repl`) | 可脚本化单次命令与专家校准 REPL；支持 `--topology`/`--board` 或 `-p`/`-b`/`-i` — 见 [`psb-factory-reference.zh.md`](psb-factory-reference.zh.md) |
 | PSB Service / Gateway | `psb-svc` / `psbctl` / `psb-gateway` | 生产环境后台守护进程、本地控制 CLI 与 Web 网关 |
 

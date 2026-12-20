@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.21)
 project(psb_host LANGUAGES C CXX)
 
 option(BUILD_FACTORY "Build Tier 1 factory CLI & REPL (psb-factory)" ON)
-option(BUILD_FACTORY_TUI "Build Tier 1 guided calibration TUI & PDF exporter (psb-cal)" ON)
+option(BUILD_FACTORY_TUI "Build Tier 1 guided calibration TUI & PDF exporter (psb-calib)" ON)
 option(BUILD_DESKTOP_TUI "Build Tier 2 standalone TUI (psb-tui)" ON)
 option(BUILD_DESKTOP_GUI "Build Tier 2 standalone GUI (psb-desktop)" ON)
 option(BUILD_SERVICE "Build Tier 3 Linux central service (psb-svc, psb-gateway, psbctl)" ON)

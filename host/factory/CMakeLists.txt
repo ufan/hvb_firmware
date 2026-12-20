@@ -34,5 +34,5 @@ if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 endif()
 
 if(BUILD_FACTORY_TUI)
-    add_subdirectory(psb_cal)
+    add_subdirectory(psb_calib)
 endif()

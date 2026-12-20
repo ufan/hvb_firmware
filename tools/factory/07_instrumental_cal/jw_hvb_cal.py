@@ -1136,6 +1136,10 @@ def calibrate_channel(instr, dmm, ch, args, dry_run=False, input_fn=input):
                         print(f"  WARNING: DMM disconnect check failed ({exc}); proceeding on operator confirmation.")
                 break
 
+    # Refresh firmware's 300 s calibration watchdog after interactive wiring prompt.
+    if not args.yes:
+        unlock_calibration(instr)
+
     # ---- STEP 2: Unloaded out_cal + unloaded i_cal_b ----
     print(f"\n  === CH{ch} STEP 2/2: Unloaded Output (out) + Current Offset (i_cal_b) ===")
     write_holding(instr, CH_CAL_OUTPUT_ENABLE(ch), 1)
@@ -1210,6 +1214,15 @@ def calibrate_channel(instr, dmm, ch, args, dry_run=False, input_fn=input):
             print(f"  CH{ch}: Step 2 i_cal_b SKIPPED ({i_fit['reason']}) — "
                   f"i_cal_k/b left unchanged.")
 
+        allow_loaded_out = bool(getattr(args, "allow_loaded_step2_out", False))
+        if out_fit and out_fit["ok"] and i_fit and not i_fit["ok"] and not allow_loaded_out:
+            out_fit["ok"] = False
+            out_fit["reason"] = (
+                f"Blocked Step 2 out_cal commit: unloaded current check failed ({i_fit['reason']}) — "
+                "DMM or load resistor may still be attached (pass --allow-loaded-step2-out to override)."
+            )
+            print(f"  CH{ch}: {out_fit['reason']}")
+
         if (out_fit and out_fit["ok"]) or (i_fit and i_fit["ok"]):
             if out_fit and out_fit["ok"]:
                 write_cal_axis(
@@ -1235,6 +1248,7 @@ def calibrate_channel(instr, dmm, ch, args, dry_run=False, input_fn=input):
         "committed_i_b": committed_i_b,
         "post_cal": None,
         "current_verify": None,
+        "current_unit_exp": i_exp,
     }
 
 
@@ -1521,13 +1535,14 @@ def render_channel_svg(plan, svg_path):
         ))
         ifit = plan.get("step2_i_offset")
         if ifit and ifit.get("implied_b_per_point"):
-            # Convert implied_b (raw 0.1 nA) to unloaded leakage nA (-implied_b * 0.1)
-            leak_na = [-b * 0.1 for b in ifit["implied_b_per_point"]]
+            i_exp = plan.get("current_unit_exp", -12)
+            lsb_na = 10.0 ** (i_exp + 9)
+            leak_na = [-b * lsb_na for b in ifit["implied_b_per_point"]]
             panels.append((
-                f"CH{ch} Step 2: Unloaded Leakage (spread {ifit['i_spread']*0.1:.1f} nA)",
+                f"CH{ch} Step 2: Unloaded Leakage (spread {ifit['i_spread']*lsb_na:.2f} nA)",
                 [p["nominal_v"] for p in s2],
                 leak_na,
-                "Nominal Voltage (V)", "Raw Leakage (nA)", "#8250df", False, None, "", "{:.1f}",
+                "Nominal Voltage (V)", "Raw Leakage (nA)", "#8250df", False, None, "", "{:.2f}",
             ))
 
     cv = plan.get("current_verify")
@@ -1765,6 +1780,8 @@ def build_parser():
     parser.add_argument("--load-suspect-fraction", type=float, default=DEFAULT_LOAD_SUSPECT_FRACTION)
     parser.add_argument("--max-residual-v", type=float, default=DEFAULT_MAX_RESIDUAL_V,
                         help="Max acceptable linear-fit residual in V (default 5.0)")
+    parser.add_argument("--allow-loaded-step2-out", action="store_true",
+                        help="Allow committing Step 2 out_cal even if unloaded current guard fails (unsafe on live bench)")
     parser.add_argument("--verify-current", default=None,
                         help="Optional Step 3 Normal-mode current linearity check resistance in ohms "
                              "(e.g. '1e9' or '0:1e9,1:2e9'); verify-only, never modifies i_cal_k")
@@ -1862,6 +1879,7 @@ def main(argv=None):
                         "committed_i_b": False,
                         "post_cal": None,
                         "current_verify": cv,
+                        "current_unit_exp": board_info["current_unit_exp"],
                     })
             if plans and not args.no_report:
                 write_reports(args.report_dir, board_info, dmm_idn, args, plans)

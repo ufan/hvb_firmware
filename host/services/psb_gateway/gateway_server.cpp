@@ -229,6 +229,10 @@ void GatewayServer::installRoutes() {
                 callback(makeErrorJson(403, "forbidden", trustedOrigin));
                 return;
             }
+            if (!m_eventRelay->canAcceptSubscriber()) {
+                callback(makeErrorJson(503, "SSE subscriber limit reached", trustedOrigin));
+                return;
+            }
 
             uint64_t after = uintParam(req, "after", 0);
             const auto lastEventId = req->getHeader("last-event-id");
@@ -299,12 +303,16 @@ void GatewayServer::installRoutes() {
                 callback(makeErrorJson(403, "forbidden", trustedOrigin));
                 return;
             }
+            if (!m_eventRelay->canAcceptSubscriber()) {
+                callback(makeErrorJson(503, "SSE subscriber limit reached", trustedOrigin));
+                return;
+            }
 
             uint64_t cursor = 0;
             std::string initialPayload;
             try {
                 cursor = m_grpcClient->health().event_sequence();
-                initialPayload = formatLiveSnapshotFrame(*m_grpcClient);
+                initialPayload = m_eventRelay->buildLiveSnapshotFrame();
             } catch (const psb::svc::GrpcCommandError& err) {
                 callback(makeErrorJson(
                     503, std::string("psb-svc unavailable: ") + err.what(), trustedOrigin));

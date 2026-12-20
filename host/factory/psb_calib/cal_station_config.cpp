@@ -226,7 +226,7 @@ bool saveCalStationConfig(const std::string& path,
             }
             return false;
         }
-        ofs << "# psb-cal Factory Calibration Station Configuration\n" << root << "\n";
+        ofs << "# psb-calib Factory Calibration Station Configuration\n" << root << "\n";
         ofs.flush();
         if (!ofs) {
             if (errorOut) {

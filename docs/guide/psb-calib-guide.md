@@ -1,11 +1,11 @@
-# Production Calibration Operator SOP — `psb-cal`
+# Production Calibration Operator SOP — `psb-calib`
 
-*(中文版本: [zh/psb-cal-guide.zh.md](zh/psb-cal-guide.zh.md))*
+*(中文版本: [zh/psb-calib-guide.zh.md](zh/psb-calib-guide.zh.md))*
 
-Standard operating procedure for factory operators and QC inspectors using **`psb-cal`** (`psb-cal.exe` on Windows) — the Tier 1 full-screen guided production calibration wizard for `jw_hvb` (high-voltage) and `jw_lvb` (low-voltage) boards.
+Standard operating procedure for factory operators and QC inspectors using **`psb-calib`** (`psb-calib.exe` on Windows) — the Tier 1 full-screen guided production calibration wizard for `jw_hvb` (high-voltage) and `jw_lvb` (low-voltage) boards.
 
 > **Role Split Across Calibration Tools:**
-> - **Production operators (`psb-cal`)**: Follow this guide — guided fixture prompts, automated sweeps, PASS/FAIL verdict, and single-page A4 PDF stamping. Zero manual algebra required.
+> - **Production operators (`psb-calib`)**: Follow this guide — guided fixture prompts, automated sweeps, PASS/FAIL verdict, and single-page A4 PDF stamping. Zero manual algebra required.
 > - **Principles, circuits & metrology**: [`calibration-theory.md`](calibration-theory.md)
 > - **Expert CLI/REPL & Python scripts (`psb-factory` / `tools/factory/*.py`)**: [`psb-factory-reference.md`](psb-factory-reference.md)
 
@@ -15,7 +15,7 @@ Standard operating procedure for factory operators and QC inspectors using **`ps
 
 | Item | Requirement | Notes |
 | --- | --- | --- |
-| **Calibration Host Tool** | `psb-cal` (Linux) or `psb-cal.exe` (Windows) | Shipped with bundled SIL OFL `fonts/NotoSansSC-*.otf` in desktop release archives |
+| **Calibration Host Tool** | `psb-calib` (Linux) or `psb-calib.exe` (Windows) | Shipped with bundled SIL OFL `fonts/NotoSansSC-*.otf` in desktop release archives |
 | **DUT Power & RS-485 Link** | 24 V bench supply + USB-to-RS-485 adapter | Default `115200 8N1`, Slave ID `1`; add Linux user to `dialout` group |
 | **Dedicated HV Fixture** | `JW_HVB_CAL_FIXTURE` (see [`ref/jw_hvb/cal_fixture_design.md`](../../ref/jw_hvb/cal_fixture_design.md)) | Exposes shrouded 4 mm jacks `J_HI0`/`J_GND0`, `J_HI1`/`J_GND1`, and HV load plugs/switches `SW_LOAD0` (`1 GΩ`) / `SW_LOAD1` (`2 GΩ`) |
 | **Reference DMM (`jw_hvb` only)** | **Hantek `HDM3065-2000V-50A`** + **`2000 V`-rated leads** | Plug red lead into **`2000 V DC` HI** jack (not `1000 V`) and black lead into **`LO`** |
@@ -30,7 +30,7 @@ Standard operating procedure for factory operators and QC inspectors using **`ps
 
 1. **NEVER connect DMM `LO` to `TP6 (Vout-)` or digital `GND`.** Always plug the DMM black lead strictly into the fixture's isolated channel ground jack **`J_GND0`** (for CH0) or **`J_GND1`** (for CH1).
 2. **Switch loads `SW_LOAD0` / `SW_LOAD1` start `OPEN` (`断开`)** during both calibration sweeps, and are closed **`ON` (`接入`)** ONLY when prompted during the final closed-loop self-test.
-3. **Follow the `< 5 V` unplug prompt before Step 2:** When `psb-cal` prompts you to unplug the DMM leads, pull both plugs completely out of `J_HIn`/`J_GNDn` so `TP4` is truly open-circuit. `psb-cal` verifies `< 5 V` on the DMM before advancing.
+3. **Follow the `< 5 V` unplug prompt before Step 2:** When `psb-calib` prompts you to unplug the DMM leads, pull both plugs completely out of `J_HIn`/`J_GNDn` so `TP4` is truly open-circuit. `psb-calib` verifies `< 5 V` on the DMM before advancing.
 
 ### 2.2 Connecting the `HDM3065-2000V-50A` (LAN or USB)
 
@@ -47,8 +47,8 @@ Choose one of four DMM transport formats in Screen 1 (or pass `--dmm <uri>` on l
      sudo udevadm control --reload-rules && sudo udevadm trigger
      ```
    - **Windows (VISA or zero-VISA WinUSB):**
-     - **Option 1 (Official VISA):** Install Hantek USB driver / Keysight IO Libraries / NI-VISA. `psb-cal.exe` dynamically loads `visa64.dll` at runtime (`USB?*::INSTR`) — no SDK installation required.
-     - **Option 2 (Zero-VISA Standalone WinUSB):** Bind `WinUSB` to the `HDM3065` USB interface once via [Zadig](https://zadig.akeo.ie/). `psb-cal.exe` speaks USBTMC (IVI-6.2) directly through Windows inbox `winusb.dll` + `setupapi.dll`.
+     - **Option 1 (Official VISA):** Install Hantek USB driver / Keysight IO Libraries / NI-VISA. `psb-calib.exe` dynamically loads `visa64.dll` at runtime (`USB?*::INSTR`) — no SDK installation required.
+     - **Option 2 (Zero-VISA Standalone WinUSB):** Bind `WinUSB` to the `HDM3065` USB interface once via [Zadig](https://zadig.akeo.ie/). `psb-calib.exe` speaks USBTMC (IVI-6.2) directly through Windows inbox `winusb.dll` + `setupapi.dll`.
    - You can also target an explicit device with `usbtmc:///dev/usbtmc0`, `usbtmc://049f:605e`, or `usbtmc://USB0::...::INSTR`.
 3. **USB-to-RS232 / Virtual COM:** `serial:///dev/ttyUSB1?baud=115200` (Linux) or `serial://COM4?baud=115200` (Windows).
 4. **Manual Entry (`manual`):** Operator types the meter reading at each voltage plateau (useful when no data cable is attached).
@@ -59,17 +59,17 @@ Choose one of four DMM transport formats in Screen 1 (or pass `--dmm <uri>` on l
 
 ```sh
 # Linux (from unpacked desktop tarball or repo root):
-./host/bin/psb-cal
+./host/bin/psb-calib
 
 # Optional read-only station connectivity probe (no HV energized):
-./host/bin/psb-cal --port /dev/ttyACM2 --slave 1 --dmm scpi://192.168.101.9:5025 --probe
-./host/bin/psb-cal --port /dev/ttyACM2 --slave 1 --dmm usb --probe
+./host/bin/psb-calib --port /dev/ttyACM2 --slave 1 --dmm scpi://192.168.101.9:5025 --probe
+./host/bin/psb-calib --port /dev/ttyACM2 --slave 1 --dmm usb --probe
 
 # Optional sample A4 PDF export check:
-./host/bin/psb-cal --export-sample-pdf /tmp/sample_hvb.pdf --sample-board hvb
+./host/bin/psb-calib --export-sample-pdf /tmp/sample_hvb.pdf --sample-board hvb
 ```
 
-On Windows, double-click **`psb-cal.exe`** or launch from PowerShell (`.\psb-cal.exe --port COM3`).
+On Windows, double-click **`psb-calib.exe`** or launch from PowerShell (`.\psb-calib.exe --port COM3`).
 
 Station settings (`port`, `baud`, `slave_id`, `dmm_uri`, `operator_id`, `reviewer_id`, `fixture_id`, silkscreen designators `J_HI0`/`J_GND0`/`SW_LOAD0`/`J_HI1`/`J_GND1`/`SW_LOAD1`, `report_dir`, and SN prefix/counter) are automatically persisted in `cal_station.toml` (`~/.config/psb/cal_station.toml` on Linux, `%APPDATA%\Jianwei\PSB\cal_station.toml` on Windows; override with `--station-config <path>`).
 
@@ -121,7 +121,7 @@ The top-half fixture diagram highlights **only the active jacks/switches** for t
 
 - When prompted **`CH0 Step 1`**: confirm `SW_LOAD0` and `SW_LOAD1` are **OPEN (`断开`)**, plug the red `2000 V HI` probe into **`J_HI0`** and black `LO` probe into **`J_GND0`**, then press Enter (**`[✓ 已按图完成接线，继续下一步]`**).
 - During any red **`⚡ 高压输出运行中`** sweep, keep hands off the board/fixture. Press **`Esc`** at any time for an immediate **safe stepped reverse ramp-down to `0 V OFF`**.
-- When prompted **`请拔出万用表探针`**: unplug both DMM leads from `J_HI0`/`J_GND0`, keep `SW_LOAD0`/`SW_LOAD1` **OPEN**, and press Enter. If the meter still detects `>= 5 V` (or remains attached to a residual charge), `psb-cal` blocks progression with a warning.
+- When prompted **`请拔出万用表探针`**: unplug both DMM leads from `J_HI0`/`J_GND0`, keep `SW_LOAD0`/`SW_LOAD1` **OPEN**, and press Enter. If the meter still detects `>= 5 V` (or remains attached to a residual charge), `psb-calib` blocks progression with a warning.
 - Repeat for **`CH1`** (`J_HI1` / `J_GND1`).
 - After calibration commits to NVS, **`jw_hvb` 仪器校准** prompts you to switch **`SW_LOAD0 (1 GΩ)`** and **`SW_LOAD1 (2 GΩ)`** to **`ON (接入)`** (DMM still unplugged!) and then executes the 4-stage closed-loop self-test automatically:
   1. Software reboot (`SYS_PARAM_ACTION = SoftwareReset`) and uptime reset check.
@@ -132,7 +132,7 @@ The top-half fixture diagram highlights **only the active jacks/switches** for t
 ### Screen 3 — Verdict, PDF Stamping & Batch Loop (`自检判定与盖章留档`)
 
 - **Green `✓ 合格 (PASS — 准予出厂盖章留档)`:**
-  - `psb-cal` automatically writes:
+  - `psb-calib` automatically writes:
     - Single-page A4 PDF: `<report_dir>/<SN>_<timestamp>.pdf`
     - Raw structured record: `<report_dir>/<SN>_<timestamp>.json`
     - Appended CSV row: `<report_dir>/batch_ledger.csv`
@@ -154,4 +154,4 @@ The top-half fixture diagram highlights **only the active jacks/switches** for t
 | **Blocked at unplug step (`>= 5 V`)** | DMM lead is still plugged into the fixture, or output hasn't finished discharging; unplug leads completely and retry Enter. |
 | **Step 2 fails with suspected real load** | `SW_LOAD0` or `SW_LOAD1` was left closed (`ON`). Pull `SW_LOAD0/1` to **`OPEN (断开)`** and retry that channel. |
 | **Load verification fails (`±7%`)** | Check that **`SW_LOAD0` (`1 GΩ`)** and **`SW_LOAD1` (`2 GΩ`)** are fully seated `ON` during self-test, then run `[重测 CH0/CH1]` or inspect the fixture resistors. |
-| **PDF fallback `.md` written instead of `.pdf`** | Bundled `fonts/NotoSansSC-*.otf` missing and OS lacks CJK fonts. Re-extract `fonts/` next to `psb-cal` or pass `--font-path <ttf/otf/ttc>`. |
+| **PDF fallback `.md` written instead of `.pdf`** | Bundled `fonts/NotoSansSC-*.otf` missing and OS lacks CJK fonts. Re-extract `fonts/` next to `psb-calib` or pass `--font-path <ttf/otf/ttc>`. |

@@ -16,7 +16,7 @@ struct WizardLaunchOptions {
     std::string toolVersion = "dev";
 };
 
-// Non-interactive read-only probe (`psb-cal --probe`). Returns 0 if DUT (and DMM,
+// Non-interactive read-only probe (`psb-calib --probe`). Returns 0 if DUT (and DMM,
 // unless manual/none) respond cleanly, non-zero otherwise.
 int runNonInteractiveProbe(const CalStationConfig& cfg, bool probeDmm);
 

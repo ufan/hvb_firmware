@@ -185,3 +185,21 @@ TEST_CASE("Group name save status mirrors alias save feedback", "[tui_widgets]")
     CHECK(groupNameSaveStatus("group name \"bias\" already in use") ==
           "Error: group name \"bias\" already in use");
 }
+
+TEST_CASE("syncDataToInputs formats 32-bit derateStep in Volts and ramp intervals in seconds", "[tui_widgets]") {
+    ScannedData data;
+    data.valid = true;
+    data.sysInfo.supportedChannels = 1;
+    data.sysInfo.voltageUnitExp = -3;
+    data.sysInfo.currentUnitExp = -12;
+    data.chCfg[0].derateStepRaw = 250000;   // 250.000 V (> uint16_t max 65535 mV)
+    data.chCfg[0].rampUpInterval = 10;      // 1.0 s
+    data.chCfg[0].rampDownInterval = 25;    // 2.5 s
+
+    ConfigInputs cfg;
+    syncDataToInputs(data, cfg);
+
+    CHECK(cfg.derateStep[0] == "250.000");
+    CHECK(cfg.ruInt[0] == "1.0");
+    CHECK(cfg.rdInt[0] == "2.5");
+}

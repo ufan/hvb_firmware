@@ -16,8 +16,10 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <map>
 #include <memory>
 #include <set>
@@ -1322,4 +1324,31 @@ TEST_CASE("PsbUiDispatcher - GET/POST /api/storage/influx persists TOML and pres
 
     backend.stop();
     std::filesystem::remove(cfgPath);
+}
+
+TEST_CASE("UiJson pruneResult emits deletedRows alias and sanitizes NaN/Inf floats", "[ui_json]") {
+    psb::store::PruneResult pr;
+    pr.deletedChannelSamples = 10;
+    pr.deletedBoardSamples = 4;
+    pr.deletedRollups = 2;
+    pr.deletedEvents = 1;
+    const Json::Value pj = pruneResultToJsonValue(pr, 4096, 100);
+    CHECK(pj["totalDeleted"].asInt64() == 17);
+    CHECK(pj["deletedRows"].asInt64() == 17);
+
+    psb::store::HistogramResult hr;
+    hr.boardId = "hvb";
+    hr.ch = 0;
+    hr.voltageUnitExp = -3;
+    hr.currentUnitExp = -12;
+    hr.voltage.mean = std::numeric_limits<double>::quiet_NaN();
+    hr.voltage.stddev = std::numeric_limits<double>::infinity();
+    hr.current.minVal = -std::numeric_limits<double>::infinity();
+    const std::string raw = serializeJson(histogramToJsonValue(hr));
+    CHECK(raw.find("NaN") == std::string::npos);
+    CHECK(raw.find("Infinity") == std::string::npos);
+    const Json::Value parsed = parseJson(raw);
+    CHECK(parsed["voltage"]["mean"].asDouble() == 0.0);
+    CHECK(parsed["voltage"]["stddev"].asDouble() == 0.0);
+    CHECK(parsed["current"]["min"].asDouble() == 0.0);
 }

@@ -286,6 +286,7 @@ export interface SeriesResponse {
   boardId: string;
   ch: number;
   tier: 'raw' | 'rollup_1m';
+  voltageUnitExp?: number;
   currentUnitExp: number;
   points: SeriesPoint[];
   env: EnvPoint[];
@@ -311,6 +312,7 @@ export interface HistogramResponse {
   ok: boolean;
   boardId: string;
   ch: number;
+  voltageUnitExp?: number;
   currentUnitExp: number;
   voltage: AxisHistogram;
   current: AxisHistogram;
