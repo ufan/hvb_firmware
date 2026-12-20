@@ -928,15 +928,45 @@ bool BoardRuntime::emergencyOutputOff(int channelIndex, bool immediate, std::str
         BusTaskPriority::Emergency,
         [&]() {
             std::lock_guard<std::mutex> commandLock(m_commandMutex);
+            bool needReconnect = false;
+            BoardSnapshot reconnectCopy;
+            TopologyBoardSnapshot topology;
             {
                 std::lock_guard<std::mutex> lock(m_mutex);
                 if (m_snapshotPtr->state != BoardConnectionState::Online) {
-                    error = "board offline";
-                    return false;
-                }
-                if (channelIndex < 0 || channelIndex >= static_cast<int>(m_snapshotPtr->channels.size())) {
+                    needReconnect = true;
+                    reconnectCopy = *m_snapshotPtr;
+                    topology = m_topology;
+                } else if (channelIndex < 0 ||
+                           channelIndex >= static_cast<int>(m_snapshotPtr->channels.size())) {
                     error = "channel not found";
                     return false;
+                }
+            }
+
+            if (needReconnect) {
+                std::string connectErr;
+                if (!m_io->connect(topology, 500, reconnectCopy, connectErr)) {
+                    error = "board offline — hardware shutoff unconfirmed";
+                    return false;
+                }
+                {
+                    std::lock_guard<std::mutex> lock(m_mutex);
+                    reconnectCopy.boardId = m_topology.boardId;
+                    for (auto& ch : reconnectCopy.channels) {
+                        ch.boardId = m_topology.boardId;
+                        ch.name = m_topology.channelName(ch.channelIndex);
+                    }
+                    reconnectCopy.state = BoardConnectionState::Online;
+                    reconnectCopy.lastError.clear();
+                    reconnectCopy.updatedAt = std::chrono::system_clock::now();
+                    m_snapshotPtr = std::make_shared<const BoardSnapshot>(std::move(reconnectCopy));
+                    m_consecutivePollFailures = 0;
+                    if (channelIndex < 0 ||
+                        channelIndex >= static_cast<int>(m_snapshotPtr->channels.size())) {
+                        error = "channel not found";
+                        return false;
+                    }
                 }
             }
 

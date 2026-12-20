@@ -297,7 +297,13 @@ SweepOutcome runCalibrationSweep(
             break;
         }
 
-        const CalibrationSnapshot snap = session.readCalibrationSnapshot(channelIndex);
+        CalibrationSnapshot snap;
+        if (!session.readCalibrationSnapshotChecked(channelIndex, snap)) {
+            outcome.error = session.lastError().empty()
+                ? "failed to read calibration snapshot"
+                : session.lastError();
+            break;
+        }
 
         CalibrationPoint pt;
         pt.dacCode = dac;

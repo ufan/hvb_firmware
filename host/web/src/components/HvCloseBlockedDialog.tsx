@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { formatCurrentValue, formatSignedVoltage } from '../format';
 import { IconPower, IconWarning } from '../icons';
-import { closeBlockedRequest, confirmExitAfterAllOff, snapshot } from '../store';
+import { cancelPendingExitWait, closeBlockedRequest, confirmExitAfterAllOff, snapshot } from '../store';
 
 interface ActiveExitChannel {
   boardId: string;
@@ -12,6 +12,7 @@ interface ActiveExitChannel {
   alias?: string;
   voltageV?: number;
   currentText?: string;
+  offline?: boolean;
 }
 
 export function HvCloseBlockedDialog() {
@@ -19,6 +20,7 @@ export function HvCloseBlockedDialog() {
   const snap = snapshot.value;
   const dialogRef = useRef<HTMLDialogElement>(null);
   const keepOpenRef = useRef<HTMLButtonElement>(null);
+  const actionSeqRef = useRef(0);
   const [busyMode, setBusyMode] = useState<'none' | 'graceful' | 'kill' | 'force'>('none');
   const [exitError, setExitError] = useState<string>('');
 
@@ -41,7 +43,12 @@ export function HvCloseBlockedDialog() {
   }, [req]);
 
   const handleKeepOpen = () => {
-    if (busyMode !== 'none') return;
+    if (busyMode === 'kill' || busyMode === 'force') return;
+    if (busyMode === 'graceful') {
+      cancelPendingExitWait();
+      actionSeqRef.current += 1;
+      setBusyMode('none');
+    }
     const dlg = dialogRef.current;
     if (dlg) {
       dlg.returnValue = '';
@@ -51,16 +58,22 @@ export function HvCloseBlockedDialog() {
   };
 
   const handleShutdownAndExit = async (immediate: boolean, force = false) => {
-    if (busyMode !== 'none') return;
+    if (busyMode !== 'none' && !(immediate && busyMode === 'graceful')) return;
+    const mySeq = ++actionSeqRef.current;
     setExitError('');
     setBusyMode(force ? 'force' : immediate ? 'kill' : 'graceful');
     try {
       const res = await confirmExitAfterAllOff(immediate, force);
+      if (mySeq !== actionSeqRef.current || res.cancelled) {
+        return;
+      }
       if (!res.ok) {
         setExitError(res.error || 'Failed to shut down active outputs.');
       }
     } finally {
-      setBusyMode('none');
+      if (mySeq === actionSeqRef.current) {
+        setBusyMode('none');
+      }
     }
   };
 
@@ -95,6 +108,7 @@ export function HvCloseBlockedDialog() {
         ch: item.ch,
         alias: item.alias,
         voltageV: item.voltageV,
+        offline: item.offline,
       });
     }
   }
@@ -137,7 +151,11 @@ export function HvCloseBlockedDialog() {
                     {c.alias ? ` (${c.alias})` : ''}
                   </dt>
                   <dd class="telemetry-num">
-                    {c.voltageV !== undefined ? `${formatSignedVoltage(c.voltageV, 1)}\u00A0V` : 'ACTIVE'}
+                    {c.offline
+                      ? 'OFFLINE · LAST ACTIVE'
+                      : c.voltageV !== undefined
+                        ? `${formatSignedVoltage(c.voltageV, 1)}\u00A0V`
+                        : 'ACTIVE'}
                     {c.currentText ? ` · ${c.currentText}` : ''}
                   </dd>
                 </div>
@@ -157,7 +175,7 @@ export function HvCloseBlockedDialog() {
               type="button"
               class="btn-safety-cancel"
               autofocus
-              disabled={busy}
+              disabled={busyMode === 'kill' || busyMode === 'force'}
               onClick={handleKeepOpen}
             >
               Keep Window Open
@@ -169,13 +187,13 @@ export function HvCloseBlockedDialog() {
               disabled={busy}
               onClick={() => void handleShutdownAndExit(false)}
             >
-              {busyMode === 'graceful' ? 'Ramping Off…' : 'Graceful Ramp All-Off & Exit'}
+              {busyMode === 'graceful' ? 'Waiting for Ramp-Off…' : 'Graceful Ramp All-Off & Exit'}
             </button>
 
             <button
               type="button"
               class="btn-emergency-kill hv-exit-kill-btn"
-              disabled={busy}
+              disabled={busyMode === 'kill' || busyMode === 'force'}
               onClick={() => void handleShutdownAndExit(true)}
             >
               <IconPower size={13} />

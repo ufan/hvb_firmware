@@ -67,6 +67,10 @@ public:
     int defaultSweepSettleMs() const { return m_defaultSweepSettleMs; }
     int sweepCooldownMs() const { return m_sweepCooldownMs; }
 
+    std::atomic<bool>& sweepAbortFlag() { return m_sweepAbort; }
+    void requestSweepAbort() noexcept { m_sweepAbort.store(true); }
+    void clearSweepAbort() noexcept { m_sweepAbort.store(false); }
+
     // Blocking: prints periodic updates until any key is pressed or the
     // connection drops, then returns. Exclusively owns terminal input for
     // its duration — safe because the cli library deactivates its own
@@ -86,6 +90,7 @@ private:
     int m_safeRampIntervalMs = 20;
     int m_defaultSweepSettleMs = 300;
     int m_sweepCooldownMs = 50;
+    std::atomic<bool> m_sweepAbort{false};
     std::mutex m_clientMutex;
 };
 

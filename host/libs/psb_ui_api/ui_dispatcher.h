@@ -6,11 +6,14 @@
 #include "ui_types.h"
 
 #include <string>
+#include <vector>
 
 namespace psb::ui {
 
 struct UiDispatcherConfig {
     std::string staticDir;
+    bool isDesktopWebView = false;
+    std::vector<std::string> allowedCorsOrigins;
 };
 
 class PsbUiDispatcher {
@@ -20,6 +23,8 @@ public:
     UiResponse dispatch(const UiRequest& req) const;
 
 private:
+    UiResponse dispatchInner(const UiRequest& req) const;
+
     IPsbUiBackend& m_backend;
     UiDispatcherConfig m_config;
 };

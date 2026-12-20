@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "FactorySession.h"
+#include "calibration_safety.h"
 
 #include <algorithm>
 #include <chrono>
@@ -116,6 +117,7 @@ FactorySession::~FactorySession() {
 
 bool FactorySession::connect(const std::string& port, int baud, int slaveId, int timeoutMs) {
     disconnect();
+    m_sweepAbort.store(false);
     if (!m_bus->connect(port, baud, timeoutMs)) {
         m_session = std::make_unique<PsbBoardSession>(m_bus, slaveId);
         return false;
@@ -132,6 +134,16 @@ bool FactorySession::connect(const std::string& port, int baud, int slaveId, int
 }
 
 void FactorySession::disconnect() {
+    m_sweepAbort.store(true);
+    if (m_session && m_session->isConnected()) {
+        SystemInfo sys;
+        if (m_session->readSystemInfoChecked(sys, 300) && sys.activeOpMode == OpMode::Calibration) {
+            const int nCh = sys.supportedChannels > 0 ? sys.supportedChannels : 0;
+            psb::cal::safeAllCalibrationChannels(
+                *m_session, nCh, m_safeRampStepDac, m_safeRampIntervalMs);
+            (void)m_session->exitCalibrationMode();
+        }
+    }
     if (m_session) {
         m_session->disconnect();
     }

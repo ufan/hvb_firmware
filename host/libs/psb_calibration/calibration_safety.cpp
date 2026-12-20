@@ -114,7 +114,12 @@ int safeAllCalibrationChannels(psb::PsbBoardSession& session,
         if ((info.chCapFlags & CH_CAP_RAW_OUTPUT_DRIVE) == 0) {
             continue;
         }
-        const psb::CalibrationSnapshot snap = session.readCalibrationSnapshot(ch);
+        psb::CalibrationSnapshot snap;
+        if (!session.readCalibrationSnapshotChecked(ch, snap)) {
+            (void)session.writeRawDacCode(ch, 0);
+            (void)session.writeCalibrationOutputEnable(ch, false);
+            continue;
+        }
         if (safeRampDownDac(session, ch, snap.rawDacCode, stepDac, stepIntervalMs)) {
             ++securedCount;
         }

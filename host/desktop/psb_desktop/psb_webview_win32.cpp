@@ -656,11 +656,24 @@ LRESULT CALLBACK mainWindowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 state.nativeDialogOpen.store(false);
                 state.hasBlockedClick = false;
                 if (choice == IDYES) {
-                    if (offCb) {
-                        offCb();
+                    const bool offOk = offCb && offCb();
+                    if (offOk) {
+                        state.forceClosing.store(true);
+                        DestroyWindow(hwnd);
+                    } else {
+                        const int forceChoice = MessageBoxW(
+                            hwnd,
+                            L"All-outputs-off could not confirm shutoff on one or more channels "
+                            L"(board offline or command failed).\n\n"
+                            L"Verify hardware state physically before exiting.\n\n"
+                            L"Choose YES to Force Exit Without Shutoff Confirmation, or NO to keep the window open.",
+                            L"Jianwei PSB Desktop - Shutoff Unconfirmed",
+                            MB_YESNO | MB_ICONERROR | MB_DEFBUTTON2);
+                        if (forceChoice == IDYES) {
+                            state.forceClosing.store(true);
+                            DestroyWindow(hwnd);
+                        }
                     }
-                    state.forceClosing.store(true);
-                    DestroyWindow(hwnd);
                 }
                 return 0;
             }

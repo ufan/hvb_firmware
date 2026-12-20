@@ -3,6 +3,8 @@
 #include "register_map.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <cmath>
+#include <limits>
 #include <memory>
 
 TEST_CASE("PsbBoardSession — verifyProtocol succeeds against a compatible protocol version", "[board_session]") {
@@ -19,8 +21,17 @@ TEST_CASE("PsbBoardSession — verifyProtocol succeeds against a compatible prot
 
 TEST_CASE("PsbBoardSession — verifyProtocol fails on no response", "[board_session]") {
     auto bus = std::make_shared<psb::PsbSerialBus>();
-    // No test arrays attached for slave 1, bus never connected — every read fails.
+    // Bus never connected -> reports "not connected".
     psb::PsbBoardSession session(bus, 1);
+    REQUIRE_FALSE(session.verifyProtocol());
+    CHECK(session.lastError().find("not connected") != std::string::npos);
+    CHECK_FALSE(session.isConnected());
+
+    // Bus connected (via another slave) with no slave 1 -> reports "no response from board".
+    uint16_t input2[8] = {}, holding2[8] = {};
+    input2[0] = VC_PROTOCOL_MAJOR;
+    input2[1] = VC_PROTOCOL_MINOR;
+    bus->attachTestArrays(2, input2, holding2, 8);
     REQUIRE_FALSE(session.verifyProtocol());
     CHECK(session.lastError().find("no response from board") != std::string::npos);
     CHECK_FALSE(session.isConnected());
@@ -101,4 +112,43 @@ TEST_CASE("PsbBoardSession — verifyProtocol accepts a timeout override without
     // the existing no-argument call's behavior exactly.
     REQUIRE(session.verifyProtocol(50));
     CHECK(session.isConnected());
+}
+
+TEST_CASE("PsbBoardSession — unverified session rejects writes on an open bus", "[board_session]") {
+    auto bus = std::make_shared<psb::PsbSerialBus>();
+    uint16_t inputRegs[280] = {}, holdingRegs[280] = {};
+    inputRegs[0] = VC_PROTOCOL_MAJOR;
+    inputRegs[1] = VC_PROTOCOL_MINOR;
+    bus->attachTestArrays(1, inputRegs, holdingRegs, 280);
+
+    psb::PsbBoardSession session(bus, 1);
+    CHECK_FALSE(session.isConnected());
+    CHECK_FALSE(session.writeRawDacCode(0, 100));
+    CHECK(holdingRegs[psb::reg::chAddr(0, CH_CAL_DAC_CODE)] == 0);
+
+    REQUIRE(session.verifyProtocol());
+    CHECK(session.writeRawDacCode(0, 100));
+    CHECK(holdingRegs[psb::reg::chAddr(0, CH_CAL_DAC_CODE)] == 100);
+}
+
+TEST_CASE("register_map — non-finite and out-of-range float conversions clamp safely", "[register_map]") {
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const double inf = std::numeric_limits<double>::infinity();
+
+    CHECK(psb::reg::voltageFromV(nan, -3) == 0);
+    CHECK(psb::reg::voltageFromV(inf, -3) == 0);
+    CHECK(psb::reg::voltageFromV(-inf, -3) == 0);
+    CHECK(psb::reg::voltageFromV(1e12, -3) == INT32_MAX);
+    CHECK(psb::reg::voltageFromV(-1e12, -3) == INT32_MIN);
+
+    CHECK(psb::reg::currentFromA(nan, -12) == 0);
+    CHECK(psb::reg::currentFromA(inf, -12) == 0);
+    CHECK(psb::reg::currentFromA(-inf, -12) == 0);
+    CHECK(psb::reg::currentFromA(1.0, -12) == INT32_MAX);
+
+    CHECK(psb::reg::intervalFromS(nan) == 0);
+    CHECK(psb::reg::intervalFromS(-5.0) == 0);
+    CHECK(psb::reg::intervalFromS(inf) == 0);
+    CHECK(psb::reg::intervalFromS(99999.0) == 65535);
+    CHECK(psb::reg::intervalFromS(1.5) == 15);
 }

@@ -955,17 +955,64 @@ export async function openMetricsView(): Promise<void> {
   }
 }
 
+let exitWaitSeq = 0;
+
+export function cancelPendingExitWait(): void {
+  exitWaitSeq += 1;
+}
+
+function hasAnyActiveChannel(snap: SnapshotResponse | null): boolean {
+  for (const b of snap?.boards ?? []) {
+    const isOnline = b.state === 'online';
+    for (const c of b.channels) {
+      if ((isOnline && c.online && c.isOn) || (!isOnline && c.isOn)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 export async function confirmExitAfterAllOff(
   immediate: boolean,
   force = false,
-): Promise<{ ok: boolean; error?: string }> {
+): Promise<{ ok: boolean; cancelled?: boolean; error?: string }> {
+  const mySeq = ++exitWaitSeq;
   if (!force) {
     const offOk = await dispatchAllHvOff(immediate);
+    if (mySeq !== exitWaitSeq) {
+      return { ok: true, cancelled: true };
+    }
     if (!offOk) {
       return {
         ok: false,
         error: 'One or more channels reported an error during shutoff. Verify hardware state before exiting.',
       };
+    }
+    if (!immediate) {
+      const deadlineMs = Date.now() + 180_000;
+      while (Date.now() < deadlineMs) {
+        if (mySeq !== exitWaitSeq) {
+          return { ok: true, cancelled: true };
+        }
+        await refreshSnapshotNow();
+        if (mySeq !== exitWaitSeq) {
+          return { ok: true, cancelled: true };
+        }
+        if (!hasAnyActiveChannel(snapshot.value)) {
+          break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      }
+      if (mySeq !== exitWaitSeq) {
+        return { ok: true, cancelled: true };
+      }
+      if (hasAnyActiveChannel(snapshot.value)) {
+        return {
+          ok: false,
+          error: 'Timed out waiting for graceful ramp-down (180 s). Verify live voltages or use Immediate Kill & Exit.',
+        };
+      }
     }
   }
   try {

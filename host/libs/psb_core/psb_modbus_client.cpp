@@ -124,6 +124,9 @@ bool PsbModbusClient::writeCalibrationMeasI(int ch, uint32_t k, int32_t b) { ret
 bool PsbModbusClient::writeCalibrationOutputExp(int ch, int16_t exp) { return m_impl->session->writeCalibrationOutputExp(ch, exp); }
 bool PsbModbusClient::writeCalibrationMeasVExp(int ch, int16_t exp) { return m_impl->session->writeCalibrationMeasVExp(ch, exp); }
 bool PsbModbusClient::writeCalibrationMeasIExp(int ch, int16_t exp) { return m_impl->session->writeCalibrationMeasIExp(ch, exp); }
+bool PsbModbusClient::writeCalibrationOutputAxis(int ch, uint32_t k, int32_t b, int16_t exp) { return m_impl->session->writeCalibrationOutputAxis(ch, k, b, exp); }
+bool PsbModbusClient::writeCalibrationMeasVAxis(int ch, uint32_t k, int32_t b, int16_t exp) { return m_impl->session->writeCalibrationMeasVAxis(ch, k, b, exp); }
+bool PsbModbusClient::writeCalibrationMeasIAxis(int ch, uint32_t k, int32_t b, int16_t exp) { return m_impl->session->writeCalibrationMeasIAxis(ch, k, b, exp); }
 
 // ============================================================================
 //  Calibration Mode operations (v2.1)
@@ -136,6 +139,7 @@ bool PsbModbusClient::writeCalibrationOutputEnable(int ch, bool enable) { return
 bool PsbModbusClient::writeRawDacCode(int ch, uint16_t code) { return m_impl->session->writeRawDacCode(ch, code); }
 bool PsbModbusClient::sendCalibrationSampleCommand(int ch) { return m_impl->session->sendCalibrationSampleCommand(ch); }
 bool PsbModbusClient::sendCalibrationCommitCommand(int ch) { return m_impl->session->sendCalibrationCommitCommand(ch); }
+bool PsbModbusClient::readCalibrationSnapshotChecked(int ch, CalibrationSnapshot& out) { return m_impl->session->readCalibrationSnapshotChecked(ch, out); }
 CalibrationSnapshot PsbModbusClient::readCalibrationSnapshot(int ch) { return m_impl->session->readCalibrationSnapshot(ch); }
 
 // ============================================================================
@@ -145,6 +149,7 @@ CalibrationSnapshot PsbModbusClient::readCalibrationSnapshot(int ch) { return m_
 bool PsbModbusClient::readInputRegs(uint16_t addr, uint16_t count, uint16_t* out) { return m_impl->session->readInputRegs(addr, count, out); }
 bool PsbModbusClient::readHoldingRegs(uint16_t addr, uint16_t count, uint16_t* out) { return m_impl->session->readHoldingRegs(addr, count, out); }
 bool PsbModbusClient::writeReg16(uint16_t addr, uint16_t value) { return m_impl->session->writeReg16(addr, value); }
+bool PsbModbusClient::writeRegs(uint16_t addr, uint16_t count, const uint16_t* values) { return m_impl->session->writeRegs(addr, count, values); }
 
 void PsbModbusClient::setFrameCallback(FrameCallback cb) {
     // The bus's callback is tagged with slaveId (multiple boards can share

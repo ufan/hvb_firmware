@@ -132,7 +132,10 @@ bool waitForStableRawVoltage(psb::PsbBoardSession& session,
         }
         ++attempts;
         if ((ci.status & ChStatus::MEASUREMENT_STALE) == 0) {
-            const CalibrationSnapshot snap = session.readCalibrationSnapshot(ch);
+            CalibrationSnapshot snap;
+            if (!session.readCalibrationSnapshotChecked(ch, snap)) {
+                return false;
+            }
             const int32_t v = snap.rawAdcVoltage;
             lastRawVOut = v;
             const double tol = std::max(cfg.settleToleranceFloor,
@@ -199,7 +202,13 @@ bool sampleHvbPoint(psb::PsbBoardSession& session,
             return false;
         }
         if ((ci.status & ChStatus::MEASUREMENT_STALE) == 0) {
-            const CalibrationSnapshot snap = session.readCalibrationSnapshot(ch);
+            CalibrationSnapshot snap;
+            if (!session.readCalibrationSnapshotChecked(ch, snap)) {
+                errorOut = session.lastError().empty()
+                               ? "Failed to read calibration snapshot"
+                               : session.lastError();
+                return false;
+            }
             double dmmV = 0.0;
             if (dmm != nullptr) {
                 if (!dmm->readDcVolts(dmmV, &errorOut)) {
@@ -743,8 +752,8 @@ HvbStep1Outcome runHvbStep1MeasV(psb::PsbBoardSession& session,
         return outcome;
     }
 
-    if (!session.writeCalibrationMeasV(ch, outcome.fit.coeffs.k, outcome.fit.coeffs.b) ||
-        !session.writeCalibrationMeasVExp(ch, outcome.fit.coeffs.kExp) ||
+    if (!session.writeCalibrationMeasVAxis(ch, outcome.fit.coeffs.k, outcome.fit.coeffs.b,
+                                           outcome.fit.coeffs.kExp) ||
         !session.sendCalibrationCommitCommand(ch)) {
         outcome.error = session.lastError().empty()
                             ? "Failed writing or committing Step 1 meas-v calibration"
@@ -933,8 +942,8 @@ HvbStep2Outcome runHvbStep2UnloadedOutAndIOffset(psb::PsbBoardSession& session,
         return outcome;
     }
 
-    if (!session.writeCalibrationOutput(ch, outcome.outFit.coeffs.k, outcome.outFit.coeffs.b) ||
-        !session.writeCalibrationOutputExp(ch, outcome.outFit.coeffs.kExp)) {
+    if (!session.writeCalibrationOutputAxis(ch, outcome.outFit.coeffs.k, outcome.outFit.coeffs.b,
+                                            outcome.outFit.coeffs.kExp)) {
         outcome.error = session.lastError().empty()
                             ? "Failed writing Step 2 out_cal registers"
                             : session.lastError();
@@ -944,7 +953,8 @@ HvbStep2Outcome runHvbStep2UnloadedOutAndIOffset(psb::PsbBoardSession& session,
 
     if (outcome.iFit.ok) {
         // Update i_cal_b ONLY; preserve factory/calibrated i_cal_k / i_cal_k_exp untouched.
-        if (!session.writeCalibrationMeasI(ch, outcome.beforeCal.measI.k, outcome.iFit.iB)) {
+        if (!session.writeCalibrationMeasIAxis(ch, outcome.beforeCal.measI.k, outcome.iFit.iB,
+                                               outcome.beforeCal.measI.kExp)) {
             outcome.error = session.lastError().empty()
                                 ? "Failed writing Step 2 i_cal_b register"
                                 : session.lastError();
@@ -1110,9 +1120,10 @@ HvbSelfCalOutcome runHvbSelfCalChannel(psb::PsbBoardSession& session,
         return outcome;
     }
 
-    if (!session.writeCalibrationMeasV(ch, outcome.vFit.coeffs.k, outcome.vFit.coeffs.b) ||
-        !session.writeCalibrationMeasVExp(ch, outcome.vFit.coeffs.kExp) ||
-        !session.writeCalibrationMeasI(ch, outcome.beforeCal.measI.k, outcome.iFit.iB) ||
+    if (!session.writeCalibrationMeasVAxis(ch, outcome.vFit.coeffs.k, outcome.vFit.coeffs.b,
+                                           outcome.vFit.coeffs.kExp) ||
+        !session.writeCalibrationMeasIAxis(ch, outcome.beforeCal.measI.k, outcome.iFit.iB,
+                                           outcome.beforeCal.measI.kExp) ||
         !session.sendCalibrationCommitCommand(ch)) {
         outcome.error = session.lastError().empty()
                             ? "Failed writing or committing self-cal coefficients"
@@ -1160,6 +1171,7 @@ LvbSelfCalOutcome runLvbSelfCalWorkflow(psb::PsbBoardSession& session,
     const int nSamples = std::max(1, cfg.samplesPerChannel);
     int commitCandidates = 0;
     std::map<int, uint32_t> iCalKByChannel;
+    std::map<int, int16_t> iCalKExpByChannel;
 
     for (int ch : targetChannels) {
         if (abortFlag && abortFlag->load()) {
@@ -1199,6 +1211,7 @@ LvbSelfCalOutcome runLvbSelfCalWorkflow(psb::PsbBoardSession& session,
             continue;
         }
         iCalKByChannel[ch] = calCfg.measICalK;
+        iCalKExpByChannel[ch] = calCfg.measICalKExp;
 
         std::vector<double> samples;
         samples.reserve(static_cast<size_t>(nSamples));
@@ -1252,7 +1265,9 @@ LvbSelfCalOutcome runLvbSelfCalWorkflow(psb::PsbBoardSession& session,
                 continue;
             }
             const uint32_t iCalK = iCalKByChannel.count(chRes.ch) ? iCalKByChannel[chRes.ch] : 100000000U;
-            if (!session.writeCalibrationMeasI(chRes.ch, iCalK, chRes.bNew) ||
+            const int16_t iCalKExp =
+                iCalKExpByChannel.count(chRes.ch) ? iCalKExpByChannel[chRes.ch] : -6;
+            if (!session.writeCalibrationMeasIAxis(chRes.ch, iCalK, chRes.bNew, iCalKExp) ||
                 !session.sendCalibrationCommitCommand(chRes.ch)) {
                 outcome.error = session.lastError().empty()
                                     ? ("Failed writing/committing CH" + std::to_string(chRes.ch) + " i_cal_b")
@@ -1327,13 +1342,18 @@ ClosedLoopSelfTestReport runClosedLoopSelfTest(psb::PsbBoardSession& session,
     } else {
         const bool trigOk = cfg.onTriggerReboot
                                 ? cfg.onTriggerReboot(session)
-                                : session.sendParamAction(0, ParamAction::SoftwareReset);
+                                : session.sendParamAction(-1, ParamAction::SoftwareReset);
         if (!trigOk) {
             report.rebootOk = false;
             report.rebootDetail = session.lastError().empty()
                                       ? "Failed to send SoftwareReset command"
                                       : session.lastError();
         } else {
+            if (!interruptibleSleepMs(std::min(200, std::max(1, cfg.rebootPollMs)), abortFlag)) {
+                report.aborted = true;
+                report.error = "Aborted waiting for board soft reboot";
+                return report;
+            }
             const auto deadline = std::chrono::steady_clock::now() +
                                   std::chrono::milliseconds(std::max(100, cfg.rebootPollTimeoutMs));
             SystemInfo postSys;
@@ -1344,16 +1364,16 @@ ClosedLoopSelfTestReport runClosedLoopSelfTest(psb::PsbBoardSession& session,
                     report.error = "Aborted waiting for board soft reboot";
                     return report;
                 }
-                const bool uptimeResetOk =
-                    (report.preRebootUptimeSec > 5)
-                        ? (postSys.uptimeSec < report.preRebootUptimeSec &&
-                           postSys.uptimeSec <= cfg.maxPostRebootUptimeSec)
-                        : (postSys.uptimeSec <= cfg.maxPostRebootUptimeSec);
-                if (session.readSystemInfoChecked(postSys) &&
-                    postSys.activeOpMode == OpMode::Normal &&
-                    uptimeResetOk) {
-                    reconnected = true;
-                    break;
+                if (session.readSystemInfoChecked(postSys)) {
+                    const bool uptimeResetOk =
+                        (report.preRebootUptimeSec > 5)
+                            ? (postSys.uptimeSec < report.preRebootUptimeSec &&
+                               postSys.uptimeSec <= cfg.maxPostRebootUptimeSec)
+                            : (postSys.uptimeSec <= cfg.maxPostRebootUptimeSec);
+                    if (postSys.activeOpMode != OpMode::Calibration && uptimeResetOk) {
+                        reconnected = true;
+                        break;
+                    }
                 }
                 if (std::chrono::steady_clock::now() >= deadline) {
                     break;
@@ -1579,7 +1599,9 @@ ClosedLoopSelfTestReport runClosedLoopSelfTest(psb::PsbBoardSession& session,
                 chRes.points.push_back(std::move(pt));
             }
 
-            (void)session.sendOutputAction(ch, OutputAction::DisableGraceful);
+            if (!session.sendOutputAction(ch, OutputAction::DisableGraceful)) {
+                (void)session.sendOutputAction(ch, OutputAction::DisableImmediate);
+            }
             (void)session.writeConfiguredTargetVoltage(ch, 0);
 
             chRes.pass = chPass && !report.aborted;
@@ -1593,8 +1615,7 @@ ClosedLoopSelfTestReport runClosedLoopSelfTest(psb::PsbBoardSession& session,
             }
             report.channelResults.push_back(std::move(chRes));
             if (report.aborted) {
-                report.error = "Aborted during functional verification";
-                return report;
+                break;
             }
         }
     } else {
@@ -1684,13 +1705,27 @@ ClosedLoopSelfTestReport runClosedLoopSelfTest(psb::PsbBoardSession& session,
                     break;
                 }
             }
-            if (dischargeOk || std::chrono::steady_clock::now() >= dischargeDeadline) {
+            if (dischargeOk) {
                 break;
             }
-            if (!interruptibleSleepMs(cfg.rampPollMs, abortFlag)) {
+            if (std::chrono::steady_clock::now() >= dischargeDeadline) {
+                if (report.aborted) {
+                    for (int ch : channelsToCheck) {
+                        (void)session.sendOutputAction(ch, OutputAction::DisableImmediate);
+                        (void)session.writeConfiguredTargetVoltage(ch, 0);
+                    }
+                }
+                break;
+            }
+            if (!interruptibleSleepMs(cfg.rampPollMs, report.aborted ? nullptr : abortFlag)) {
                 report.aborted = true;
-                report.error = "Aborted waiting for safe discharge";
-                return report;
+                for (int ch : channelsToCheck) {
+                    if (!session.sendOutputAction(ch, OutputAction::DisableGraceful)) {
+                        (void)session.sendOutputAction(ch, OutputAction::DisableImmediate);
+                    }
+                    (void)session.writeConfiguredTargetVoltage(ch, 0);
+                }
+                break;
             }
         }
         report.safeDischargeOk = dischargeOk;
@@ -1700,6 +1735,15 @@ ClosedLoopSelfTestReport runClosedLoopSelfTest(psb::PsbBoardSession& session,
         report.safeDischargeDetail = "jw_lvb fixed-voltage relays remain safely governed";
     }
     report.checkItems.push_back({"Safe Discharge", report.safeDischargeOk, report.safeDischargeDetail});
+
+    if (report.aborted) {
+        report.overallPass = false;
+        report.error = report.safeDischargeOk
+                           ? "Aborted during functional verification"
+                           : ("Aborted during functional verification; safe discharge unconfirmed: " +
+                              report.safeDischargeDetail);
+        return report;
+    }
 
     report.overallPass = report.rebootOk && report.nvsReadbackOk &&
                          report.functionalOk && report.safeDischargeOk;

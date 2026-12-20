@@ -137,6 +137,18 @@ bool VirtualBoard::simulateWriteHolding(uint16_t offset, uint16_t value) {
         return true;
     }
     if ((offset >= 9 && offset <= 38) && (offset & 1)) return false;
+    if (offset == reg::sysAddr(SYS_PARAM_ACTION) && value == SYS_PARAM_ACTION_SOFTWARE_RESET) {
+        inputRegs[reg::sysAddr(SYS_UPTIME_HI)] = 0;
+        inputRegs[reg::sysAddr(SYS_UPTIME_LO)] = 1;
+        inputRegs[reg::sysAddr(SYS_ACTIVE_OPERATING_MODE)] = holdingRegs[reg::sysAddr(SYS_OPERATING_MODE)];
+        holdingRegs[offset] = 0;
+        return true;
+    }
+    if (offset >= CH_BLOCK_BASE(0) && offset < EXT_BLOCK_BASE &&
+        ((offset - CH_BLOCK_BASE(0)) % CH_BLOCK_SIZE) == CH_PARAM_ACTION &&
+        value == SYS_PARAM_ACTION_SOFTWARE_RESET) {
+        return false;
+    }
     holdingRegs[offset] = value;
     return true;
 }
@@ -211,7 +223,7 @@ public:
 
     Modbus::StatusCode writeMultipleRegisters(uint8_t /*unit*/, uint16_t offset, uint16_t count, const uint16_t* values) override {
         if (offset + count > 1200) return Modbus::Status_BadIllegalDataAddress;
-        if (count > 64) return Modbus::Status_BadIllegalDataAddress;
+        if (count > 123) return Modbus::Status_BadIllegalDataAddress;
         for (uint16_t i = 0; i < count; ++i) {
             if (!board->simulateWriteHolding(static_cast<uint16_t>(offset + i), values[i])) {
                 return Modbus::Status_BadIllegalDataValue;

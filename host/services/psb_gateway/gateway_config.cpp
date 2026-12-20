@@ -11,6 +11,23 @@ namespace psb::gateway {
 
 namespace {
 
+std::optional<std::vector<std::string>> parseStringArray(toml::node_view<const toml::node> node) {
+    const auto* arr = node.as_array();
+    if (arr == nullptr) {
+        return std::nullopt;
+    }
+    std::vector<std::string> out;
+    out.reserve(arr->size());
+    for (const auto& item : *arr) {
+        const auto s = item.value<std::string>();
+        if (!s.has_value()) {
+            return std::nullopt;
+        }
+        out.push_back(*s);
+    }
+    return out;
+}
+
 std::optional<std::vector<std::string>> parseRoles(toml::node_view<const toml::node> node) {
     const auto* rolesArray = node.as_array();
     if (rolesArray == nullptr || rolesArray->empty()) {
@@ -113,6 +130,14 @@ std::optional<GatewayConfig> GatewayConfig::load(const std::string& path) {
         cfg.allowSharedWriteLease =
             tbl["allow_shared_write_lease"].value_or(cfg.allowSharedWriteLease);
 
+        if (tbl.contains("cors_allow_origins")) {
+            const auto origins = parseStringArray(tbl["cors_allow_origins"]);
+            if (!origins.has_value()) {
+                return std::nullopt;
+            }
+            cfg.corsAllowOrigins = *origins;
+        }
+
         if (tbl.contains("listen")) {
             const auto* listenTbl = tbl["listen"].as_table();
             if (listenTbl == nullptr) {
@@ -121,6 +146,13 @@ std::optional<GatewayConfig> GatewayConfig::load(const std::string& path) {
             cfg.listenHost = (*listenTbl)["host"].value_or(cfg.listenHost);
             cfg.listenPort = (*listenTbl)["port"].value_or(cfg.listenPort);
             cfg.staticRoot = (*listenTbl)["static_dir"].value_or(cfg.staticRoot);
+            if (listenTbl->contains("cors_allow_origins")) {
+                const auto origins = parseStringArray((*listenTbl)["cors_allow_origins"]);
+                if (!origins.has_value()) {
+                    return std::nullopt;
+                }
+                cfg.corsAllowOrigins = *origins;
+            }
         }
 
         if (tbl.contains("upstream")) {

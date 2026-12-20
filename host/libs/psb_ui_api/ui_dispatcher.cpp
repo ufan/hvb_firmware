@@ -146,7 +146,6 @@ UiResponse jsonResp(int status, const std::string& jsonBody) {
     res.contentType = "application/json; charset=utf-8";
     res.body = jsonBody;
     res.headers["Cache-Control"] = "no-store";
-    res.headers["Access-Control-Allow-Origin"] = "*";
     return res;
 }
 
@@ -162,11 +161,59 @@ UiResponse corsOptionsResp() {
     UiResponse res;
     res.status = 204;
     res.contentType = "text/plain; charset=utf-8";
-    res.headers["Access-Control-Allow-Origin"] = "*";
     res.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, PATCH, DELETE, OPTIONS";
     res.headers["Access-Control-Allow-Headers"] =
         "Content-Type, X-PSB-API-Key, X-PSB-Lease-Id, X-PSB-Participant-Id";
     return res;
+}
+
+bool isMutatingHttpMethod(std::string_view method) {
+    return method == "POST" || method == "PUT" || method == "PATCH" || method == "DELETE";
+}
+
+std::optional<std::string> extractHttpOriginAuthority(std::string_view origin) {
+    const std::string lower = toLowerAscii(origin);
+    std::string_view rest;
+    if (lower.rfind("http://", 0) == 0) {
+        rest = std::string_view(lower).substr(7);
+    } else if (lower.rfind("https://", 0) == 0) {
+        rest = std::string_view(lower).substr(8);
+    } else {
+        return std::nullopt;
+    }
+    if (!rest.empty() && rest.back() == '/') {
+        rest.remove_suffix(1);
+    }
+    if (rest.empty()) {
+        return std::nullopt;
+    }
+    if (rest.find_first_of("/?#@ \t\r\n") != std::string_view::npos) {
+        return std::nullopt;
+    }
+    return std::string(rest);
+}
+
+bool isTrustedOrigin(std::string_view origin,
+                     const UiRequest& req,
+                     const UiDispatcherConfig& cfg) {
+    const std::string lowerOrigin = toLowerAscii(origin);
+    for (const auto& allowed : cfg.allowedCorsOrigins) {
+        if (!allowed.empty() && toLowerAscii(allowed) == lowerOrigin) {
+            return true;
+        }
+    }
+    if (cfg.isDesktopWebView) {
+        if (lowerOrigin == "null" || lowerOrigin == "psb://app" ||
+            lowerOrigin == "https://psb.local" || lowerOrigin == "http://psb.local") {
+            return true;
+        }
+    }
+    const auto authority = extractHttpOriginAuthority(origin);
+    const std::string host = toLowerAscii(req.headerValue("host"));
+    if (authority.has_value() && !host.empty() && *authority == host) {
+        return true;
+    }
+    return false;
 }
 
 int64_t queryInt64(const UiRequest& req, std::string_view name, int64_t fallback) {
@@ -472,6 +519,33 @@ PsbUiDispatcher::PsbUiDispatcher(IPsbUiBackend& backend, UiDispatcherConfig conf
       m_config(std::move(config)) {}
 
 UiResponse PsbUiDispatcher::dispatch(const UiRequest& rawReq) const {
+    const std::string method = toUpperAscii(rawReq.method.empty() ? "GET" : rawReq.method);
+    const bool mutatingOrOptions = isMutatingHttpMethod(method) || method == "OPTIONS";
+    const auto originOpt = rawReq.findHeader("origin");
+    const bool hasOrigin = originOpt.has_value() && !originOpt->empty();
+    bool trustedOrigin = false;
+
+    if (!hasOrigin) {
+        if (mutatingOrOptions &&
+            toLowerAscii(rawReq.headerValue("sec-fetch-site")) == "cross-site") {
+            return errorResp(403, "cross-origin request blocked");
+        }
+    } else {
+        trustedOrigin = isTrustedOrigin(*originOpt, rawReq, m_config);
+        if (!trustedOrigin && mutatingOrOptions) {
+            return errorResp(403, "cross-origin request blocked");
+        }
+    }
+
+    UiResponse res = dispatchInner(rawReq);
+    if (trustedOrigin && hasOrigin) {
+        res.headers["Access-Control-Allow-Origin"] = *originOpt;
+        res.headers["Vary"] = "Origin";
+    }
+    return res;
+}
+
+UiResponse PsbUiDispatcher::dispatchInner(const UiRequest& rawReq) const {
     UiRequest req = rawReq;
     req.method = toUpperAscii(rawReq.method.empty() ? "GET" : rawReq.method);
 
@@ -548,7 +622,6 @@ UiResponse PsbUiDispatcher::dispatch(const UiRequest& rawReq) const {
             res.status = 200;
             res.contentType = "text/plain; version=0.0.4; charset=utf-8";
             res.headers["Cache-Control"] = "no-store";
-            res.headers["Access-Control-Allow-Origin"] = "*";
             res.body = m_backend.formatMetrics();
             return res;
         }
@@ -672,7 +745,6 @@ UiResponse PsbUiDispatcher::dispatch(const UiRequest& rawReq) const {
                                                  sanitizeFilenameComponent(board) + "_ch" +
                                                  std::to_string(ch) + ".csv\"";
             res.headers["Cache-Control"] = "no-store";
-            res.headers["Access-Control-Allow-Origin"] = "*";
             res.body = m_backend.exportCsv(board, ch, fromMs, toMs);
             return res;
         }
@@ -689,7 +761,6 @@ UiResponse PsbUiDispatcher::dispatch(const UiRequest& rawReq) const {
             res.headers["Content-Disposition"] =
                 "attachment; filename=\"psb_monitor_snapshot.sqlite\"";
             res.headers["Cache-Control"] = "no-store";
-            res.headers["Access-Control-Allow-Origin"] = "*";
             res.isBinary = true;
             res.body = std::move(bytes);
             return res;
@@ -701,7 +772,6 @@ UiResponse PsbUiDispatcher::dispatch(const UiRequest& rawReq) const {
             res.contentType = "application/toml; charset=utf-8";
             res.headers["Content-Disposition"] = "attachment; filename=\"topology.toml\"";
             res.headers["Cache-Control"] = "no-store";
-            res.headers["Access-Control-Allow-Origin"] = "*";
             res.body = m_backend.topologyConfig().toTomlString();
             return res;
         }
@@ -857,6 +927,10 @@ UiResponse PsbUiDispatcher::dispatch(const UiRequest& rawReq) const {
         if (items.size() == 1 && items[0].channelIndex == -1 &&
             items[0].result.status == psb::svc::ServiceCommandStatus::Rejected) {
             return errorResp(403, items[0].result.message);
+        }
+        if (items.size() == 1 && items[0].channelIndex == -1 &&
+            items[0].result.status == psb::svc::ServiceCommandStatus::NotFound) {
+            return errorResp(404, items[0].result.message);
         }
 
         Json::Value v(Json::objectValue);

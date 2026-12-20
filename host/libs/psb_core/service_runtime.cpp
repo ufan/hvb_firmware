@@ -2,6 +2,7 @@
 
 #include "board_catalog.h"
 #include "bus_scheduler.h"
+#include "channel_policy.h"
 #include "psb_board_session.h"
 #include "psb_serial_bus.h"
 #include "service_commands.h"
@@ -596,22 +597,31 @@ std::vector<AllOffItemResult> ServiceRuntime::allOutputsOff(const ServiceAccessP
         int channelIndex = 0;
         std::shared_ptr<BoardRuntime> board;
     };
+    auto channelSnapshotWasActive = [](const ChannelSnapshot& ch) {
+        const uint16_t caps = ch.capabilityFlags != 0 ? ch.capabilityFlags : ch.live.chCapFlags;
+        const bool oeActive = (ch.live.status & psb::ChStatus::OUTPUT_ENABLE_ACTIVE) != 0;
+        const bool driveActive = (ch.live.status & psb::ChStatus::OUTPUT_DRIVE_NONZERO) != 0;
+        const bool logicalOn = psb::channelIsOn(
+            (caps & CH_CAP_OUTPUT_ENABLE) != 0,
+            (caps & CH_CAP_RAW_OUTPUT_DRIVE) != 0,
+            oeActive,
+            driveActive);
+        return oeActive || driveActive || logicalOn;
+    };
+
     std::vector<TargetChannel> targets;
+    bool filterMatched = false;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
-        m_events.append(ServiceEventKind::CommandAccepted, auditTarget, "all-outputs-off accepted");
         if (!groupIdFilter.empty()) {
             for (const auto& grp : m_topology.groups) {
                 if (grp.groupId != groupIdFilter) {
                     continue;
                 }
+                filterMatched = true;
                 for (const auto& gc : grp.channels) {
                     auto board = findBoardLocked(gc.boardId);
                     if (!board) {
-                        continue;
-                    }
-                    const auto snap = board->snapshotPtr();
-                    if (snap->state != BoardConnectionState::Online) {
                         continue;
                     }
                     targets.push_back({gc.boardId, gc.channelIndex, std::move(board)});
@@ -627,14 +637,41 @@ std::vector<AllOffItemResult> ServiceRuntime::allOutputsOff(const ServiceAccessP
                 if (!boardIdFilter.empty() && snap->boardId != boardIdFilter) {
                     continue;
                 }
-                if (snap->state != BoardConnectionState::Online) {
-                    continue;
+                if (!boardIdFilter.empty()) {
+                    filterMatched = true;
                 }
-                for (const auto& ch : snap->channels) {
-                    targets.push_back({snap->boardId, ch.channelIndex, board});
+                if (snap->state == BoardConnectionState::Online) {
+                    for (const auto& ch : snap->channels) {
+                        targets.push_back({snap->boardId, ch.channelIndex, board});
+                    }
+                } else if (!boardIdFilter.empty()) {
+                    if (snap->channels.empty()) {
+                        targets.push_back({snap->boardId, 0, board});
+                    } else {
+                        for (const auto& ch : snap->channels) {
+                            targets.push_back({snap->boardId, ch.channelIndex, board});
+                        }
+                    }
+                } else {
+                    for (const auto& ch : snap->channels) {
+                        if (channelSnapshotWasActive(ch)) {
+                            targets.push_back({snap->boardId, ch.channelIndex, board});
+                        }
+                    }
                 }
             }
         }
+        if ((!groupIdFilter.empty() || !boardIdFilter.empty()) && !filterMatched) {
+            const std::string msg = !groupIdFilter.empty()
+                ? ("group not found: " + groupIdFilter)
+                : ("board not found: " + boardIdFilter);
+            const ServiceCommandResult notFound{
+                ServiceCommandStatus::NotFound, false, false, msg};
+            m_events.append(ServiceEventKind::CommandFinished, auditTarget, msg);
+            (void)m_auditor.record("all-outputs-off", auditTarget, notFound, request, m_events);
+            return {{auditTarget, -1, notFound}};
+        }
+        m_events.append(ServiceEventKind::CommandAccepted, auditTarget, "all-outputs-off accepted");
     }
 
     std::vector<AllOffItemResult> results(targets.size());

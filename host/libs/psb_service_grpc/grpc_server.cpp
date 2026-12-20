@@ -379,11 +379,13 @@ public:
                                    const psb::service::v1::AcquireWriteLeaseRequest* request,
                                    psb::service::v1::WriteLeaseResponse* response) override {
         ServiceRequestContext authCtx;
-        if (const auto st = authorizeCall(context, true, false, authCtx); !st.ok()) {
+        bool allowGatewayDelegation = false;
+        if (const auto st = authorizeCall(context, true, false, authCtx, &allowGatewayDelegation);
+            !st.ok()) {
             return st;
         }
         const auto decision = m_runtime.acquireWriteLease(
-            resolveLeaseRequest(context, request->operator_(), authCtx),
+            resolveLeaseRequest(allowGatewayDelegation, request->operator_(), authCtx),
             request->participant_id());
         mapLeaseDecision(decision, response);
         return grpc::Status::OK;
@@ -393,10 +395,13 @@ public:
                                  const psb::service::v1::RenewWriteLeaseRequest* request,
                                  psb::service::v1::WriteLeaseResponse* response) override {
         ServiceRequestContext authCtx;
-        if (const auto st = authorizeCall(context, true, false, authCtx); !st.ok()) {
+        bool allowGatewayDelegation = false;
+        if (const auto st = authorizeCall(context, true, false, authCtx, &allowGatewayDelegation);
+            !st.ok()) {
             return st;
         }
-        auto svcRequest = resolveLeaseRequest(context, request->operator_(), authCtx);
+        auto svcRequest =
+            resolveLeaseRequest(allowGatewayDelegation, request->operator_(), authCtx);
         svcRequest.expectedLeaseId = request->expected_lease_id();
         const auto decision = m_runtime.renewWriteLease(svcRequest, request->participant_id());
         mapLeaseDecision(decision, response);
@@ -407,11 +412,13 @@ public:
                                    const psb::service::v1::ReleaseWriteLeaseRequest* request,
                                    psb::service::v1::WriteLeaseResponse* response) override {
         ServiceRequestContext authCtx;
-        if (const auto st = authorizeCall(context, true, false, authCtx); !st.ok()) {
+        bool allowGatewayDelegation = false;
+        if (const auto st = authorizeCall(context, true, false, authCtx, &allowGatewayDelegation);
+            !st.ok()) {
             return st;
         }
         const auto decision = m_runtime.releaseWriteLease(
-            resolveLeaseRequest(context, request->operator_(), authCtx));
+            resolveLeaseRequest(allowGatewayDelegation, request->operator_(), authCtx));
         mapLeaseDecision(decision, response);
         return grpc::Status::OK;
     }
@@ -421,11 +428,13 @@ public:
         const psb::service::v1::CloseWriteLeaseParticipantRequest* request,
         psb::service::v1::WriteLeaseResponse* response) override {
         ServiceRequestContext authCtx;
-        if (const auto st = authorizeCall(context, true, false, authCtx); !st.ok()) {
+        bool allowGatewayDelegation = false;
+        if (const auto st = authorizeCall(context, true, false, authCtx, &allowGatewayDelegation);
+            !st.ok()) {
             return st;
         }
         const auto decision = m_runtime.closeWriteLeaseParticipant(
-            resolveLeaseRequest(context, request->operator_(), authCtx),
+            resolveLeaseRequest(allowGatewayDelegation, request->operator_(), authCtx),
             request->participant_id());
         mapLeaseDecision(decision, response);
         return grpc::Status::OK;
@@ -436,11 +445,13 @@ public:
         const psb::service::v1::ForceReleaseWriteLeaseRequest* request,
         psb::service::v1::WriteLeaseResponse* response) override {
         ServiceRequestContext authCtx;
-        if (const auto st = authorizeCall(context, true, true, authCtx); !st.ok()) {
+        bool allowGatewayDelegation = false;
+        if (const auto st = authorizeCall(context, true, true, authCtx, &allowGatewayDelegation);
+            !st.ok()) {
             return st;
         }
         const auto decision = m_runtime.forceReleaseWriteLease(
-            resolveLeaseRequest(context, request->operator_(), authCtx),
+            resolveLeaseRequest(allowGatewayDelegation, request->operator_(), authCtx),
             request->reason());
         mapLeaseDecision(decision, response);
         return grpc::Status::OK;
@@ -451,11 +462,13 @@ public:
         const psb::service::v1::ForceAcquireWriteLeaseRequest* request,
         psb::service::v1::WriteLeaseResponse* response) override {
         ServiceRequestContext authCtx;
-        if (const auto st = authorizeCall(context, true, true, authCtx); !st.ok()) {
+        bool allowGatewayDelegation = false;
+        if (const auto st = authorizeCall(context, true, true, authCtx, &allowGatewayDelegation);
+            !st.ok()) {
             return st;
         }
         const auto decision = m_runtime.forceAcquireWriteLease(
-            resolveLeaseRequest(context, request->operator_(), authCtx),
+            resolveLeaseRequest(allowGatewayDelegation, request->operator_(), authCtx),
             request->reason());
         mapLeaseDecision(decision, response);
         return grpc::Status::OK;
@@ -1325,12 +1338,19 @@ private:
     grpc::Status authorizeCall(grpc::ServerContext* context,
                                bool requiresWrite,
                                bool requiresAdmin,
-                               ServiceRequestContext& outCtx) {
+                               ServiceRequestContext& outCtx,
+                               bool* outAllowGatewayDelegation = nullptr) {
         const std::string peer = context ? context->peer() : std::string();
         const bool isUnixPeer = (peer.rfind("unix:", 0) == 0);
         const std::string clientKind = metadataValue(context, "x-psb-client-kind");
+        if (outAllowGatewayDelegation != nullptr) {
+            *outAllowGatewayDelegation = false;
+        }
 
         if (isUnixPeer && !m_config.requireLocalAuth) {
+            if (outAllowGatewayDelegation != nullptr) {
+                *outAllowGatewayDelegation = true;
+            }
             if (clientKind == "gateway") {
                 outCtx = requestFromGatewayMetadata(context, requiresWrite);
             } else {
@@ -1355,7 +1375,11 @@ private:
             return grpc::Status(grpc::StatusCode::PERMISSION_DENIED, "admin permission denied");
         }
 
-        if (clientKind == "gateway") {
+        const bool canDelegateGateway = (clientKind == "gateway") && canForceLease(auth.identity);
+        if (outAllowGatewayDelegation != nullptr) {
+            *outAllowGatewayDelegation = canDelegateGateway;
+        }
+        if (canDelegateGateway) {
             outCtx = requestFromGatewayMetadata(context, requiresWrite);
             return grpc::Status::OK;
         }
@@ -1364,7 +1388,8 @@ private:
             isUnixPeer ? ServiceClientLocation::Local : ServiceClientLocation::Remote,
             requiresWrite ? ServiceOperationKind::MutatingCommand : ServiceOperationKind::ReadSnapshot,
             peer};
-        outCtx.clientKind = isUnixPeer ? "local-cli" : "remote-grpc";
+        outCtx.clientKind = (clientKind == "gateway") ? "gateway"
+                                                      : (isUnixPeer ? "local-cli" : "remote-grpc");
         outCtx.operatorId = auth.identity.id;
         outCtx.operatorDisplayName = auth.identity.displayName;
         outCtx.credentialType = toString(auth.identity.credentialType);
@@ -1377,13 +1402,10 @@ private:
         return grpc::Status::OK;
     }
 
-    ServiceRequestContext resolveLeaseRequest(const grpc::ServerContext* context,
+    ServiceRequestContext resolveLeaseRequest(bool allowGatewayDelegation,
                                               const psb::service::v1::OperatorContext& protoOp,
                                               const ServiceRequestContext& authCtx) const {
-        const std::string clientKind = metadataValue(context, "x-psb-client-kind");
-        const std::string peer = context ? context->peer() : std::string();
-        const bool isUnixPeer = (peer.rfind("unix:", 0) == 0);
-        if ((isUnixPeer && !m_config.requireLocalAuth) || clientKind == "gateway") {
+        if (allowGatewayDelegation) {
             return leaseRequestFromOperator(protoOp);
         }
         return authCtx;

@@ -82,12 +82,10 @@ psb::desktop::CloseGuardDecision evaluateHvCloseGuard(psb::ui::InProcessUiBacken
     Json::Value channelsJson(Json::arrayValue);
     int activeCount = 0;
     for (const auto& board : snap.boards) {
-        if (board.state != psb::svc::BoardConnectionState::Online) {
-            continue;
-        }
+        const bool isOnline = (board.state == psb::svc::BoardConnectionState::Online);
         const double iScale = std::pow(10.0, static_cast<double>(board.systemInfo.currentUnitExp));
         for (const auto& ch : board.channels) {
-            if (!ch.online) {
+            if (isOnline && !ch.online) {
                 continue;
             }
             const uint16_t caps =
@@ -109,6 +107,9 @@ psb::desktop::CloseGuardDecision evaluateHvCloseGuard(psb::ui::InProcessUiBacken
             Json::Value item(Json::objectValue);
             item["boardId"] = board.boardId;
             item["ch"] = ch.channelIndex;
+            if (!isOnline) {
+                item["offline"] = true;
+            }
             if (!ch.name.empty()) {
                 item["alias"] = ch.name;
             }
@@ -134,14 +135,22 @@ psb::desktop::CloseGuardDecision evaluateHvCloseGuard(psb::ui::InProcessUiBacken
 }
 
 bool forceAllOutputsOff(psb::ui::InProcessUiBackend& backend) {
+    const auto guard = evaluateHvCloseGuard(backend);
+    if (guard.allowClose) {
+        return true;
+    }
     psb::svc::ServiceRequestContext ctx;
     ctx.location = psb::svc::ServiceClientLocation::Local;
     ctx.operation = psb::svc::ServiceOperationKind::MutatingCommand;
     ctx.clientIdentity = "psb-desktop-close-guard";
     ctx.clientKind = "psb-desktop";
     const auto results = backend.allOutputsOff(true, {}, {}, ctx);
+    if (results.empty()) {
+        return false;
+    }
     for (const auto& item : results) {
-        if (!item.result.accepted && !item.result.completed) {
+        if (!item.result.completed ||
+            item.result.status != psb::svc::ServiceCommandStatus::Completed) {
             return false;
         }
     }
@@ -439,6 +448,7 @@ int main(int argc, char* argv[]) {
 
     psb::ui::UiDispatcherConfig dispCfg;
     dispCfg.staticDir = opts.staticDir;
+    dispCfg.isDesktopWebView = true;
     psb::ui::PsbUiDispatcher dispatcher(backend, dispCfg);
 
     auto shell = psb::desktop::createWebViewShell(shellCfg, err);

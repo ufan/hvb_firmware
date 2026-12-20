@@ -503,11 +503,42 @@ TEST_CASE("PsbUiDispatcher routes full in-process lifecycle, virtual board contr
 
     PsbUiDispatcher dispatcher(backend);
 
-    // 1. CORS OPTIONS & Calibration 501
+    // 1. CORS Origin enforcement, OPTIONS & Calibration 501
     {
-        const auto opt = dispatcher.dispatch({"OPTIONS", "/api/snapshot", {}, {}, "", true});
-        CHECK(opt.status == 204);
-        CHECK(opt.headers.at("Access-Control-Allow-Origin") == "*");
+        const auto optNoOrigin = dispatcher.dispatch({"OPTIONS", "/api/snapshot", {}, {}, "", true});
+        CHECK(optNoOrigin.status == 204);
+        CHECK(optNoOrigin.headers.find("Access-Control-Allow-Origin") == optNoOrigin.headers.end());
+
+        const auto optSameOrigin = dispatcher.dispatch(
+            {"OPTIONS", "/api/safety/all-off", {},
+             {{"Origin", "http://127.0.0.1:8080"}, {"Host", "127.0.0.1:8080"}}, "", true});
+        CHECK(optSameOrigin.status == 204);
+        CHECK(optSameOrigin.headers.at("Access-Control-Allow-Origin") == "http://127.0.0.1:8080");
+        CHECK(optSameOrigin.headers.at("Vary") == "Origin");
+
+        const auto optCrossOrigin = dispatcher.dispatch(
+            {"OPTIONS", "/api/safety/all-off", {},
+             {{"Origin", "https://evil.example"}, {"Host", "127.0.0.1:8080"}}, "", true});
+        CHECK(optCrossOrigin.status == 403);
+        CHECK(optCrossOrigin.headers.find("Access-Control-Allow-Origin") == optCrossOrigin.headers.end());
+
+        const auto postCrossOrigin = dispatcher.dispatch(
+            {"POST", "/api/safety/all-off", {},
+             {{"Origin", "https://evil.example"}, {"Host", "127.0.0.1:8080"}}, "{}", true});
+        CHECK(postCrossOrigin.status == 403);
+        CHECK(postCrossOrigin.headers.find("Access-Control-Allow-Origin") == postCrossOrigin.headers.end());
+
+        const auto postCrossSiteNoOrigin = dispatcher.dispatch(
+            {"POST", "/api/safety/all-off", {},
+             {{"Sec-Fetch-Site", "cross-site"}, {"Host", "127.0.0.1:8080"}}, "{}", true});
+        CHECK(postCrossSiteNoOrigin.status == 403);
+
+        const auto postUnknownBoard = dispatcher.dispatch(
+            {"POST", "/api/safety/all-off", {},
+             {{"Origin", "http://127.0.0.1:8080"}, {"Host", "127.0.0.1:8080"}},
+             R"({"boardId":"no-such-board"})", true});
+        CHECK(postUnknownBoard.status == 404);
+        CHECK(postUnknownBoard.headers.at("Access-Control-Allow-Origin") == "http://127.0.0.1:8080");
 
         for (const char* calPath : {"/api/calibration", "/api/calibration/unlock", "/api/calibration/sample"}) {
             const auto cal = dispatcher.dispatch({"POST", calPath, {}, {}, "{}", true});

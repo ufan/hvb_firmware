@@ -74,11 +74,12 @@ void runSweepCommand(FactorySession& session,
         cfg.safeRampDownStepDac = session.safeRampStepDac();
         cfg.safeRampDownIntervalMs = session.safeRampIntervalMs();
 
+        session.clearSweepAbort();
         const auto outcome = psb::cal::runCalibrationSweep(
             session.session(),
             ch,
             cfg,
-            nullptr,
+            &session.sweepAbortFlag(),
             [&](const psb::cal::SweepProgress& p) {
                 out << "  [" << (p.stepIndex + 1) << "/" << p.totalSteps << "]"
                     << " DAC=" << p.dacCode
@@ -128,14 +129,14 @@ double computeAxisSpan(const std::vector<psb::cal::CalibrationPoint>& points, bo
 void printAxisFit(std::ostream& out,
                   int ch,
                   const char* axisLabel,
-                  const char* coeffType,
+                  const char* /*coeffType*/,
                   const psb::cal::LinearFitResult& fit) {
     if (!fit.valid) {
         out << "CH" << ch << " " << axisLabel << " fit: INVALID\n";
         return;
     }
     out << std::fixed << std::setprecision(6)
-        << "CH" << ch << " " << axisLabel << " fit:"
+        << "CH" << ch << " " << axisLabel << " fit (raw ADC_LSB/DAC_LSB linearity only):"
         << " slope=" << fit.slope
         << std::setprecision(3)
         << " intercept=" << fit.intercept
@@ -145,12 +146,6 @@ void printAxisFit(std::ostream& out,
         << " maxResidual=" << fit.maxAbsResidual
         << " rmsResidual=" << fit.rmsResidual
         << " points=" << fit.pointCount << "\n";
-
-    const auto regs = psb::cal::encodeAxisWithAutoExp(fit);
-    if (regs.valid) {
-        out << "  suggested coeff: cal coeff " << coeffType << " "
-            << regs.k << " " << regs.b << " " << regs.kExp << "\n";
-    }
 }
 
 void runFitCommand(FactorySession& session, std::ostream& out, const std::string& axisArg) {
@@ -797,20 +792,17 @@ std::unique_ptr<cli::Menu> buildRootMenu(FactorySession& session, const std::str
                     if (!(caps & CH_CAP_RAW_OUTPUT_DRIVE)) {
                         out << "Error: CH" << ch << " has no DAC — 'out' coefficients don't apply\n"; return;
                     }
-                    ok = session.session().writeCalibrationOutput(ch, kRaw, bRaw) &&
-                         session.session().writeCalibrationOutputExp(ch, expRaw);
+                    ok = session.session().writeCalibrationOutputAxis(ch, kRaw, bRaw, expRaw);
                 } else if (type == "meas-v") {
                     if (!(caps & CH_CAP_VOLTAGE_MEASUREMENT)) {
                         out << "Error: CH" << ch << " has no voltage measurement\n"; return;
                     }
-                    ok = session.session().writeCalibrationMeasV(ch, kRaw, bRaw) &&
-                         session.session().writeCalibrationMeasVExp(ch, expRaw);
+                    ok = session.session().writeCalibrationMeasVAxis(ch, kRaw, bRaw, expRaw);
                 } else if (type == "meas-i") {
                     if (!(caps & CH_CAP_CURRENT_MEASUREMENT)) {
                         out << "Error: CH" << ch << " has no current measurement\n"; return;
                     }
-                    ok = session.session().writeCalibrationMeasI(ch, kRaw, bRaw) &&
-                         session.session().writeCalibrationMeasIExp(ch, expRaw);
+                    ok = session.session().writeCalibrationMeasIAxis(ch, kRaw, bRaw, expRaw);
                 } else { out << "Error: type must be out|meas-v|meas-i\n"; return; }
                 if (ok) out << "CH" << ch << " " << type << " K=" << kRaw << " Exp=" << expRaw
                             << " B=" << bRaw << "\n";

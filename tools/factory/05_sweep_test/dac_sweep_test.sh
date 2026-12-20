@@ -63,7 +63,9 @@ cli_raw() {
 }
 
 write_reg() {
-    cli_raw fc06 "$1" "$2" >/dev/null
+    local out
+    out="$(cli_raw fc06 "$1" "$2")" || return 1
+    [[ "$out" == "OK" ]]
 }
 
 read_regs() {

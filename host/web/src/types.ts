@@ -453,6 +453,7 @@ export interface HvCloseBlockedChannel {
   alias?: string;
   voltageV?: number;
   currentA?: number;
+  offline?: boolean;
 }
 
 export interface HvCloseBlockedState {

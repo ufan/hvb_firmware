@@ -54,8 +54,13 @@ PsbBoardSession::~PsbBoardSession() = default;
 // opening the port. Now decoupled from opening the port at all: the bus is
 // already connected (or in test mode) by the time this runs.
 bool PsbBoardSession::verifyProtocol(int timeoutOverrideMs) {
+    if (!m_impl->bus || !m_impl->bus->isConnected()) {
+        m_impl->errorText = "not connected";
+        m_impl->verified = false;
+        return false;
+    }
     uint16_t probe[2] = {0xFFFF, 0xFFFF};
-    if (!readRegsInternal(false, reg::sysAddr(0), 2, probe, timeoutOverrideMs)) {
+    if (!m_impl->bus->readInputRegs(m_impl->slaveId, reg::sysAddr(0), 2, probe, timeoutOverrideMs)) {
         m_impl->errorText = "no response from board — check baud rate, slave ID, and cabling";
         m_impl->verified = false;
         return false;
@@ -131,6 +136,10 @@ void PsbBoardSession::detachTestArrays() {
 bool PsbBoardSession::checkConnected() {
     if (!m_impl->bus || !m_impl->bus->isConnected()) {
         m_impl->errorText = "not connected";
+        return false;
+    }
+    if (!m_impl->verified) {
+        m_impl->errorText = "protocol not verified";
         return false;
     }
     return true;
@@ -876,6 +885,27 @@ bool PsbBoardSession::writeCalibrationMeasIExp(int ch, int16_t exp) {
     uint16_t reg = static_cast<uint16_t>(exp);
     return CHW(CH_MEASURED_I_CAL_K_EXP, &reg);
 }
+bool PsbBoardSession::writeCalibrationOutputAxis(int ch, uint32_t k, int32_t b, int16_t exp) {
+    uint16_t buf[5] = {};
+    reg::uint32ToRegs(k, buf[0], buf[1]);
+    reg::int32ToRegs(b, buf[2], buf[3]);
+    buf[4] = static_cast<uint16_t>(exp);
+    return CHWN(CH_OUTPUT_CAL_K_HI, 5, buf);
+}
+bool PsbBoardSession::writeCalibrationMeasVAxis(int ch, uint32_t k, int32_t b, int16_t exp) {
+    uint16_t buf[5] = {};
+    reg::uint32ToRegs(k, buf[0], buf[1]);
+    reg::int32ToRegs(b, buf[2], buf[3]);
+    buf[4] = static_cast<uint16_t>(exp);
+    return CHWN(CH_MEASURED_V_CAL_K_HI, 5, buf);
+}
+bool PsbBoardSession::writeCalibrationMeasIAxis(int ch, uint32_t k, int32_t b, int16_t exp) {
+    uint16_t buf[5] = {};
+    reg::uint32ToRegs(k, buf[0], buf[1]);
+    reg::int32ToRegs(b, buf[2], buf[3]);
+    buf[4] = static_cast<uint16_t>(exp);
+    return CHWN(CH_MEASURED_I_CAL_K_HI, 5, buf);
+}
 
 #undef CHW
 #undef CHWN
@@ -913,7 +943,7 @@ bool PsbBoardSession::sendCalibrationSampleCommand(int ch) {
     // port's normal response timeout even though the device is healthy.
     // Scope a longer timeout to just this one request so every other command
     // keeps the fast default.
-    constexpr int kCalSampleTimeoutMs = 2000;
+    constexpr int kCalSampleTimeoutMs = 3500;
     uint16_t v = CAL_COMMAND_EXECUTE;
     return writeRegsInternal(reg::chAddr(ch, CH_CAL_SAMPLE_CMD), 1, &v, kCalSampleTimeoutMs);
 }
@@ -923,13 +953,13 @@ bool PsbBoardSession::sendCalibrationCommitCommand(int ch) {
     return writeRegsInternal(reg::chAddr(ch, CH_CAL_COMMIT_CMD), 1, &v);
 }
 
-CalibrationSnapshot PsbBoardSession::readCalibrationSnapshot(int ch) {
+bool PsbBoardSession::readCalibrationSnapshotChecked(int ch, CalibrationSnapshot& out) {
     CalibrationSnapshot snap;
-    if (!checkConnected()) return snap;
+    if (!checkConnected()) return false;
 
     const uint16_t base = reg::chAddr(ch, 0);
     uint16_t caps = 0;
-    if (!readRegsInternal(false, base + CH_CAPABILITY_FLAGS, 1, &caps)) return snap;
+    if (!readRegsInternal(false, base + CH_CAPABILITY_FLAGS, 1, &caps)) return false;
 
     const bool hasV = ChannelPolicy::supportsMeasuredVoltage(caps);
     const bool hasI = ChannelPolicy::supportsMeasuredCurrent(caps);
@@ -938,18 +968,18 @@ CalibrationSnapshot PsbBoardSession::readCalibrationSnapshot(int ch) {
     if (hasV && hasI) {
         /* v4: CH_RAW_ADC_VOLTAGE (14..15), CH_MEASURED_CURRENT (16..17), CH_RAW_ADC_CURRENT (18..19) */
         uint16_t ibuf[6] = {};
-        if (!readRegsInternal(false, base + CH_RAW_ADC_VOLTAGE_HI, 6, ibuf)) return snap;
+        if (!readRegsInternal(false, base + CH_RAW_ADC_VOLTAGE_HI, 6, ibuf)) return false;
         snap.rawAdcVoltage = reg::int32FromRegs(ibuf[0], ibuf[1]);
         snap.rawAdcCurrent = reg::int32FromRegs(ibuf[4], ibuf[5]);
     } else {
         if (hasV) {
             uint16_t vbuf[2] = {};
-            if (!readRegsInternal(false, base + CH_RAW_ADC_VOLTAGE_HI, 2, vbuf)) return snap;
+            if (!readRegsInternal(false, base + CH_RAW_ADC_VOLTAGE_HI, 2, vbuf)) return false;
             snap.rawAdcVoltage = reg::int32FromRegs(vbuf[0], vbuf[1]);
         }
         if (hasI) {
             uint16_t cbuf[2] = {};
-            if (!readRegsInternal(false, base + CH_RAW_ADC_CURRENT_HI, 2, cbuf)) return snap;
+            if (!readRegsInternal(false, base + CH_RAW_ADC_CURRENT_HI, 2, cbuf)) return false;
             snap.rawAdcCurrent = reg::int32FromRegs(cbuf[0], cbuf[1]);
         }
     }
@@ -957,10 +987,17 @@ CalibrationSnapshot PsbBoardSession::readCalibrationSnapshot(int ch) {
     if (hasDrive) {
         /* offsets 50-51: CAL_OUTPUT_ENABLE, CAL_DAC_CODE */
         uint16_t hbuf[2] = {};
-        if (!readRegsInternal(true, base + CH_CAL_OUTPUT_ENABLE, 2, hbuf)) return snap;
+        if (!readRegsInternal(true, base + CH_CAL_OUTPUT_ENABLE, 2, hbuf)) return false;
         snap.outputEnabled = hbuf[0] != 0;
         snap.rawDacCode    = hbuf[1];
     }
+    out = snap;
+    return true;
+}
+
+CalibrationSnapshot PsbBoardSession::readCalibrationSnapshot(int ch) {
+    CalibrationSnapshot snap;
+    (void)readCalibrationSnapshotChecked(ch, snap);
     return snap;
 }
 
@@ -976,6 +1013,9 @@ bool PsbBoardSession::readHoldingRegs(uint16_t addr, uint16_t count, uint16_t* o
 }
 bool PsbBoardSession::writeReg16(uint16_t addr, uint16_t value) {
     return writeRegsInternal(addr, 1, &value);
+}
+bool PsbBoardSession::writeRegs(uint16_t addr, uint16_t count, const uint16_t* values) {
+    return writeRegsInternal(addr, count, values);
 }
 
 } // namespace psb

@@ -358,6 +358,43 @@ int cmdRawFc06(psb::PsbModbusClient& client, uint16_t addr, uint16_t value) {
     return 0;
 }
 
+int cmdRawFc16(psb::PsbModbusClient& client,
+               uint32_t addr,
+               const std::vector<std::string>& rawValues) {
+    if (addr > 0xFFFFu) {
+        std::cerr << "Error: address out of uint16 range: " << addr << "\n";
+        return 1;
+    }
+    if (rawValues.empty() || rawValues.size() > 123u) {
+        std::cerr << "Error: fc16 requires 1..123 register values\n";
+        return 1;
+    }
+    std::vector<uint16_t> words;
+    words.reserve(rawValues.size());
+    for (const auto& token : rawValues) {
+        try {
+            size_t pos = 0;
+            const unsigned long parsed = std::stoul(token, &pos, 0);
+            if (pos != token.size() || parsed > 0xFFFFul) {
+                std::cerr << "Error: register value out of uint16 range: " << token << "\n";
+                return 1;
+            }
+            words.push_back(static_cast<uint16_t>(parsed));
+        } catch (const std::exception&) {
+            std::cerr << "Error: invalid register value: " << token << "\n";
+            return 1;
+        }
+    }
+    if (!client.writeRegs(static_cast<uint16_t>(addr),
+                          static_cast<uint16_t>(words.size()),
+                          words.data())) {
+        std::cerr << client.lastError() << "\n";
+        return 1;
+    }
+    std::cout << "OK\n";
+    return 0;
+}
+
 } // namespace
 
 int runCliVerbs(int argc,
@@ -421,20 +458,33 @@ int runCliVerbs(int argc,
     uint16_t raw_fc04_addr = 0, raw_fc04_count = 16;
     uint16_t raw_fc03_addr = 0, raw_fc03_count = 16;
     uint32_t raw_fc06_addr = 0, raw_fc06_value = 0;
+    uint32_t raw_fc16_addr = 0;
+    std::vector<std::string> raw_fc16_values;
 
     psb::PsbModbusClient ownedClient;
     psb::PsbModbusClient* clientPtr = testClientOverride ? testClientOverride : &ownedClient;
+    int cmdExitCode = 0;
+    auto recordWriteResult = [&](bool ok) {
+        if (ok) {
+            std::cout << "OK\n";
+        } else {
+            const std::string err = clientPtr->lastError();
+            std::cerr << (err.empty() ? "command failed" : err) << "\n";
+            cmdExitCode = 1;
+        }
+    };
 
-    monitorCmd->callback([&]() { cmdMonitor(*clientPtr, interval); });
+    monitorCmd->callback([&]() { cmdExitCode = cmdMonitor(*clientPtr, interval); });
 
     // Discovery
     auto* listCmd = app.add_subcommand("list", "Discovery")->require_subcommand(1);
-    listCmd->add_subcommand("ports", "List serial ports")->callback([&]() { cmdListPorts(); });
-    app.add_subcommand("ports", "List serial ports")->callback([&]() { cmdListPorts(); });
+    listCmd->add_subcommand("ports", "List serial ports")->callback([&]() { cmdExitCode = cmdListPorts(); });
+    auto* portsCmd = app.add_subcommand("ports", "List serial ports");
+    portsCmd->callback([&]() { cmdExitCode = cmdListPorts(); });
 
     // Top-level reads
-    app.add_subcommand("info", "System info dump")->callback([&]() { cmdInfo(*clientPtr, toolLabel); });
-    app.add_subcommand("status", "Channel summary")->callback([&]() { cmdStatus(*clientPtr); });
+    app.add_subcommand("info", "System info dump")->callback([&]() { cmdExitCode = cmdInfo(*clientPtr, toolLabel); });
+    app.add_subcommand("status", "Channel summary")->callback([&]() { cmdExitCode = cmdStatus(*clientPtr); });
 
     // Top-level convenience verbs (set-voltage / on / off)
     auto* setVoltageCmd = app.add_subcommand("set-voltage", "Set configured target voltage (raw LSB) — DAC channels only");
@@ -446,20 +496,17 @@ int runCliVerbs(int argc,
         if (!(caps & CH_CAP_RAW_OUTPUT_DRIVE)) {
             std::cerr << "ch" << set_v_ch << " has no DAC (CH_CAP_RAW_OUTPUT_DRIVE absent) — "
                       << "use 'channel " << set_v_ch << " enable-cfg' for a fixed-voltage channel instead\n";
+            cmdExitCode = 1;
             return;
         }
-        std::cout << (clientPtr->writeConfiguredTargetVoltage(set_v_ch, set_v_raw)
-                          ? "OK\n"
-                          : clientPtr->lastError() + "\n");
+        recordWriteResult(clientPtr->writeConfiguredTargetVoltage(set_v_ch, set_v_raw));
     });
 
     auto* onCmd = app.add_subcommand("on", "Enable channel output");
     onCmd->add_option("channel", on_ch, "0.." + std::to_string(psb::reg::MAX_CHANNELS - 1))
         ->required()->check(CLI::Range(0, static_cast<int>(psb::reg::MAX_CHANNELS) - 1));
     onCmd->callback([&]() {
-        std::cout << (clientPtr->sendOutputAction(on_ch, psb::OutputAction::Enable)
-                          ? "OK\n"
-                          : clientPtr->lastError() + "\n");
+        recordWriteResult(clientPtr->sendOutputAction(on_ch, psb::OutputAction::Enable));
     });
 
     auto* offCmd = app.add_subcommand("off", "Disable channel output gracefully");
@@ -471,40 +518,42 @@ int runCliVerbs(int argc,
             std::cerr << "ch" << off_ch << " is locked always-on (CH_CAP_OUTPUT_ENABLE absent) — "
                       << "disable will be rejected by the device\n";
         }
-        std::cout << (clientPtr->sendOutputAction(off_ch, psb::OutputAction::DisableGraceful)
-                          ? "OK\n"
-                          : clientPtr->lastError() + "\n");
+        recordWriteResult(clientPtr->sendOutputAction(off_ch, psb::OutputAction::DisableGraceful));
     });
 
     // System subcommands
     auto* sysCmd = app.add_subcommand("system", "System config read/write")->require_subcommand(1);
-    sysCmd->add_subcommand("config", "Read system config")->callback([&]() { cmdSystemConfig(*clientPtr); });
+    sysCmd->add_subcommand("config", "Read system config")->callback([&]() { cmdExitCode = cmdSystemConfig(*clientPtr); });
 
     auto* sysMode = sysCmd->add_subcommand("mode", "Set operating mode");
     sysMode->add_option("mode", sys_mode, "NORMAL|AUTO")->required();
     sysMode->callback([&]() {
-        std::cout << (clientPtr->writeOperatingMode(sys_mode == "AUTO" ? psb::OpMode::Automatic : psb::OpMode::Normal)
-                          ? "OK\n"
-                          : clientPtr->lastError() + "\n");
+        if (sys_mode != "AUTO" && sys_mode != "NORMAL") {
+            std::cerr << "Error: mode must be NORMAL or AUTO\n";
+            cmdExitCode = 1;
+            return;
+        }
+        recordWriteResult(clientPtr->writeOperatingMode(
+            sys_mode == "AUTO" ? psb::OpMode::Automatic : psb::OpMode::Normal));
     });
 
     auto* sysStartupPol = sysCmd->add_subcommand("startup-policy", "Set startup channel policy");
     sysStartupPol->add_option("policy", sys_startup_policy, "0=load-nvs, 1=factory-default")->required()->check(CLI::Range(0u, 1u));
     sysStartupPol->callback([&]() {
-        std::cout << (clientPtr->writeStartupChannelPolicy(sys_startup_policy) ? "OK\n" : clientPtr->lastError() + "\n");
+        recordWriteResult(clientPtr->writeStartupChannelPolicy(sys_startup_policy));
     });
 
     auto* sysAddr = sysCmd->add_subcommand("addr", "Set slave address");
     sysAddr->add_option("addr", sys_addr_val, "0-247")->required()->check(CLI::Range(0u, 247u));
     sysAddr->callback([&]() {
-        std::cout << (clientPtr->writeSlaveAddress(sys_addr_val) ? "OK\n" : clientPtr->lastError() + "\n");
+        recordWriteResult(clientPtr->writeSlaveAddress(sys_addr_val));
     });
 
     auto* sysBaud = sysCmd->add_subcommand("baud", "Set baud rate");
     sysBaud->add_option("code", sys_baud_code, "0=115200,1=9600,2=19200,3=38400")
         ->required()->check(CLI::Range(0u, 3u));
     sysBaud->callback([&]() {
-        std::cout << (clientPtr->writeBaudRateCode(sys_baud_code) ? "OK\n" : clientPtr->lastError() + "\n");
+        recordWriteResult(clientPtr->writeBaudRateCode(sys_baud_code));
     });
 
     auto* sysExtEnvInterval = sysCmd->add_subcommand("ext-env-interval", "Read or set external env sensor poll interval (0=paused, 1..3600 s)");
@@ -514,28 +563,30 @@ int runCliVerbs(int argc,
         auto info = clientPtr->readSystemInfo();
         if (!clientPtr->isConnected()) {
             std::cerr << clientPtr->lastError() << "\n";
+            cmdExitCode = 1;
             return;
         }
         if (!info.hasExtEnvSensor()) {
             std::cerr << "external environment sensor not supported by board\n";
+            cmdExitCode = 1;
             return;
         }
         if (sysExtEnvIntervalOpt->count() == 0) {
             std::cout << formatExtEnvPollInterval(info.extEnvPollIntervalSec, info.extEnvStatus) << "\n";
             return;
         }
-        std::cout << (clientPtr->setExtEnvPollInterval(sys_ext_env_interval) ? "OK\n" : clientPtr->lastError() + "\n");
+        recordWriteResult(clientPtr->setExtEnvPollInterval(sys_ext_env_interval));
     });
 
-    sysCmd->add_subcommand("save", "Save system params")->callback([&]() { std::cout << (clientPtr->sendParamAction(-1, psb::ParamAction::Save) ? "OK\n" : clientPtr->lastError() + "\n"); });
-    sysCmd->add_subcommand("load", "Load system params")->callback([&]() { std::cout << (clientPtr->sendParamAction(-1, psb::ParamAction::Load) ? "OK\n" : clientPtr->lastError() + "\n"); });
-    sysCmd->add_subcommand("factory", "Factory reset system")->callback([&]() { std::cout << (clientPtr->sendParamAction(-1, psb::ParamAction::FactoryReset) ? "OK\n" : clientPtr->lastError() + "\n"); });
+    sysCmd->add_subcommand("save", "Save system params")->callback([&]() { recordWriteResult(clientPtr->sendParamAction(-1, psb::ParamAction::Save)); });
+    sysCmd->add_subcommand("load", "Load system params")->callback([&]() { recordWriteResult(clientPtr->sendParamAction(-1, psb::ParamAction::Load)); });
+    sysCmd->add_subcommand("factory", "Factory reset system")->callback([&]() { recordWriteResult(clientPtr->sendParamAction(-1, psb::ParamAction::FactoryReset)); });
 
     // Calibration session commands
     auto* calCmd = app.add_subcommand("cal", "Calibration session commands")->require_subcommand(1);
     calCmd->add_subcommand("exit", "Exit calibration mode and restore the pre-calibration operating mode")
         ->callback([&]() {
-            std::cout << (clientPtr->exitCalibrationMode() ? "OK\n" : clientPtr->lastError() + "\n");
+            recordWriteResult(clientPtr->exitCalibrationMode());
         });
 
     // Channel subcommands
@@ -545,8 +596,12 @@ int runCliVerbs(int argc,
     chCmd->require_subcommand(1);
 
     chCmd->add_subcommand("info", "Measurements")->callback([&]() {
-        auto ci = clientPtr->readChannelInfo(ch);
-        if (!clientPtr->isConnected()) return;
+        psb::ChannelInfo ci;
+        if (!clientPtr->readChannelInfo(ch, 0, ci)) {
+            std::cerr << "Error reading ch" << ch << ": " << clientPtr->lastError() << "\n";
+            cmdExitCode = 1;
+            return;
+        }
         const auto sysInfo = clientPtr->readSystemInfo();
         const int16_t voltageUnitExp = sysInfo.voltageUnitExp;
         const int16_t currentUnitExp = sysInfo.currentUnitExp;
@@ -570,16 +625,22 @@ int runCliVerbs(int argc,
         printSep("Retries:", std::to_string(ci.retryCount));
         printSep("Cooldown:", std::to_string(ci.cooldownSec) + "s");
     });
-    chCmd->add_subcommand("config", "Configuration")->callback([&]() { cmdChannelConfig(*clientPtr, ch); });
-    chCmd->add_subcommand("cal", "Calibration")->callback([&]() { cmdChannelCal(*clientPtr, ch); });
+    chCmd->add_subcommand("config", "Configuration")->callback([&]() { cmdExitCode = cmdChannelConfig(*clientPtr, ch); });
+    chCmd->add_subcommand("cal", "Calibration")->callback([&]() { cmdExitCode = cmdChannelCal(*clientPtr, ch); });
 
     auto* chOutput = chCmd->add_subcommand("output", "Set output action");
     chOutput->add_option("action", ch_output_action, "NONE|ENABLE|DISABLE-GRACEFUL|DISABLE-IMMEDIATE")->required();
     chOutput->callback([&]() {
         psb::OutputAction oa = psb::OutputAction::None;
-        if (ch_output_action == "ENABLE") oa = psb::OutputAction::Enable;
+        if (ch_output_action == "NONE") oa = psb::OutputAction::None;
+        else if (ch_output_action == "ENABLE") oa = psb::OutputAction::Enable;
         else if (ch_output_action == "DISABLE-GRACEFUL") oa = psb::OutputAction::DisableGraceful;
         else if (ch_output_action == "DISABLE-IMMEDIATE") oa = psb::OutputAction::DisableImmediate;
+        else {
+            std::cerr << "Error: action must be NONE|ENABLE|DISABLE-GRACEFUL|DISABLE-IMMEDIATE\n";
+            cmdExitCode = 1;
+            return;
+        }
         bool isDisable = (oa == psb::OutputAction::DisableGraceful || oa == psb::OutputAction::DisableImmediate);
         if (isDisable) {
             uint16_t caps = clientPtr->readChannelInfo(ch).chCapFlags;
@@ -588,7 +649,7 @@ int runCliVerbs(int argc,
                           << "disable will be rejected by the device\n";
             }
         }
-        std::cout << (clientPtr->sendOutputAction(ch, oa) ? "OK\n" : clientPtr->lastError() + "\n");
+        recordWriteResult(clientPtr->sendOutputAction(ch, oa));
     });
 
     auto* chFault = chCmd->add_subcommand("fault", "Fault command");
@@ -597,7 +658,12 @@ int runCliVerbs(int argc,
         psb::ChannelFaultCommand fc = psb::ChannelFaultCommand::None;
         if (ch_fault_cmd == "CLEAR-ACTIVE") fc = psb::ChannelFaultCommand::ClearActiveFaultBlock;
         else if (ch_fault_cmd == "CLEAR-HISTORY") fc = psb::ChannelFaultCommand::ClearFaultHistory;
-        std::cout << (clientPtr->sendChannelFaultCommand(ch, fc) ? "OK\n" : clientPtr->lastError() + "\n");
+        else {
+            std::cerr << "Error: cmd must be CLEAR-ACTIVE|CLEAR-HISTORY\n";
+            cmdExitCode = 1;
+            return;
+        }
+        recordWriteResult(clientPtr->sendChannelFaultCommand(ch, fc));
     });
 
     auto* chVoltage = chCmd->add_subcommand("voltage", "Set configured target voltage (raw LSB) — DAC channels only");
@@ -607,11 +673,10 @@ int runCliVerbs(int argc,
         if (!(caps & CH_CAP_RAW_OUTPUT_DRIVE)) {
             std::cerr << "ch" << ch << " has no DAC (CH_CAP_RAW_OUTPUT_DRIVE absent) — "
                       << "use 'channel " << ch << " enable-cfg' for a fixed-voltage channel instead\n";
+            cmdExitCode = 1;
             return;
         }
-        std::cout << (clientPtr->writeConfiguredTargetVoltage(ch, ch_voltage_raw)
-                          ? "OK\n"
-                          : clientPtr->lastError() + "\n");
+        recordWriteResult(clientPtr->writeConfiguredTargetVoltage(ch, ch_voltage_raw));
     });
 
     auto* chEnableCfg = chCmd->add_subcommand("enable-cfg",
@@ -622,25 +687,27 @@ int runCliVerbs(int argc,
         if (caps & CH_CAP_RAW_OUTPUT_DRIVE) {
             std::cerr << "ch" << ch << " has a DAC (CH_CAP_RAW_OUTPUT_DRIVE) — "
                       << "use 'channel " << ch << " voltage' instead\n";
+            cmdExitCode = 1;
             return;
         }
         if (!(caps & CH_CAP_OUTPUT_ENABLE)) {
             std::cerr << "ch" << ch << " is locked always-on (CH_CAP_OUTPUT_ENABLE absent) — "
                       << "startup state can't be changed\n";
+            cmdExitCode = 1;
             return;
         }
-        std::cout << (clientPtr->writeOutputEnabled(ch, ch_enable_cfg != 0) ? "OK\n" : clientPtr->lastError() + "\n");
+        recordWriteResult(clientPtr->writeOutputEnabled(ch, ch_enable_cfg != 0));
     });
 
     auto* chRampUp = chCmd->add_subcommand("ramp-up", "Set ramp up (raw step, interval in seconds)");
     chRampUp->add_option("step", ch_ramp_up_step, "Raw LSB")->required();
     chRampUp->add_option("interval", ch_ramp_up_interval, "Interval in seconds")->required();
-    chRampUp->callback([&]() { std::cout << (clientPtr->writeRampUp(ch, ch_ramp_up_step, ch_ramp_up_interval) ? "OK\n" : clientPtr->lastError() + "\n"); });
+    chRampUp->callback([&]() { recordWriteResult(clientPtr->writeRampUp(ch, ch_ramp_up_step, ch_ramp_up_interval)); });
 
     auto* chRampDn = chCmd->add_subcommand("ramp-down", "Set ramp down (raw step, interval in seconds)");
     chRampDn->add_option("step", ch_ramp_dn_step, "Raw LSB")->required();
     chRampDn->add_option("interval", ch_ramp_dn_interval, "Interval in seconds")->required();
-    chRampDn->callback([&]() { std::cout << (clientPtr->writeRampDown(ch, ch_ramp_dn_step, ch_ramp_dn_interval) ? "OK\n" : clientPtr->lastError() + "\n"); });
+    chRampDn->callback([&]() { recordWriteResult(clientPtr->writeRampDown(ch, ch_ramp_dn_step, ch_ramp_dn_interval)); });
 
     auto* chRecovery = chCmd->add_subcommand("recovery", "Set channel recovery policy");
     chRecovery->add_option("policy", ch_recovery_policy, "MANUAL-LATCH|AUTO-RETRY|AUTO-DERATE|NEVER-RETRY")->required();
@@ -649,15 +716,21 @@ int runCliVerbs(int argc,
     chRecovery->add_option("window", ch_recovery_w, "Retry window seconds")->required();
     chRecovery->callback([&]() {
         psb::RecoveryPolicy rp = psb::RecoveryPolicy::ManualLatch;
-        if (ch_recovery_policy == "AUTO-RETRY") rp = psb::RecoveryPolicy::AutoRetry;
+        if (ch_recovery_policy == "MANUAL-LATCH") rp = psb::RecoveryPolicy::ManualLatch;
+        else if (ch_recovery_policy == "AUTO-RETRY") rp = psb::RecoveryPolicy::AutoRetry;
         else if (ch_recovery_policy == "AUTO-DERATE") rp = psb::RecoveryPolicy::AutoDerateRetry;
         else if (ch_recovery_policy == "NEVER-RETRY") rp = psb::RecoveryPolicy::NeverRetry;
-        std::cout << (clientPtr->writeChannelRecovery(ch, rp, ch_recovery_d, ch_recovery_mx, ch_recovery_w) ? "OK\n" : clientPtr->lastError() + "\n");
+        else {
+            std::cerr << "Error: policy must be MANUAL-LATCH|AUTO-RETRY|AUTO-DERATE|NEVER-RETRY\n";
+            cmdExitCode = 1;
+            return;
+        }
+        recordWriteResult(clientPtr->writeChannelRecovery(ch, rp, ch_recovery_d, ch_recovery_mx, ch_recovery_w));
     });
 
     auto* chSafeBand = chCmd->add_subcommand("safe-band", "Set I safe band %");
     chSafeBand->add_option("pct", ch_safe_band_pct, "0-50")->required()->check(CLI::Range(0u, 50u));
-    chSafeBand->callback([&]() { std::cout << (clientPtr->writeChannelSafeBand(ch, ch_safe_band_pct) ? "OK\n" : clientPtr->lastError() + "\n"); });
+    chSafeBand->callback([&]() { recordWriteResult(clientPtr->writeChannelSafeBand(ch, ch_safe_band_pct)); });
 
     auto* chProtI = chCmd->add_subcommand("prot-i", "Set current protection");
     chProtI->add_option("mode", ch_prot_i_mode, "DISABLED|FLAG-ONLY|APPLY-ACTION")->required();
@@ -665,48 +738,67 @@ int runCliVerbs(int argc,
     chProtI->add_option("threshold", ch_prot_i_thresh, "Raw LSB")->required();
     chProtI->callback([&]() {
         psb::ProtectionMode pm = psb::ProtectionMode::Disabled;
-        if (ch_prot_i_mode == "FLAG-ONLY") pm = psb::ProtectionMode::FlagOnly;
+        if (ch_prot_i_mode == "DISABLED") pm = psb::ProtectionMode::Disabled;
+        else if (ch_prot_i_mode == "FLAG-ONLY") pm = psb::ProtectionMode::FlagOnly;
         else if (ch_prot_i_mode == "APPLY-ACTION") pm = psb::ProtectionMode::ApplyOutputAction;
+        else {
+            std::cerr << "Error: mode must be DISABLED|FLAG-ONLY|APPLY-ACTION\n";
+            cmdExitCode = 1;
+            return;
+        }
         psb::OutputAction oa = psb::OutputAction::None;
-        if (ch_prot_i_action == "DISABLE-GRACEFUL") oa = psb::OutputAction::DisableGraceful;
+        if (ch_prot_i_action == "NONE") oa = psb::OutputAction::None;
+        else if (ch_prot_i_action == "DISABLE-GRACEFUL") oa = psb::OutputAction::DisableGraceful;
         else if (ch_prot_i_action == "DISABLE-IMMEDIATE") oa = psb::OutputAction::DisableImmediate;
         else if (ch_prot_i_action == "FORCE-ZERO") oa = psb::OutputAction::ForceOutputZero;
-        std::cout << (clientPtr->writeCurrentProtection(ch, pm, oa, ch_prot_i_thresh)
-                          ? "OK\n"
-                          : clientPtr->lastError() + "\n");
+        else {
+            std::cerr << "Error: action must be NONE|DISABLE-GRACEFUL|DISABLE-IMMEDIATE|FORCE-ZERO\n";
+            cmdExitCode = 1;
+            return;
+        }
+        recordWriteResult(clientPtr->writeCurrentProtection(ch, pm, oa, ch_prot_i_thresh));
     });
 
     auto* chDerate = chCmd->add_subcommand("derate", "Set derate step (raw LSB)");
     chDerate->add_option("step", ch_derate_step, "Raw LSB")->required();
-    chDerate->callback([&]() { std::cout << (clientPtr->writeDerateStep(ch, ch_derate_step) ? "OK\n" : clientPtr->lastError() + "\n"); });
+    chDerate->callback([&]() { recordWriteResult(clientPtr->writeDerateStep(ch, ch_derate_step)); });
 
-    chCmd->add_subcommand("save", "Save channel params")->callback([&]() { std::cout << (clientPtr->sendParamAction(ch, psb::ParamAction::Save) ? "OK\n" : clientPtr->lastError() + "\n"); });
-    chCmd->add_subcommand("load", "Load channel params")->callback([&]() { std::cout << (clientPtr->sendParamAction(ch, psb::ParamAction::Load) ? "OK\n" : clientPtr->lastError() + "\n"); });
-    chCmd->add_subcommand("factory", "Factory reset channel")->callback([&]() { std::cout << (clientPtr->sendParamAction(ch, psb::ParamAction::FactoryReset) ? "OK\n" : clientPtr->lastError() + "\n"); });
+    chCmd->add_subcommand("save", "Save channel params")->callback([&]() { recordWriteResult(clientPtr->sendParamAction(ch, psb::ParamAction::Save)); });
+    chCmd->add_subcommand("load", "Load channel params")->callback([&]() { recordWriteResult(clientPtr->sendParamAction(ch, psb::ParamAction::Load)); });
+    chCmd->add_subcommand("factory", "Factory reset channel")->callback([&]() { recordWriteResult(clientPtr->sendParamAction(ch, psb::ParamAction::FactoryReset)); });
 
     // Reset
-    app.add_subcommand("reset", "Software reset")->callback([&]() { std::cout << (clientPtr->sendParamAction(-1, psb::ParamAction::SoftwareReset) ? "OK\n" : clientPtr->lastError() + "\n"); });
+    app.add_subcommand("reset", "Software reset")->callback([&]() { recordWriteResult(clientPtr->sendParamAction(-1, psb::ParamAction::SoftwareReset)); });
 
     // Raw subcommands
     auto* rawCmd = app.add_subcommand("raw", "Raw Modbus")->require_subcommand(1);
     auto* rawFc04 = rawCmd->add_subcommand("fc04", "Raw FC04 read");
     rawFc04->add_option("addr", raw_fc04_addr)->required();
     rawFc04->add_option("count", raw_fc04_count);
-    rawFc04->callback([&]() { cmdRawFc04(*clientPtr, raw_fc04_addr, raw_fc04_count); });
+    rawFc04->callback([&]() { cmdExitCode = cmdRawFc04(*clientPtr, raw_fc04_addr, raw_fc04_count); });
 
     auto* rawFc03 = rawCmd->add_subcommand("fc03", "Raw FC03 read");
     rawFc03->add_option("addr", raw_fc03_addr)->required();
     rawFc03->add_option("count", raw_fc03_count);
-    rawFc03->callback([&]() { cmdRawFc03(*clientPtr, raw_fc03_addr, raw_fc03_count); });
+    rawFc03->callback([&]() { cmdExitCode = cmdRawFc03(*clientPtr, raw_fc03_addr, raw_fc03_count); });
 
     auto* rawFc06 = rawCmd->add_subcommand("fc06", "Raw FC06 write");
     rawFc06->add_option("addr", raw_fc06_addr)->required();
     rawFc06->add_option("value", raw_fc06_value)->required();
-    rawFc06->callback([&]() { cmdRawFc06(*clientPtr, static_cast<uint16_t>(raw_fc06_addr), static_cast<uint16_t>(raw_fc06_value)); });
+    rawFc06->callback([&]() { cmdExitCode = cmdRawFc06(*clientPtr, static_cast<uint16_t>(raw_fc06_addr), static_cast<uint16_t>(raw_fc06_value)); });
+
+    auto* rawFc16 = rawCmd->add_subcommand("fc16", "Raw FC16 multi-register write (1..123 words)");
+    rawFc16->add_option("addr", raw_fc16_addr)->required();
+    rawFc16->add_option("values", raw_fc16_values, "1..123 register values (dec or 0x hex)")->required();
+    rawFc16->callback([&]() { cmdExitCode = cmdRawFc16(*clientPtr, raw_fc16_addr, raw_fc16_values); });
 
     bool connectFailed = false;
     app.parse_complete_callback([&]() {
         if (testClientOverride != nullptr && testClientOverride->isConnected()) {
+            return;
+        }
+        const bool isPortList = listCmd->parsed() || portsCmd->parsed();
+        if (isPortList) {
             return;
         }
         bool topologyExplicit = topologyOpt->count() > 0;
@@ -741,6 +833,10 @@ int runCliVerbs(int argc,
                 connectFailed = true;
                 throw CLI::RuntimeError(1);
             }
+        } else if (!app.get_subcommands().empty()) {
+            std::cerr << "Error: no serial port or topology configured\n";
+            connectFailed = true;
+            throw CLI::RuntimeError(1);
         }
     });
 
@@ -754,7 +850,7 @@ int runCliVerbs(int argc,
         cfg.save(topologyPath);
     }
 
-    return 0;
+    return cmdExitCode;
 }
 
 } // namespace psb::factory

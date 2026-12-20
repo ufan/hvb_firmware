@@ -13,11 +13,40 @@
 #include <cli/clilocalsession.h>
 #include <cli/loopscheduler.h>
 
+#include <atomic>
+#include <csignal>
 #include <iostream>
 #include <string>
 #include <vector>
 
 namespace {
+
+static_assert(std::atomic<bool>::is_always_lock_free, "atomic<bool> must be lock-free for signals");
+std::atomic<bool>* g_replSweepAbort = nullptr;
+
+void replSignalHandler(int /*sig*/) {
+    if (g_replSweepAbort != nullptr) {
+        g_replSweepAbort->store(true);
+    }
+}
+
+struct ReplSignalGuard {
+    using Handler = void (*)(int);
+    Handler prevInt = SIG_DFL;
+    Handler prevTerm = SIG_DFL;
+
+    explicit ReplSignalGuard(std::atomic<bool>* abortFlag) {
+        g_replSweepAbort = abortFlag;
+        prevInt = std::signal(SIGINT, replSignalHandler);
+        prevTerm = std::signal(SIGTERM, replSignalHandler);
+    }
+
+    ~ReplSignalGuard() {
+        std::signal(SIGINT, prevInt);
+        std::signal(SIGTERM, prevTerm);
+        g_replSweepAbort = nullptr;
+    }
+};
 
 void printReplUsage(const char* prog) {
     std::cerr << "Usage: " << prog << " -p <port> [-b <baud>] [-i <slaveId>] [-t <timeoutMs>]\n"
@@ -140,6 +169,7 @@ int runFactoryRepl(int argc, char** argv, const std::string& toolLabel) {
         std::cerr << "Error: failed to connect to " << port << ": " << session.lastError() << "\n";
         return 1;
     }
+    ReplSignalGuard sigGuard(&session.sweepAbortFlag());
     std::cout << "Connected to " << port << " @ " << baud << " id=" << slaveId << "\n";
 
     auto rootMenu = psb::factory::buildRootMenu(session, toolLabel);

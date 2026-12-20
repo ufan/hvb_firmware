@@ -1154,6 +1154,13 @@ TEST_CASE("gRPC server - TCP TLS/insecure auth, RBAC, and lease-exempt AllOutput
     op.apiKeyHash = psb::svc::formatSha256Prefixed("op-secret");
     op.roles = {"operator"};
 
+    psb::svc::OperatorConfig op2;
+    op2.id = "op-2";
+    op2.displayName = "Operator Two";
+    op2.credentialType = "individual";
+    op2.apiKeyHash = psb::svc::formatSha256Prefixed("op2-secret");
+    op2.roles = {"operator"};
+
     psb::svc::OperatorConfig admin;
     admin.id = "admin-1";
     admin.displayName = "Admin One";
@@ -1161,7 +1168,7 @@ TEST_CASE("gRPC server - TCP TLS/insecure auth, RBAC, and lease-exempt AllOutput
     admin.apiKeyHash = psb::svc::formatSha256Prefixed("admin-secret");
     admin.roles = {"operator", "admin"};
 
-    srvCfg.authPolicy.operators = {viewer, op, admin};
+    srvCfg.authPolicy.operators = {viewer, op, op2, admin};
 
     psb::svc::GrpcServer server(runtime, srvCfg);
     REQUIRE(server.start());
@@ -1208,6 +1215,15 @@ TEST_CASE("gRPC server - TCP TLS/insecure auth, RBAC, and lease-exempt AllOutput
     const auto leaseResp = opTcp.acquireWriteLease(aliceGatewayContext(), "op-tab");
     REQUIRE(leaseResp.ok());
     REQUIRE(leaseResp.held());
+    CHECK(leaseResp.owner_id() == "op-1");
+
+    // Non-admin op-2 sending spoofed gateway metadata/aliceGatewayContext cannot hijack or release op-1's lease
+    psb::svc::GrpcClient op2Tcp(makeOpts("op2-secret"));
+    const auto spoofAcquire = op2Tcp.acquireWriteLease(aliceGatewayContext(), "spoof-tab");
+    CHECK_FALSE(spoofAcquire.ok());
+    const auto spoofRelease = op2Tcp.releaseWriteLease(aliceGatewayContext());
+    CHECK_FALSE(spoofRelease.ok());
+    CHECK(opTcp.getWriteLease().owner_id() == "op-1");
 
     try {
         (void)opTcp.forceAcquireWriteLease(aliceGatewayContext(), "not-admin");

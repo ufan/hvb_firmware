@@ -24,6 +24,7 @@ struct GatewayConfig {
     std::string upstreamTlsCert;
     std::string upstreamTlsKey;
     std::string staticRoot;
+    std::vector<std::string> corsAllowOrigins;
     bool requireApiKey = true;
     std::string apiKey;
     bool allowWrites = false;

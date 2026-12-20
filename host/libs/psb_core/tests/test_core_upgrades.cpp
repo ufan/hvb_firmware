@@ -900,6 +900,21 @@ TEST_CASE("Core upgrades - lease-exempt allOutputsOff, observer notifications, P
           static_cast<uint16_t>(psb::OutputAction::DisableGraceful));
     CHECK(hold1[psb::reg::chAddr(1, CH_OUTPUT_ACTION)] == 0);
 
+    // Unmatched board filter returns explicit NotFound failure instead of empty Completed
+    const auto missingBoardRes = runtime.allOutputsOff(allPolicy, bobReq, true, "no-such-board", "");
+    REQUIRE(missingBoardRes.size() == 1);
+    CHECK(missingBoardRes[0].result.status == psb::svc::ServiceCommandStatus::NotFound);
+    CHECK_FALSE(missingBoardRes[0].result.completed);
+
+    // Disconnected, unreachable board targeted explicitly returns Failed (unconfirmed shutoff)
+    shared2->bus->detachTestArrays(2);
+    const auto discRes = runtime.disconnectBoard(allPolicy, bobReq, "b2");
+    (void)discRes;
+    const auto offlineFilteredRes = runtime.allOutputsOff(allPolicy, bobReq, true, "b2", "");
+    REQUIRE_FALSE(offlineFilteredRes.empty());
+    CHECK_FALSE(offlineFilteredRes[0].result.completed);
+    CHECK(offlineFilteredRes[0].result.status == psb::svc::ServiceCommandStatus::Failed);
+
     // Live scan on scheduler-managed bus
     psb::svc::ServiceRequestContext localReq{
         psb::svc::ServiceClientLocation::Local,

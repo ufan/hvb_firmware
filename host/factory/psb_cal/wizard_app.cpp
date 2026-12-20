@@ -330,7 +330,11 @@ CalCertificateRecord buildCertificateFromRun(
                                        std::string(rec.instrumentalMode ? "负载验证)" : "空载验证)")
                                  : "全部通过 (NVS 重启 + 10CH 复检)";
     } else if (selfTest.aborted || (!extraFailures.empty() && extraFailures.front().find("中止") != std::string::npos)) {
-        rec.overallSummary = "已人工中止 (Aborted — 已安全降压至 0 V OFF)";
+        if (!selfTest.safeDischargeOk) {
+            rec.overallSummary = "已人工中止 (Aborted — ⚠ 安全放电未确认，请先确认 0 V!)";
+        } else {
+            rec.overallSummary = "已人工中止 (Aborted — 已安全降压至 0 V OFF)";
+        }
     } else {
         rec.overallSummary = "不合格 (存在超差或故障项，请复测/维修)";
     }
@@ -711,6 +715,7 @@ int runCalWizard(const WizardLaunchOptions& launch) {
                     const bool isHvb = (sys.variantId != 2);
                     const bool useInstrumental = isHvb && snapInst;
                     const int nAllCh = std::max(1, sys.supportedChannels);
+                    CalibrationSessionGuard hvbGuard(session, nAllCh, /*active=*/false);
 
                     // Snapshot existing calibration triplets for all channels (supports single-channel retry!)
                     for (int ch = 0; ch < nAllCh; ++ch) {
@@ -726,6 +731,7 @@ int runCalWizard(const WizardLaunchOptions& launch) {
                     }
 
                     if (useInstrumental) {
+                        hvbGuard.arm();
                         std::string dmmErr;
                         auto manualFn = [st, &screen](double& voltsOut, std::string* errOut) -> bool {
                             {
@@ -911,6 +917,7 @@ int runCalWizard(const WizardLaunchOptions& launch) {
                         }
                     } else if (isHvb) {
                         // jw_hvb fallback unloaded self-calibration
+                        hvbGuard.arm();
                         if (!waitOperatorConfirm(
                                 *st, RunPhase::WaitSelfCalConfirm, 0,
                                 "jw_hvb 自校准模式: 请确认万用表已拔除且 " + snapCfg.swLoad0 + " / " +
@@ -1017,6 +1024,13 @@ int runCalWizard(const WizardLaunchOptions& launch) {
                                     }
                                 }
                             }
+                        }
+                    }
+
+                    // Ensure Calibration Mode is exited cleanly before rebooting into Normal mode
+                    if (hvbGuard.isArmed()) {
+                        if (!hvbGuard.exitNow() && failures.empty()) {
+                            failures.push_back("退出校准模式失败: " + session.lastError());
                         }
                     }
 

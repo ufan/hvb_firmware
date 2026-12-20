@@ -678,4 +678,27 @@ TEST_CASE("Closed-loop self-test verifies soft reboot, NVS readback, 1G/2G load,
         CHECK_FALSE(report.channelResults[1].pass);
         CHECK(report.safeDischargeOk);
     }
+
+    SECTION("Abort during functional verify still executes safe discharge") {
+        std::atomic<bool> abortFlag{false};
+        cfg.onNormalStep = [&](int ch, double targetV) {
+            const uint16_t base = psb::reg::chAddr(ch, 0);
+            setInputInt32(input, base + CH_MEASURED_VOLTAGE_HI, psb::reg::voltageFromV(targetV, -3));
+            input[base + CH_STATUS_BITS] = psb::ChStatus::OUTPUT_ENABLE_ACTIVE;
+            abortFlag.store(true);
+        };
+        cfg.onBeforeSafeDischargeCheck = [&]() {
+            for (int ch : {0, 1}) {
+                const uint16_t base = psb::reg::chAddr(ch, 0);
+                input[base + CH_STATUS_BITS] = 0;
+                setInputInt32(input, base + CH_MEASURED_VOLTAGE_HI, 0);
+                setInputInt32(input, base + CH_MEASURED_CURRENT_HI, 0);
+            }
+        };
+
+        auto report = psb::cal::runClosedLoopSelfTest(session, cfg, &abortFlag);
+        CHECK(report.aborted);
+        CHECK_FALSE(report.overallPass);
+        CHECK(report.safeDischargeOk);
+    }
 }

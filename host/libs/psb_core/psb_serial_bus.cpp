@@ -284,6 +284,13 @@ bool PsbSerialBus::readHoldingRegs(int slaveId, uint16_t addr, uint16_t count, u
 
 bool PsbSerialBus::writeRegs(int slaveId, uint16_t addr, uint16_t count, const uint16_t* values,
                              int timeoutOverrideMs) {
+    if (count == 0) {
+        return true;
+    }
+    if (!values) {
+        m_impl->errorText = "null write buffer";
+        return false;
+    }
     auto it = m_impl->testBoards.find(slaveId);
     if (it != m_impl->testBoards.end()) {
         auto& tb = it->second;
@@ -301,16 +308,34 @@ bool PsbSerialBus::writeRegs(int slaveId, uint16_t addr, uint16_t count, const u
     m_impl->lastSlaveId = slaveId;
     ScopedPortTimeout timeoutGuard(m_impl->port->port(), timeoutOverrideMs);
     auto unit = static_cast<uint8_t>(slaveId);
-    for (uint16_t i = 0; i < count; i++) {
+    if (count == 1) {
         Modbus::StatusCode s;
         do {
-            s = m_impl->port->writeSingleRegister(unit, addr + i, values[i]);
+            s = m_impl->port->writeSingleRegister(unit, addr, values[0]);
             if (Modbus::StatusIsProcessing(s)) std::this_thread::sleep_for(kNonBlockingPollInterval);
         } while (Modbus::StatusIsProcessing(s));
         if (!Modbus::StatusIsGood(s)) {
             m_impl->errorText = std::string("Modbus error: ") + m_impl->port->lastErrorText();
             return false;
         }
+        return true;
+    }
+    constexpr uint16_t kMaxFc16Regs = 123;
+    uint16_t offset = 0;
+    while (offset < count) {
+        const uint16_t remaining = static_cast<uint16_t>(count - offset);
+        const uint16_t chunk = remaining > kMaxFc16Regs ? kMaxFc16Regs : remaining;
+        Modbus::StatusCode s;
+        do {
+            s = m_impl->port->writeMultipleRegisters(
+                unit, static_cast<uint16_t>(addr + offset), chunk, values + offset);
+            if (Modbus::StatusIsProcessing(s)) std::this_thread::sleep_for(kNonBlockingPollInterval);
+        } while (Modbus::StatusIsProcessing(s));
+        if (!Modbus::StatusIsGood(s)) {
+            m_impl->errorText = std::string("Modbus error: ") + m_impl->port->lastErrorText();
+            return false;
+        }
+        offset = static_cast<uint16_t>(offset + chunk);
     }
     return true;
 }

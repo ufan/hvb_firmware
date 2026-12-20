@@ -10,8 +10,12 @@
 
 #include <drogon/drogon.h>
 
+#include <algorithm>
+#include <cctype>
 #include <chrono>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -54,13 +58,71 @@ uint64_t uintParam(const drogon::HttpRequestPtr& req, const char* name, uint64_t
     }
 }
 
-drogon::HttpResponsePtr makeErrorJson(int status, const std::string& message) {
+std::string toLowerAscii(std::string_view s) {
+    std::string out(s);
+    std::transform(out.begin(), out.end(), out.begin(), [](unsigned char c) {
+        return static_cast<char>(std::tolower(c));
+    });
+    return out;
+}
+
+std::optional<std::string> extractHttpOriginAuthority(std::string_view origin) {
+    const std::string lower = toLowerAscii(origin);
+    std::string_view rest;
+    if (lower.rfind("http://", 0) == 0) {
+        rest = std::string_view(lower).substr(7);
+    } else if (lower.rfind("https://", 0) == 0) {
+        rest = std::string_view(lower).substr(8);
+    } else {
+        return std::nullopt;
+    }
+    if (!rest.empty() && rest.back() == '/') {
+        rest.remove_suffix(1);
+    }
+    if (rest.empty() || rest.find_first_of("/?#@ \t\r\n") != std::string_view::npos) {
+        return std::nullopt;
+    }
+    return std::string(rest);
+}
+
+bool isTrustedGatewayOrigin(const drogon::HttpRequestPtr& req,
+                            const std::vector<std::string>& allowedOrigins,
+                            std::string* trustedOriginOut = nullptr) {
+    if (!req) {
+        return true;
+    }
+    const std::string origin = req->getHeader("origin");
+    if (origin.empty()) {
+        return true;
+    }
+    const std::string lowerOrigin = toLowerAscii(origin);
+    for (const auto& allowed : allowedOrigins) {
+        if (!allowed.empty() && toLowerAscii(allowed) == lowerOrigin) {
+            if (trustedOriginOut) *trustedOriginOut = origin;
+            return true;
+        }
+    }
+    const auto authority = extractHttpOriginAuthority(origin);
+    const std::string host = toLowerAscii(req->getHeader("host"));
+    if (authority.has_value() && !host.empty() && *authority == host) {
+        if (trustedOriginOut) *trustedOriginOut = origin;
+        return true;
+    }
+    return false;
+}
+
+drogon::HttpResponsePtr makeErrorJson(int status,
+                                      const std::string& message,
+                                      const std::string& trustedOrigin = {}) {
     auto res = drogon::HttpResponse::newHttpResponse();
     res->setStatusCode(static_cast<drogon::HttpStatusCode>(status));
     res->setContentTypeString("application/json; charset=utf-8");
     res->setBody(psb::ui::errorToJson(message));
     res->addHeader("Cache-Control", "no-store");
-    res->addHeader("Access-Control-Allow-Origin", "*");
+    if (!trustedOrigin.empty()) {
+        res->addHeader("Access-Control-Allow-Origin", trustedOrigin);
+        res->addHeader("Vary", "Origin");
+    }
     return res;
 }
 
@@ -98,7 +160,8 @@ GatewayServer::GatewayServer(GatewayConfig config)
       m_grpcClient(std::make_shared<psb::svc::GrpcClient>(m_config.upstreamClientOptions())),
       m_backend(std::make_unique<GrpcUiBackend>(m_config, m_grpcClient)),
       m_dispatcher(std::make_unique<psb::ui::PsbUiDispatcher>(
-          *m_backend, psb::ui::UiDispatcherConfig{m_config.staticRoot})),
+          *m_backend,
+          psb::ui::UiDispatcherConfig{m_config.staticRoot, false, m_config.corsAllowOrigins})),
       m_eventRelay(std::make_unique<GatewayEventRelay>(m_grpcClient)) {
     installRoutes();
 }
@@ -142,14 +205,19 @@ void GatewayServer::installRoutes() {
     app.registerHandler(
         "/api/events/stream",
         [this](const drogon::HttpRequestPtr& req, ResponseCallback&& callback) {
+            std::string trustedOrigin;
+            if (!isTrustedGatewayOrigin(req, m_config.corsAllowOrigins, &trustedOrigin)) {
+                callback(makeErrorJson(403, "cross-origin request blocked"));
+                return;
+            }
             const auto auth =
                 m_backend->authStatus(extractApiKey(req), peerAddressIsLocal(req));
             if (!auth.authenticated) {
-                callback(makeErrorJson(401, "unauthorized"));
+                callback(makeErrorJson(401, "unauthorized", trustedOrigin));
                 return;
             }
             if (!auth.canRead) {
-                callback(makeErrorJson(403, "forbidden"));
+                callback(makeErrorJson(403, "forbidden", trustedOrigin));
                 return;
             }
 
@@ -173,13 +241,15 @@ void GatewayServer::installRoutes() {
                 }
             } catch (const psb::svc::GrpcCommandError& err) {
                 if (err.code() == grpc::StatusCode::OUT_OF_RANGE) {
-                    callback(makeErrorJson(409, err.what()));
+                    callback(makeErrorJson(409, err.what(), trustedOrigin));
                     return;
                 }
-                callback(makeErrorJson(503, std::string("psb-svc unavailable: ") + err.what()));
+                callback(makeErrorJson(
+                    503, std::string("psb-svc unavailable: ") + err.what(), trustedOrigin));
                 return;
             } catch (const std::exception& err) {
-                callback(makeErrorJson(503, std::string("psb-svc unavailable: ") + err.what()));
+                callback(makeErrorJson(
+                    503, std::string("psb-svc unavailable: ") + err.what(), trustedOrigin));
                 return;
             }
 
@@ -194,7 +264,10 @@ void GatewayServer::installRoutes() {
             res->setStatusCode(drogon::k200OK);
             res->setContentTypeString(kSseContentType);
             res->addHeader("Cache-Control", "no-store");
-            res->addHeader("Access-Control-Allow-Origin", "*");
+            if (!trustedOrigin.empty()) {
+                res->addHeader("Access-Control-Allow-Origin", trustedOrigin);
+                res->addHeader("Vary", "Origin");
+            }
             callback(res);
         },
         {drogon::Get});
@@ -202,14 +275,19 @@ void GatewayServer::installRoutes() {
     app.registerHandler(
         "/api/live/stream",
         [this](const drogon::HttpRequestPtr& req, ResponseCallback&& callback) {
+            std::string trustedOrigin;
+            if (!isTrustedGatewayOrigin(req, m_config.corsAllowOrigins, &trustedOrigin)) {
+                callback(makeErrorJson(403, "cross-origin request blocked"));
+                return;
+            }
             const auto auth =
                 m_backend->authStatus(extractApiKey(req), peerAddressIsLocal(req));
             if (!auth.authenticated) {
-                callback(makeErrorJson(401, "unauthorized"));
+                callback(makeErrorJson(401, "unauthorized", trustedOrigin));
                 return;
             }
             if (!auth.canRead) {
-                callback(makeErrorJson(403, "forbidden"));
+                callback(makeErrorJson(403, "forbidden", trustedOrigin));
                 return;
             }
 
@@ -219,10 +297,12 @@ void GatewayServer::installRoutes() {
                 cursor = m_grpcClient->health().event_sequence();
                 initialPayload = formatLiveSnapshotFrame(*m_grpcClient);
             } catch (const psb::svc::GrpcCommandError& err) {
-                callback(makeErrorJson(503, std::string("psb-svc unavailable: ") + err.what()));
+                callback(makeErrorJson(
+                    503, std::string("psb-svc unavailable: ") + err.what(), trustedOrigin));
                 return;
             } catch (const std::exception& err) {
-                callback(makeErrorJson(503, std::string("psb-svc unavailable: ") + err.what()));
+                callback(makeErrorJson(
+                    503, std::string("psb-svc unavailable: ") + err.what(), trustedOrigin));
                 return;
             }
 
@@ -236,7 +316,10 @@ void GatewayServer::installRoutes() {
             res->setStatusCode(drogon::k200OK);
             res->setContentTypeString(kSseContentType);
             res->addHeader("Cache-Control", "no-store");
-            res->addHeader("Access-Control-Allow-Origin", "*");
+            if (!trustedOrigin.empty()) {
+                res->addHeader("Access-Control-Allow-Origin", trustedOrigin);
+                res->addHeader("Vary", "Origin");
+            }
             callback(res);
         },
         {drogon::Get});

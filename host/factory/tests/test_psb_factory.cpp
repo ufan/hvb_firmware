@@ -265,7 +265,7 @@ private:
         return true;
     }
 
-    void handleFrame(const uint8_t* frame) {
+    void handleFrame(const uint8_t* frame, size_t frameLen) {
         const uint8_t slave = frame[0];
         const uint8_t fc = frame[1];
         const uint16_t addr = static_cast<uint16_t>((frame[2] << 8) | frame[3]);
@@ -309,6 +309,23 @@ private:
             } else {
                 resp = {slave, static_cast<uint8_t>(fc | 0x80u), 0x02};
             }
+        } else if (fc == 0x10 && frameLen >= 9) {
+            const uint16_t count = arg;
+            const uint8_t byteCount = frame[6];
+            bool ok = (count > 0 && count <= 123 && byteCount == count * 2 &&
+                       frameLen == static_cast<size_t>(9 + byteCount));
+            for (uint16_t i = 0; ok && i < count; ++i) {
+                const size_t off = 7 + static_cast<size_t>(i) * 2;
+                const uint16_t word = static_cast<uint16_t>((frame[off] << 8) | frame[off + 1]);
+                if (!writeHolding(static_cast<uint16_t>(addr + i), word)) {
+                    ok = false;
+                }
+            }
+            if (ok) {
+                resp.assign(frame, frame + 6);
+            } else {
+                resp = {slave, static_cast<uint8_t>(fc | 0x80u), 0x02};
+            }
         } else {
             resp = {slave, static_cast<uint8_t>(fc | 0x80u), 0x01};
         }
@@ -321,7 +338,7 @@ private:
 
     void runLoop() {
         std::vector<uint8_t> rxBuf;
-        uint8_t chunk[256];
+        uint8_t chunk[512];
         while (m_running) {
             struct pollfd pfd{m_masterFd, POLLIN, 0};
             const int rc = ::poll(&pfd, 1, 5);
@@ -331,15 +348,35 @@ private:
                     rxBuf.insert(rxBuf.end(), chunk, chunk + n);
                 }
             }
-            while (rxBuf.size() >= 8) {
-                const uint16_t gotCrc = static_cast<uint16_t>(rxBuf[6] | (rxBuf[7] << 8));
-                const uint16_t expCrc = modbusCrc16(rxBuf.data(), 6);
+            while (!rxBuf.empty()) {
+                size_t frameLen = 8;
+                if (rxBuf.size() < 2) {
+                    break;
+                }
+                if (rxBuf[1] == 0x10) {
+                    if (rxBuf.size() < 7) {
+                        break;
+                    }
+                    const uint16_t count = static_cast<uint16_t>((rxBuf[4] << 8) | rxBuf[5]);
+                    const uint8_t byteCount = rxBuf[6];
+                    if (count == 0 || count > 123 || byteCount != count * 2) {
+                        rxBuf.erase(rxBuf.begin());
+                        continue;
+                    }
+                    frameLen = 9u + byteCount;
+                }
+                if (rxBuf.size() < frameLen) {
+                    break;
+                }
+                const uint16_t gotCrc =
+                    static_cast<uint16_t>(rxBuf[frameLen - 2] | (rxBuf[frameLen - 1] << 8));
+                const uint16_t expCrc = modbusCrc16(rxBuf.data(), frameLen - 2);
                 if (gotCrc != expCrc) {
                     rxBuf.erase(rxBuf.begin());
                     continue;
                 }
-                handleFrame(rxBuf.data());
-                rxBuf.erase(rxBuf.begin(), rxBuf.begin() + 8);
+                handleFrame(rxBuf.data(), frameLen);
+                rxBuf.erase(rxBuf.begin(), rxBuf.begin() + static_cast<std::ptrdiff_t>(frameLen));
             }
         }
     }
@@ -465,13 +502,13 @@ TEST_CASE("psb-factory cli verb parsing and stdout compatibility without hardwar
 
         {
             ScopedStreamCapture cap;
-            CHECK(invokeCli({"psb-factory", "channel", "0", "enable-cfg", "1"}, "psb-factory", &client) == 0);
+            CHECK(invokeCli({"psb-factory", "channel", "0", "enable-cfg", "1"}, "psb-factory", &client) != 0);
             CHECK(cap.err.str().find("has a DAC") != std::string::npos);
         }
 
         {
             ScopedStreamCapture cap;
-            CHECK(invokeCli({"psb-factory", "channel", "1", "voltage", "0"}, "psb-factory", &client) == 0);
+            CHECK(invokeCli({"psb-factory", "channel", "1", "voltage", "0"}, "psb-factory", &client) != 0);
             CHECK(cap.err.str().find("has no DAC") != std::string::npos);
         }
 
@@ -613,8 +650,8 @@ TEST_CASE("Factory REPL calibration commands backed by Psb::Calibration", "[psb_
 
         out.str("");
         repl.Feed("cal fit");
-        CHECK(out.str().find("CH0 meas-v fit:") != std::string::npos);
-        CHECK(out.str().find("CH0 meas-i fit:") != std::string::npos);
+        CHECK(out.str().find("CH0 meas-v fit") != std::string::npos);
+        CHECK(out.str().find("CH0 meas-i fit") != std::string::npos);
         REQUIRE(session.measVFit(0).has_value());
         REQUIRE(session.measIFit(0).has_value());
 
@@ -671,9 +708,9 @@ TEST_CASE("Factory REPL cal sweep, fit, verify, and stepped ramp-down over PTY V
 
     out.str("");
     repl.Feed("cal fit");
-    CHECK(out.str().find("CH0 meas-v fit:") != std::string::npos);
+    CHECK(out.str().find("CH0 meas-v fit") != std::string::npos);
     CHECK(out.str().find("R2=1.000000") != std::string::npos);
-    CHECK(out.str().find("suggested coeff: cal coeff meas-v") != std::string::npos);
+    CHECK(out.str().find("suggested coeff") == std::string::npos);
     REQUIRE(session.measVFit(0).has_value());
     CHECK(session.measVFit(0)->valid);
 
@@ -691,6 +728,47 @@ TEST_CASE("Factory REPL cal sweep, fit, verify, and stepped ramp-down over PTY V
         0, vb.readInputReg(psb::reg::chAddr(0, CH_CAPABILITY_FLAGS)), dacCfg));
 
     session.disconnect();
+    server.stop();
+}
+
+TEST_CASE("psb-factory cli propagates non-zero exit codes and supports raw fc16", "[psb_factory][cli]") {
+    psb::test::VirtualBoard vb;
+    vb.setVariantDefaults();
+    PtyVirtualBoardServer server(vb);
+    REQUIRE(server.start());
+
+    // 1. Device verb without port/topology returns non-zero (using non-existent topology path)
+    CHECK(invokeCli({"psb-factory", "-T", "/tmp/psb_nonexistent_topo_12345.toml", "info"},
+                    "psb-factory", nullptr) != 0);
+
+    // 2. Write multi-word block via raw fc16 and verify register updates
+    const uint16_t startAddr = psb::reg::chAddr(0, CH_OUTPUT_CAL_K_HI);
+    CHECK(invokeCli({"psb-factory", "-p", server.slavePort(), "-b", "115200", "-i", "1",
+                     "raw", "fc16", std::to_string(startAddr),
+                     "0x05F5", "0xE100", "0x0000", "0x002A", "0xFFF8"},
+                    "psb-factory", nullptr) == 0);
+    CHECK(vb.readHoldingReg(startAddr) == 0x05F5u);
+    CHECK(vb.readHoldingReg(startAddr + 1) == 0xE100u);
+    CHECK(vb.readHoldingReg(startAddr + 3) == 0x002Au);
+    CHECK(vb.readHoldingReg(startAddr + 4) == 0xFFF8u);
+
+    // 3. Invalid raw fc16 value (>0xFFFF) returns non-zero
+    CHECK(invokeCli({"psb-factory", "-p", server.slavePort(), "-b", "115200", "-i", "1",
+                     "raw", "fc16", std::to_string(startAddr), "70000"},
+                    "psb-factory", nullptr) != 0);
+
+    // 4. Invalid enum argument returns non-zero
+    CHECK(invokeCli({"psb-factory", "-p", server.slavePort(), "-b", "115200", "-i", "1",
+                     "system", "mode", "BOGUS"},
+                    "psb-factory", nullptr) != 0);
+
+    // 5. Write failure (channel-scoped SoftwareReset / illegal reg) returns non-zero
+    const uint16_t chParamActionAddr = psb::reg::chAddr(0, CH_PARAM_ACTION);
+    CHECK(invokeCli({"psb-factory", "-p", server.slavePort(), "-b", "115200", "-i", "1",
+                     "raw", "fc06", std::to_string(chParamActionAddr),
+                     std::to_string(SYS_PARAM_ACTION_SOFTWARE_RESET)},
+                    "psb-factory", nullptr) != 0);
+
     server.stop();
 }
 #endif

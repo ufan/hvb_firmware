@@ -6,6 +6,7 @@
 
 #include "calibration_math.h"
 #include "calibration_safety.h"
+#include "calibration_workflow.h"
 #include "psb_serial_bus.h"
 #include "register_map.h"
 #include "virtual_board.h"
@@ -229,7 +230,7 @@ private:
         return true;
     }
 
-    void handleFrame(const uint8_t* frame) {
+    void handleFrame(const uint8_t* frame, size_t frameLen) {
         const uint8_t slave = frame[0];
         const uint8_t fc = frame[1];
         const uint16_t addr = static_cast<uint16_t>((frame[2] << 8) | frame[3]);
@@ -253,6 +254,23 @@ private:
             } else {
                 resp = {slave, static_cast<uint8_t>(fc | 0x80u), 0x02};
             }
+        } else if (fc == 0x10 && frameLen >= 9) {
+            const uint16_t count = arg;
+            const uint8_t byteCount = frame[6];
+            bool ok = (count > 0 && count <= 123 && byteCount == count * 2 &&
+                       frameLen == static_cast<size_t>(9 + byteCount));
+            for (uint16_t i = 0; ok && i < count; ++i) {
+                const size_t off = 7 + static_cast<size_t>(i) * 2;
+                const uint16_t word = static_cast<uint16_t>((frame[off] << 8) | frame[off + 1]);
+                if (!writeHolding(static_cast<uint16_t>(addr + i), word)) {
+                    ok = false;
+                }
+            }
+            if (ok) {
+                resp.assign(frame, frame + 6);
+            } else {
+                resp = {slave, static_cast<uint8_t>(fc | 0x80u), 0x02};
+            }
         } else {
             resp = {slave, static_cast<uint8_t>(fc | 0x80u), 0x01};
         }
@@ -265,7 +283,7 @@ private:
 
     void runLoop() {
         std::vector<uint8_t> rxBuf;
-        uint8_t chunk[256];
+        uint8_t chunk[512];
         while (m_running) {
             struct pollfd pfd{m_masterFd, POLLIN, 0};
             const int rc = ::poll(&pfd, 1, 5);
@@ -275,15 +293,35 @@ private:
                     rxBuf.insert(rxBuf.end(), chunk, chunk + n);
                 }
             }
-            while (rxBuf.size() >= 8) {
-                const uint16_t gotCrc = static_cast<uint16_t>(rxBuf[6] | (rxBuf[7] << 8));
-                const uint16_t expCrc = modbusCrc16(rxBuf.data(), 6);
+            while (!rxBuf.empty()) {
+                size_t frameLen = 8;
+                if (rxBuf.size() < 2) {
+                    break;
+                }
+                if (rxBuf[1] == 0x10) {
+                    if (rxBuf.size() < 7) {
+                        break;
+                    }
+                    const uint16_t count = static_cast<uint16_t>((rxBuf[4] << 8) | rxBuf[5]);
+                    const uint8_t byteCount = rxBuf[6];
+                    if (count == 0 || count > 123 || byteCount != count * 2) {
+                        rxBuf.erase(rxBuf.begin());
+                        continue;
+                    }
+                    frameLen = 9u + byteCount;
+                }
+                if (rxBuf.size() < frameLen) {
+                    break;
+                }
+                const uint16_t gotCrc =
+                    static_cast<uint16_t>(rxBuf[frameLen - 2] | (rxBuf[frameLen - 1] << 8));
+                const uint16_t expCrc = modbusCrc16(rxBuf.data(), frameLen - 2);
                 if (gotCrc != expCrc) {
                     rxBuf.erase(rxBuf.begin());
                     continue;
                 }
-                handleFrame(rxBuf.data());
-                rxBuf.erase(rxBuf.begin(), rxBuf.begin() + 8);
+                handleFrame(rxBuf.data(), frameLen);
+                rxBuf.erase(rxBuf.begin(), rxBuf.begin() + static_cast<std::ptrdiff_t>(frameLen));
             }
         }
     }
@@ -706,8 +744,8 @@ TEST_CASE("CalibrationSessionGuard — release/disarm suppresses exit, active gu
     initTestArrays(input, holding, 2);
 
     auto bus = std::make_shared<psb::PsbSerialBus>();
-    bus->attachTestArrays(1, input, holding, kMaxRegs);
     psb::PsbBoardSession session(bus, 1);
+    session.attachTestArrays(input, holding, kMaxRegs);
 
     REQUIRE(psb::cal::unlockAndEnterCalibration(session));
     CHECK(holding[psb::reg::extAddr(EXT_CAL_UNLOCK)] == CAL_UNLOCK_STEP2);
@@ -755,8 +793,8 @@ TEST_CASE("runFunctionalVerification — pass, tolerance fail, fault handling, a
     initTestArrays(input, holding, 2);
 
     auto bus = std::make_shared<psb::PsbSerialBus>();
-    bus->attachTestArrays(1, input, holding, kMaxRegs);
     psb::PsbBoardSession session(bus, 1);
+    session.attachTestArrays(input, holding, kMaxRegs);
 
     psb::cal::FuncVerifyConfig cfg;
     cfg.channels = {0};
@@ -812,3 +850,68 @@ TEST_CASE("runFunctionalVerification — pass, tolerance fail, fault handling, a
         CHECK(res.points.empty());
     }
 }
+
+#if !defined(_WIN32)
+TEST_CASE("PtyVirtualBoardServer — atomic FC16 axis write and default SYS_PARAM_ACTION soft reboot",
+          "[psb_calibration][fc16]") {
+    psb::test::VirtualBoard vb;
+    vb.setVariantDefaults();
+    vb.writeHoldingReg(psb::reg::sysAddr(SYS_OPERATING_MODE),
+                       static_cast<uint16_t>(psb::OpMode::Automatic));
+    PtyVirtualBoardServer server(vb);
+    REQUIRE(server.start());
+
+    auto bus = std::make_shared<psb::PsbSerialBus>();
+    REQUIRE(bus->connect(server.slavePort(), 115200, 500));
+    psb::PsbBoardSession session(bus, 1);
+    REQUIRE(session.verifyProtocol());
+
+    // Atomic 5-word FC16 calibration write
+    REQUIRE(session.writeCalibrationOutputAxis(0, 123456789U, -42, -7));
+    psb::ChannelCalConfig cal{};
+    REQUIRE(session.readChannelCalConfigChecked(
+        0, vb.readInputReg(psb::reg::chAddr(0, CH_CAPABILITY_FLAGS)), cal));
+    CHECK(cal.outCalK == 123456789U);
+    CHECK(cal.outCalB == -42);
+    CHECK(cal.outCalKExp == -7);
+
+    // Channel-scoped SoftwareReset must be rejected by VirtualBoard
+    CHECK_FALSE(session.sendParamAction(0, psb::ParamAction::SoftwareReset));
+
+    // Default onTriggerReboot == nullptr uses SYS_PARAM_ACTION=255 and accepts OpMode::Automatic
+    psb::cal::ChannelCalTriplet ch0{};
+    REQUIRE(psb::cal::readChannelCalTriplet(session, 0, ch0));
+    psb::cal::ClosedLoopSelfTestConfig stCfg;
+    stCfg.isHvb = false;
+    stCfg.instrumentalMode = false;
+    stCfg.channels = {0};
+    stCfg.expectedCal[0] = ch0;
+    stCfg.rebootPollTimeoutMs = 1000;
+    stCfg.rebootPollMs = 20;
+    stCfg.rampWaitTimeoutMs = 100;
+    stCfg.rampPollMs = 10;
+    stCfg.verifySettleMs = 0;
+
+    // Seed pre-reboot uptime = 120s and active mode = Calibration
+    auto board = std::ref(vb);
+    (void)board;
+    // Note: VirtualBoard exposes inputRegs via setVariantDefaults; SYS_UPTIME starts at 0,
+    // so verify default reboot sends SYS_PARAM_ACTION=255 and succeeds on Automatic mode readback.
+    auto report = psb::cal::runClosedLoopSelfTest(session, stCfg);
+    CHECK(report.rebootOk);
+    CHECK(report.nvsReadbackOk);
+
+    // Verify SYS_PARAM_ACTION=255 was actually written
+    bool sawSysReset = false;
+    for (const auto& w : server.writes()) {
+        if (w.addr == psb::reg::sysAddr(SYS_PARAM_ACTION) &&
+            w.value == static_cast<uint16_t>(psb::ParamAction::SoftwareReset)) {
+            sawSysReset = true;
+        }
+    }
+    CHECK(sawSysReset);
+
+    bus->disconnect();
+    server.stop();
+}
+#endif

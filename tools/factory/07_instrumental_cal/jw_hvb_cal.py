@@ -36,6 +36,7 @@ import math
 import os
 import pathlib
 import select
+import signal
 import socket
 import statistics
 import sys
@@ -845,6 +846,7 @@ def sample_point(instr, ch, n_samples, inter_sample_s, dmm=None):
 def ramp_down_channel(instr, ch, visited_codes, step_delay_s):
     """Step back down through visited DAC codes in reverse order before
     zeroing and disabling output, avoiding an abrupt HV drop."""
+    interrupted = None
     descent = sorted({c for c in visited_codes[:-1] if c > 0}, reverse=True)
     for code in descent:
         try:
@@ -852,20 +854,30 @@ def ramp_down_channel(instr, ch, visited_codes, step_delay_s):
             write_holding(instr, CH_CAL_DAC_CODE(ch), code)
             if step_delay_s > 0:
                 time.sleep(step_delay_s)
+        except KeyboardInterrupt as exc:
+            interrupted = exc
+            print(f"    WARNING: ramp-down interrupted at {code} — forcing immediate zero & disable")
+            break
         except Exception as exc:
             print(f"    WARNING: ramp-down step to {code} failed: {exc}")
     try:
         if visited_codes:
             print(f"    <- ramping down CH{ch} to DAC code 0...")
         write_holding(instr, CH_CAL_DAC_CODE(ch), 0)
-        if visited_codes and step_delay_s > 0:
+        if interrupted is None and visited_codes and step_delay_s > 0:
             time.sleep(step_delay_s)
+    except KeyboardInterrupt as exc:
+        interrupted = exc
     except Exception as exc:
         print(f"    WARNING: failed to zero CH{ch} DAC code: {exc}")
     try:
         write_holding(instr, CH_CAL_OUTPUT_ENABLE(ch), 0)
+    except KeyboardInterrupt as exc:
+        interrupted = exc
     except Exception as exc:
         print(f"    WARNING: failed to disable CH{ch} cal output: {exc}")
+    if interrupted is not None:
+        raise interrupted
 
 
 # ---------------------------------------------------------------------------
@@ -1349,6 +1361,7 @@ def verify_current_load(instr, ch, load_ohms, fractions, max_voltage,
                   f"I={meas_i_a*1e9:8.3f} nA  exp={expected_i_a*1e9:8.3f} nA  "
                   f"err={err_pct:+5.2f}%  {'PASS' if passed else 'FAIL'}")
     finally:
+        interrupted = None
         try:
             write_holding(instr, CH_OUTPUT_ACTION_CMD(ch), OUTPUT_ACTION_DISABLE_GRACEFUL)
             write_holding32(instr, CH_CFG_TARGET_VOLTAGE_HI(ch), 0, signed=True)
@@ -1358,8 +1371,18 @@ def verify_current_load(instr, ch, load_ohms, fractions, max_voltage,
                 if st is not None and not (st & STATUS_OUTPUT_ENABLED) and abs(mv) < 10.0:
                     break
                 time.sleep(0.5)
+        except KeyboardInterrupt as exc:
+            interrupted = exc
+            print(f"    WARNING: Step 3 discharge interrupted — forcing DISABLE_IMMEDIATE on CH{ch}")
+            try:
+                write_holding(instr, CH_OUTPUT_ACTION_CMD(ch), OUTPUT_ACTION_DISABLE_IMMEDIATE)
+                write_holding32(instr, CH_CFG_TARGET_VOLTAGE_HI(ch), 0, signed=True)
+            except Exception as inner_exc:
+                print(f"    WARNING: immediate disable on CH{ch} failed: {inner_exc}")
         except Exception as exc:
             print(f"    WARNING: failed to disable CH{ch} after Step 3: {exc}")
+        if interrupted is not None:
+            raise interrupted
 
     return {
         "load_ohms": load_ohms,
@@ -1762,6 +1785,9 @@ def build_parser():
 
 
 def main(argv=None):
+    def _sigterm_handler(_signum, _frame):
+        raise KeyboardInterrupt("SIGTERM received")
+    signal.signal(signal.SIGTERM, _sigterm_handler)
     parser = build_parser()
     args = parser.parse_args(argv)
 

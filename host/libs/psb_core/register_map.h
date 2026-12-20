@@ -94,19 +94,21 @@ inline double voltageToV(int32_t raw, int16_t unitExp = -3) {
     return static_cast<double>(raw) * std::pow(10.0, unitExp);
 }
 inline int32_t voltageFromV(double v, int16_t unitExp = -3) {
-    const double scaled = std::llround(v / std::pow(10.0, unitExp));
-    if (scaled >= 2147483647.0) return INT32_MAX;
+    if (!std::isfinite(v)) return 0;
+    const double scaled = v / std::pow(10.0, unitExp);
+    if (!std::isfinite(scaled) || scaled >= 2147483647.0) return INT32_MAX;
     if (scaled <= -2147483648.0) return INT32_MIN;
-    return static_cast<int32_t>(scaled);
+    return static_cast<int32_t>(std::llround(scaled));
 }
 inline double currentToA(int32_t raw, int16_t unitExp = -12) {
     return static_cast<double>(raw) * std::pow(10.0, unitExp);
 }
 inline int32_t currentFromA(double a, int16_t unitExp = -12) {
-    const double scaled = std::llround(a / std::pow(10.0, unitExp));
-    if (scaled >= 2147483647.0) return INT32_MAX;
+    if (!std::isfinite(a)) return 0;
+    const double scaled = a / std::pow(10.0, unitExp);
+    if (!std::isfinite(scaled) || scaled >= 2147483647.0) return INT32_MAX;
     if (scaled <= -2147483648.0) return INT32_MIN;
-    return static_cast<int32_t>(scaled);
+    return static_cast<int32_t>(std::llround(scaled));
 }
 
 // Formats an already-converted ampere value with an auto-selected SI prefix
@@ -162,7 +164,10 @@ inline double intervalToS(uint16_t raw) {
     return static_cast<double>(raw) * 0.1;  // seconds x10
 }
 inline uint16_t intervalFromS(double s) {
-    return static_cast<uint16_t>(s * 10.0 + 0.5);
+    if (!std::isfinite(s) || s <= 0.0) return 0;
+    const double scaled = s * 10.0;
+    if (scaled >= 65535.0) return 65535;
+    return static_cast<uint16_t>(std::llround(scaled));
 }
 
 } // namespace psb::reg

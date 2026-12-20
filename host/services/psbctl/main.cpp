@@ -3,11 +3,13 @@
 
 #include "grpc_client.h"
 #include "json_output.h"
+#include "register_map.h"
 #include "tool_version.h"
 
 #include <CLI/CLI.hpp>
 
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <fstream>
@@ -336,10 +338,12 @@ int main(int argc, char** argv) {
     output->add_option("action", outputAction, "enable|disable|kill")->required();
 
     auto* allOff = app.add_subcommand("all-off", "Emergency disable all online outputs (lease-exempt)");
-    bool allOffImmediate = false;
+    bool allOffImmediateFlag = false;
+    bool allOffGraceful = false;
     std::string allOffBoardFilter;
     std::string allOffGroupFilter;
-    allOff->add_flag("--immediate", allOffImmediate, "Immediate kill instead of graceful disable");
+    allOff->add_flag("--immediate", allOffImmediateFlag, "Immediate kill (default)");
+    allOff->add_flag("--graceful", allOffGraceful, "Graceful ramp-down instead of immediate kill");
     allOff->add_option("--board", allOffBoardFilter, "Restrict to single board nickname");
     allOff->add_option("--group", allOffGroupFilter, "Restrict to single group name");
 
@@ -347,15 +351,15 @@ int main(int argc, char** argv) {
     std::string rampBoardId;
     int rampChannel = 0;
     int64_t rampUpStep = 0;
-    int rampUpInt = 0;
+    double rampUpInt = 0.0;
     int64_t rampDownStep = 0;
-    int rampDownInt = 0;
+    double rampDownInt = 0.0;
     ramp->add_option("board", rampBoardId, "Board nickname")->required();
     ramp->add_option("channel", rampChannel, "Firmware channel index")->required();
     ramp->add_option("up-step", rampUpStep, "Ramp up step raw LSB")->required();
-    ramp->add_option("up-interval", rampUpInt, "Ramp up interval (s)")->required();
+    ramp->add_option("up-interval", rampUpInt, "Ramp up interval (s, 0..6553.5)")->required();
     ramp->add_option("down-step", rampDownStep, "Ramp down step raw LSB")->required();
-    ramp->add_option("down-interval", rampDownInt, "Ramp down interval (s)")->required();
+    ramp->add_option("down-interval", rampDownInt, "Ramp down interval (s, 0..6553.5)")->required();
 
     auto* protection = app.add_subcommand("protection", "Set channel current protection configuration");
     std::string protBoardId;
@@ -635,8 +639,12 @@ int main(int argc, char** argv) {
                 jsonOutput);
         }
         if (*allOff) {
+            if (allOffImmediateFlag && allOffGraceful) {
+                throw std::runtime_error("cannot combine --immediate and --graceful");
+            }
+            const bool effectiveImmediate = !allOffGraceful;
             const auto resp =
-                client.allOutputsOff(allOffImmediate, allOffBoardFilter, allOffGroupFilter);
+                client.allOutputsOff(effectiveImmediate, allOffBoardFilter, allOffGroupFilter);
             if (jsonOutput) {
                 std::cout << psb::ctl::allOffToJson(resp) << "\n";
             } else {
@@ -651,18 +659,18 @@ int main(int argc, char** argv) {
         }
         if (*ramp) {
             if (rampUpStep < 0 || rampUpStep > static_cast<int64_t>(std::numeric_limits<uint32_t>::max()) ||
-                rampUpInt < 0 || rampUpInt > 65535 ||
+                !std::isfinite(rampUpInt) || rampUpInt < 0.0 || rampUpInt > 6553.5 ||
                 rampDownStep < 0 || rampDownStep > static_cast<int64_t>(std::numeric_limits<uint32_t>::max()) ||
-                rampDownInt < 0 || rampDownInt > 65535) {
+                !std::isfinite(rampDownInt) || rampDownInt < 0.0 || rampDownInt > 6553.5) {
                 throw std::runtime_error("ramp parameters out of range");
             }
             return emitCommandResult(
                 client.setChannelRampConfig(rampBoardId,
                                             rampChannel,
                                             static_cast<uint32_t>(rampUpStep),
-                                            static_cast<uint16_t>(rampUpInt),
+                                            psb::reg::intervalFromS(rampUpInt),
                                             static_cast<uint32_t>(rampDownStep),
-                                            static_cast<uint16_t>(rampDownInt)),
+                                            psb::reg::intervalFromS(rampDownInt)),
                 jsonOutput);
         }
         if (*protection) {

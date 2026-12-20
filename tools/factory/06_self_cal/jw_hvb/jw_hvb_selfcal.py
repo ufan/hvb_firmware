@@ -51,6 +51,7 @@ import argparse
 import datetime
 import json
 import pathlib
+import signal
 import statistics
 import sys
 import time
@@ -370,6 +371,7 @@ def sample_point(instr, ch, n_samples, inter_sample_s):
 def ramp_down_channel(instr, ch, visited_codes, step_delay_s):
     """Step back down through visited DAC codes in reverse order before
     zeroing and disabling output, avoiding an abrupt HV drop."""
+    interrupted = None
     descent = sorted({c for c in visited_codes[:-1] if c > 0}, reverse=True)
     for code in descent:
         try:
@@ -377,20 +379,30 @@ def ramp_down_channel(instr, ch, visited_codes, step_delay_s):
             write_holding(instr, CH_CAL_DAC_CODE(ch), code)
             if step_delay_s > 0:
                 time.sleep(step_delay_s)
+        except KeyboardInterrupt as exc:
+            interrupted = exc
+            print(f"    WARNING: ramp-down interrupted at {code} — forcing immediate zero & disable")
+            break
         except Exception as exc:
             print(f"    WARNING: ramp-down step to {code} failed: {exc}")
     try:
         if visited_codes:
             print(f"    <- ramping down CH{ch} to DAC code 0...")
         write_holding(instr, CH_CAL_DAC_CODE(ch), 0)
-        if visited_codes and step_delay_s > 0:
+        if interrupted is None and visited_codes and step_delay_s > 0:
             time.sleep(step_delay_s)
+    except KeyboardInterrupt as exc:
+        interrupted = exc
     except Exception as exc:
         print(f"    WARNING: failed to zero CH{ch} DAC code: {exc}")
     try:
         write_holding(instr, CH_CAL_OUTPUT_ENABLE(ch), 0)
+    except KeyboardInterrupt as exc:
+        interrupted = exc
     except Exception as exc:
         print(f"    WARNING: failed to disable CH{ch} cal output: {exc}")
+    if interrupted is not None:
+        raise interrupted
 
 
 def calibrate_channel(instr, ch, args, dry_run):
@@ -775,6 +787,10 @@ def main():
         channels = [int(c) for c in args.channels.split(",")]
     else:
         channels = list(range(board_info["supported_channels"]))
+
+    def _sigterm_handler(_signum, _frame):
+        raise KeyboardInterrupt("SIGTERM received")
+    signal.signal(signal.SIGTERM, _sigterm_handler)
 
     hw_rev = (f"rev {chr(ord('A') + board_info['hw_rev'])}"
               if board_info["hw_rev"] is not None else "rev ?")

@@ -385,11 +385,35 @@ gboolean onWindowDeleteEvent(GtkWidget* widget, GdkEvent* /*event*/, gpointer us
         state->hasBlockedClick = false;
 
         if (response == GTK_RESPONSE_ACCEPT) {
-            if (offCb) {
-                offCb();
+            const bool offOk = offCb && offCb();
+            if (offOk) {
+                state->forceClosing.store(true);
+                gtk_widget_destroy(widget);
+            } else {
+                GtkWidget* failDialog = gtk_message_dialog_new(
+                    GTK_WINDOW(widget),
+                    static_cast<GtkDialogFlags>(GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT),
+                    GTK_MESSAGE_ERROR,
+                    GTK_BUTTONS_NONE,
+                    "Output shutoff could not be confirmed");
+                gtk_message_dialog_format_secondary_text(
+                    GTK_MESSAGE_DIALOG(failDialog),
+                    "All-outputs-off failed or one or more boards are unreachable. "
+                    "Verify hardware state physically before exiting.");
+                gtk_dialog_add_button(
+                    GTK_DIALOG(failDialog), "Keep Window Open", GTK_RESPONSE_CANCEL);
+                gtk_dialog_add_button(
+                    GTK_DIALOG(failDialog),
+                    "Force Exit Without Shutoff Confirmation",
+                    GTK_RESPONSE_ACCEPT);
+                gtk_dialog_set_default_response(GTK_DIALOG(failDialog), GTK_RESPONSE_CANCEL);
+                const gint failResp = gtk_dialog_run(GTK_DIALOG(failDialog));
+                gtk_widget_destroy(failDialog);
+                if (failResp == GTK_RESPONSE_ACCEPT) {
+                    state->forceClosing.store(true);
+                    gtk_widget_destroy(widget);
+                }
             }
-            state->forceClosing.store(true);
-            gtk_widget_destroy(widget);
         }
         return TRUE;
     }
