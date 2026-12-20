@@ -48,3 +48,15 @@ target_link_libraries(psb_core_tests PRIVATE
 target_compile_features(psb_core_tests PRIVATE cxx_std_17)
 target_compile_options(psb_core_tests PRIVATE -Wall -Wextra)
 add_test(NAME psb_core_tests COMMAND psb_core_tests)
+
+# Pure Psb::Sdk suite — zero ModbusLib, toml++, or Psb::Core dependency.
+add_executable(psb_sdk_tests
+    test_psb_sdk.cpp
+)
+target_link_libraries(psb_sdk_tests PRIVATE
+    Psb::Sdk
+    Catch2::Catch2WithMain
+)
+target_compile_features(psb_sdk_tests PRIVATE cxx_std_17)
+target_compile_options(psb_sdk_tests PRIVATE -Wall -Wextra)
+add_test(NAME psb_sdk_tests COMMAND psb_sdk_tests)

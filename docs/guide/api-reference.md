@@ -739,6 +739,82 @@ VC_SYS_PARAM_HOOK_DEFINE(env_monitor_param_hook, env_monitor_on_sys_param_action
 | `vc_mb_input_rd()` / `vc_mb_holding_rd()` / `vc_mb_holding_wr()` | Invoked from the Zephyr Modbus RTU server callback context; delegates to `reg_read()` / `reg_write()`. |
 | `sys_status_request_reset()` | Schedules delayed `k_work_delayable` cold reboot so the caller's response frame drains cleanly first. |
 
+## C++17 In-Process SDK (`Psb::Sdk` v2.0)
+
+External C++17 platforms integrate `jw_hvb` / `jw_lvb` boards in-process without framework or Modbus-library lock-in via 3 opt-in CMake components (`find_package(Psb 2.0 COMPONENTS Sdk|Core|Store)`):
+
+| Component | Target | External Dependencies | Purpose |
+|-----------|--------|----------------------|---------|
+| `Sdk` | `Psb::Sdk` | Pure C++17 STL (`Threads`, `-fPIC`) | `IModbusTransport`, `CallbackModbusTransport`, `LockingModbusTransport`, `MemoryModbusTransport`, optional header-only `LibmodbusTransport`, passive single-board SI `PsbBoard`, `PsbBoardSession`. |
+| `Core` | `Psb::Core` | `Psb::Sdk` + `libpsb_bundled_modbuslib.a` + `toml++` | Built-in `PsbSerialBus`, `scanBus()`, `ServiceRuntime`, `BoardRuntime` (`BoardRuntime::fromTransport()`). |
+| `Store` | `Psb::Store` | `Psb::Core` + `SQLite3` | SQLite WAL `TelemetryStore`, `InfluxPushSink`, `Psb::StoreOpenMetrics`. |
+
+### Recipe 1: Shared `stephane/libmodbus` (`modbus_t*`) Context
+
+```cpp
+#include <psb/psb.h>
+#include <psb/transport/libmodbus_transport.h> // optional header-only; safe ON/OFF macros
+
+auto busMutex = std::make_shared<std::mutex>();
+// Non-owning: caller retains ownership of shared modbus_t* across PSB + other sensors.
+// Both slaveId (>= libmodbus 3.1.4) and response_timeout are restored via RAII.
+auto transport = std::make_shared<psb::LibmodbusTransport>(sharedCtx, busMutex);
+auto hvb = psb::PsbBoard::fromModbus(transport, /*slaveId=*/1);
+
+if (auto r = hvb->connectAndVerify(); !r) {
+    // Handle ProtocolMismatch / CalibrationModeBlocked / TransportIoError
+}
+psb::BoardPollSi snap;
+if (hvb->poll(snap)) {
+    // snap.channels[0].measuredVoltageV (V), measuredCurrentA (A)
+}
+```
+
+### Recipe 2: Any Other Modbus Library (`CallbackModbusTransport`)
+
+```cpp
+#include <psb/psb.h>
+
+auto raw = std::make_shared<psb::CallbackModbusTransport>(
+    [&](int slave, uint16_t addr, uint16_t count, uint16_t* out, int timeoutMs, std::string& err) {
+        return myMaster.readInput(slave, addr, count, out, timeoutMs, err);
+    },
+    [&](int slave, uint16_t addr, uint16_t count, uint16_t* out, int timeoutMs, std::string& err) {
+        return myMaster.readHolding(slave, addr, count, out, timeoutMs, err);
+    },
+    [&](int slave, uint16_t addr, uint16_t count, const uint16_t* vals, int timeoutMs, std::string& err) {
+        return myMaster.writeMultipleOrSingle(slave, addr, count, vals, timeoutMs, err);
+    });
+auto shared = std::make_shared<psb::LockingModbusTransport>(raw, busMutex);
+auto board = psb::PsbBoard::fromModbus(shared, /*slaveId=*/1);
+```
+
+### Recipe 3: Embedding `psb::PsbBoard` in a Third-Party Multi-Vendor Domain
+
+`PsbBoard` owns zero background threads, so external platforms wrap it directly alongside non-Jianwei boards under their own domain interface, executor, and wire protocol (gRPC, Zenoh, EPICS, TANGO, ROS2):
+
+```cpp
+class MyHvDomain {
+public:
+    void addJianweiBoard(const std::string& id, std::shared_ptr<psb::IModbusTransport> bus, int slave) {
+        auto board = psb::PsbBoard::fromModbus(std::move(bus), slave);
+        if (board->connectAndVerify()) m_jianwei[id] = std::move(board);
+    }
+    void addOtherVendorBoard(const std::string& id, std::unique_ptr<MyVendorDriver> drv) {
+        m_other[id] = std::move(drv);
+    }
+    void emergencyAllOff() {
+        for (auto& [id, b] : m_jianwei) (void)b->emergencyShutdownBoard();
+        for (auto& [id, d] : m_other) d->shutdownImmediate();
+    }
+private:
+    std::map<std::string, std::unique_ptr<psb::PsbBoard>> m_jianwei;
+    std::map<std::string, std::unique_ptr<MyVendorDriver>> m_other;
+};
+```
+
+> Bundled `serhmarch/ModbusLib` inside `Psb::Core` compiles with `MB_C_SUPPORT_DISABLE=ON`, hidden visibility, and archive name `libpsb_bundled_modbuslib.a` — linking both system `-lmodbus` and `Psb::Core` into the same binary is safe and regression-tested in `psb_sdk_consumer_test`.
+
 ## Related Documentation
 
 - **VC Runtime & Channel Execution**: `docs/guide/vc-runtime-execution.md` — worker thread, SMF state machine, mode logic, writing HW drivers

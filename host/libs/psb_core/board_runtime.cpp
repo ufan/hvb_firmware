@@ -1,6 +1,7 @@
 #include "board_runtime.h"
 
 #include "bus_scheduler.h"
+#include "psb/transport/modbus_transport.h"
 #include "psb_board_session.h"
 #include "psb_serial_bus.h"
 
@@ -44,6 +45,12 @@ public:
         }
     }
 
+    explicit ModbusBoardRuntimeIo(std::shared_ptr<psb::IModbusTransport> externalTransport,
+                                  std::shared_ptr<std::mutex> externalMutex,
+                                  bool /*borrowedTag*/)
+        : m_externalTransport(std::move(externalTransport)),
+          m_externalMutex(externalMutex ? std::move(externalMutex) : std::make_shared<std::mutex>()) {}
+
     ~ModbusBoardRuntimeIo() override {
         disconnect();
     }
@@ -57,25 +64,37 @@ public:
             m_session->disconnect();
             m_session.reset();
         }
-        if (m_countedActive) {
+        if (m_countedActive && m_sharedBus) {
             if (m_sharedBus->activeSessions > 0) {
                 --m_sharedBus->activeSessions;
             }
             m_countedActive = false;
         }
 
-        auto& bus = m_sharedBus->bus;
-        if (!bus->isConnected() && !bus->connect(topology.port, topology.baudRate, timeoutMs)) {
-            error = bus->lastError().empty() ? "connect failed" : bus->lastError();
-            return false;
+        std::shared_ptr<psb::IModbusTransport> wire;
+        if (m_externalTransport) {
+            if (!m_externalTransport->isConnected()) {
+                error = m_externalTransport->lastError().empty()
+                    ? "transport not connected"
+                    : m_externalTransport->lastError();
+                return false;
+            }
+            wire = m_externalTransport;
+        } else {
+            auto& bus = m_sharedBus->bus;
+            if (!bus->isConnected() && !bus->connect(topology.port, topology.baudRate, timeoutMs)) {
+                error = bus->lastError().empty() ? "connect failed" : bus->lastError();
+                return false;
+            }
+            wire = bus;
         }
 
-        auto session = std::make_unique<psb::PsbBoardSession>(bus, topology.slaveId);
+        auto session = std::make_unique<psb::PsbBoardSession>(wire, topology.slaveId);
         auto failConnect = [&](const char* fallback) {
             error = session->lastError().empty() ? fallback : session->lastError();
             session->disconnect();
-            if (m_sharedBus->activeSessions == 0) {
-                bus->disconnect();
+            if (!m_externalTransport && m_sharedBus && m_sharedBus->activeSessions == 0) {
+                m_sharedBus->bus->disconnect();
             }
             return false;
         };
@@ -122,8 +141,10 @@ public:
         snapshot.systemConfig = sysCfg;
         snapshot.channels = std::move(channels);
         m_session = std::move(session);
-        ++m_sharedBus->activeSessions;
-        m_countedActive = true;
+        if (!m_externalTransport && m_sharedBus) {
+            ++m_sharedBus->activeSessions;
+            m_countedActive = true;
+        }
         return true;
     }
 
@@ -357,7 +378,7 @@ public:
             m_session->disconnect();
             m_session.reset();
         }
-        if (m_countedActive) {
+        if (m_countedActive && m_sharedBus) {
             if (m_sharedBus->activeSessions > 0) {
                 --m_sharedBus->activeSessions;
             }
@@ -374,6 +395,7 @@ private:
     }
 
     std::shared_ptr<SharedSerialBus> m_sharedBus;
+    std::shared_ptr<psb::IModbusTransport> m_externalTransport;
     std::shared_ptr<std::mutex> m_externalMutex;
     std::unique_ptr<psb::PsbBoardSession> m_session;
     bool m_countedActive = false;
@@ -414,6 +436,15 @@ BoardRuntime::BoardRuntime(TopologyBoardSnapshot topology,
       m_io(std::move(io)),
       m_snapshotPtr(makeInitialSnapshot(m_topology)),
       m_pollFailureOfflineThreshold(pollFailureOfflineThreshold < 1 ? 1 : pollFailureOfflineThreshold) {}
+
+std::unique_ptr<BoardRuntime> BoardRuntime::fromTransport(
+    TopologyBoardSnapshot topology,
+    std::shared_ptr<psb::IModbusTransport> transport,
+    std::shared_ptr<std::mutex> busMutex,
+    int pollFailureOfflineThreshold) {
+    auto io = std::make_unique<ModbusBoardRuntimeIo>(std::move(transport), std::move(busMutex), true);
+    return std::make_unique<BoardRuntime>(std::move(topology), std::move(io), pollFailureOfflineThreshold);
+}
 
 BoardRuntime::~BoardRuntime() {
     stop();

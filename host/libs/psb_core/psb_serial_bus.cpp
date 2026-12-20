@@ -162,6 +162,7 @@ private:
 struct PsbSerialBus::Impl {
     ModbusClientPort* port = nullptr;
     bool connected = false;
+    std::string portName;
     std::string errorText;
     FrameCallback frameCb;
     int lastSlaveId = 0;
@@ -178,6 +179,7 @@ struct PsbSerialBus::Impl {
     void disconnect() {
         if (port) { delete port; port = nullptr; }
         portLock.release();
+        portName.clear();
         connected = false;
     }
 
@@ -233,6 +235,7 @@ bool PsbSerialBus::connect(const std::string& portName, int baud, int timeoutMs)
     }
     m_impl->port->connect(&ModbusClientPort::signalTx, m_impl.get(), &Impl::onTx);
     m_impl->port->connect(&ModbusClientPort::signalRx, m_impl.get(), &Impl::onRx);
+    m_impl->portName = portName;
     m_impl->connected = true;
     return true;
 }
@@ -240,9 +243,11 @@ bool PsbSerialBus::connect(const std::string& portName, int baud, int timeoutMs)
 void PsbSerialBus::disconnect() { m_impl->disconnect(); }
 bool PsbSerialBus::isConnected() const { return m_impl->connected || !m_impl->testBoards.empty(); }
 std::string PsbSerialBus::lastError() const { return m_impl->errorText; }
+std::string PsbSerialBus::endpointDescription() const { return m_impl->portName; }
 
-void PsbSerialBus::attachTestArrays(int slaveId, uint16_t* inputRegs, uint16_t* holdingRegs, int maxAddr) {
+bool PsbSerialBus::attachTestArrays(int slaveId, uint16_t* inputRegs, uint16_t* holdingRegs, int maxAddr) {
     m_impl->testBoards[slaveId] = Impl::TestBoard{inputRegs, holdingRegs, maxAddr};
+    return true;
 }
 void PsbSerialBus::detachTestArrays(int slaveId) {
     m_impl->testBoards.erase(slaveId);

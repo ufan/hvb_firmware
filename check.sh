@@ -78,7 +78,7 @@ if [[ -z "$HOST_BUILD_DIR" ]]; then
     cmake --preset linux-service -S "${REPO_ROOT}/host"
 fi
 cmake --build "$HOST_BUILD_DIR" \
-    --target psb_core_tests psb_store_tests psb_calibration_tests psb_ui_api_tests \
+    --target psb_sdk_tests psb_core_tests psb_store_tests psb_calibration_tests psb_ui_api_tests \
     -j"$(nproc)" >/dev/null
 if grep -q '^BUILD_FACTORY:BOOL=ON' "${HOST_BUILD_DIR}/CMakeCache.txt" 2>/dev/null; then
     cmake --build "$HOST_BUILD_DIR" --target psb-factory psb_factory_tests -j"$(nproc)" >/dev/null

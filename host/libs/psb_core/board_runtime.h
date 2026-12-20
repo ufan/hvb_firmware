@@ -13,6 +13,7 @@
 #include <thread>
 
 namespace psb {
+class IModbusTransport;
 class PsbBoardSession;
 }
 
@@ -117,6 +118,11 @@ public:
     BoardRuntime(TopologyBoardSnapshot topology,
                  std::unique_ptr<BoardRuntimeIo> io,
                  int pollFailureOfflineThreshold = 3);
+    static std::unique_ptr<BoardRuntime> fromTransport(
+        TopologyBoardSnapshot topology,
+        std::shared_ptr<psb::IModbusTransport> transport,
+        std::shared_ptr<std::mutex> busMutex = nullptr,
+        int pollFailureOfflineThreshold = 3);
     ~BoardRuntime();
 
     std::string boardId() const;

@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "board_catalog.h"
+#include "psb/transport/modbus_transport.h"
 #include "psb_board_session.h"
 #include "psb_serial_bus.h"
 
@@ -32,12 +33,12 @@ struct DiscoveredBoard {
 // completes in seconds rather than minutes.
 inline constexpr int kScanProbeTimeoutMs = 200;
 
-// Sweeps [startId, endId] (inclusive) on an already-connected PsbSerialBus —
+// Sweeps [startId, endId] (inclusive) on an already-connected IModbusTransport —
 // never opens or closes the underlying serial port. When `busMutex` is
 // non-null, each individual slave probe acquires `*busMutex` only for that
 // candidate address so live 1 Hz polling on active boards sharing the bus can
 // interleave smoothly between probes without a multi-second stall.
-inline std::vector<DiscoveredBoard> scanBus(std::shared_ptr<PsbSerialBus> bus,
+inline std::vector<DiscoveredBoard> scanBus(std::shared_ptr<IModbusTransport> bus,
                                             int startId,
                                             int endId,
                                             const std::function<void(int)>& onProgress = {},

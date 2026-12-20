@@ -1,12 +1,12 @@
 #include "psb_board_session.h"
 #include "channel_policy.h"
-#include "psb_serial_bus.h"
+#include "psb/transport/modbus_transport.h"
 #include "register_map.h"
 
 namespace psb {
 
 struct PsbBoardSession::Impl {
-    std::shared_ptr<PsbSerialBus> bus;
+    std::shared_ptr<IModbusTransport> bus;
     int slaveId = 1;
     bool verified = false;
     std::string errorText;
@@ -37,12 +37,16 @@ struct PsbBoardSession::Impl {
     }
 };
 
-PsbBoardSession::PsbBoardSession(std::shared_ptr<PsbSerialBus> bus, int slaveId)
+PsbBoardSession::PsbBoardSession(std::shared_ptr<IModbusTransport> bus, int slaveId)
     : m_impl(std::make_unique<Impl>()) {
     m_impl->bus = std::move(bus);
     m_impl->slaveId = slaveId;
 }
 PsbBoardSession::~PsbBoardSession() = default;
+
+std::shared_ptr<IModbusTransport> PsbBoardSession::transport() const {
+    return m_impl->bus;
+}
 
 // ============================================================================
 //  Connection

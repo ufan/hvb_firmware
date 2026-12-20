@@ -1,4 +1,6 @@
 #include "board_runtime.h"
+#include "bus_scheduler.h"
+#include "psb/transport/modbus_transport.h"
 #include "register_map.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -718,3 +720,51 @@ TEST_CASE("BoardRuntime - SharedSerialBus refcounts active sessions across 2 mul
     ::close(masterFd);
 }
 #endif
+
+TEST_CASE("BoardRuntime::fromTransport polls and emergency-shuts-down over MemoryModbusTransport", "[board_runtime][sdk]") {
+    auto mem = std::make_shared<psb::MemoryModbusTransport>();
+    mem->addSlave(1);
+    const uint16_t s = psb::reg::sysAddr(0);
+    mem->setInputReg(1, s + SYS_PROTOCOL_MAJOR, VC_PROTOCOL_MAJOR);
+    mem->setInputReg(1, s + SYS_PROTOCOL_MINOR, VC_PROTOCOL_MINOR);
+    mem->setInputReg(1, s + SYS_VARIANT_ID, 1);
+    mem->setInputReg(1, s + SYS_SUPPORTED_CHANNELS, 1);
+    mem->setInputReg(1, s + SYS_CURRENT_UNIT_EXP, static_cast<uint16_t>(static_cast<int16_t>(-12)));
+    mem->setInputReg(1, s + SYS_VOLTAGE_UNIT_EXP, static_cast<uint16_t>(static_cast<int16_t>(-3)));
+
+    const uint16_t c0 = psb::reg::chAddr(0, 0);
+    mem->setInputReg(1, c0 + CH_CAPABILITY_FLAGS,
+                     CH_CAP_OUTPUT_ENABLE | CH_CAP_RAW_OUTPUT_DRIVE |
+                     CH_CAP_VOLTAGE_MEASUREMENT | CH_CAP_CURRENT_MEASUREMENT);
+    mem->setInputReg32Signed(1, c0 + CH_MEASURED_VOLTAGE_HI, 500000);
+
+    psb::svc::TopologyBoardSnapshot topo;
+    topo.busName = "ext";
+    topo.boardId = "ext_hvb";
+    topo.port = "external";
+    topo.slaveId = 1;
+
+    auto runtime = psb::svc::BoardRuntime::fromTransport(topo, mem);
+    auto sched = std::make_shared<psb::svc::BusScheduler>();
+    sched->start();
+    runtime->setScheduler(sched);
+
+    REQUIRE(runtime->connect(100));
+    CHECK(runtime->snapshot().state == psb::svc::BoardConnectionState::Online);
+    CHECK(runtime->snapshot().channels.size() == 1);
+    CHECK(runtime->snapshot().channels[0].live.voltageRaw == 500000);
+
+    mem->setInputReg32Signed(1, c0 + CH_MEASURED_VOLTAGE_HI, 512345);
+    runtime->pollOnce();
+    CHECK(runtime->snapshot().channels[0].live.voltageRaw == 512345);
+
+    std::string err;
+    REQUIRE(runtime->emergencyOutputOff(0, true, err));
+    CHECK(mem->getHoldingReg(1, c0 + CH_OUTPUT_ACTION) ==
+          static_cast<uint16_t>(psb::OutputAction::DisableImmediate));
+
+    runtime->stop();
+    sched->stop();
+    // Borrowed transport remains connected even after BoardRuntime stops.
+    CHECK(mem->isConnected());
+}

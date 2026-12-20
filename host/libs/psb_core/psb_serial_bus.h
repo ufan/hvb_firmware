@@ -1,5 +1,7 @@
 #pragma once
 
+#include "psb/transport/modbus_transport.h"
+
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -16,33 +18,34 @@ namespace psb {
 // a given bus at a time, mirroring PsbModbusClient's historical contract —
 // see docs/guide/client-architecture-and-pitfalls.md §2.1. PsbBoardSession
 // is the per-board handle that uses this.
-class PsbSerialBus {
+class PsbSerialBus : public IModbusTransport {
 public:
     using FrameCallback = std::function<void(int slaveId, bool tx, const std::vector<uint8_t>& data)>;
 
     PsbSerialBus();
-    ~PsbSerialBus();
+    ~PsbSerialBus() override;
 
     bool connect(const std::string& port, int baud = 115200, int timeoutMs = 500);
     void disconnect();
-    bool isConnected() const;
-    std::string lastError() const;
+    bool isConnected() const override;
+    std::string lastError() const override;
+    std::string endpointDescription() const override;
 
     // Test mode — direct array access per slave ID, bypasses Modbus RTU
     // entirely. Lets tests simulate multiple distinct boards sharing one
     // bus without a real serial port. Independent of connect()/disconnect().
-    void attachTestArrays(int slaveId, uint16_t* inputRegs, uint16_t* holdingRegs, int maxAddr);
-    void detachTestArrays(int slaveId);
+    bool attachTestArrays(int slaveId, uint16_t* inputRegs, uint16_t* holdingRegs, int maxAddr) override;
+    void detachTestArrays(int slaveId) override;
 
     // Serialized transaction primitives — not thread-safe; caller (one
     // worker thread per bus) must serialize its own access. Every
     // PsbBoardSession attached to this bus routes through these.
     bool readInputRegs(int slaveId, uint16_t addr, uint16_t count, uint16_t* out,
-                        int timeoutOverrideMs = -1);
+                       int timeoutOverrideMs = -1) override;
     bool readHoldingRegs(int slaveId, uint16_t addr, uint16_t count, uint16_t* out,
-                          int timeoutOverrideMs = -1);
+                         int timeoutOverrideMs = -1) override;
     bool writeRegs(int slaveId, uint16_t addr, uint16_t count, const uint16_t* values,
-                   int timeoutOverrideMs = -1);
+                   int timeoutOverrideMs = -1) override;
 
     void setFrameCallback(FrameCallback cb);
 

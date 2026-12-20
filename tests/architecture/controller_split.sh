@@ -94,3 +94,28 @@ if rg -n 'psb_demo_cli|psb_factory_tui|psb_demo_tui|psb-cal([^i]|$)|psb_cal([^i]
 	echo "retired legacy binary aliases must not remain in host build/packaging files" >&2
 	exit 1
 fi
+
+# Psb::Sdk v2.0 header & dependency purity guards
+if rg -n '^[[:space:]]*#[[:space:]]*include[[:space:]]*[<"](reg_store/|env_monitor/|dt-bindings/|Modbus|toml|sqlite3|grpcpp|drogon|json/)' \
+	"$repo_root/host/libs/psb_core/include/psb/sdk_version.h" \
+	"$repo_root/host/libs/psb_core/include/psb/error.h" \
+	"$repo_root/host/libs/psb_core/include/psb/enums.h" \
+	"$repo_root/host/libs/psb_core/include/psb/types_si.h" \
+	"$repo_root/host/libs/psb_core/include/psb/psb_board.h" \
+	"$repo_root/host/libs/psb_core/include/psb/psb.h" \
+	"$repo_root/host/libs/psb_core/include/psb/transport/modbus_transport.h"; then
+	echo "Psb::Sdk public headers must remain pure C++17 STL with zero firmware/third-party deps" >&2
+	exit 1
+fi
+
+if rg -n '^[[:space:]]*#[[:space:]]*include[[:space:]]*[<"].*libmodbus_transport\.h' \
+	"$repo_root/host/libs/psb_core/include/psb/psb.h"; then
+	echo "psb.h umbrella header must not auto-include optional libmodbus_transport.h" >&2
+	exit 1
+fi
+
+if rg -n '^[[:space:]]*#[[:space:]]*include[[:space:]]*[<"](psb_serial_bus\.h|Modbus)' \
+	"$repo_root/host/libs/psb_core/psb_board_session.cpp"; then
+	echo "psb_board_session.cpp must stay decoupled from PsbSerialBus and ModbusLib" >&2
+	exit 1
+fi

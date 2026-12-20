@@ -26,7 +26,18 @@ set(MB_QT_ENABLED OFF CACHE BOOL "" FORCE)
 set(MB_EXAMPLES_ENABLED OFF CACHE BOOL "" FORCE)
 set(MB_TESTS_ENABLED OFF CACHE BOOL "" FORCE)
 set(MB_NO_INSTALL ON CACHE BOOL "" FORCE)
+set(MB_C_SUPPORT_DISABLE ON CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(modbuslib)
+
+# Isolate bundled serhmarch/ModbusLib so it never collides with an external
+# stephane/libmodbus (-lmodbus) library or leaks global C symbols.
+set_target_properties(modbus PROPERTIES
+    OUTPUT_NAME psb_bundled_modbuslib
+    EXPORT_NAME detail_modbuslib
+    POSITION_INDEPENDENT_CODE ON
+    CXX_VISIBILITY_PRESET hidden
+    VISIBILITY_INLINES_HIDDEN ON
+)
 
 # Workaround: ModbusLib uses Win32 headers with mixed case (e.g. <Windows.h>,
 # <WS2tcpip.h>) but MinGW headers on case-sensitive Linux filesystems are
@@ -196,6 +207,7 @@ else()
     if(UNIX AND NOT APPLE)
         target_link_libraries(sqlite3_static PRIVATE dl)
     endif()
+    set_target_properties(sqlite3_static PROPERTIES POSITION_INDEPENDENT_CODE ON)
     add_library(SQLite3::SQLite3 ALIAS sqlite3_static)
 endif()
 
@@ -325,31 +337,83 @@ if(BUILD_SERVICE AND NOT WIN32)
     add_subdirectory(services/psbctl)
 endif()
 
-# Tier 0 SDK install & CMake package export (`find_package(Psb)`)
+# Tier 0 SDK install & 3-component CMake package export (`find_package(Psb 2.0)`)
 if(BUILD_SDK_INSTALL AND NOT CMAKE_CROSSCOMPILING)
     include(CMakePackageConfigHelpers)
 
-    set(_psb_export_targets
-        psb_core
-        psb_store_openmetrics
-        psb_store
-        modbus
-        tomlplusplus_tomlplusplus
-    )
-    if(TARGET sqlite3_static)
-        list(APPEND _psb_export_targets sqlite3_static)
-    endif()
-
-    install(TARGETS ${_psb_export_targets}
-        EXPORT PsbTargets
+    install(TARGETS psb_sdk
+        EXPORT PsbSdkTargets
         COMPONENT PsbSdk
         ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
         LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}"
         RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
     )
 
-    file(GLOB PSB_CORE_PUBLIC_HEADERS "${CMAKE_CURRENT_SOURCE_DIR}/libs/psb_core/*.h")
-    file(GLOB PSB_STORE_PUBLIC_HEADERS "${CMAKE_CURRENT_SOURCE_DIR}/libs/psb_store/*.h")
+    install(TARGETS psb_core modbus tomlplusplus_tomlplusplus
+        EXPORT PsbCoreTargets
+        COMPONENT PsbSdk
+        ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+        LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+        RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
+    )
+
+    set(_psb_store_export_targets
+        psb_store_openmetrics
+        psb_store
+    )
+    if(TARGET sqlite3_static)
+        list(APPEND _psb_store_export_targets sqlite3_static)
+    endif()
+
+    install(TARGETS ${_psb_store_export_targets}
+        EXPORT PsbStoreTargets
+        COMPONENT PsbSdk
+        ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+        LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+        RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
+    )
+
+    install(DIRECTORY
+        "${CMAKE_CURRENT_SOURCE_DIR}/libs/psb_core/include/psb"
+        DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}"
+        COMPONENT PsbSdk
+    )
+
+    set(PSB_CORE_PUBLIC_HEADERS
+        "${CMAKE_CURRENT_SOURCE_DIR}/libs/psb_core/board_catalog.h"
+        "${CMAKE_CURRENT_SOURCE_DIR}/libs/psb_core/board_runtime.h"
+        "${CMAKE_CURRENT_SOURCE_DIR}/libs/psb_core/bus_scanner.h"
+        "${CMAKE_CURRENT_SOURCE_DIR}/libs/psb_core/bus_scheduler.h"
+        "${CMAKE_CURRENT_SOURCE_DIR}/libs/psb_core/channel_policy.h"
+        "${CMAKE_CURRENT_SOURCE_DIR}/libs/psb_core/message_log.h"
+        "${CMAKE_CURRENT_SOURCE_DIR}/libs/psb_core/operator_auth.h"
+        "${CMAKE_CURRENT_SOURCE_DIR}/libs/psb_core/platform_paths.h"
+        "${CMAKE_CURRENT_SOURCE_DIR}/libs/psb_core/psb_board_session.h"
+        "${CMAKE_CURRENT_SOURCE_DIR}/libs/psb_core/psb_modbus_client.h"
+        "${CMAKE_CURRENT_SOURCE_DIR}/libs/psb_core/psb_serial_bus.h"
+        "${CMAKE_CURRENT_SOURCE_DIR}/libs/psb_core/register_map.h"
+        "${CMAKE_CURRENT_SOURCE_DIR}/libs/psb_core/service_api.h"
+        "${CMAKE_CURRENT_SOURCE_DIR}/libs/psb_core/service_audit.h"
+        "${CMAKE_CURRENT_SOURCE_DIR}/libs/psb_core/service_command.h"
+        "${CMAKE_CURRENT_SOURCE_DIR}/libs/psb_core/service_commands.h"
+        "${CMAKE_CURRENT_SOURCE_DIR}/libs/psb_core/service_config.h"
+        "${CMAKE_CURRENT_SOURCE_DIR}/libs/psb_core/service_core.h"
+        "${CMAKE_CURRENT_SOURCE_DIR}/libs/psb_core/service_event.h"
+        "${CMAKE_CURRENT_SOURCE_DIR}/libs/psb_core/service_policy.h"
+        "${CMAKE_CURRENT_SOURCE_DIR}/libs/psb_core/service_runtime.h"
+        "${CMAKE_CURRENT_SOURCE_DIR}/libs/psb_core/service_snapshot.h"
+        "${CMAKE_CURRENT_SOURCE_DIR}/libs/psb_core/service_topology.h"
+        "${CMAKE_CURRENT_SOURCE_DIR}/libs/psb_core/topology_config.h"
+        "${CMAKE_CURRENT_SOURCE_DIR}/libs/psb_core/topology_rules.h"
+        "${CMAKE_CURRENT_SOURCE_DIR}/libs/psb_core/types.h"
+        "${CMAKE_CURRENT_SOURCE_DIR}/libs/psb_core/write_lease.h"
+    )
+    set(PSB_STORE_PUBLIC_HEADERS
+        "${CMAKE_CURRENT_SOURCE_DIR}/libs/psb_store/influx_push_sink.h"
+        "${CMAKE_CURRENT_SOURCE_DIR}/libs/psb_store/openmetrics_format.h"
+        "${CMAKE_CURRENT_SOURCE_DIR}/libs/psb_store/store_runtime_attachment.h"
+        "${CMAKE_CURRENT_SOURCE_DIR}/libs/psb_store/telemetry_store.h"
+    )
     install(FILES
         ${PSB_CORE_PUBLIC_HEADERS}
         ${PSB_STORE_PUBLIC_HEADERS}
@@ -365,8 +429,20 @@ if(BUILD_SDK_INSTALL AND NOT CMAKE_CROSSCOMPILING)
         COMPONENT PsbSdk
     )
 
-    install(EXPORT PsbTargets
-        FILE PsbTargets.cmake
+    install(EXPORT PsbSdkTargets
+        FILE PsbSdkTargets.cmake
+        NAMESPACE Psb::
+        DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/Psb"
+        COMPONENT PsbSdk
+    )
+    install(EXPORT PsbCoreTargets
+        FILE PsbCoreTargets.cmake
+        NAMESPACE Psb::
+        DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/Psb"
+        COMPONENT PsbSdk
+    )
+    install(EXPORT PsbStoreTargets
+        FILE PsbStoreTargets.cmake
         NAMESPACE Psb::
         DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/Psb"
         COMPONENT PsbSdk
@@ -380,7 +456,7 @@ if(BUILD_SDK_INSTALL AND NOT CMAKE_CROSSCOMPILING)
 
     write_basic_package_version_file(
         "${CMAKE_CURRENT_BINARY_DIR}/PsbConfigVersion.cmake"
-        VERSION 1.0.0
+        VERSION 2.0.0
         COMPATIBILITY SameMajorVersion
     )
 

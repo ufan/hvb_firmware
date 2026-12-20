@@ -37,10 +37,11 @@ This ADR extends [ADR 006](006-psb-serial-bus-session-split-and-topology.md),
 ### 1. Four-Tier Host Layout (`host/`)
 
 ```text
-Tier 0  host/libs/         Psb::Core, Psb::Store (+ Psb::StoreOpenMetrics),
+Tier 0  host/libs/         Psb::Sdk (zero 3rd-party deps), Psb::Core,
+                           Psb::Store (+ Psb::StoreOpenMetrics),
                            Psb::Calibration, Psb::UiApi (+ Psb::UiInProcess),
                            Psb::ServiceGrpcClient / Psb::ServiceGrpc
-                           CMake SDK export: find_package(Psb CONFIG REQUIRED)
+                           CMake SDK export: find_package(Psb 2.0 COMPONENTS Sdk Core Store)
 
 Tier 1  host/factory/      psb-calib (guided FTXUI wizard + single-page A4 PDF)
                            psb-factory (CLI + calibration REPL)
@@ -59,19 +60,25 @@ are compiled into gzip-compressed C++ assets (`host/libs/psb_ui_api/embedded_ass
 via `host/web/pack_assets.py`), consumed identically by both `psb-desktop` (Tier 2)
 and `psb-gateway` (Tier 3).
 
-### 2. Tier 0 SDK Composition and `find_package(Psb)`
+### 2. Tier 0 SDK Composition and `find_package(Psb 2.0)`
 
-- **`Psb::Core`** (`host/libs/psb_core/`, target `psb_core`):
-  - Merges the former `psb_modbus_core` and `psb_service_core` libraries into a
-    single transport- and UI-free C++17 foundation.
-  - Owns `PsbSerialBus`, `PsbBoardSession`, `PsbModbusClient`, `register_map.h`
+- **`Psb::Sdk`** (`host/libs/psb_core/`, target `psb_sdk`, exported via `PsbSdkTargets.cmake`):
+  - Pure C++17 STL (`Threads::Threads`, `POSITION_INDEPENDENT_CODE ON`), **zero third-party dependencies** (no `ModbusLib`, no `toml++`, no `SQLite3`, no background threads).
+  - Exports clean namespaced `<psb/...>` headers (`INSTALL_INTERFACE` omits `<prefix>/include/psb` so flat `"types.h"` never collides with consumer headers):
+    - `<psb/sdk_version.h>`, `<psb/error.h>`, `<psb/enums.h>`, `<psb/types_si.h>`, `<psb/psb_board.h>`, `<psb/psb.h>`.
+    - `<psb/transport/modbus_transport.h>`: `IModbusTransport`, `CallbackModbusTransport`, `LockingModbusTransport`, `MemoryModbusTransport`.
+    - Optional header-only `<psb/transport/libmodbus_transport.h>` (not included by `<psb/psb.h>`): `LibmodbusTransport` for `stephane/libmodbus` (`modbus_t*`) with macro-hygienic auto-include, `v3.0`/`v3.1` timeout ABI dispatch, and RAII save/restore of both `slaveId` (`>= 3.1.4`) and `response_timeout`.
+  - Owns passive, zero-thread single-board SI handle **`psb::PsbBoard`** (`PsbBoard::fromModbus(transport, slaveId)`) plus low-level `PsbBoardSession` escape hatch (decoupled from `PsbSerialBus` and `ModbusLib`). Future CAN-FD support (`PsbBoard::fromCanFd(...)`) is planned as an additive `v2.1` minor addition once real firmware framing exists.
+- **`Psb::Core`** (`host/libs/psb_core/`, target `psb_core`, exported via `PsbCoreTargets.cmake`):
+  - Links `PUBLIC Psb::Sdk` and `PRIVATE` isolated `libpsb_bundled_modbuslib.a` (`MB_C_SUPPORT_DISABLE=ON`, hidden ELF visibility, `EXPORT_NAME detail_modbuslib`, `-fPIC`) + `toml++` — guaranteeing zero `-lmodbus` archive, header, or symbol collision with external `stephane/libmodbus`.
+  - Owns `PsbSerialBus : public IModbusTransport`, `PsbModbusClient`, `scanBus(std::shared_ptr<IModbusTransport>, ...)`, `register_map.h`
     (consuming `../include/reg_store/reg_map.h`), `TopologyConfig` /
     `topology_rules`, `platform_paths`, `AppPreferences`, `BusScheduler`,
-    `BoardRuntime`, `ServiceRuntime`, `ServiceConfig`, `EventRing`,
+    `BoardRuntime` (including `BoardRuntime::fromTransport()`), `ServiceRuntime`, `ServiceConfig`, `EventRing`,
     `ServiceWriteGate`, `WriteOwnershipLease`, `OperatorAuthPolicy`, `sha256`,
     and `ServiceCommandAuditor`.
 - **`Psb::Store` & `Psb::StoreOpenMetrics`** (`host/libs/psb_store/`, targets
-  `psb_store`, `psb_store_openmetrics`):
+  `psb_store`, `psb_store_openmetrics`, exported via `PsbStoreTargets.cmake`):
   - `TelemetryStore` (`telemetry_store.h`): SQLite WAL storage (`channel_samples`,
     `board_samples`, `channel_rollup_1m`, `service_events`), `:memory:` ephemeral
     support, Welford histograms (`queryHistogram`), ramp-exempt anomaly search
@@ -107,14 +114,20 @@ and `psb-gateway` (Tier 3).
     so `psb-gateway` and `psbctl` remain stateless gRPC clients.
   - `psb_service_grpc` adds `GrpcServer` (`grpc_server.h`) and links `Psb::Store`
     exclusively for `psb-svc`.
-- **CMake SDK Export (`BUILD_SDK_INSTALL=ON`)**:
-  - Installs `Psb::Core`, `Psb::Store`, and `Psb::StoreOpenMetrics` (`PsbTargets.cmake`
-    + `PsbConfig.cmake` from `host/cmake/PsbConfig.cmake.in`), public headers
-    under `${CMAKE_INSTALL_INCLUDEDIR}/psb`, and shared firmware wire headers
+- **CMake SDK Export (`BUILD_SDK_INSTALL=ON`, `PsbConfigVersion 2.0.0`)**:
+  - Installs 3 opt-in target sets (`PsbSdkTargets.cmake`, `PsbCoreTargets.cmake`,
+    `PsbStoreTargets.cmake` + `PsbConfig.cmake` from `host/cmake/PsbConfig.cmake.in`),
+    `POSITION_INDEPENDENT_CODE ON` on all archives (including bundled `sqlite3_static`
+    and `libpsb_bundled_modbuslib.a`), whitelisted public headers under
+    `${CMAKE_INSTALL_INCLUDEDIR}/psb` (excluding `test_temp_dir.h`, `store_detail.h`,
+    `sha256.h`, `app_preferences.h`), and shared firmware wire headers
     (`reg_store`, `env_monitor`, `dt-bindings`) under
     `${CMAKE_INSTALL_INCLUDEDIR}/psb/firmware`.
   - Verified on every native CTest run via `psb_sdk_consumer_test`
-    (`host/tests/sdk_consumer/`) using `find_package(Psb CONFIG REQUIRED)`.
+    (`host/tests/sdk_consumer/`): legacy `find_package(Psb CONFIG REQUIRED)`,
+    forbidden-file checks (no `libmodbus.a`, no internal headers), a `SHARED` `.so`
+    plugin linking `Psb::Sdk` + `-lmodbus` + local `"types.h"`, and a coexistence
+    executable linking both `-lmodbus` and `Psb::Core` (`libpsb_bundled_modbuslib.a`).
 
 ### 3. Tier 1–3 Deliverables
 

@@ -20,6 +20,7 @@ add_library(psb_store_openmetrics STATIC
 target_include_directories(psb_store_openmetrics
     PUBLIC
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}>
+        $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
         $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/psb>
 )
 
@@ -29,7 +30,10 @@ target_link_libraries(psb_store_openmetrics
 
 target_compile_features(psb_store_openmetrics PUBLIC cxx_std_17)
 target_compile_options(psb_store_openmetrics PRIVATE -Wall -Wextra)
-set_target_properties(psb_store_openmetrics PROPERTIES EXPORT_NAME StoreOpenMetrics)
+set_target_properties(psb_store_openmetrics PROPERTIES
+    EXPORT_NAME StoreOpenMetrics
+    POSITION_INDEPENDENT_CODE ON
+)
 
 add_library(Psb::StoreOpenMetrics ALIAS psb_store_openmetrics)
 
@@ -42,6 +46,7 @@ add_library(psb_store STATIC
 target_include_directories(psb_store
     PUBLIC
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}>
+        $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
         $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/psb>
 )
 
@@ -58,7 +63,10 @@ endif()
 
 target_compile_features(psb_store PUBLIC cxx_std_17)
 target_compile_options(psb_store PRIVATE -Wall -Wextra)
-set_target_properties(psb_store PROPERTIES EXPORT_NAME Store)
+set_target_properties(psb_store PROPERTIES
+    EXPORT_NAME Store
+    POSITION_INDEPENDENT_CODE ON
+)
 
 add_library(Psb::Store ALIAS psb_store)
 

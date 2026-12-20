@@ -8,9 +8,10 @@
 
 namespace psb {
 
-class PsbSerialBus;
+class IModbusTransport;
 
-// One board (one slave ID) on a PsbSerialBus. Every high-level read/write
+// One board (one slave ID) on an IModbusTransport (such as PsbSerialBus,
+// LibmodbusTransport, or CallbackModbusTransport). Every high-level read/write
 // method below is mechanically identical to PsbModbusClient's original,
 // pre-split implementation — the only things that changed are how a
 // transaction reaches the wire (now via m_bus, keyed by slave ID) and
@@ -18,8 +19,10 @@ class PsbSerialBus;
 // not this class — owns the physical port).
 class PsbBoardSession {
 public:
-    PsbBoardSession(std::shared_ptr<PsbSerialBus> bus, int slaveId);
+    PsbBoardSession(std::shared_ptr<IModbusTransport> bus, int slaveId);
     ~PsbBoardSession();
+
+    std::shared_ptr<IModbusTransport> transport() const;
 
     // Reads PROTOCOL_MAJOR/MINOR (one transaction) and validates
     // compatibility — the same probe PsbModbusClient::connect() used to run
