@@ -3,6 +3,8 @@ add_library(psb_calibration STATIC
     calibration_safety.cpp
     dmm_client.cpp
     calibration_workflow.cpp
+    calibration_workflow_sweeps.cpp
+    calibration_workflow_selftest.cpp
 )
 
 target_include_directories(psb_calibration

@@ -196,9 +196,12 @@ Tags are local until pushed:
 git push origin firmware-vX.Y.Z psb-desktop-vX.Y.Z psb-tui-vX.Y.Z psb-factory-vX.Y.Z psb-svc-vX.Y.Z psb-gateway-vX.Y.Z psbctl-vX.Y.Z
 ```
 
-`host/package_release.sh` accepts `--version <tag>` (or resolves `git describe`
-automatically) when building `psb-desktop-*-{linux,windows}-x86_64.*` and
-`psb-service-*-linux-x86_64.tar.gz`, while each binary embeds its own
+`host/package_release.sh` resolves per-component tags (`--match 'psb-desktop-v*'`
+and `--match 'psb-svc-v*'`) and Linux architecture (`uname -m` → `x86_64` / `aarch64`)
+automatically (or accepts `--version <tag>`, `--bundle desktop|service|all`, and
+`--output-dir <dir>`) when building `psb-desktop-<ver>-{linux-<arch>.tar.gz,windows-x86_64.zip}`
+(rooted under its top-level `<pkg>/` directory) and
+`psb-service-<ver>-linux-<arch>.tar.gz`, while each binary embeds its own
 `<tool>-v*` tag via `host/cmake/tool_version.cmake` — no script changes needed
 after tagging.
 
@@ -216,7 +219,7 @@ the same commit/PR as the tag.
 | Board HW revision register | `lib/voltage_control/Kconfig` (`CONFIG_VC_BOARD_HW_REVISION`), `include/reg_store/vc_global_regs.def`, `include/reg_store/modbus_view.def`, `lib/voltage_control/vc_runtime.c` |
 | Protocol version constants | `include/reg_store/reg_map.h` (`VC_PROTOCOL_MAJOR/MINOR`) |
 | Channel-count build overlays | `boards/jianwei/jw_hvb/jw_hvb_1ch.overlay`, documented in `README.md` |
-| Host-tool release packaging | `host/package_release.sh` (`--platform linux\|windows\|all`, `--version <tag>`) |
+| Host-tool release packaging | `host/package_release.sh` (`--platform linux\|windows\|all`, `--bundle desktop\|service\|all`, `--version <tag>`, `--output-dir <dir>`) |
 | Host-tool version resolution (embedded in binary) | `host/cmake/tool_version.cmake`, `host/cmake/tool_version.h.in` — call `tool_version(<target>)` in a tool's `CMakeLists.txt`; use `TOOL_VERSION_STRING` in its C++ |
 | Host-tool compat-check | `host/libs/psb_core/psb_board_session.cpp` (`verifyProtocol()`), `host/libs/psb_core/psb_modbus_client.cpp` (`connect()`), `register_map.h` (`protocolCompatible()`) |
 | Board/variant/revision lookup table | `host/libs/psb_core/board_catalog.h` |

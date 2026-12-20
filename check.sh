@@ -105,6 +105,12 @@ if command -v python3 >/dev/null 2>&1 && [[ -d "${REPO_ROOT}/tools/factory/07_in
     python3 -m unittest discover -s "${REPO_ROOT}/tools/factory/07_instrumental_cal/tests" -v
 fi
 
+if [[ -x "${REPO_ROOT}/host/tests/test_package_release.sh" ]]; then
+    echo ""
+    echo "== [2c] Release packager hermetic tests =="
+    "${REPO_ROOT}/host/tests/test_package_release.sh"
+fi
+
 if [[ "$MODE" == "quick" ]]; then
     echo ""
     echo "== Quick check PASSED =="

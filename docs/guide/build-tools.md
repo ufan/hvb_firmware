@@ -197,17 +197,18 @@ All distributable archives are built and verified by one unified script into
 `host/deploy/`:
 
 ```sh
-./host/package_release.sh --platform all --version v1.0.0
-# Or single platform / reuse already-built binaries:
-./host/package_release.sh --platform linux --no-build
-./host/package_release.sh --platform windows --no-build
+# Defaults to per-component ADR 005 git tags (psb-desktop-v*, psb-svc-v*) and host uname -m:
+./host/package_release.sh --platform all
+# Or override version / select bundle / reuse already-built binaries:
+./host/package_release.sh --platform linux --bundle service --no-build
+./host/package_release.sh --platform windows --version v2.1.0 --no-build
 ```
 
-| Archive in `host/deploy/` | Contents |
+| Archive in `host/deploy/` | Contents (all inside single top-level `<pkg>/` dir) |
 |---|---|
-| `psb-desktop-<ver>-linux-x86_64.tar.gz` | `bin/{psb-desktop,psb-tui,psb-calib,psb-factory}`, `bin/fonts/*`, `config/topology.example.toml`, `docs/USER_GUIDE.md` |
-| `psb-desktop-<ver>-windows-x86_64.zip` | `{psb-desktop,psb-tui,psb-calib,psb-factory}.exe`, `fonts/*`, `config/topology.example.toml`, `USER_GUIDE.md` |
-| `psb-service-<ver>-linux-x86_64.tar.gz` | `bin/{psb-svc,psb-gateway,psbctl,psb-factory}`, `config/{psb-svc,psb-gateway,topology}.example.toml`, `systemd/*.service`, `docs/USER_GUIDE.md` |
+| `psb-desktop-<desktop-ver>-linux-<arch>.tar.gz` | `bin/{psb-desktop,psb-tui,psb-calib,psb-factory}`, `bin/fonts/*`, `config/topology.example.toml`, `docs/USER_GUIDE.md` |
+| `psb-desktop-<desktop-ver>-windows-x86_64.zip` | `{psb-desktop,psb-tui,psb-calib,psb-factory}.exe`, `fonts/*`, `config/topology.example.toml`, `USER_GUIDE.md` |
+| `psb-service-<service-ver>-linux-<arch>.tar.gz` | `bin/{psb-svc,psb-gateway,psbctl,psb-factory}`, `config/{psb-svc,psb-gateway,topology}.example.toml`, `systemd/*.service`, `docs/USER_GUIDE.md` |
 
 ## Running
 

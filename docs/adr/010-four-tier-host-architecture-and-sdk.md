@@ -94,9 +94,9 @@ and `psb-gateway` (Tier 3).
     linking `SQLite3`.
 - **`Psb::Calibration`** (`host/libs/psb_calibration/`, target `psb_calibration`):
   - Owns `calibration_math.h` (`computeLinearFit`, `encodeAxisWithAutoExp`,
-    `runCalibrationSweep`) and `calibration_safety.h` (`CalibrationSessionGuard`,
+    `runCalibrationSweep`), `calibration_safety.h` (`CalibrationSessionGuard`,
     `safeRampDownDac`, `safeAllCalibrationChannels`, `unlockAndEnterCalibration`,
-    `runFunctionalVerification`).
+    `runFunctionalVerification`), `dmm_client.h` (cross-platform LAN/USBTMC/VISA/WinUSB/Serial SCPI DMM client), and `calibration_workflow.h` (guided instrumental/self-cal sweeps and closed-loop self-test, modularized across `calibration_workflow.cpp`, `calibration_workflow_sweeps.cpp`, and `calibration_workflow_selftest.cpp`).
   - Isolated from `Psb::Core`, `Psb::Store`, `Psb::UiApi`, Tier 2 (`host/desktop/`),
     and Tier 3 (`host/services/`).
 - **`Psb::UiApi` & `Psb::UiInProcess`** (`host/libs/psb_ui_api/`, targets
@@ -131,19 +131,16 @@ and `psb-gateway` (Tier 3).
 
 ### 3. Tier 1–3 Deliverables
 
-- **Tier 1 (`psb-factory`, `host/factory/`)**:
-  - Unified CLI and calibration REPL executable linking `Psb::Calibration`,
-    `Psb::Core`, `CLI11`, and `daniele77/cli`.
-  - `decideFactoryDispatch()` preserves full backward compatibility for existing
-    factory scripts via `argv[0]` dispatch (`psb_demo_cli` compatibility alias for
-    strict CLI verb mode; `psb_factory_tui` compatibility alias for strict
-    calibration REPL mode; plus explicit `cli` / `repl` subcommands).
+- **Tier 1 (`psb-calib` & `psb-factory`, `host/factory/`)**:
+  - `psb-calib` (`host/factory/psb_calib/`): guided FTXUI production calibration wizard (`wizard_app.cpp` + FTXUI-free `wizard_workers.cpp`), non-interactive `--headless` CLI engine (`headless_runner.cpp`, wrapped by thin Python stubs in `tools/factory/06_self_cal/` and `07_instrumental_cal/`), and single-page A4 `PDF-Writer` certificate exporter.
+  - `psb-factory` (`host/factory/`): unified direct-Modbus CLI and calibration REPL executable (`cli` / `repl` subcommands) linking `Psb::Calibration`, `Psb::Core`, `CLI11`, and `daniele77/cli`.
+  - Legacy compatibility aliases (`psb_demo_cli`, `psb_factory_tui`, `psb_demo_tui`, and the pre-rename `psb-cal` name) were retired in Host v2.0/v2.1 and are barred by `tests/architecture/controller_split.sh`.
 - **Tier 2 (`psb-desktop` & `psb-tui`, `host/desktop/`)**:
   - `psb-desktop` runs `InProcessUiBackend` + `PsbUiDispatcher` behind the thin
     native `IPsbWebViewShell` (`psb_webview_shell.h`) with `--portable`
     (`<exeDir>/data`) and `--ephemeral` (`:memory:` + ephemeral WebView data)
     modes and zero listening network sockets.
-  - `psb-tui` (`psb_demo_tui` alias) remains a lean FTXUI terminal dashboard and
+  - `psb-tui` remains a lean FTXUI terminal dashboard and
     Topology/Group authoring tool linking `Psb::Core` + `FTXUI` + `CLI11` only.
 - **Tier 3 (`psb-svc`, `psb-gateway`, `psbctl`, `host/services/`)**:
   - `psb-svc` owns serial buses, optional `TelemetryStore` + `InfluxPushSink`,
@@ -257,9 +254,10 @@ Stage 2 verification (continuously regression-tested under `< 250 ms` in
 | `host/services/psb_monitor/web/` | `host/web/` (single shared React/Vite frontend) |
 | `tools/psb_web_demo/` | `psb-gateway` (remote) & `psb-desktop` (local) |
 | `host/apps/psb_demo_app/gui/`, `host/apps/psb_factory_tool/gui/`, `host/apps/shared_qml/` | `host/desktop/psb_desktop/` (UI) & `host/factory/` (calibration) |
-| `host/apps/psb_demo_app/cli/`, `host/apps/psb_factory_tool/repl/` | `host/factory/psb-factory` (`psb_demo_cli` & `psb_factory_tui` aliases) |
-| `host/apps/psb_demo_app/tui/` | `host/desktop/psb_tui/` (`psb-tui` + `psb_demo_tui` alias) |
-| `host/deploy_*.sh` (5 separate packaging scripts) | `host/package_release.sh` (unified 3-bundle packager) |
+| `host/apps/psb_demo_app/cli/`, `host/apps/psb_factory_tool/repl/` | `host/factory/psb-factory` (`cli` / `repl`; legacy `psb_demo_cli` & `psb_factory_tui` aliases retired in v2.0) |
+| `host/apps/psb_demo_app/tui/` | `host/desktop/psb_tui/` (`psb-tui`; legacy `psb_demo_tui` alias retired in v2.0) |
+| `psb-cal` (`psb_cal`, pre-rename factory wizard) | `host/factory/psb_calib/` (`psb-calib`, renamed in v2.1 / `psb-calib-v1.0.0`) |
+| `host/deploy_*.sh` (5 separate packaging scripts) | `host/package_release.sh` (unified ADR 005 per-component packager) |
 
 ---
 

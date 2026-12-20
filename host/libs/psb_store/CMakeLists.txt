@@ -39,6 +39,8 @@ add_library(Psb::StoreOpenMetrics ALIAS psb_store_openmetrics)
 
 add_library(psb_store STATIC
     telemetry_store.cpp
+    telemetry_store_queries.cpp
+    telemetry_store_maintenance.cpp
     influx_push_sink.cpp
     store_runtime_attachment.cpp
 )

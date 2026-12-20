@@ -7,6 +7,7 @@ add_library(psb_calib_lib STATIC
     cal_report_exporter.cpp
     cal_run_assembly.cpp
     headless_runner.cpp
+    wizard_workers.cpp
     wizard_app.cpp
 )
 
