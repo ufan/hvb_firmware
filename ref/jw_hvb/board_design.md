@@ -79,13 +79,14 @@ HV1 and HV2 are near-identical.
 
 ### 3.2 Output Voltage Measurement
 Differential sense across HV output using a resistive divider:
-- Series divider: R16 + R17 = 2× 200MΩ (SR2512, 1% 100ppm) on Vout+
-- Series input resistors: R12–R15 = 4× 100KΩ (SR1206, 0.1% 10ppm)
+- HV output RC filter: `R12–R15` = 4× 100 kΩ (`SR1206`, `0.1%`, `10 ppm/°C`) + `C27–C29` = 3× `15 nF / 3 kV` (`45 nF` total, Vishay Vitramon `HV2225Y153KXHATHV`, `2225` Class-II `X7R` MLCCs).
+  - **Rev C design note (2026-12-20):** Class-II `X7R` ($\text{BaTiO}_3$ ferroelectric) MLCCs exhibit a pyroelectric current ($I_p = p \cdot A \cdot dT/dt \approx 58\,\text{pA}/(^\circ\text{C/min})$ total after HV poling). With `DW-P202` disabled (no-load), this charges the `400.5 MΩ` sense divider and produces a harmless `~+23 mV/(°C/min)` (`τ ≈ 18 s`) common-mode voltage artifact during room air drafts; when HV output is enabled, `DW-P202`'s low output impedance sinks the current cleanly. No rework is needed on Rev B; for Rev C, evaluate **Class-I `C0G/NP0`** HV MLCCs (lower capacitance per `2225` body) or **polypropylene film (MKP/FKP)** capacitors if zero-bias `dT/dt` voltage stability is required. See `docs/reports/2026-12-20-jw-hvb-noload-spectral-analysis.md`.
+- Series divider: `R16 + R17` = 2× 200 MΩ (`SR2512`, `1%`, `100 ppm/°C`) on `Vout+`, bottom sense resistor `R20` = `499 kΩ` (`SR1206`, `0.1%`, `10/25 ppm/°C`, `~802.6:1` divider).
 - Instrumentation amp: **U7 / U20 AD8220** (`G = 1 + 49.9K/Rg`)
   - Rg not populated → gain depends on board configuration (unity by default)
-  - Reference: HV_Vref_+5VA
-  - Supply: +6VA and −2V5A
-  - Output: `HV1_V` / `HV2_V` → ADC AINP2 (AINN2 connected to GND1/GND2)
+  - Reference: `HV_Vref_+5VA` via `100 kΩ / 10 Ω` pedestal divider (`~500 µV`)
+  - Supply: `+6VA` and `−2V5A`
+  - Output: `HV1_V` / `HV2_V` → ADC `AINP2` (`AINN2` connected to `GND1`/`GND2`)
 
 ### 3.3 Output Current Measurement
 - Shunt: `R26` (`HV1` / `CH0`) and `R64` (`HV2` / `CH1`) = **`200 kΩ 0.1%` low-TCR thin-film (`SR1206`)**, schematic MPNs `PTFR1206B200KN9` (`10 ppm/°C`) or `TNPW1206200KBEEN` (`25 ppm/°C`). *(Critical for accuracy & drift: firmware default `i_cal_k = 14901 × 10⁻⁶` assumes genuine `0.1%` thin-film shunts; never substitute `1%`/`5%` thick-film parts.)*
