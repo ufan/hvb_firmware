@@ -19,6 +19,7 @@ Day-to-day monitoring, voltage/current configuration, operating modes, and produ
 | [parameter-reference.md](parameter-reference.md) | Per-parameter units, valid ranges, default values, and scaling formulas across HVB and LVB variants |
 | [compatibility-matrix.md](compatibility-matrix.md) | Board variants (`jw_hvb`, `jw_lvb`), hardware revisions, and minimum firmware / protocol version requirements |
 | [`host/services/psb_svc/README.md`](../../host/services/psb_svc/README.md) & [`host/services/psb_gateway/README.md`](../../host/services/psb_gateway/README.md) | Running the headless `psb-svc` daemon, `psbctl` CLI, and `psb-gateway` browser UI (operator auth & write ownership leases) |
+| [ok3568-buildroot-deployment.md](ok3568-buildroot-deployment.md) | **OK3568-C (`aarch64`) Buildroot appliance adaptation**: cross-compilation (static `gRPC`), `/data` NVMe primary + eMMC fallback storage, `0.0.0.0:28080` systemd services, `PATH` layout, and `fs-overlay` checklist |
 
 ---
 
