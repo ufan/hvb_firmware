@@ -451,3 +451,9 @@ All power stages (`POWER` p. 9), isolation boundaries, `HV1` (pp. 3–6), `HV2` 
 | **SWD / Console Header** | `J2` (`1.25-6P`, 6-pin, no `3.3 V` pin) | Replaced by **`J3` (`HEADER 5x2/SM`, 10-pin)**: `1=SWDIO (PA13)`, `3=USART1_RX (PC11)`, `5=USART1_TX (PC10)`, `7=SWCLK (PA14)`, `9=VCC_+3V3`, `2/4/6/8/10=GND`. | None (`PA13/14` SWD & `PC10/11` `USART3` console unchanged). |
 | **Mode DIP Switch (`BM1`)** | `BM1` (`DSHP02TSGER`) + `R91/92/94/95` on `SYS_MOD0` (`PI5`) & `SYS_MOD1` (`PI7`) | **Removed**; `PI5` & `PI7` are `NC`. | None (`jw_hvb` selects 1-ch vs 2-ch SKU via devicetree overlay, never `PI5`/`PI7`). |
 | **Aux RS-485 Connector (`J6`)** | `J6` (`HEADER 5x2/SM`, 10-pin) | Changed to **`DB2ERC-3.5-3P-GN` (3-pin pluggable terminal)** matching `J5` (`1=RS485-A, 2=RS485-B, 3=GND`) for bus daisy-chaining. | None (transparent to `USART6`). |
+
+---
+
+## 15. Next Hardware Iteration — Rev C (`JW-HVB-NEG`) Reference
+
+For the finalized incremental **Rev C (`JW-HVB-NEG`, dedicated `0 ~ -2000 V` negative HV board)** EE handoff specification — including sheet-by-sheet schematic deltas (P1–P13), verified LCSC BOM part numbers, `GM1205ACPZ` `PGFB` fast-startup + fail-safe `nHVx_PWR_GOOD` isolation wiring (`U6/U19` spare channel → `PI6/PI7`), `PI5` hardware polarity strap, `3 kV C0G` HV filter + Y-cap unification, `0805` thin-film `R26/R64`, `ADS1232` `10 SPS` + anti-aliasing upgrade, PCB creepage/guard-ring rules, and first-article bring-up checklist — see [`ref/jw_hvb/negative_hv_and_rev_c_modification_guide.zh.md`](negative_hv_and_rev_c_modification_guide.zh.md).
